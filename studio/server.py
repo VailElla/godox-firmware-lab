@@ -993,10 +993,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send_json(self, obj, status: int = 200):
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
         self._send_security_headers()
         self.end_headers()
         self.wfile.write(data)
@@ -1008,10 +1010,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send_bytes(self, data: bytes, ctype: str, status: int = 200,
                     filename: str | None = None):
+        self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
         self._send_security_headers()
         if filename:
             from urllib.parse import quote as _quote
@@ -1050,8 +1054,15 @@ class Handler(BaseHTTPRequestHandler):
         return obj
 
     # ---- 路由 ----
+    def _touch_activity(self) -> None:
+        if not (self.path or "").startswith("/api/app/bye"):
+            touch = getattr(self.server, "touch_client_ping", None)
+            if callable(touch):
+                touch()
+
     def do_GET(self):  # noqa: N802
         try:
+            self._touch_activity()
             self._enforce_local_security(is_mutation=False)
             self._route_get()
         except ApiError as exc:
@@ -1064,6 +1075,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         try:
+            self._touch_activity()
             self._enforce_local_security(is_mutation=True)
             self._route_post()
         except ApiError as exc:
@@ -1076,6 +1088,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):  # noqa: N802
         try:
+            self._touch_activity()
             self._enforce_local_security(is_mutation=True)
             self._route_delete()
         except ApiError as exc:

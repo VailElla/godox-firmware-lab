@@ -191,10 +191,11 @@ def main(argv: list[str] | None = None) -> int:
             bye_at = getattr(httpd, "_client_bye_at", 0.0)
             started = getattr(httpd, "_desktop_started_at", now)
 
-            if bye_at > 0 and (now - bye_at) >= 2.5 and last_ping < bye_at:
+            if bye_at > 0 and (now - bye_at) >= 3.5 and last_ping < bye_at:
                 httpd.shutdown()
                 return
-            if last_ping > 0 and (now - last_ping) >= 12.0:
+            # 兼容 Chromium/Edge 最小化或后台标签 60s 定时器节流：空闲心跳超时设为 180 秒，避免误杀仍在打开的窗口
+            if last_ping > 0 and (now - last_ping) >= 180.0:
                 httpd.shutdown()
                 return
             # 兜底：若窗口一直未能连上，3 分钟后自动退出防滞留

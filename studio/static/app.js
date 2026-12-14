@@ -186,19 +186,38 @@
   /* -------------------------------------------------------------- API 层 */
   function apiFetch(path, init) {
     if (state.mock) return mockFetch(path, init);
-    return fetch(path, init).then(function (res) {
-      return res.text().then(function (text) {
-        var data = null;
-        try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
-        if (!res.ok || (data && data.ok === false)) {
-          var err = new Error((data && data.error) || ('请求失败（HTTP ' + res.status + '）'));
-          err.status = res.status;
-          err.data = data;
-          throw err;
+    var method = (init && init.method ? String(init.method) : 'GET').toUpperCase();
+    var canRetry = method === 'GET' || path === '/api/key/validate';
+
+    function runOnce(attempt) {
+      return fetch(path, init).then(function (res) {
+        return res.text().then(function (text) {
+          var data = null;
+          try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+          if (!res.ok || (data && data.ok === false)) {
+            var err = new Error((data && data.error) || ('请求失败（HTTP ' + res.status + '）'));
+            err.status = res.status;
+            err.data = data;
+            throw err;
+          }
+          return data;
+        });
+      }).catch(function (err) {
+        // 浏览器网络中断 / Keep-Alive 重置导致的 TypeError: Failed to fetch
+        if (!err || typeof err.status === 'undefined') {
+          if (canRetry && attempt < 1) {
+            return new Promise(function (resolve) { setTimeout(resolve, 160); })
+              .then(function () { return runOnce(attempt + 1); });
+          }
+          setStatus('offline', '连接断开');
+          var netErr = new Error('无法连接本地服务，请确认 OpenFlashStudio / 密钥工坊仍在运行');
+          netErr.network = true;
+          throw netErr;
         }
-        return data;
+        throw err;
       });
-    });
+    }
+    return runOnce(0);
   }
 
   function apiGet(path) { return apiFetch(path, { method: 'GET' }); }
@@ -5720,7 +5739,9 @@
     if (/(?:^|[?&])desktop=1(?:&|$)/.test(window.location.search)) {
       var pingDesktop = function () { fetch('/api/app/ping', { cache: 'no-store' }).catch(function () {}); };
       pingDesktop();
-      setInterval(pingDesktop, 2000);
+      setInterval(pingDesktop, 5000);
+      document.addEventListener('visibilitychange', pingDesktop);
+      window.addEventListener('focus', pingDesktop);
       window.addEventListener('pagehide', function () {
         try { navigator.sendBeacon('/api/app/bye', ''); } catch (e) {}
       });
