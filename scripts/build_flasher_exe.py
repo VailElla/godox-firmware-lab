@@ -139,7 +139,7 @@ def main() -> int:
         if src.is_file():
             shutil.copy2(src, st_stage / extra_name)
 
-    # 收集 ble_bridge 四品牌协议栈（神牛 / 智云 / 斯丹德 / 爱图仕 Amaran）
+    # 收集 ble_bridge 五品牌协议栈（神牛 / 智云 / 斯丹德 / 爱图仕 Amaran / 影器 INKEE）
     bb_stage = BUILD_TMP / "stage" / "ble_bridge"
     bb_stage.mkdir(parents=True, exist_ok=True)
     shutil.copytree(
@@ -197,6 +197,7 @@ def main() -> int:
         "--hidden-import", "protocols.x3pro_uart",
         "--hidden-import", "protocols.godox_mesh",
         "--hidden-import", "protocols.amaran_mesh",
+        "--hidden-import", "protocols.inkee_gc",
         "--hidden-import", "protocols.zhiyun_zybl",
         "--hidden-import", "protocols.sidande_sis",
         "--hidden-import", "sqlite3",
