@@ -22,6 +22,9 @@ builds/
 out_8192/
 android_trigger/.gradle/
 android_trigger/app/build/
+android_trigger/app/src/main/python/keypatch/
+android_trigger/app/src/main/python/flasher/
+android_trigger/app/src/main/python/official_sources.json
 android_flasher/.gradle/
 android_flasher/app/build/
 android_flasher/out/
