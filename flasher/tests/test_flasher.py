@@ -598,6 +598,64 @@ class TestFullProtocolHardwareSimulation(unittest.TestCase):
         self.assertEqual(flashed, v2_fw.payload)
         self.assertFalse(flashed.endswith(G3_CONTAINER_MAGIC))
 
+    def test_g3_v2_slow_erase_ack_and_cancel_and_unparsed_hint(self) -> None:
+        from flasher.proto_g3 import G3Flasher, G3ProtocolError
+
+        class _SlowEraseTransport(HidTransport):
+            def __init__(self, *, mode: str):
+                self.mode = mode
+                self.reads = 0
+                self.rx_queue: list[bytes] = []
+
+            def write_report(self, data: bytes) -> int:
+                if any(data) and data[1] == 0xAA and data[2] == 0x55:
+                    cmd = data[3]
+                    if cmd == G3_CMD_PROBE:
+                        self.rx_queue.append(build_g3_frame(G3_RESP_PROBE_V2, b"iT30ProS".ljust(32, b"\x00")))
+                    elif cmd == G3_CMD_PREPARE and self.mode == "slow_ok":
+                        # 模拟 3 次空读 + 1 个残留 A1 + 最终有效 ACK
+                        self.rx_queue.extend([
+                            b"", b"", b"",
+                            build_g3_frame(G3_RESP_PROBE_V2, b"iT30ProS".ljust(32, b"\x00")),
+                            build_g3_frame(G3_CMD_PREPARE, b"\x01"),
+                        ])
+                    elif cmd == G3_CMD_PREPARE and self.mode == "unparsed":
+                        self.rx_queue.append(b"\x00\xDE\xAD\xBE\xEF" + b"\x00" * 60)
+                return len(data)
+
+            def read_report(self, timeout_ms: int = 1000) -> bytes:
+                self.reads += 1
+                if self.rx_queue:
+                    return self.rx_queue.pop(0)
+                time.sleep(0.01)
+                return b""
+
+            def close(self) -> None:
+                pass
+
+        # 1) 多次空读 + 残留 A1 后到达 ACK 必须成功
+        t_ok = _SlowEraseTransport(mode="slow_ok")
+        fl_ok = G3Flasher(t_ok)
+        t_ok.write_report(build_g3_frame(G3_CMD_PREPARE))
+        rcmd, rpay = fl_ok._wait_ack("准备/擦除 (cmd=0x00)", timeout_sec=1.0, poll_ms=50)
+        self.assertEqual(rcmd, G3_CMD_PREPARE)
+        self.assertEqual(rpay[0], 1)
+
+        # 2) 非标准回包超时必须输出十六进制前缀诊断提示
+        t_bad = _SlowEraseTransport(mode="unparsed")
+        fl_bad = G3Flasher(t_bad)
+        t_bad.write_report(build_g3_frame(G3_CMD_PREPARE))
+        with self.assertRaises(G3ProtocolError) as ctx:
+            fl_bad._wait_ack("准备/擦除 (cmd=0x00)", timeout_sec=0.06, poll_ms=20)
+        self.assertIn("00deadbeef", str(ctx.exception))
+
+        # 3) 擦除等待期间取消应立即中止
+        t_cancel = _SlowEraseTransport(mode="cancel")
+        fl_cancel = G3Flasher(t_cancel)
+        with self.assertRaises(G3ProtocolError) as ctx2:
+            fl_cancel._wait_ack("准备/擦除 (cmd=0x00)", timeout_sec=5.0, cancel_check=lambda: True)
+        self.assertIn("用户中止", str(ctx2.exception))
+
     def test_win_sttub30_cntrpipe_struct_layout(self) -> None:
         if sys.platform != "win32":
             return

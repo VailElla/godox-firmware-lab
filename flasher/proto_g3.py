@@ -172,23 +172,43 @@ class G3Flasher:
             if not raw:
                 break
 
-    def _wait_ack(self, step_name: str, *, timeout_sec: float = 6.0) -> tuple[int, bytes]:
+    def _wait_ack(
+        self,
+        step_name: str,
+        *,
+        timeout_sec: float = 10.0,
+        poll_ms: int = 400,
+        cancel_check: Callable[[], bool] | None = None,
+        heartbeat_cb: Callable[[float], None] | None = None,
+    ) -> tuple[int, bytes]:
         """等待并验证设备返回的 G3 ACK 帧（自动跳过残留的 0xA1 探针回包）。"""
-        deadline = time.monotonic() + timeout_sec
+        t0 = time.monotonic()
+        deadline = t0 + timeout_sec
+        last_hb = t0
+        last_unparsed: bytes = b""
         while time.monotonic() < deadline:
-            rem_ms = max(10, int((deadline - time.monotonic()) * 1000))
-            raw = self.tx.read_report(timeout_ms=min(rem_ms, 200))
+            if cancel_check and cancel_check():
+                raise G3ProtocolError(f"用户中止了 G3 刷写（阶段：{step_name}）")
+            now = time.monotonic()
+            if heartbeat_cb and (now - last_hb) >= 2.0:
+                last_hb = now
+                heartbeat_cb(now - t0)
+            rem_ms = max(10, int((deadline - now) * 1000))
+            raw = self.tx.read_report(timeout_ms=min(rem_ms, max(50, int(poll_ms))))
             if not raw:
                 continue
             parsed = parse_g3_response(raw)
             if parsed is None:
+                if any(raw):
+                    last_unparsed = bytes(raw[:16])
                 continue
             resp_cmd, payload = parsed
             if resp_cmd == G3_RESP_PROBE_V2:
                 # 忽略残留握手包
                 continue
             return resp_cmd, payload
-        raise G3ProtocolError(f"G3 {step_name} 等待设备 ACK 超时（{timeout_sec:.1f}s）")
+        hint = f"（末次非标准回包前缀: {last_unparsed.hex()}）" if last_unparsed else ""
+        raise G3ProtocolError(f"G3 {step_name} 等待设备 ACK 超时（{timeout_sec:.1f}s）{hint}")
 
     def flash(
         self,
@@ -272,19 +292,28 @@ class G3Flasher:
 
         self._drain_rx()
 
-        # 3. 预同步 65B 全 0 报告 + 20ms 延时（对应原厂 state 2 + state 3 的 10 ticks）
+        # 3. 预同步 65B 全 0 报告 + 50ms 延时（对应原厂 state 2 + state 3，兼容慢速大容量 V2.0 Bootloader）
         self.tx.write_report(bytes(G3_REPORT_SIZE))
-        time.sleep(0.02)
+        time.sleep(0.05)
 
-        # 4. cmd=0x00 准备/擦除（state 4 & 5）
-        report("erase", 0, total_bytes, "发送准备/擦除指令 (cmd=0x00)...")
+        # 4. cmd=0x00 准备/擦除（state 4 & 5；iT30Pro / iT32 / V100 / X3Pro 等 672~1900 块大容量 Flash 擦除可达 15~40s）
+        erase_timeout = max(45.0, 25.0 + total_blocks * 0.03)
+        report("erase", 0, total_bytes, f"发送准备/擦除指令 (cmd=0x00，最长等待 {erase_timeout:.0f}s)...")
         self.tx.write_report(build_g3_frame(G3_CMD_PREPARE))
-        self._wait_ack("准备/擦除 (cmd=0x00)", timeout_sec=12.0)
+        self._wait_ack(
+            "准备/擦除 (cmd=0x00)",
+            timeout_sec=erase_timeout,
+            poll_ms=500,
+            cancel_check=cancel_check,
+            heartbeat_cb=lambda sec: report(
+                "erase", 0, total_bytes, f"设备正在擦除 Flash，请勿断开 USB（已等待 {sec:.0f}s）..."
+            ),
+        )
 
         # 5. cmd=0x02 开始写入（state 6 & 7）
         report("erase", 0, total_bytes, "设备擦除完成，发送开始传输指令 (cmd=0x02)...")
         self.tx.write_report(build_g3_frame(G3_CMD_START))
-        self._wait_ack("启动传输 (cmd=0x02)", timeout_sec=6.0)
+        self._wait_ack("启动传输 (cmd=0x02)", timeout_sec=12.0, cancel_check=cancel_check)
 
         # 6. 逐 1024B 块发送（state 8 & 9）
         sent_bytes = 0
@@ -304,7 +333,11 @@ class G3Flasher:
                 self.tx.write_report(pkt)
 
             # 等该块 ACK
-            self._wait_ack(f"第 {blk_idx + 1}/{total_blocks} 块", timeout_sec=6.0)
+            self._wait_ack(
+                f"第 {blk_idx + 1}/{total_blocks} 块",
+                timeout_sec=10.0,
+                cancel_check=cancel_check,
+            )
             sent_bytes = min(total_bytes, (blk_idx + 1) * G3_BLOCK_SIZE)
             report(
                 "write",

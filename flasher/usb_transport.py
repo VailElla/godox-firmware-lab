@@ -616,9 +616,11 @@ if sys.platform == "win32":
                 wres = _kernel32.WaitForSingleObject(self._ev_read, max(1, int(timeout_ms)))
                 if wres == WAIT_TIMEOUT:
                     _kernel32.CancelIo(self._handle)
-                    _kernel32.GetOverlappedResult(
+                    ok2 = _kernel32.GetOverlappedResult(
                         self._handle, ctypes.byref(ov), ctypes.byref(nread), True
                     )
+                    if ok2 and nread.value > 0:
+                        return buf.raw[: nread.value]
                     return b""
                 if wres != WAIT_OBJECT_0:
                     _kernel32.CancelIo(self._handle)
