@@ -678,6 +678,9 @@ def build_x3_ext_ui_8192(
     a.label("scfe_ok")
     a.movs(0, 1); a.pop(0x10, pc=True)
 
+    if spec.calc_all_headroom:
+        x3_family.emit_hook_calc_all_headroom(a, spec, overdrive_en)
+
     a.cstr("s_topbar_key", "KEY")
     a.label("s_ext_denoms")
     for s in (b"1024\x00", b"2048\x00", b"4096\x00", b"8192\x00"):
@@ -748,6 +751,8 @@ def apply_x3_8192(
     _put(spec.all_inc_chk, mk_bw(spec.all_inc_chk, lo["hook_all_inc_chk"]))
     _put(spec.all_step_top1, mk_top_step(spec.all_step_top1, lo["hook_step_and_chk_fe"]))
     _put(spec.all_step_top2, mk_top_step(spec.all_step_top2, lo["hook_step_and_chk_fe"]))
+    if spec.calc_all_headroom and "hook_calc_all_headroom" in lo:
+        _put(spec.calc_all_headroom, mk_bw(spec.calc_all_headroom, lo["hook_calc_all_headroom"]))
 
     bc_off = spec.boot_clamp_fn - spec.base
     idx = buf.find(bytes.fromhex("a3f13d003b28"), bc_off, bc_off + 0x100)

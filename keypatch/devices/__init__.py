@@ -51,9 +51,9 @@ DEVICE_IDS = [
     "v100c", "v100n", "v100s", "v100f", "v100o",
     "v480c", "v480n", "v480s", "v480f", "v480o",
     "v1midn", "luxmaster",
-    # ---- iT30Pro / iT32 迷你引闪与闪光灯系列（8 台）----
+    # ---- iT30Pro / iT32 / iT32R 迷你引闪与闪光灯系列（9 台）----
     "it30proc", "it30pron", "it30pros", "it30prof", "it30proo", "it30prol",
-    "it32", "it32_wz",
+    "it32", "it32_wz", "it32r",
     # ---- V860III / V860II 热靴灯系列（11 台）----
     "v860iiic", "v860iiis", "v860iiin", "v860iiif", "v860iiio",
     "v860iic", "v860iin", "v860iin_g3", "v860iis", "v860iif", "v860iio",

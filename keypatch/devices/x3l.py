@@ -148,6 +148,7 @@ SPEC = x3_family.X3Spec(
     all_step_top1=0x0800A576,
     all_step_top1_orig=bytes.fromhex("49b20ff0a6fe88f80100"),
     all_step_top2=0x0800A7AE,
+    calc_all_headroom=0x080095F8,
     all_step_top2_orig=bytes.fromhex("49b20ff08afd88f80100"),
 )
 

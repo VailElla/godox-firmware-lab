@@ -181,6 +181,7 @@ UI_SPEC = x3_family.X3Spec(
     all_step_top1_orig=bytes.fromhex("49b20ff044ff88f80100"),
     all_step_top2=0x0800A736,
     all_step_top2_orig=bytes.fromhex("49b20ff028fe88f80100"),
+    calc_all_headroom=0x08009580,
 )
 
 DEVICE = x3_family.make_device_dict(UI_SPEC)

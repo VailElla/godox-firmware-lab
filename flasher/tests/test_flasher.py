@@ -904,7 +904,7 @@ class TestCliAndStudioApi(unittest.TestCase):
                 # 9. 验证 T.hiery iT32 贡献署名 + /api/key/random-ar + 独立 128-bit ar_secret 直刷差异
                 with urllib.request.urlopen(f"{base}/api/devices", timeout=5) as resp:
                     devs_res = json.loads(resp.read().decode("utf-8"))
-                for tid in ("it32", "v100c", "v100n", "v100s", "v100f", "v100o"):
+                for tid in ("it32", "it32r", "v100c", "v100n", "v100s", "v100f", "v100o"):
                     t_row = next((r for r in devs_res["devices"] if r["id"] == tid), None)
                     self.assertIsNotNone(t_row, tid)
                     assert t_row is not None
@@ -1013,7 +1013,7 @@ class TestCliAndStudioApi(unittest.TestCase):
 
                 with urllib.request.urlopen(f"{base}/api/devices", timeout=5) as resp:
                     devs_res = json.loads(resp.read().decode("utf-8"))
-                for tid in ("it32", "v100c", "v100n", "v100s", "v100f", "v100o"):
+                for tid in ("it32", "it32r", "v100c", "v100n", "v100s", "v100f", "v100o"):
                     t_row = next((r for r in devs_res["devices"] if r["id"] == tid), None)
                     self.assertIsNotNone(t_row, tid)
                     assert t_row is not None

@@ -282,6 +282,8 @@ class X3Spec:
     all_step_top1_orig: bytes = b""
     all_step_top2: int = 0
     all_step_top2_orig: bytes = b""
+    calc_all_headroom: int = 0
+    calc_all_headroom_orig: bytes = bytes.fromhex("2de9f04f")
     # 基址与空闲 Flash 注入区
     base: int = 0x08004800
     inj_base: int = 0x080EE000
@@ -3069,6 +3071,126 @@ def _patch_boot_clamp_minpwr(buf: bytearray, spec: X3Spec, bc_imm: int) -> tuple
 # ===========================================================================
 # 主屏状态栏 KEY 徽章 + 1/256~1/1024 ~ 1/1 ~ 1.1/1 完整功率范围（0x080F1000）
 # ===========================================================================
+def emit_hook_calc_all_headroom(a: _Asm, spec: X3Spec, overdrive_en: bool) -> None:
+    """无符号版 calc_all_headroom(out_down_ptr=r0, out_up_ptr=r1)：
+    根除原厂 `sxtb(MinPower - pwr)` 与 `ldrsb(grp.power)` 在 1.1/1(0xFE) 或 1/4096..1/8192(>=0x80)
+    下产生负余量 (-2 / -126)，导致 ALL 组滑块向 `-` 滑动功率增加、向 `+` 滑动功率减少的反向跳变缺陷。
+    输出余量严格钳位在 0..127，确保原厂滑块回调 `ldrb + sxtb` 永不符号翻转。
+    """
+    a.label("hook_calc_all_headroom")
+    a.push(0xF0, lr=True)                         # push {r4..r7, lr} (20B)
+    a.sub_sp(12)                                  # [sp+0]=out_dn, [sp+4]=out_up, [sp+8]=first_flag(1)
+    a.str_sp(0, 0)
+    a.str_sp(1, 4)
+    a.movs(0, 1); a.str_sp(0, 8)                  # first = 1
+    a.movs(4, 0)                                  # r4 = min_dn
+    a.movs(5, 0)                                  # r5 = min_up
+    a.movs(6, 0)                                  # r6 = group idx 0..15
+    _emit_addr(a, 7, spec.grp_ram)
+
+    a.label("cah_loop")
+    a.lsls_imm(0, 6, 1); a.adds_reg(0, 0, 6); a.lsls_imm(0, 0, 1)  # 6*i
+    a.adds_reg(3, 7, 0)                           # r3 = &grp[i]
+    a.ldrb(0, 3, 3); a.lsrs_imm(0, 0, 6)
+    a.cmp_imm(0, 3); a.bne("cah_next")            # 仅统计已开启组 (flags>>6 == 3)
+    a.ldrb(0, 3, 0)                               # mode: 0=M, 1=TTL
+    a.cmp_imm(0, 0); a.beq("cah_m")
+    a.cmp_imm(0, 1); a.beq("cah_ttl")
+    a.b_w("cah_next")
+
+    # --- M 组：r2=unsigned pwr, r1=unsigned min_pwr ---
+    a.label("cah_m")
+    a.ldrb(2, 3, 1)                               # r2 = grp.power (0..255 无符号!)
+    _emit_addr(a, 0, spec.step_mode_ram); a.ldrb(0, 0, 0)
+    _emit_addr(a, 1, spec.min_power_ram); a.ldrb(1, 1, 0)
+    a.cmp_imm(0, 1); a.beq("cah_m03")
+
+    # 0.1 EV: max_pos = min_p (r1)
+    a.cmp_imm(2, PWR_RF_OD11); a.bne("cah_m01_norm")
+    if overdrive_en:
+        a.adds_imm(0, 1, 1)                       # dn = min_p + 1
+    else:
+        a.mov(0, 1)                               # dn = min_p
+    a.movs(1, 0)                                  # up = 0
+    a.b_w("cah_clamp")
+    a.label("cah_m01_norm")
+    a.cmp_reg(2, 1); a.bls("cah_m01_in")
+    a.mov(2, 1)
+    a.label("cah_m01_in")
+    a.subs_reg(0, 1, 2)                           # dn = min_p - pos
+    if overdrive_en:
+        a.adds_imm(1, 2, 1)                       # up = pos + 1
+    else:
+        a.mov(1, 2)                               # up = pos
+    a.b_w("cah_clamp")
+
+    # 0.3 EV: max_idx = (min_p // 10) * 3 -> r3
+    a.label("cah_m03")
+    a.movs(0, 10); a.udiv(3, 1, 0)
+    a.lsls_imm(0, 3, 1); a.adds_reg(3, 3, 0)      # r3 = max_idx (21..39)
+    a.cmp_imm(2, PWR_RF_OD11); a.bne("cah_m03_norm")
+    if overdrive_en:
+        a.adds_imm(0, 3, 1)                       # dn = max_idx + 1
+    else:
+        a.mov(0, 3)                               # dn = max_idx
+    a.movs(1, 0)                                  # up = 0
+    a.b_w("cah_clamp")
+    a.label("cah_m03_norm")
+    a.mov(0, 2); a.bl("hlp_pwr_to_idx03")         # r0 = idx (hlp_pwr_to_idx03 保留 r3..r7)
+    a.cmp_reg(0, 3); a.bls("cah_m03_in")
+    a.mov(0, 3)
+    a.label("cah_m03_in")
+    a.mov(2, 0)                                   # r2 = idx
+    a.subs_reg(0, 3, 2)                           # dn = max_idx - idx
+    if overdrive_en:
+        a.adds_imm(1, 2, 1)                       # up = idx + 1
+    else:
+        a.mov(1, 2)                               # up = idx
+    a.b_w("cah_clamp")
+
+    # --- TTL 组：fec = [r3, #2] (0..60)，按 0.3 EV 步进 ---
+    a.label("cah_ttl")
+    a.ldrb(3, 3, 2)                               # r3 = fec
+    a.cmp_imm(3, 0x3C); a.bls("cah_ttl_in")
+    a.movs(3, 0x3C)
+    a.label("cah_ttl_in")
+    a.mov(0, 3); a.bl("hlp_pwr_to_idx03")         # r0 = dn
+    a.push(0x01, lr=False)                        # save dn
+    a.movs(0, 0x3C); a.subs_reg(0, 0, 3)
+    a.bl("hlp_pwr_to_idx03")                      # r0 = up
+    a.mov(1, 0)                                   # r1 = up
+    a.pop(0x01, pc=False)                         # r0 = dn
+
+    # --- 钳位至 0..127（确保调用方 ldrb + sxtb 永不翻负）并取全局最小 ---
+    a.label("cah_clamp")
+    a.cmp_imm(0, 0x7F); a.bls("cah_c1")
+    a.movs(0, 0x7F)
+    a.label("cah_c1")
+    a.cmp_imm(1, 0x7F); a.bls("cah_c2")
+    a.movs(1, 0x7F)
+    a.label("cah_c2")
+    a.ldr_sp(2, 8)
+    a.cmp_imm(2, 0); a.beq("cah_min")
+    a.movs(2, 0); a.str_sp(2, 8)
+    a.mov(4, 0); a.mov(5, 1)
+    a.b_w("cah_next")
+    a.label("cah_min")
+    a.cmp_reg(0, 4); a.bhs("cah_min2")
+    a.mov(4, 0)
+    a.label("cah_min2")
+    a.cmp_reg(1, 5); a.bhs("cah_next")
+    a.mov(5, 1)
+
+    a.label("cah_next")
+    a.adds_imm(6, 6, 1); a.uxtb(6, 6)
+    a.cmp_imm(6, 0x10); a.blo("cah_loop")
+
+    a.ldr_sp(0, 0); a.strh(4, 0, 0)
+    a.ldr_sp(1, 4); a.strh(5, 1, 0)
+    a.add_sp(12)
+    a.pop(0xF0, pc=True)
+
+
 def build_ext_ui_injection(
     spec: X3Spec,
     flag_ram: int | None = None,
@@ -3632,6 +3754,9 @@ def build_ext_ui_injection(
     a.label("scfe_ok")
     a.movs(0, 1); a.pop(0x10, pc=True)
 
+    if spec.calc_all_headroom:
+        emit_hook_calc_all_headroom(a, spec, overdrive_en)
+
     # ---- 只读字符串表 ----
     a.cstr("s_topbar_key", "KEY")
     a.cstr("s_1024", "1024")
@@ -3664,6 +3789,8 @@ def build_ext_ui_injection(
     }
     if "hook_multi_lbl_set" in a.labels:
         out_lo["hook_multi_lbl_set"] = a.labels["hook_multi_lbl_set"]
+    if "hook_calc_all_headroom" in a.labels:
+        out_lo["hook_calc_all_headroom"] = a.labels["hook_calc_all_headroom"]
     return code, out_lo
 
 
@@ -3762,6 +3889,13 @@ def _ext_ui_patched_regions(
             (spec.multi_lbl_set2, spec.multi_lbl_set2_orig, mk_bl(spec.multi_lbl_set2, lo["hook_multi_lbl_set"]),
              "multi_lbl_set2(0x%08X): BL -> Multi 屏 1/1024 动态切 BIG45 防溢出" % spec.multi_lbl_set2),
         ])
+    if spec.calc_all_headroom and "hook_calc_all_headroom" in lo:
+        regions.append((
+            spec.calc_all_headroom,
+            spec.calc_all_headroom_orig,
+            mk_bw(spec.calc_all_headroom, lo["hook_calc_all_headroom"]),
+            "calc_all_headroom(0x%08X): B.W -> 无符号 ALL 组滑块余量计算（修复 1.1/1 与 1/8192 滑块反向跳变）" % spec.calc_all_headroom,
+        ))
     regions.append(
         (spec.ext_inj_base, b"\xff" * len(ext_code), ext_code,
          "空闲闪存 0x%08X 主屏 KEY 徽章与 1/1024..1.1/1 功率引擎注入（%d B）" % (spec.ext_inj_base, len(ext_code))),
@@ -5615,6 +5749,30 @@ def verify_ext_ui_suite(spec: X3Spec, orig: bytes, patched: bytes, key: int,
     step_fe_ret = run_fn(uc, lo["hook_step_and_chk_fe"], 0x00, 1, grp_test)
     step_fe_val = uc.mem_read(grp_test + 1, 1)[0]
 
+    # 7b) ALL 组滑块无符号余量计算验证（杜绝 1.1/1 / 1/8192 负余量导致滑块方向反转）
+    cah_ok = True
+    if spec.calc_all_headroom:
+        out_dn_va = UC_STACK - 0x40
+        out_up_va = UC_STACK - 0x3E
+        uc.mem_write(spec.grp_ram, b"\x00" * (16 * 6))
+        uc.mem_write(spec.min_power_ram, bytes([max_pwr_code]))
+        for sm_v in (0, 1):
+            uc.mem_write(spec.step_mode_ram, bytes([sm_v]))
+            m_max = max_pwr_code if sm_v == 0 else (max_pwr_code // 10) * 3
+            for gp_v, exp_dn, exp_up in (
+                (PWR_RF_OD11, min(m_max + (1 if overdrive_en else 0), 127), 0),
+                (0x00, min(m_max, 127), 1 if overdrive_en else 0),
+                (max_pwr_code, 0, min(m_max + (1 if overdrive_en else 0), 127)),
+            ):
+                uc.mem_write(spec.grp_ram, bytes([0, gp_v, 0, 0xC0, 0, 0]))
+                run_fn(uc, spec.calc_all_headroom, out_dn_va, out_up_va)
+                g_dn, g_up = struct.unpack("<hh", uc.mem_read(out_dn_va, 4))
+                if g_dn != exp_dn or g_up != exp_up or not (0 <= g_dn <= 127 and 0 <= g_up <= 127):
+                    cah_ok = False
+        results.append((cah_ok,
+                        "Unicorn ALL组滑块无符号余量(calc_all_headroom): 0xFE/0x00/0x%02X 在 0.1EV/0.3EV 均严格非负(<=127)，方向零反转"
+                        % max_pwr_code))
+
     extra_ok = (
         st["roller_opts"] == want_roller and roller_font_ok
         and sel_1024 == n_stops - 1 and sel_00 == n_stops * 2 - 1
@@ -5622,6 +5780,7 @@ def verify_ext_ui_suite(spec: X3Spec, orig: bytes, patched: bytes, key: int,
         and adc_fe == 0 and adc_fe_r1 == 0 and adc_min_r1 == 1
         and inc_00_ok and inc_top_ok
         and step_fe_ret == 0 and step_fe_val == want_top
+        and cah_ok
     )
     results.append((extra_ok,
                     "Unicorn MinPower滚轮(%d项含1/%s) / 0.3EV切换 / 启动恢复保护 / ALL组上限(%s) 全部校验通过"

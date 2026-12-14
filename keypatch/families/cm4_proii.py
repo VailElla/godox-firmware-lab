@@ -1492,27 +1492,43 @@ def build_proii_vt_hook(spec: ProIIStudioSpec) -> bytes:
 
 
 def build_it_cave(spec: IT30ProSpec, key: int) -> tuple[bytes, dict[str, int]]:
-    """为 iT30Pro / iT32 在 ``spec.cave_addr`` 构造私有密钥代码洞（<= 0xA8 B），返回 ``(blob, addrs)``。
+    """为 iT30Pro / iT32 / iT32R 在 ``spec.cave_addr`` 构造私有密钥代码洞（<= 0xB0 B），返回 ``(blob, addrs)``。
 
-    读取独立持久化状态字节 ``EXT_RAM_KEY_MODE``（0=关, 1=KEY, 2=抗重放），完全不占用原厂 ``Trigger Dist``！
+    - 当 ``spec.ext is not None``（iT30Pro / iT32）：读取独立持久化状态字节 ``EXT_RAM_KEY_MODE``，零占用原厂 ``Trigger Dist``；
+    - 当 ``spec.ext is None``（如主 Flash 仅余 180 B 的 iT32R）：读取原厂 ``settings[dist_idx]``（``Trigger Dist`` 0-30m=KEY开 / 1-80m=原厂）。
     """
     base = spec.cave_addr
     assert (base & 3) == 0
     has_pogo = spec.pogo_id_va is not None
+    use_dist = (spec.ext is None)
 
-    lit_keymode_va = base + 0x98
-    lit_id_ram_va = base + 0x9C if has_pogo else None
+    if use_dist:
+        lit_settings_va = base + 0xA4
+        lit_dist_idx_va = base + 0xA8
+        lit_id_ram_va = base + 0xAC if has_pogo else None
+        lit_start_va = lit_settings_va
+    else:
+        lit_keymode_va = base + 0x98
+        lit_id_ram_va = base + 0x9C if has_pogo else None
+        lit_start_va = lit_keymode_va
 
     buf = bytearray()
     addrs: dict[str, int] = {}
 
-    def emit_read_keymode(dst_reg: int) -> None:
-        buf.extend(t16_ldr_pc(dst_reg, base + len(buf), lit_keymode_va))
-        buf.extend(t16_ldrb_imm(dst_reg, dst_reg, 0))
+    def emit_read_keymode(dst_reg: int, tmp_reg: int = 2) -> None:
+        if use_dist:
+            buf.extend(t16_ldr_pc(dst_reg, base + len(buf), lit_dist_idx_va))
+            buf.extend(t16_ldrb_imm(dst_reg, dst_reg, 0))
+            buf.extend(t16_ldr_pc(tmp_reg, base + len(buf), lit_settings_va))
+            # ldrb dst_reg, [tmp_reg, dst_reg] (0101 110 Rm Rn Rt)
+            buf.extend(struct.pack("<H", 0x5C00 | (dst_reg << 6) | (tmp_reg << 3) | dst_reg))
+        else:
+            buf.extend(t16_ldr_pc(dst_reg, base + len(buf), lit_keymode_va))
+            buf.extend(t16_ldrb_imm(dst_reg, dst_reg, 0))
 
-    # 1) H1: S1 (id in r4)
+    # 1) H1: S1 (id in r4; r0/r1/r2/r3 scratch)
     addrs["h1"] = base + len(buf)
-    emit_read_keymode(dst_reg=3)
+    emit_read_keymode(dst_reg=3, tmp_reg=2)
     cbz_pos = len(buf)
     buf.extend(b"\x00\x00")
     buf.extend(t32_and_imm_7f(4, 4))
@@ -1527,11 +1543,11 @@ def build_it_cave(spec: IT30ProSpec, key: int) -> tuple[bytes, dict[str, int]]:
     buf.extend(bytes.fromhex("b0fbf1f4"))
     buf.extend(t32_bw(base + len(buf), spec.s1.resume))
 
-    # 2) H2: S2 (id in r0)
+    # 2) H2: S2 (id in r0; r1/r2/r3 scratch)
     if len(buf) & 3:
         buf.extend(b"\x00\xbf")
     addrs["h2"] = base + len(buf)
-    emit_read_keymode(dst_reg=3)
+    emit_read_keymode(dst_reg=3, tmp_reg=2)
     cbz_pos = len(buf)
     buf.extend(b"\x00\x00")
     buf.extend(t32_and_imm_7f(0, 0))
@@ -1550,7 +1566,7 @@ def build_it_cave(spec: IT30ProSpec, key: int) -> tuple[bytes, dict[str, int]]:
     if len(buf) & 3:
         buf.extend(b"\x00\xbf")
     addrs["poll"] = base + len(buf)
-    emit_read_keymode(dst_reg=3)
+    emit_read_keymode(dst_reg=3, tmp_reg=2)
     buf.extend(t16_ldrb_imm(1, spec.poll_base_reg, spec.poll_cache_off))
     buf.extend(t16_ldrb_imm(0, spec.poll_base_reg, 3))
     cbz_pos = len(buf)
@@ -1560,29 +1576,33 @@ def build_it_cave(spec: IT30ProSpec, key: int) -> tuple[bytes, dict[str, int]]:
     buf[cbz_pos:cbz_pos + 2] = t16_cbz(3, base + cbz_pos, poll_ret_va)
     buf.extend(bytes.fromhex("7047"))
 
-    # 4) POGO: (仅 iT32) 磁吸 pogo-pin 同步（KEY_MODE!=0 → bit7 同步至 X5）
+    # 4) POGO: (仅 iT32 / iT32R) 磁吸 pogo-pin 同步（KEY_ON → bit7 同步至 X5）
     if has_pogo:
         if len(buf) & 3:
             buf.extend(b"\x00\xbf")
         addrs["pogo"] = base + len(buf)
         assert lit_id_ram_va is not None
-        buf.extend(bytes.fromhex("06b4"))
+        buf.extend(bytes.fromhex("06b4"))           # push {r1, r2}
         buf.extend(t16_ldr_pc(0, base + len(buf), lit_id_ram_va))
         buf.extend(t16_ldrb_imm(0, 0, 0))
-        emit_read_keymode(dst_reg=1)
+        emit_read_keymode(dst_reg=1, tmp_reg=2)
         cbz_pos = len(buf)
         buf.extend(b"\x00\x00")
         buf.extend(bytes.fromhex("8030"))
         pogo_ret_va = base + len(buf)
         buf[cbz_pos:cbz_pos + 2] = t16_cbz(1, base + cbz_pos, pogo_ret_va)
-        buf.extend(bytes.fromhex("06bc"))
+        buf.extend(bytes.fromhex("06bc"))           # pop {r1, r2}
         buf.extend(bytes.fromhex("7047"))
 
-    assert base + len(buf) <= lit_keymode_va, "代码洞超出字面量槽: len=0x%X" % len(buf)
-    while base + len(buf) < lit_keymode_va:
+    assert base + len(buf) <= lit_start_va, "代码洞超出字面量槽: len=0x%X > 0x%X" % (len(buf), lit_start_va - base)
+    while base + len(buf) < lit_start_va:
         buf.extend(b"\x00\xbf")
 
-    buf.extend(struct.pack("<I", EXT_RAM_KEY_MODE))
+    if use_dist:
+        buf.extend(struct.pack("<I", spec.settings_addr))
+        buf.extend(struct.pack("<I", spec.dist_idx_addr))
+    else:
+        buf.extend(struct.pack("<I", EXT_RAM_KEY_MODE))
     if has_pogo:
         assert spec.id_ram_addr is not None
         buf.extend(struct.pack("<I", spec.id_ram_addr))
@@ -5859,6 +5879,8 @@ def _plan_it_ext(
         a.pop([4, 5], pc=True)
 
         if touch:
+            if use_segs and len(ext.ext_cave_segs) >= 6:
+                a.switch_segment(ext.ext_cave_segs[3][0], ext.ext_cave_segs[3][0] + ext.ext_cave_segs[3][1])
             a.label("refresh_mode_lbl")
             a.push([4], lr=True)
             a.ldr_lit(4, EXT_RAM_TMODE_LBL)
@@ -5942,6 +5964,10 @@ def _plan_it_ext(
             a.pop([4, 5], pc=True)
 
         # cave_sbar_wrap: 本地闪光 / RX 从属屏共用（绝不创建 TX 分组按钮、绝不解引用已销毁 TX 卡片！）
+        if use_segs and len(ext.ext_cave_segs) >= 6:
+            a.switch_segment(ext.ext_cave_segs[4][0], ext.ext_cave_segs[4][0] + ext.ext_cave_segs[4][1])
+        elif use_segs and len(ext.ext_cave_segs) >= 5:
+            a.switch_segment(ext.ext_cave_segs[3][0], ext.ext_cave_segs[3][0] + ext.ext_cave_segs[3][1])
         a.label("cave_sbar_wrap")
         a.push([4, 5], lr=True)
         a.mov_r(4, 0)
@@ -6249,7 +6275,11 @@ def _plan_it_ext(
         a.pop([4, 5, 6, 7], pc=True)
 
     # 8) 数据表与字符串（零豆腐块、全字库验证）
-    if use_segs and len(ext.ext_cave_segs) >= 4:
+    if use_segs and len(ext.ext_cave_segs) >= 6:
+        a.switch_segment(ext.ext_cave_segs[5][0], ext.ext_cave_segs[5][0] + ext.ext_cave_segs[5][1])
+    elif use_segs and len(ext.ext_cave_segs) >= 5:
+        a.switch_segment(ext.ext_cave_segs[4][0], ext.ext_cave_segs[4][0] + ext.ext_cave_segs[4][1])
+    elif use_segs and len(ext.ext_cave_segs) >= 4:
         a.switch_segment(ext.ext_cave_segs[3][0], ext.ext_cave_segs[3][0] + ext.ext_cave_segs[3][1])
     if u1024 or od11:
         a.hwords("low20_tbl", ext.low20_pulses)
@@ -7109,7 +7139,13 @@ def _plan_it(
         "Receiver(RX) 主循环轮询 hook -> 0x%08X（KEY/抗重放切档毫秒级即时生效）" % poll_tgt,
     ))
 
-    # 注意：不再修改 pa_cbz_va，原厂 Trigger Dist (0-30m / 1-100m / 1-80m) PA 衰减逻辑 100% 完整保留！
+    # 仅在 ext is None（如主 Flash 仅余 180 B 的 iT32R 复用 Trigger Dist）时旁路 PA 衰减，保持满功率发射；
+    # 其余拥有独立 KEY 磁贴的机型 100% 保留原厂 Trigger Dist (0-30m / 1-80m) PA 衰减逻辑！
+    if spec.ext is None:
+        patches.append((
+            _off(spec.pa_cbz_va), ORIG_PA_CBZ, t16_b(spec.pa_cbz_va, spec.pa_cbz_target),
+            "旁路 Trigger Dist PA 衰减分支 (0-30m 保持满功率发射，与私有密钥开关复用)",
+        ))
 
     if spec.pogo_id_va is not None:
         assert spec.pogo_id_orig is not None
@@ -8145,7 +8181,11 @@ def _emu_it_sync(
     from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_PC, UC_ARM_REG_LR
 
     uc, SENTINEL, _ = _make_uc(payload)
-    uc.mem_write(EXT_RAM_KEY_MODE, bytes([key_mode & 0xFF]))
+    if spec.ext is None:
+        uc.mem_write(spec.dist_idx_addr, bytes([5]))
+        uc.mem_write(spec.settings_addr + 5, bytes([1 if key_mode else 0]))
+    else:
+        uc.mem_write(EXT_RAM_KEY_MODE, bytes([key_mode & 0xFF]))
 
     if site is spec.s1:
         uc.reg_write(UC_ARM_REG_R0, mode_arg)
@@ -8198,7 +8238,11 @@ def _emu_it_poll(
     uc.mem_write(spec.rf_state_addr + 3, bytes([ident & 0xFF]))
     uc.mem_write(spec.rf_state_addr + spec.poll_cache_off, bytes([cached_init & 0xFF]))
     uc.mem_write(spec.rf_state_addr + spec.poll_mode_off, bytes([mode_val & 0xFF]))
-    uc.mem_write(EXT_RAM_KEY_MODE, bytes([key_mode & 0xFF]))
+    if spec.ext is None:
+        uc.mem_write(spec.dist_idx_addr, bytes([5]))
+        uc.mem_write(spec.settings_addr + 5, bytes([1 if key_mode else 0]))
+    else:
+        uc.mem_write(EXT_RAM_KEY_MODE, bytes([key_mode & 0xFF]))
     uc.mem_write(EXT_RAM_AR_SYNCED, bytes([(key_mode if synced_init is None else synced_init) & 0xFF]))
 
     uc.reg_write(UC_ARM_REG_R6 if spec.poll_base_reg == 6 else UC_ARM_REG_R7, spec.rf_state_addr)
@@ -8280,7 +8324,11 @@ def _emu_it32_pogo(payload: bytes, spec: IT30ProSpec, ident: int, key_mode: int)
     uc, _, _ = _make_uc(payload)
     STOP_VA = spec.pogo_id_va + 4
     uc.mem_write(spec.id_ram_addr, bytes([ident & 0xFF]))
-    uc.mem_write(EXT_RAM_KEY_MODE, bytes([key_mode & 0xFF]))
+    if spec.ext is None:
+        uc.mem_write(spec.dist_idx_addr, bytes([5]))
+        uc.mem_write(spec.settings_addr + 5, bytes([1 if key_mode else 0]))
+    else:
+        uc.mem_write(EXT_RAM_KEY_MODE, bytes([key_mode & 0xFF]))
     uc.reg_write(UC_ARM_REG_LR, STOP_VA | 1)
     uc.reg_write(UC_ARM_REG_R1, 0x12345678)
     uc.reg_write(UC_ARM_REG_R2, 0x87654321)
@@ -9757,9 +9805,14 @@ def verify_spec(
         check(ok, "Unicorn %s 轮询即时生效: KEY 0->1(0x%04X) / 1->0(0x%04X)%s / 稳态去重全通过"
               % (mode_name, s_on, s_off, " / 1->2(AR 12B+白化+频偏)" if ar_on else ""))
 
-    # 验证原厂 Trigger Dist (pa_cbz_va) 100% 未占用、未改动！
-    check(payload[_off(spec.pa_cbz_va):_off(spec.pa_cbz_va) + 2] == ORIG_PA_CBZ,
-          "原厂 Trigger Dist (0-30m / 1-100m / 1-80m) PA 衰减逻辑 100% 原厂保留（零占用）")
+    if spec.ext is None:
+        want_b = t16_b(spec.pa_cbz_va, spec.pa_cbz_target)
+        check(payload[_off(spec.pa_cbz_va):_off(spec.pa_cbz_va) + 2] == want_b,
+              "Trigger Dist 0-30m PA 衰减旁路校验通过（开启私有密钥时保持满功率发射）")
+    else:
+        # 验证原厂 Trigger Dist (pa_cbz_va) 100% 未占用、未改动！
+        check(payload[_off(spec.pa_cbz_va):_off(spec.pa_cbz_va) + 2] == ORIG_PA_CBZ,
+              "原厂 Trigger Dist (0-30m / 1-100m / 1-80m) PA 衰减逻辑 100% 原厂保留（零占用）")
 
     if spec.pogo_id_va is not None:
         p_off = _emu_it32_pogo(payload, spec, ident=5, key_mode=0)

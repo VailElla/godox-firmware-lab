@@ -2,7 +2,7 @@
 
 # Godox Firmware Lab · 神牛固件研究工坊（V9.1.2）
 
-**全系 124 款神牛闪光灯 / 引闪器开源固件研究、增强与 G1-G3 统一刷机工坊（非官方个人研究项目）：**
+**全系 125 款神牛闪光灯 / 引闪器开源固件研究、增强与 G1-G3 统一刷机工坊（非官方个人研究项目）：**
 **📱 X3 / X2T / XProII 共 22 款引闪器全线支持 Type-C OTG 直连手机引闪专业闪光灯 · 主力引闪器全能力大满贯（`1/8192–1.3/1` + 机内多槽位预设 + `A–F & 0–9` 16 分组）· 全系 94 款精准线性 TTL 协议引擎（Direct EV TTL · `0xE0..0xE5`）· 防扫频爆闪 · 三层防重放爆闪 · X3 Pro 统控智云 / 神牛 / 斯丹德 / 爱图仕 Amaran（含 Pano 60c）四品牌常亮灯并开启闪光模式 · G1/G2/G3 三代合一免导出自动识别直刷！**
 
 双击独立版 `OpenFlashStudio.exe`、`启动神牛密钥工坊.bat`（Windows）或 `启动神牛密钥工坊.command`（macOS 原生启动器 + `tools/macflash`，详见 [`docs/MACOS.md`](docs/MACOS.md)），一次设定密钥与功率配置后即可自动识别接入设备并内存中一键直刷；
@@ -10,11 +10,11 @@
 
 [![License](https://img.shields.io/github/license/shengmojiaogexing/godox-firmware-lab?color=blue&cacheSeconds=300)](LICENSE)
 [![Version](https://img.shields.io/badge/version-V9.1.2-orange)](#核心功能与优势)
-[![Devices](https://img.shields.io/badge/devices-124%20supported-success)](#-设备支持矩阵全系-124-款完美支持)
+[![Devices](https://img.shields.io/badge/devices-125%20supported-success)](#-设备支持矩阵全系-125-款完美支持)
 [![Anti-Replay](https://img.shields.io/badge/anti--replay-SPECK--64%2F128%20%2B%20PHY-blueviolet)](#工作原理与三层抗重放架构)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](#快速开始与使用动线)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)](#快速开始与使用动线)
-[![Tests](https://img.shields.io/badge/selftest-124%2F124%20ALL%20PASS-brightgreen)](#测试)
+[![Tests](https://img.shields.io/badge/selftest-125%2F125%20ALL%20PASS-brightgreen)](#测试)
 
 </div>
 
@@ -35,7 +35,7 @@
 ## 📌 项目维护状态与更新政策
 
 > [!IMPORTANT]
-> - **当前支持状态**：下方列表中的全部 **124 款神牛闪光灯、引闪器与接收器** 均已**完美支持**（私有密钥 `KEY` + 三层抗重放 `AR` + 16 分组 + 功率扩展 + 精准线性 TTL + G1-G3 统一刷机台，124/124 离线仿真验收通过）。
+> - **当前支持状态**：下方列表中的全部 **125 款神牛闪光灯、引闪器与接收器** 均已**完美支持**（私有密钥 `KEY` + 三层抗重放 `AR` + 16 分组 + 功率扩展 + 精准线性 TTL + G1-G3 统一刷机台，125/125 离线仿真验收通过）。
 > - **后续更新说明**：**在神牛官方发布新版原厂固件之前，本项目后续将仅修复 Bug，暂时不再新增其他功能性更新。**
 > - **Bug 反馈与维护**：使用过程中如遇到任何 Bug，请直接前往 **[GitHub Issues（问题界面）](https://github.com/shengmojiaogexing/godox-firmware-lab/issues)** 提交（写清机型/卡口/硬件版本 + 复现场景 + 照片/视频），**作者看到后会及时跟进维护**。
 > - **完整中文百科**：更详细的机型说明、刷机与救砖指南、抗重放与精准 TTL 原理见 **[GitHub Wiki](https://github.com/shengmojiaogexing/godox-firmware-lab/wiki)**。
@@ -88,7 +88,7 @@
 - [核心功能与优势](#核心功能与优势)
 - [界面预览](#界面预览)
 - [工作原理与三层抗重放架构](#工作原理与三层抗重放架构)
-- [设备支持矩阵（全系 124 款完美支持）](#-设备支持矩阵全系-124-款完美支持)
+- [设备支持矩阵（全系 125 款完美支持）](#-设备支持矩阵全系-125-款完美支持)
 - [快速开始与使用动线](#快速开始与使用动线)
 - [命令行工作流](#命令行工作流)
 - [项目结构](#项目结构)
@@ -234,11 +234,11 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 
 ---
 
-## 📱 设备支持矩阵（全系 124 款完美支持）
+## 📱 设备支持矩阵（全系 125 款完美支持）
 
-本项目已对以下 **124 款神牛设备**（**闪光灯 78 款** + **引闪器 38 款** + **接收器 8 款**）实现**完美支持**，全系通过 Unicorn / AvrEmu 离线真机器码验证与静态校验：
+本项目已对以下 **125 款神牛设备**（**闪光灯 79 款** + **引闪器 38 款** + **接收器 8 款**）实现**完美支持**，全系通过 Unicorn / AvrEmu 离线真机器码验证与静态校验：
 
-### 🔦 完美支持的闪光灯完整清单（78 款）
+### 🔦 完美支持的闪光灯完整清单（79 款）
 
 | 类别 | 系列 | 完美支持的具体型号与卡口 | 数量 | 说明 |
 |---|---|---|:---:|---|
@@ -247,7 +247,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 | **热靴机顶闪** | **V1 Pro 系列** | `V1Pro-C`、`V1Pro-N`、`V1Pro-S`、`V1Pro-F`、`V1Pro-O` | 5 | 完美支持 |
 | **热靴机顶闪** | **V1 系列** | `V1C`、`V1N`、`V1S`、`V1F`、`V1O`、`V1P` | 6 | 完美支持 |
 | **热靴机顶闪** | **V1mid / LuxMaster** | `V1mid N`、`Lux Master` | 2 | 完美支持（V1mid 官网目前仅发布尼康版固件） |
-| **热靴机顶闪** | **iT30Pro / iT32 系列** | `iT30Pro C/N/S/F/O/L`（6 款）、`iT32`（普通版）、`iT32 王者荣耀版` | 8 | 完美支持 · `iT32` 融合 **T.hiery** 主控与 X5 机顶节电版（`T.hiery 开发`） |
+| **热靴机顶闪** | **iT30Pro / iT32 / iT32R** | `iT30Pro C/N/S/F/O/L`（6 款）、`iT32`（普通版）、`iT32 王者荣耀版`、`iT32R`（圆头版） | 9 | 完美支持 · `iT32` 与 `iT32R` 融合 **T.hiery** 最新基线（`T.hiery 开发`） |
 | **热靴机顶闪** | **V860III 系列** | `V860III-C`、`V860III-N`、`V860III-S`、`V860III-F`、`V860III-O` | 5 | 完美支持 |
 | **热靴机顶闪** | **V860II 系列** | `V860IIC`、`V860IIN`（G1）、`V860II-N`（G3 新板）、`V860IIS`、`V860IIF`、`V860IIO` | 6 | 完美支持 · 注意区分 V860II-N G1(`.fri`) 与 G3(`.bin`) 主板 |
 | **热靴机顶闪** | **TT685 系列** | `TT685C`、`TT685N`、`TT685S`、`TT685F`、`TT685O` | 5 | 完美支持（一代 G1 `.fri`） |
@@ -280,7 +280,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 | **X3 / X3 Pro 系列** | 11 | X3-C/S/N/F/O/L、X3 Pro-C/S/N/F/O | Cortex-M4 (`.bin`) | 触屏独立「KEY模式」`OFF / ON / 抗重放`（掉电记忆） | Type-C / BLE 手机引闪 + 8 槽预设 + 精准线性 TTL + 三层 AR + 16 组 + `1/8192..1.3/1` + X3 Pro 四品牌常亮灯编程 |
 | **XProII / X2T / XR 系列** | 22 | XProII 全系（6）、X2T 全系（10）、XR/XRS | Cortex-M0/M4 (`.bin` / G3) | C.Fn 末尾独立 `KEY` 项（原厂 LIGHT/BEEP 100% 保留） | **X2T×10 & XProII×6 全线支持 Type-C OTG 手机直连引闪（USB HID）** + 5 槽预设 + 精准线性 TTL + 三层 AR + 16 组 + `1/8192..1.3/1` + V9.1.2 |
 | **AD100 / AD200 / AD300 Pro** | 3 | AD100 Pro、AD200 Pro、AD300 Pro | Cortex-M0 (`.bin`) | C.Fn 独立 `KEY` / `F9`（即时生效，掉电保存） | 三层 AR + 16 组 + 1/1024..1.1/1（AD100/200 可选 1/8192 & 1.3/1）+ TX/RX |
-| **AD100/200/300/400/600 ProII & iT 系列** | 14 | AD100ProII、AD200ProII³、AD300/400/600ProII、AD600BMII、iT30Pro 全系、iT32⁴ | Cortex-M4 (`.bin` / G3) | 主菜单末尾独立 `KEY` 项（AD100ProII 复用 Delay 零延迟开关） | 三层 AR + 16 组 + 1/1024..1.1/1（AD200ProII 可选 1.3/1）+ 造型灯闪光模式 + 动态缩字 |
+| **AD100/200/300/400/600 ProII & iT 系列** | 15 | AD100ProII、AD200ProII³、AD300/400/600ProII、AD600BMII、iT30Pro 全系、iT32⁴、iT32R⁴ | Cortex-M4 (`.bin` / G3) | 主菜单末尾独立 `KEY` 项（AD100ProII 复用 Delay / iT32R 复用 Trigger Dist） | 三层 AR + 16 组 + 1/1024..1.1/1（AD200ProII 可选 1.3/1）+ 造型灯闪光模式 + 动态缩字 |
 | **V100 / V480 / LuxMaster / V1mid** | 12 | V100 全系、V480 全系、V1midN、LuxMaster | Cortex-M4 (`.bin` / G3) | 独立菜单 `KEY` + 独立 `关闭光控` 开关 | 三层 AR + 16 组 + 1/1024..1.1/1 + NO-OPT + 造型灯闪光模式 |
 | **V1 / V1Pro / V860III 系列** | 16 | V1 全系、V1Pro 全系、V860III 全系 | Cortex-M0 (`.bin`) | C.Fn 末尾独立 `KEY` + 独立 `NO-OPT`（原厂 LIGHT 保留） | 三层 AR + 16 组 + 1/1024..1.1/1 + NO-OPT + TX/RX |
 | **AD400/1200/P2400/AD200A/TT350P/G3 新板** | 7 | AD200 Pro VerA、AD400 Pro、AD1200 Pro、P2400、TT350P、**AD600BM (G3)**、**V860II-N (G3)** | Cortex-M0 (`.bin`) | C.Fn 末尾独立 `KEY`（原厂 STBY/LIGHT 100% 保留） | 三层 AR（V860II-N G3 支持 Master TX+Slave RX 双端）+ 16 组 + 1/1024..1.1/1（AD200A 可选 1/8192 & 1.3/1）+ TX/RX |
@@ -293,7 +293,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 <br>
 <sub>³ `AD200ProII_V1.05.bin` 底层同步字代码洞架构（`ad200proii_mask`）由社区作者 **Priestess（[@PriestessVFTS](https://github.com/PriestessVFTS)）** 独立逆向与验证，V9.1.2 在保留原作者架构与署名的基础上升级为独立菜单 KEY 项与全功能增强，详见 [`devices/ad200proii/README.md`](devices/ad200proii/README.md)。</sub>
 <br>
-<sub>⁴ `iT32 V1.18`（主控与 X5 机顶节电版 `it32-v1.18-mounted-idle`：主控/X5 机顶/无线从属浅睡节电、USB 充电熄屏保护、P1–P8 自定义预设、远控造型灯手势待机、下拉「联调」、五卡口群拍、循环拨轮、16 组逐组变焦、24 mm 首格修正、`1/1024`、低功率热靴保护与 `0xE0..0xE5`）以及 **`V100 C/N/S/F/O` 全五卡口 RC9 休眠计时修正增强基线**（`v100-rc9-rtc-standby-test1`：`1/1024`、无线主控/被控 16 组 `A–F/0–9`、主控界面内存精简与联调/下拉造型灯、短按 SET/主页键/ZOOM 修复、装机主控切换/选灯/滑动/快门亮屏、S/F/O 休眠计时修正与 Direct EV TTL）均由社区开发者 **T.hiery（[@ggssghatsys-beep](https://github.com/ggssghatsys-beep)）**（[`godox-low-power-firmware`](https://github.com/ggssghatsys-beep/godox-low-power-firmware)）开发并融合进 Studio，工坊界面已特化标注 **`T.hiery 开发`** 徽章。</sub>
+<sub>⁴ `iT32 V1.18`（X5 联动与 TTL 刷新版 `it32-v1.18-x5-gr-test3`）、圆头版 **`iT32R V1.02`**（`it32r-v1.02-test5`）以及 **`V100 C/N/S/F/O` 全五卡口 RC9 休眠计时修正增强基线**（`v100-rc9-rtc-standby-test1`）均由社区开发者 **T.hiery（[@ggssghatsys-beep](https://github.com/ggssghatsys-beep)）**（[`godox-low-power-firmware`](https://github.com/ggssghatsys-beep/godox-low-power-firmware)）开发并融合进 Studio，工坊界面已为这 7 款机型特化标注 **`T.hiery 开发`** 徽章。</sub>
 
 > **原厂固件不随仓库分发。** 你可在 Studio 界面点击 **「拉取官方固件」** 自动从神牛官网下载并校验 SHA-256，或手动放入 `devices/<设备>/firmware/` 目录 / 网页拖拽上传。
 
@@ -532,7 +532,7 @@ CI 会在每次推送时自动执行语法检查、设备注册、抗重放内�
 - 本项目原创代码与文档：**[GPL-3.0-or-later](LICENSE)**。厂商固件与第三方组件不在许可范围内，详见 LICENSE 末尾的「许可范围说明」。
 - **社区贡献署名**：
   - **Godox AD200 Pro II（`ad200proii_mask`，V1.05 底层同步字代码洞架构）**：由 **Priestess（[@PriestessVFTS](https://github.com/PriestessVFTS)）** 独立逆向、编写补丁模块并完成实机验证（许可：GPL-3.0-or-later，详见 [`devices/ad200proii/README.md`](devices/ad200proii/README.md)）。
-  - **Godox iT32 V1.18（主控与 X5 机顶节电版 `it32-v1.18-mounted-idle`）& Godox V100 全五卡口 C/N/S/F/O（RC9 休眠计时修正增强版 `v100-rc9-rtc-standby-test1`）**：由 **T.hiery（[@ggssghatsys-beep](https://github.com/ggssghatsys-beep)）**（[`godox-low-power-firmware`](https://github.com/ggssghatsys-beep/godox-low-power-firmware) · PR #3 / PR #4 / `it32-v1.18-mounted-idle` / `v100-rc9-rtc-standby-test1`）开发并融合进 Studio，工坊界面已为 `iT32` 与 `V100 C/N/S/F/O` 全 6 款机型特化标注 **`T.hiery 开发`** 专属徽章。
+  - **Godox iT32 V1.18（`it32-v1.18-x5-gr-test3`）、圆头版 iT32R V1.02（`it32r-v1.02-test5`）& Godox V100 全五卡口 C/N/S/F/O（`v100-rc9-rtc-standby-test1`）**：由 **T.hiery（[@ggssghatsys-beep](https://github.com/ggssghatsys-beep)）**（[`godox-low-power-firmware`](https://github.com/ggssghatsys-beep/godox-low-power-firmware)）开发并融合进 Studio，工坊界面已为 `iT32`、`iT32R` 与 `V100 C/N/S/F/O` 全 7 款机型特化标注 **`T.hiery 开发`** 专属徽章。
   - **Godox AD100 Pro II 完整支持（V1.07 独立 KEY 菜单项 #14、1/1024、1.1/1 满放与主屏徽章）& macOS 原生启动层 / HID 刷写器（`启动神牛密钥工坊.command` / `scripts/*.sh` / `tools/macflash` / `docs/MACOS.md`）**：由 **[@Eiranya](https://github.com/Eiranya)**（PR #5 / PR #6）开发并合并进主线。
   - **Godox AD100 Pro II 样本与实机二分反馈**：感谢 Issue #2 社区贡献者提供的原厂固件样本与真机排查报告。
 - 相关独立项目：[**Godox-S3-Trigger**](https://github.com/YuchanHu/Godox-S3-Trigger) —— ESP32-S3 引闪器固件（GPL-3.0-or-later），本项目的协议结论与抗重放物理层实测与其净室实现互为交叉验证。
@@ -575,9 +575,11 @@ CI 会在每次推送时自动执行语法检查、设备注册、抗重放内�
   - **X3（全 6 款）**：移植 8 槽位 A/B 双扇区掉电原子预设（P1..P8 + 下拉快捷胶囊），新增预设页 **12 按钮滚轮编码器焦点组**（支持滚轮旋转切换、原生焦点框与点按确认，Save/Del 重绘后自动重建焦点组）。
   - **X2T（全 10 款）& XPro II（全 6 款）**：完整移植分组预设保存/读取功能（X2T 独立 2 KB Flash 页 5 槽 SAVE/LOAD、XProII 原生 5 槽加固保键防回滚），打通 `1/8192–1.3/1` 宽功率扩展，并新增片上 **Type-C USB 2.0 FS HID 手机直连引闪引擎（`keypatch/trigger_usb_hid.py`）**——横跨 STM32F072（12 款）、STM32G0B1（X2T-C Z02）与 Nations N32G45x（3 款），采用 10 微模块精确多洞装箱保持零文件长度变化，与 X3 手机端 100% 同协议（`VID 0x0483 / PID 0x572B`、`5A A5` 帧 + `0x85 PONG v2`），通过 16 款 × 5 组合共 80 轮 Unicorn 虚拟 USB 主机全链路验证，同步更新 Android App 与 Studio 识别支持。
 - **多品牌 BLE 常亮灯协同**：在 Python / Studio / ESP32-C3 协处理器 / Android 全链路新增 **Amaran Pano 60c（Telink SIG Mesh）** 控制，并将 `ble_bridge` 打包进独立 EXE。
-- **深度融合 T.hiery（[@ggssghatsys-beep](https://github.com/ggssghatsys-beep)）开发的 iT32 & V100 全五卡口最新基线**：
-  - **iT32 V1.18（`it32-v1.18-mounted-idle` · `55187af`）**：升级至 T.hiery 主控与 X5 机顶节电正式版（主控/已挂接 X5/无线从属浅睡节电、USB 充电熄屏保护、P1–P8 自定义预设、造型灯手势待机、下拉「联调」、五卡口群拍、16 组逐组变焦、1/1024、低功率热靴保护与 `0xE0..0xE5`），工坊扩展引擎采用 4 段纯 `0xFF` 主 Flash 洞穴零冲突装箱（零触碰 7 份 X5 子固件校验区间）并叠加私有 KEY + 三层抗重放 + 7 份 X5 同步字。
-  - **V100 C / N / S / F / O 全五卡口（`v100-rc9-rtc-standby-test1` · `496027f`）**：通过零版权字节增量模块 `v100_thiery_delta.py` 完整融合 T.hiery 开发的 V100 RC9 基线（`1/1024`、主控/从属 16 组 `A–F/0–9`、主控界面内存精简与联调/造型灯、短按 SET/主页键/ZOOM 修复、装机主控切换/选灯/滑动/快门亮屏、S/F/O 休眠计时修正与 Direct EV TTL），并实现与 T.hiery `unpack` 桩零冲突串联、独立 EEPROM 槽位持久化与 Studio 专属 **`T.hiery 开发`** 徽章标注。
+- **深度融合 T.hiery（[@ggssghatsys-beep](https://github.com/ggssghatsys-beep)）开发的 iT32、iT32R & V100 全五卡口最新基线**：
+  - **iT32 V1.18（`it32-v1.18-x5-gr-test3` · `ff7c4ed`）**：升级至 T.hiery 最新 X5 联动与 TTL 刷新版（X5 联动、TTL 模式定向刷新、E6 补偿从灯数值与橙条同步、快慢拖动微调、主控/X5/从属浅睡节电、USB 充电熄屏保护、P1–P8 预设、造型灯手势待机、下拉「联调」、五卡口群拍、16 组逐组变焦与 `1/1024`），工坊采用 6 段纯 `0xFF` 主 Flash 洞穴零冲突装箱并叠加私有 KEY + 三层抗重放 + 7 份 X5 同步字。
+  - **新增圆头版 iT32R V1.02（`it32r-v1.02-test5` · `05b370c`，设备 #125）**：基于 T.hiery 开发的 iT32R Test5 全功能基线，在主 Flash 末尾 180 B 纯 `0xFF` 空洞中无损叠加私有密钥（复用 Trigger Dist 并旁路 PA 衰减保满功率）与 7 份 X5 子固件同步字，支持 Studio 一键拉取与 **`T.hiery 开发`** 徽章。
+  - **V100 C / N / S / F / O 全五卡口（`v100-rc9-rtc-standby-test1` · `496027f`）**：通过零版权字节增量模块 `v100_thiery_delta.py` 完整融合 T.hiery 开发的 V100 RC9 基线，实现与 T.hiery `unpack` 桩零冲突串联与独立 EEPROM 槽位持久化。
+- **修复 X3 全 6 卡口 ALL 组总功率滑块方向反转 Bug**：根除原厂 `calc_all_headroom` 使用有符号 8 位 `sxtb`/`ldrsb` 在 `1.1/1 (0xFE)` 或 `1/4096..1/8192 (>=0x80)` 下产出负余量（`-2`/`-126`），导致 ALL 组滑块向 `-` 滑动功率增加、向 `+` 滑动功率减少的缺陷，改为全无符号计算并钳位 `0..127`。
 - **全系 94 款引闪器与闪光灯升级精准线性 TTL（Direct EV TTL · `0xE0..0xE5`）**：覆盖 X3×6、X3 Pro×5、XPro2×6、X2T×10、XPro×6、V100×5、V480×5、V1midN、iT30Pro×6、iT32×2、V1×6、V1Pro×5、V860III×5、TT350×6、V350×5 及 15 款外拍/影室灯，彻底修复负 FEC `+3 EV` 下溢爆闪、8-bit `uxtb` 回绕黑片、尼康高 ISO 归零与富士暗部阶跃等缺陷，机内触屏新增「标准原版协议 / 精准线性协议」掉电持久热切换；并修复 X3-C Page 17 按钮因 RAM 与 `lv_indev_data_t` 冲突导致的无法点击问题（迁至 `0x2005FC00` + 异步 `0xA0`）。
 - **X3 全系下拉预设与四页深色设置界面重做**：下拉快捷菜单重排为对称 2×2 `108×108` 大圆钮网格（锁屏 + 预设）；重构 `LED灯` / `KEY模式` / `预设` / `TTL协议` 四个深色设置页视觉与全页滚轮焦点组，并修复退出自定义页回设置网格时的 Case 0 越界隐患。
 - **合规治理与历史清洗**：清除历史反编译产物、官方上位机 QML 与预编译 APK，统一清理反编译器符号与商标越界命名，完成 Git 历史残留清洗。

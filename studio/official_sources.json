@@ -1045,6 +1045,16 @@
     "version": "V1.18",
     "title": "iT32 固件 V1.18（王者荣耀合作款）"
   },
+  "it32r": {
+    "urls": [
+      "https://raw.githubusercontent.com/ggssghatsys-beep/godox-low-power-firmware/it32r-v1.02-test5/iT32R/iT32R_V1.02.bin"
+    ],
+    "page_url": "https://github.com/ggssghatsys-beep/godox-low-power-firmware/tree/it32r-v1.02-test5/iT32R",
+    "expected_filename": "iT32R_V1.02.bin",
+    "sha256": "f5588eb1e835592c3bb5a7fbd596b5dacbb1b2859b55942c1d4aca3a2cdc0213",
+    "version": "V1.02",
+    "title": "iT32R V1.02 Test5（T.hiery 社区基线）"
+  },
   "v860iiic": {
     "urls": [
       "https://www.godox.com/static/upload/other/20220823/1661245723962928.zip",
