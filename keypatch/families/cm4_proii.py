@@ -391,16 +391,30 @@ _COND = {
 
 
 class _ThumbAsm:
-    """简洁两遍 Thumb-2 符号汇编器（支持内部标签、自动共享字面量池、远距离分支与严格越界检查）。"""
+    """简洁两遍 Thumb-2 符号汇编器（支持内部标签、自动共享字面量池、远距离分支、分段洞穴与严格越界检查）。"""
 
-    def __init__(self, base_va: int, end_va: int, wide_lit: bool | None = None):
+    def __init__(self, base_va: int, end_va: int, wide_lit: bool | None = None, multi_seg: bool = False):
         self.base_va = base_va
         self.end_va = end_va
         self.wide_lit = (end_va - base_va > 900) if wide_lit is None else bool(wide_lit)
+        self.multi_seg = bool(multi_seg)
         self.ops: list[tuple[str, tuple]] = []
         self.labels: dict[str, int] = {}
         self._pool: list[int] = []
         self._pool_set: set[int] = set()
+        self._segs: list[tuple[int, int]] = [(base_va, end_va)]
+        self._seg_pools: list[list[int]] = [[]]
+        self._seg_pool_sets: list[set[int]] = [set()]
+
+    def switch_segment(self, base_va: int, end_va: int) -> None:
+        """切换到下一块不连续 0xFF 洞穴段（每段独立尾部字面量池，跨段引用自动用 32-bit 分支 / movw+movt）。"""
+        self.multi_seg = True
+        self.wide_lit = True
+        idx = len(self._segs)
+        self._segs.append((base_va, end_va))
+        self._seg_pools.append([])
+        self._seg_pool_sets.append(set())
+        self.ops.append(("segment", (idx, base_va, end_va)))
 
     def label(self, name: str) -> None:
         self.ops.append(("label", (name,)))
@@ -429,6 +443,10 @@ class _ThumbAsm:
         if v not in self._pool_set:
             self._pool_set.add(v)
             self._pool.append(v)
+        seg_idx = len(self._segs) - 1
+        if v not in self._seg_pool_sets[seg_idx]:
+            self._seg_pool_sets[seg_idx].add(v)
+            self._seg_pools[seg_idx].append(v)
         self.ops.append(("ldr_lit", (rt, v)))
 
     def adr(self, rt: int, sym: str) -> None:
@@ -803,6 +821,128 @@ class _ThumbAsm:
 
         assert self.base_va + len(out) == total_end
         return bytes(out), self.labels
+
+    def build_segments(self) -> tuple[list[tuple[int, bytes]], dict[str, int]]:
+        """分段构建：每段独立对齐尾部字面量池，支持不连续多块 0xFF 洞穴。"""
+        if not self.multi_seg and len(self._segs) == 1:
+            blob, lbls = self.build()
+            return [(self.base_va, blob)], lbls
+
+        seg_idx = 0
+        cur = self._segs[0][0]
+        seg_code_end: dict[int, int] = {}
+        self.labels = {}
+        for kind, args in self.ops:
+            if kind == "segment":
+                seg_code_end[seg_idx] = cur
+                seg_idx, cur, _ = args
+            elif kind == "label":
+                name = args[0]
+                if name in self.labels:
+                    raise ValueError("重复标签: %s" % name)
+                self.labels[name] = cur
+            elif kind == "raw":
+                cur += len(args[0])
+            elif kind == "align":
+                n = args[0]
+                cur = (cur + n - 1) & ~(n - 1)
+            elif kind == "ldr_lit":
+                cur += 4 if self.wide_lit else 2
+            elif kind in ("b16", "bcc16"):
+                cur += 2
+            elif kind in ("b", "bl", "bcc"):
+                cur += 4
+            elif kind in ("adr", "mov_sym_thumb"):
+                cur += 8
+            else:
+                raise ValueError("未知汇编指令: %s" % kind)
+        seg_code_end[seg_idx] = cur
+
+        seg_pool_start: dict[int, int] = {}
+        seg_pool_maps: dict[int, dict[int, int]] = {}
+        seg_total_end: dict[int, int] = {}
+        for si, (s_base, s_end) in enumerate(self._segs):
+            ce = seg_code_end.get(si, s_base)
+            ps = (ce + 3) & ~3
+            seg_pool_start[si] = ps
+            pmap: dict[int, int] = {}
+            pcur = ps
+            for v in self._seg_pools[si]:
+                pmap[v] = pcur
+                pcur += 4
+            seg_pool_maps[si] = pmap
+            seg_total_end[si] = pcur
+            if pcur > s_end:
+                raise ValueError(
+                    "分段代码洞 #%d 溢出: 0x%08X..0x%08X 需要 %d B，上限 %d B (超出 %d B)"
+                    % (si, s_base, s_end, pcur - s_base, s_end - s_base, pcur - s_end)
+                )
+
+        seg_outs: list[bytearray] = [bytearray() for _ in self._segs]
+
+        def resolve(tgt) -> int:
+            return self.labels[tgt] if isinstance(tgt, str) else int(tgt)
+
+        si = 0
+        for kind, args in self.ops:
+            if kind == "segment":
+                si = args[0]
+                continue
+            s_base = self._segs[si][0]
+            out = seg_outs[si]
+            pc = s_base + len(out)
+            if kind == "label":
+                assert pc == self.labels[args[0]]
+            elif kind == "raw":
+                out.extend(args[0])
+            elif kind == "align":
+                n = args[0]
+                pad = ((pc + n - 1) & ~(n - 1)) - pc
+                if pad:
+                    out.extend(b"\x00" * pad)
+            elif kind == "ldr_lit":
+                rt, val = args
+                pva = seg_pool_maps[si][val]
+                if self.wide_lit:
+                    pc4 = (pc + 4) & ~3
+                    diff = pva - pc4
+                    if not (0 <= diff <= 4095):
+                        raise ValueError("LDR.W PC-rel 越界: seg#%d r%d 0x%08X -> 0x%08X (diff=%d)" % (si, rt, pc, pva, diff))
+                    out.extend(struct.pack("<HH", 0xF8DF, ((rt & 0xF) << 12) | diff))
+                else:
+                    out.extend(t16_ldr_pc(rt, pc, pva))
+            elif kind == "adr":
+                rt, sym = args
+                val = self.labels[sym]
+                out.extend(t32_movw(rt, val & 0xFFFF))
+                out.extend(t32_movt(rt, (val >> 16) & 0xFFFF))
+            elif kind == "mov_sym_thumb":
+                rd, sym = args
+                val = self.labels[sym] | 1
+                out.extend(t32_movw(rd, val & 0xFFFF))
+                out.extend(t32_movt(rd, (val >> 16) & 0xFFFF))
+            elif kind == "b16":
+                out.extend(t16_b(pc, resolve(args[0])))
+            elif kind == "b":
+                out.extend(t32_bw(pc, resolve(args[0])))
+            elif kind == "bl":
+                out.extend(t32_bl(pc, resolve(args[0])))
+            elif kind == "bcc16":
+                out.extend(t16_bcc(args[0], pc, resolve(args[1])))
+            elif kind == "bcc":
+                out.extend(t32_bcc_w(args[0], pc, resolve(args[1])))
+
+        result: list[tuple[int, bytes]] = []
+        for si, (s_base, _) in enumerate(self._segs):
+            out = seg_outs[si]
+            while s_base + len(out) < seg_pool_start[si]:
+                out.append(0x00)
+            for v in self._seg_pools[si]:
+                out.extend(struct.pack("<I", v))
+            assert s_base + len(out) == seg_total_end[si]
+            if out:
+                result.append((s_base, bytes(out)))
+        return result, self.labels
 
 
 # ==============================================================================
@@ -1239,6 +1379,10 @@ class ITExtSpec:
     od11_loop_sites: tuple[tuple[int, str, str], ...] = ()
     # 索尼 MI 热靴防越界钳位与回波保护（iT30Pro-S / iT32 / iT32_WZ）
     sony_guard: ITSonyGuardSpec | None = None
+    # 可选分段主扩展洞穴（(va, size), ...），用于主 Flash 无单一大块连续 0xFF 时（如 T.hiery iT32 mounted-idle）
+    ext_cave_segs: tuple[tuple[int, int], ...] = ()
+    # 跳过本引擎 0xE0..0xE5 注入（当社区基线已原生内置 Direct EV TTL 接收引擎时）
+    skip_nttl: bool = False
 
 
 @dataclass(frozen=True)
@@ -4363,7 +4507,12 @@ def _plan_it_ext(
         o = _off(va)
         return orig_payload[o:o + n]
 
-    a = _ThumbAsm(ext.ext_cave_va, ext.ext_cave_va + ext.ext_cave_size)
+    use_segs = bool(ext.ext_cave_segs)
+    if use_segs:
+        s0_va, s0_sz = ext.ext_cave_segs[0]
+        a = _ThumbAsm(s0_va, s0_va + s0_sz, wide_lit=True, multi_seg=True)
+    else:
+        a = _ThumbAsm(ext.ext_cave_va, ext.ext_cave_va + ext.ext_cave_size)
     patches: list[tuple[int, bytes, bytes, str]] = []
 
     # 1) 启动零初始化 EXT_RAM_BASE (iT30Pro 同时清零 TX16_RAM_BASE 共 256 B)
@@ -5275,6 +5424,8 @@ def _plan_it_ext(
         a.b(ext.lv_label_set_text_va)
 
     # 6) 3 层抗重放核心（TX + RX: 88 B SPECK-64/128 + CC2500 白化/12B/频偏/0x1A拦截 + 轮询即时同步）
+    if use_segs and len(ext.ext_cave_segs) >= 2:
+        a.switch_segment(ext.ext_cave_segs[1][0], ext.ext_cave_segs[1][0] + ext.ext_cave_segs[1][1])
     if ar:
         k128 = struct.pack("<4I", *antireplay.derive_master_key_128(key))
         fdelta = antireplay.derive_cc2500_freq_delta(key)
@@ -5638,6 +5789,8 @@ def _plan_it_ext(
             a.b(tx_extra["tx1_entry_va"] + 4)
 
     # 7) 状态栏独立 KEY(金) / AR(青) / ATK(红) / STD(灰) 徽标 + 触屏循环切换
+    if use_segs and len(ext.ext_cave_segs) >= 3:
+        a.switch_segment(ext.ext_cave_segs[2][0], ext.ext_cave_segs[2][0] + ext.ext_cave_segs[2][1])
     if ui or touch or ar:
         a.label("refresh_key_lbl")
         a.push([4, 5], lr=True)
@@ -6096,6 +6249,8 @@ def _plan_it_ext(
         a.pop([4, 5, 6, 7], pc=True)
 
     # 8) 数据表与字符串（零豆腐块、全字库验证）
+    if use_segs and len(ext.ext_cave_segs) >= 4:
+        a.switch_segment(ext.ext_cave_segs[3][0], ext.ext_cave_segs[3][0] + ext.ext_cave_segs[3][1])
     if u1024 or od11:
         a.hwords("low20_tbl", ext.low20_pulses)
         a.cstr("ts_1", "1")
@@ -6143,7 +6298,7 @@ def _plan_it_ext(
             a.raw(ch.encode("ascii") + b"\x00")
 
     # 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收钩子（复用主 0xFF 洞，零触碰热靴区）
-    it_nttl = IT_NTTL_SPECS.get(spec.device_id)
+    it_nttl = None if ext.skip_nttl else IT_NTTL_SPECS.get(spec.device_id)
     if it_nttl is not None:
         a.align(2)
         a.label("cave_nttl_rx")
@@ -6180,7 +6335,12 @@ def _plan_it_ext(
         a.raw(bytes.fromhex("a1f1b000"))  # sub.w r0, r1, #0xb0
         a.b(it_nttl["sub"] + 4)
 
-    ext_blob, syms = a.build()
+    if use_segs:
+        seg_blobs, syms = a.build_segments()
+        ext_blob = b""
+    else:
+        ext_blob, syms = a.build()
+        seg_blobs = []
     if lv_is_valid_va:
         syms["lv_is_valid_va"] = lv_is_valid_va
     if tx16_info is not None:
@@ -6402,10 +6562,17 @@ def _plan_it_ext(
         patches.extend(sg_patches)
 
     # 写出主扩展代码洞
-    patches.append((
-        _off(ext.ext_cave_va), b"\xff" * len(ext_blob), ext_blob,
-        "空闲 0xFF 代码洞 0x%08X 写入全功能增强机器码 %d B" % (ext.ext_cave_va, len(ext_blob)),
-    ))
+    if use_segs:
+        for s_idx, (s_va, s_blob) in enumerate(seg_blobs):
+            patches.append((
+                _off(s_va), b"\xff" * len(s_blob), s_blob,
+                "空闲 0xFF 代码洞 #%d (0x%08X) 写入全功能增强机器码 %d B" % (s_idx, s_va, len(s_blob)),
+            ))
+    else:
+        patches.append((
+            _off(ext.ext_cave_va), b"\xff" * len(ext_blob), ext_blob,
+            "空闲 0xFF 代码洞 0x%08X 写入全功能增强机器码 %d B" % (ext.ext_cave_va, len(ext_blob)),
+        ))
     if it_nttl is not None:
         patches.append((
             _off(it_nttl["sub"]), bytes.fromhex("a1f1b000"),
@@ -9374,7 +9541,7 @@ def _verify_it_ext(
         )
 
     # 9) 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 真机器码验证
-    it_nttl = IT_NTTL_SPECS.get(spec.device_id)
+    it_nttl = None if ext.skip_nttl else IT_NTTL_SPECS.get(spec.device_id)
     if it_nttl is not None:
         def run_it_rx(grp: int, key_b: int, val_b: int, init_ttl: int = 0x77, init_brand: int = 2) -> tuple[int, int, int, bytes]:
             u, sent, _ = _make_uc(payload, flash_size=0x00100000)
@@ -9628,7 +9795,7 @@ def verify_spec(
 
     _verify_it_ext(payload, spec, key, norm_opts, syms, check)
 
-    if sl_nttl.is_supported(spec.device_id):
+    if sl_nttl.is_supported(spec.device_id) and not (spec.ext and spec.ext.skip_nttl):
         sl_nttl.verify_unicorn(
             spec.device_id, payload, BASE, check,
             enabled=bool(norm_opts.get("native_ttl", False)),

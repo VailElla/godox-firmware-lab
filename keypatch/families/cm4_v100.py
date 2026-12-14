@@ -297,6 +297,7 @@ class SonyGuardSpec:
     rx_grp_va: int
     rx_grp_orig: bytes
     rx_m_hi_va: int = 0
+    skip_rx_m_store: bool = False
 
 
 @dataclass(frozen=True)
@@ -508,6 +509,12 @@ class SpeedlightExtSpec:
     ar: AntiReplaySpec | None = None
     # 索尼 MI 热靴协议防越界钳位与回波保护（仅 Sony 机身机型：V100-S / V480-S）
     sony_guard: SonyGuardSpec | None = None
+    # T.hiery V100 RC9 社区基线融合参数（零冲突串联 unpack、独立持久化字节、跳过已由基线原生实现的 16 组与 Direct EV TTL）
+    thiery_unpack_va: int = 0
+    thiery_persist_off: int = -1
+    thiery_persist_mask_r1_off: int = -1
+    skip_16grp: bool = False
+    skip_nttl: bool = False
 
 
 @dataclass(frozen=True)
@@ -2885,60 +2892,130 @@ def _build_speedlight_ext(
     # ------------------------------------------------------------------
     # 6) Flash 持久化（pack / unpack 高位 5..7 打包 AR_FLAG + KEY_FLAG + OPT_HIDE_FLAG）与恢复出厂清零
     # ------------------------------------------------------------------
-    a.label("cave_pack")
-    a.push([2, 3])
-    a.ldr_lit(2, ext.ext_sram)
-    a.ldrb_i(3, 2, 0x13)                # PERSIST_MAGIC
-    a.cmp_i(3, PERSIST_MAGIC)
-    a.bcond("ne", "cpk_store")
-    a.and_i(1, 1, 0x1F if ar_on else 0x3F)
-    if ar_on:
-        a.ldrb_w_i(3, 2, AR_OFF_FLAG)   # AR_FLAG -> bit 5
+    if ext.thiery_unpack_va:
+        # T.hiery V100 RC9 融合模式：完整保留 T.hiery 在 [r0, #flash_last_off] 的原编码，
+        # 将本工坊 3 位标志写入独立字节 [r0, #thiery_persist_off]（C/N/F/O 为 0x4F 专属空闲字节；
+        # S 为 0x4E 高 3 位并保留低 5 位原厂枚举），unpack 还原后 B.W 串联进 T.hiery unpack 桩。
+        assert ext.thiery_persist_off >= 0
+        a.label("cave_pack")
+        a.push([2, 3])
+        a.strb_w_i(1, 0, ext.flash_last_off)   # 100% 保留 T.hiery 在 flash_last_off 的打包值
+        a.ldr_lit(2, ext.ext_sram)
+        if ext.thiery_persist_mask_r1_off >= 0:
+            a.ldrb_w_i(1, 0, ext.thiery_persist_off)
+            a.and_i(1, 1, 0x1F if ar_on else 0x3F)
+        else:
+            a.movs_i(1, 0)
+        a.ldrb_i(3, 2, 0x13)                   # PERSIST_MAGIC
+        a.cmp_i(3, PERSIST_MAGIC)
+        a.bcond("ne", "cpk_store")
+        if ar_on:
+            a.ldrb_w_i(3, 2, AR_OFF_FLAG)      # AR_FLAG -> bit 5
+            a.and_i(3, 3, 1)
+            a.lsls_i(3, 3, 5)
+            a.orrs(1, 3)
+        a.ldrb_i(3, 2, 0x10)                   # KEY_FLAG -> bit 6
         a.and_i(3, 3, 1)
-        a.lsls_i(3, 3, 5)
+        a.lsls_i(3, 3, 6)
         a.orrs(1, 3)
-    a.ldrb_i(3, 2, 0x10)                # KEY_FLAG -> bit 6
-    a.and_i(3, 3, 1)
-    a.lsls_i(3, 3, 6)
-    a.orrs(1, 3)
-    a.ldrb_i(3, 2, 0x11)                # OPT_HIDE_FLAG -> bit 7
-    a.and_i(3, 3, 1)
-    a.lsls_i(3, 3, 7)
-    a.orrs(1, 3)
-    a.label("cpk_store")
-    a.strb_w_i(1, 0, ext.flash_last_off)
-    a.pop([2, 3])
-    a.bx_lr()
+        a.ldrb_i(3, 2, 0x11)                   # OPT_HIDE_FLAG -> bit 7
+        a.and_i(3, 3, 1)
+        a.lsls_i(3, 3, 7)
+        a.orrs(1, 3)
+        a.label("cpk_store")
+        a.strb_w_i(1, 0, ext.thiery_persist_off)
+        a.pop([2, 3])
+        a.bx_lr()
 
-    a.label("cave_unpack")
-    a.push([1, 2, 3])
-    a.ldrb_w_i(0, 0, ext.flash_last_off)
-    a.ldr_lit(2, ext.ext_sram)
-    a.cmp_i(0, 0xFF)                    # 空白 Flash 0xFF -> 默认全关
-    a.bcond("eq", "cupk_virgin")
-    if ar_on:
-        a.lsrs_i(1, 0, 5)
+        a.label("cave_unpack")
+        a.push([1, 2, 3])
+        a.ldrb_w_i(3, 0, ext.thiery_persist_off)
+        a.ldr_lit(2, ext.ext_sram)
+        a.cmp_i(3, 0xFF)                       # 空白 Flash 0xFF -> 默认全关
+        a.bcond("eq", "cupk_virgin")
+        if ar_on:
+            a.lsrs_i(1, 3, 5)
+            a.and_i(1, 1, 1)
+            a.strb_w_i(1, 2, AR_OFF_FLAG)      # AR_FLAG
+        a.lsrs_i(1, 3, 6)
         a.and_i(1, 1, 1)
-        a.strb_w_i(1, 2, AR_OFF_FLAG)   # AR_FLAG
-    a.lsrs_i(1, 0, 6)
-    a.and_i(1, 1, 1)
-    a.strb_i(1, 2, 0x10)                # KEY_FLAG
-    a.lsrs_i(1, 0, 7)
-    a.and_i(1, 1, 1)
-    a.strb_i(1, 2, 0x11)                # OPT_HIDE_FLAG
-    a.and_i(0, 0, 0x1F if ar_on else 0x3F)  # 还原原厂低位值
-    a.b("cupk_magic")
-    a.label("cupk_virgin")
-    a.movs_i(1, 0)
-    a.strb_i(1, 2, 0x10)
-    a.strb_i(1, 2, 0x11)
-    if ar_on:
-        a.strb_w_i(1, 2, AR_OFF_FLAG)
-    a.label("cupk_magic")
-    a.movs_i(1, PERSIST_MAGIC)
-    a.strb_i(1, 2, 0x13)
-    a.pop([1, 2, 3])
-    a.bw_abs(ext.unpack_hook_va + 4)    # 叶函数无 push {lr}，严禁 BL/bx lr，B.W 零破坏 LR 返回下一条指令！
+        a.strb_i(1, 2, 0x10)                   # KEY_FLAG
+        a.lsrs_i(1, 3, 7)
+        a.and_i(1, 1, 1)
+        a.strb_i(1, 2, 0x11)                   # OPT_HIDE_FLAG
+        if ext.thiery_persist_mask_r1_off >= 0:
+            # 恢复原厂 [r1, #thiery_persist_mask_r1_off] 低位值（清掉本工坊高 3 位）
+            a.and_i(3, 3, 0x1F if ar_on else 0x3F)
+            a.pop([1])                         # 暂时取回原 r1 (settings_base)
+            a.strb_i(3, 1, ext.thiery_persist_mask_r1_off)
+            a.push([1])
+        a.b("cupk_magic")
+        a.label("cupk_virgin")
+        a.movs_i(1, 0)
+        a.strb_i(1, 2, 0x10)
+        a.strb_i(1, 2, 0x11)
+        if ar_on:
+            a.strb_w_i(1, 2, AR_OFF_FLAG)
+        a.label("cupk_magic")
+        a.movs_i(1, PERSIST_MAGIC)
+        a.strb_i(1, 2, 0x13)
+        a.pop([1, 2, 3])
+        a.bw_abs(ext.thiery_unpack_va)         # 串联 T.hiery unpack 桩（叶安全零破坏 LR）
+    else:
+        a.label("cave_pack")
+        a.push([2, 3])
+        a.ldr_lit(2, ext.ext_sram)
+        a.ldrb_i(3, 2, 0x13)                # PERSIST_MAGIC
+        a.cmp_i(3, PERSIST_MAGIC)
+        a.bcond("ne", "cpk_store")
+        a.and_i(1, 1, 0x1F if ar_on else 0x3F)
+        if ar_on:
+            a.ldrb_w_i(3, 2, AR_OFF_FLAG)   # AR_FLAG -> bit 5
+            a.and_i(3, 3, 1)
+            a.lsls_i(3, 3, 5)
+            a.orrs(1, 3)
+        a.ldrb_i(3, 2, 0x10)                # KEY_FLAG -> bit 6
+        a.and_i(3, 3, 1)
+        a.lsls_i(3, 3, 6)
+        a.orrs(1, 3)
+        a.ldrb_i(3, 2, 0x11)                # OPT_HIDE_FLAG -> bit 7
+        a.and_i(3, 3, 1)
+        a.lsls_i(3, 3, 7)
+        a.orrs(1, 3)
+        a.label("cpk_store")
+        a.strb_w_i(1, 0, ext.flash_last_off)
+        a.pop([2, 3])
+        a.bx_lr()
+
+        a.label("cave_unpack")
+        a.push([1, 2, 3])
+        a.ldrb_w_i(0, 0, ext.flash_last_off)
+        a.ldr_lit(2, ext.ext_sram)
+        a.cmp_i(0, 0xFF)                    # 空白 Flash 0xFF -> 默认全关
+        a.bcond("eq", "cupk_virgin")
+        if ar_on:
+            a.lsrs_i(1, 0, 5)
+            a.and_i(1, 1, 1)
+            a.strb_w_i(1, 2, AR_OFF_FLAG)   # AR_FLAG
+        a.lsrs_i(1, 0, 6)
+        a.and_i(1, 1, 1)
+        a.strb_i(1, 2, 0x10)                # KEY_FLAG
+        a.lsrs_i(1, 0, 7)
+        a.and_i(1, 1, 1)
+        a.strb_i(1, 2, 0x11)                # OPT_HIDE_FLAG
+        a.and_i(0, 0, 0x1F if ar_on else 0x3F)  # 还原原厂低位值
+        a.b("cupk_magic")
+        a.label("cupk_virgin")
+        a.movs_i(1, 0)
+        a.strb_i(1, 2, 0x10)
+        a.strb_i(1, 2, 0x11)
+        if ar_on:
+            a.strb_w_i(1, 2, AR_OFF_FLAG)
+        a.label("cupk_magic")
+        a.movs_i(1, PERSIST_MAGIC)
+        a.strb_i(1, 2, 0x13)
+        a.pop([1, 2, 3])
+        a.bw_abs(ext.unpack_hook_va + 4)    # 叶函数无 push {lr}，严禁 BL/bx lr，B.W 零破坏 LR 返回下一条指令！
 
     a.label("cave_freset")
     a.ldr_lit(0, ext.ext_sram)
@@ -3368,11 +3445,12 @@ def _build_speedlight_ext(
         a.pop([2])
         a.bl("invalidate_prev_m")
         a.label("rrm_clamp")
-    a.cmp_i(2, max_pwr)
+    rx_max_pwr = 0x64 if (u1024 or ext.thiery_unpack_va) else 0x50
+    a.cmp_i(2, rx_max_pwr)
     a.bcond("ls", "rrm_st")
     a.cmp_i(2, 0xFF)
     a.bcond("eq", "rrm_st")
-    a.movs_i(2, max_pwr)
+    a.movs_i(2, rx_max_pwr)
     a.label("rrm_st")
     a.strb_r(2, 1, 0)
     a.pop_w(0x4008)                     # pop.w {r3, lr}
@@ -3401,8 +3479,9 @@ def _build_speedlight_ext(
     a.flush_pool()
 
     # 8b) 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收引擎
-    nttl_spec = NATIVE_TTL_RX_SPECS[spec.device_id]
-    _emit_native_ttl_rx(a, ext.ext_sram, nttl_spec)
+    nttl_spec = None if ext.skip_nttl else NATIVE_TTL_RX_SPECS[spec.device_id]
+    if nttl_spec is not None:
+        _emit_native_ttl_rx(a, ext.ext_sram, nttl_spec)
 
     # ------------------------------------------------------------------
     # 9) 16 组拓展（A..F=0x0A..0x0F, 0..9=0x00..0x09，4x4 网格 + 零豆腐块字库）
@@ -3827,7 +3906,7 @@ def _build_speedlight_ext(
     ))
     patches.append((
         ext.unpack_hook_va,
-        ext.unpack_orig4,
+        _t_bw(ext.unpack_hook_va, ext.thiery_unpack_va) if ext.thiery_unpack_va else ext.unpack_orig4,
         _t_bw(ext.unpack_hook_va, labels["cave_unpack"]),
         "Flash unpack 解包钩子(B.W叶函数零破坏LR)：开机还原 AR/KEY/OPT_HIDE_FLAG（空白 0xFF 归零）",
     ))
@@ -3870,12 +3949,13 @@ def _build_speedlight_ext(
         _t_bw(ext.rf_rx_m_va, labels["cave_rf_rx_m"]),
         "2.4G 0xA9 从灯接收 M 功率钩子：支持 1/1024(0x64)..1/1(0x00) 与 1.1/1(0xFE) 并强刷屏幕",
     ))
-    patches.append((
-        nttl_spec["sub"],
-        NTTL_SUB_ORIG4,
-        _t_bw(nttl_spec["sub"], labels["cave_nttl_rx"]),
-        "2.4G 0xA9 多品牌 Native TTL v1 (0xE0..0xE5) 接收引擎：消费 0xE0..0xE4 / 0xE5(0x50) 掩码，路由 0xE5(eff_b0) -> 0xB9",
-    ))
+    if nttl_spec is not None:
+        patches.append((
+            nttl_spec["sub"],
+            NTTL_SUB_ORIG4,
+            _t_bw(nttl_spec["sub"], labels["cave_nttl_rx"]),
+            "2.4G 0xA9 多品牌 Native TTL v1 (0xE0..0xE5) 接收引擎：消费 0xE0..0xE4 / 0xE5(0x50) 掩码，路由 0xE5(eff_b0) -> 0xB9",
+        ))
     if od11:
         patches.append((
             ext.rf_tx_a9_tail_va,
@@ -3883,55 +3963,56 @@ def _build_speedlight_ext(
             _t_bw(ext.rf_tx_a9_tail_va, labels["cave_rf_tx_a9"]),
             "2.4G 0xA9 主控发射 M 功率钩子：1.1/1(OD11=1) 发射 0xFE 协议码",
         ))
-    grp_bc_orig4 = bytes([0x08, 0x78, 0x0A if ext.grp_cur_base == 0 else 0x09, 0x30])
-    patches.append((
-        ext.grp_badge_create_fn + 8,
-        grp_bc_orig4,
-        _t_bw(ext.grp_badge_create_fn + 8, labels["cave_grp_badge_create"]),
-        "16 组主屏徽章创建：直接按 rf_rx_grp (0x00..0x0F) 渲染 A..F 与 0..9",
-    ))
-    patches.append((
-        ext.grp_badge_font_lit,
-        struct.pack("<I", ext.grp_badge_font_orig),
-        struct.pack("<I", ext.menu_font),
-        "16 组主屏徽章字库替换为完整 menu_font（补齐 0..9 与 F 零豆腐块）",
-    ))
-    patches.append((
-        ext.grp_badge_upd_sub,
-        bytes.fromhex("a4f10a000528"),
-        bytes.fromhex("00bf00bf102c"),
-        "16 组主屏徽章刷新范围放宽：A..E(5组) -> 0..9/A..F(16组)",
-    ))
-    patches.append((
-        ext.grp_picker_loop_va,
-        ext.grp_picker_loop_orig6,
-        _t_bw(ext.grp_picker_loop_va, labels["cave_grp_picker_create"]) + NOP_2,
-        "16 组弹窗改 4x4 网格（A..F, 0..9 全部可见，绑定 menu_font 零豆腐块）",
-    ))
-    patches.append((
-        ext.grp_hl_fn,
-        bytes.fromhex("2de9f047"),
-        _t_bw(ext.grp_hl_fn, labels["cave_grp_hl"]),
-        "16 组弹窗高亮刷新：按原厂 16 色表与高对比反白渲染选中组别",
-    ))
-    patches.append((
-        ext.grp_picker_cb_hook_va,
-        ext.grp_picker_cb_orig4,
-        _t_bw(ext.grp_picker_cb_hook_va, labels["cave_grp_cb"]),
-        "16 组弹窗点击回调：写入 0x00..0x0F 协议组别并保护 cur_grp 不越界",
-    ))
-    patches.append((
-        ext.boot_grp_va,
-        ext.boot_grp_orig4,
-        _t_bw(ext.boot_grp_va, labels["cave_boot_grp"]),
-        "开机 16 组持久化恢复：保留 0x00..0x0F 跨重启不丢组",
-    ))
-    patches.append((
-        ext.btn_grp_start_va,
-        bytes.fromhex("0878401c"),
-        _t_bw(ext.btn_grp_start_va, labels["cave_btn_grp"]),
-        "实体按键 16 组循环：A..F -> 0..9 -> A",
-    ))
+    if not ext.skip_16grp:
+        grp_bc_orig4 = bytes([0x08, 0x78, 0x0A if ext.grp_cur_base == 0 else 0x09, 0x30])
+        patches.append((
+            ext.grp_badge_create_fn + 8,
+            grp_bc_orig4,
+            _t_bw(ext.grp_badge_create_fn + 8, labels["cave_grp_badge_create"]),
+            "16 组主屏徽章创建：直接按 rf_rx_grp (0x00..0x0F) 渲染 A..F 与 0..9",
+        ))
+        patches.append((
+            ext.grp_badge_font_lit,
+            struct.pack("<I", ext.grp_badge_font_orig),
+            struct.pack("<I", ext.menu_font),
+            "16 组主屏徽章字库替换为完整 menu_font（补齐 0..9 与 F 零豆腐块）",
+        ))
+        patches.append((
+            ext.grp_badge_upd_sub,
+            bytes.fromhex("a4f10a000528"),
+            bytes.fromhex("00bf00bf102c"),
+            "16 组主屏徽章刷新范围放宽：A..E(5组) -> 0..9/A..F(16组)",
+        ))
+        patches.append((
+            ext.grp_picker_loop_va,
+            ext.grp_picker_loop_orig6,
+            _t_bw(ext.grp_picker_loop_va, labels["cave_grp_picker_create"]) + NOP_2,
+            "16 组弹窗改 4x4 网格（A..F, 0..9 全部可见，绑定 menu_font 零豆腐块）",
+        ))
+        patches.append((
+            ext.grp_hl_fn,
+            bytes.fromhex("2de9f047"),
+            _t_bw(ext.grp_hl_fn, labels["cave_grp_hl"]),
+            "16 组弹窗高亮刷新：按原厂 16 色表与高对比反白渲染选中组别",
+        ))
+        patches.append((
+            ext.grp_picker_cb_hook_va,
+            ext.grp_picker_cb_orig4,
+            _t_bw(ext.grp_picker_cb_hook_va, labels["cave_grp_cb"]),
+            "16 组弹窗点击回调：写入 0x00..0x0F 协议组别并保护 cur_grp 不越界",
+        ))
+        patches.append((
+            ext.boot_grp_va,
+            ext.boot_grp_orig4,
+            _t_bw(ext.boot_grp_va, labels["cave_boot_grp"]),
+            "开机 16 组持久化恢复：保留 0x00..0x0F 跨重启不丢组",
+        ))
+        patches.append((
+            ext.btn_grp_start_va,
+            bytes.fromhex("0878401c"),
+            _t_bw(ext.btn_grp_start_va, labels["cave_btn_grp"]),
+            "实体按键 16 组循环：A..F -> 0..9 -> A",
+        ))
     if ar_on:
         assert ext.ar is not None
         patches.extend(_make_ar_patches(spec, ext.ar, labels))
@@ -3949,12 +4030,13 @@ def _build_speedlight_ext(
             _t_bw(sg.rx_multi_va, labels["cave_sony_rx_multi"]) + NOP_2 * 9,
             "索尼 RX Multi 回波保护：副控回传 0x50 时保持本机 1/512..1/1024 不回弹",
         ))
-        patches.append((
-            sg.rx_m_store_va,
-            sg.rx_m_store_orig4,
-            _t_bw(sg.rx_m_store_va, labels["cave_sony_rx_m_store"]),
-            "索尼 RX 单灯/GrpA M 回波保护：副控回传 0x50 保持本机 0x51..0x64，机身调亮 (<0x50) 立即生效",
-        ))
+        if not sg.skip_rx_m_store:
+            patches.append((
+                sg.rx_m_store_va,
+                sg.rx_m_store_orig4,
+                _t_bw(sg.rx_m_store_va, labels["cave_sony_rx_m_store"]),
+                "索尼 RX 单灯/GrpA M 回波保护：副控回传 0x50 保持本机 0x51..0x64，机身调亮 (<0x50) 立即生效",
+            ))
         if sg.rx_m_hi_va != 0:
             patches.append((
                 sg.rx_m_hi_va,
@@ -6732,50 +6814,106 @@ def _verify_speedlight_ext(
     check(ver_ok, "本机版本号显示 V9.1.2 (%d 处全匹配)" % len(ext.ver_sites))
 
     # 8) Flash pack/unpack 持久化与恢复出厂设置清零（Unicorn 实跑）
-    u_pk = _uc_create(spec, payload)
-    u_pk.mem_write(ext.ext_sram + 0x10, bytes([1, 1, 0, PERSIST_MAGIC]))
-    if ar_on:
-        u_pk.mem_write(ext.ext_sram + AR_OFF_FLAG, bytes([1]))
-    u_pk.reg_write(UC_ARM_REG_R0, 0x20039100)
-    u_pk.reg_write(UC_ARM_REG_R1, 1)    # 原厂低位值为 1
-    u_pk.emu_start(ext.pack_hook_va | 1, UC_SENTINEL, 0, 500)
-    packed_byte = u_pk.mem_read(0x20039100 + ext.flash_last_off, 1)[0]
-
-    u_up = _uc_create(spec, payload)
-    u_up.mem_write(0x20039100 + ext.flash_last_off, bytes([packed_byte]))
-    u_up.reg_write(UC_ARM_REG_R0, 0x20039100)
-    u_up.reg_write(UC_ARM_REG_R1, 0x20039200)
-    u_up.reg_write(UC_ARM_REG_R7, 0x20039280)
-    u_up.reg_write(UC_ARM_REG_R8, 0x20039290)
-    u_up.reg_write(UC_ARM_REG_SP, UC_STACK - 24)
-    u_up.reg_write(UC_ARM_REG_LR, UC_SENTINEL | 1)
-    # 端到端贯穿叶函数 unpack_hook_va -> cave_unpack(B.W) -> pop.w {r4..sb}; bx lr -> UC_SENTINEL!
-    u_up.emu_start(ext.unpack_hook_va | 1, UC_SENTINEL, 0, 1000)
     from unicorn.arm_const import UC_ARM_REG_PC as _UC_PC
-    unpk_lr_ok = (u_up.reg_read(_UC_PC) == UC_SENTINEL and u_up.reg_read(UC_ARM_REG_LR) == (UC_SENTINEL | 1))
-    unpk_r0 = u_up.mem_read(0x20039290, 1)[0]
-    unpk_key = u_up.mem_read(ext.ext_sram + 0x10, 1)[0]
-    unpk_opt = u_up.mem_read(ext.ext_sram + 0x11, 1)[0]
-    unpk_ar = u_up.mem_read(ext.ext_sram + AR_OFF_FLAG, 1)[0] if ar_on else 0
+    if ext.thiery_unpack_va:
+        u_pk = _uc_create(spec, payload)
+        u_pk.mem_write(ext.ext_sram + 0x10, bytes([1, 1, 0, PERSIST_MAGIC]))
+        if ar_on:
+            u_pk.mem_write(ext.ext_sram + AR_OFF_FLAG, bytes([1]))
+        low_seed = 2 if ext.thiery_persist_mask_r1_off >= 0 else 0
+        if low_seed:
+            u_pk.mem_write(0x20039100 + ext.thiery_persist_off, bytes([low_seed]))
+        u_pk.reg_write(UC_ARM_REG_R0, 0x20039100)
+        u_pk.reg_write(UC_ARM_REG_R1, 0xAA)  # T.hiery flash_last_off 样本编码（必须逐位保留）
+        u_pk.emu_start(ext.pack_hook_va | 1, UC_SENTINEL, 0, 500)
+        kept_last = u_pk.mem_read(0x20039100 + ext.flash_last_off, 1)[0]
+        packed_byte = u_pk.mem_read(0x20039100 + ext.thiery_persist_off, 1)[0]
 
-    # 空白 Flash 0xFF 解包 -> KEY=0, OPT=0, AR=0 且 r0 保留 0xFF，且完整 bx lr 安全返回
-    u_vg = _uc_create(spec, payload)
-    u_vg.mem_write(0x20039100 + ext.flash_last_off, b"\xff")
-    u_vg.mem_write(ext.ext_sram + 0x10, bytes([1, 1, 0, 0]))
-    if ar_on:
-        u_vg.mem_write(ext.ext_sram + AR_OFF_FLAG, bytes([1]))
-    u_vg.reg_write(UC_ARM_REG_R0, 0x20039100)
-    u_vg.reg_write(UC_ARM_REG_R1, 0x20039200)
-    u_vg.reg_write(UC_ARM_REG_R7, 0x20039280)
-    u_vg.reg_write(UC_ARM_REG_R8, 0x20039290)
-    u_vg.reg_write(UC_ARM_REG_SP, UC_STACK - 24)
-    u_vg.reg_write(UC_ARM_REG_LR, UC_SENTINEL | 1)
-    u_vg.emu_start(ext.unpack_hook_va | 1, UC_SENTINEL, 0, 1000)
-    vg_ok = (u_vg.reg_read(_UC_PC) == UC_SENTINEL
-             and u_vg.reg_read(UC_ARM_REG_LR) == (UC_SENTINEL | 1)
-             and u_vg.mem_read(0x20039290, 1)[0] == 0xFF
-             and u_vg.mem_read(ext.ext_sram + 0x10, 2) == bytearray([0, 0])
-             and (not ar_on or u_vg.mem_read(ext.ext_sram + AR_OFF_FLAG, 1)[0] == 0))
+        u_up = _uc_create(spec, payload)
+        u_up.mem_write(0x20039100 + ext.flash_last_off, bytes([kept_last]))
+        u_up.mem_write(0x20039100 + ext.thiery_persist_off, bytes([packed_byte]))
+        if ext.thiery_persist_mask_r1_off >= 0:
+            u_up.mem_write(0x20039200 + ext.thiery_persist_mask_r1_off, bytes([packed_byte]))
+        u_up.reg_write(UC_ARM_REG_R0, 0x20039100)
+        u_up.reg_write(UC_ARM_REG_R1, 0x20039200)
+        u_up.reg_write(UC_ARM_REG_R7, 0x20039280)
+        u_up.reg_write(UC_ARM_REG_R8, 0x20039290)
+        u_up.reg_write(UC_ARM_REG_SP, UC_STACK - 24)
+        u_up.reg_write(UC_ARM_REG_LR, UC_SENTINEL | 1)
+        u_up.emu_start(ext.unpack_hook_va | 1, UC_SENTINEL, 0, 1500)
+        unpk_lr_ok = (u_up.reg_read(_UC_PC) == UC_SENTINEL and u_up.reg_read(UC_ARM_REG_LR) == (UC_SENTINEL | 1))
+        unpk_key = u_up.mem_read(ext.ext_sram + 0x10, 1)[0]
+        unpk_opt = u_up.mem_read(ext.ext_sram + 0x11, 1)[0]
+        unpk_ar = u_up.mem_read(ext.ext_sram + AR_OFF_FLAG, 1)[0] if ar_on else 0
+        mask_r1_ok = (
+            ext.thiery_persist_mask_r1_off < 0
+            or u_up.mem_read(0x20039200 + ext.thiery_persist_mask_r1_off, 1)[0] == low_seed
+        )
+        unpk_r0 = 1 if (kept_last == 0xAA and mask_r1_ok) else 0
+
+        u_vg = _uc_create(spec, payload)
+        u_vg.mem_write(0x20039100 + ext.flash_last_off, b"\xff")
+        u_vg.mem_write(0x20039100 + ext.thiery_persist_off, b"\xff")
+        u_vg.mem_write(ext.ext_sram + 0x10, bytes([1, 1, 0, 0]))
+        if ar_on:
+            u_vg.mem_write(ext.ext_sram + AR_OFF_FLAG, bytes([1]))
+        u_vg.reg_write(UC_ARM_REG_R0, 0x20039100)
+        u_vg.reg_write(UC_ARM_REG_R1, 0x20039200)
+        u_vg.reg_write(UC_ARM_REG_R7, 0x20039280)
+        u_vg.reg_write(UC_ARM_REG_R8, 0x20039290)
+        u_vg.reg_write(UC_ARM_REG_SP, UC_STACK - 24)
+        u_vg.reg_write(UC_ARM_REG_LR, UC_SENTINEL | 1)
+        u_vg.emu_start(ext.unpack_hook_va | 1, UC_SENTINEL, 0, 1500)
+        vg_ok = (u_vg.reg_read(_UC_PC) == UC_SENTINEL
+                 and u_vg.reg_read(UC_ARM_REG_LR) == (UC_SENTINEL | 1)
+                 and u_vg.mem_read(ext.ext_sram + 0x10, 2) == bytearray([0, 0])
+                 and (not ar_on or u_vg.mem_read(ext.ext_sram + AR_OFF_FLAG, 1)[0] == 0))
+        want_pk = (0xE0 if ar_on else 0xC0) | low_seed
+    else:
+        u_pk = _uc_create(spec, payload)
+        u_pk.mem_write(ext.ext_sram + 0x10, bytes([1, 1, 0, PERSIST_MAGIC]))
+        if ar_on:
+            u_pk.mem_write(ext.ext_sram + AR_OFF_FLAG, bytes([1]))
+        u_pk.reg_write(UC_ARM_REG_R0, 0x20039100)
+        u_pk.reg_write(UC_ARM_REG_R1, 1)    # 原厂低位值为 1
+        u_pk.emu_start(ext.pack_hook_va | 1, UC_SENTINEL, 0, 500)
+        packed_byte = u_pk.mem_read(0x20039100 + ext.flash_last_off, 1)[0]
+
+        u_up = _uc_create(spec, payload)
+        u_up.mem_write(0x20039100 + ext.flash_last_off, bytes([packed_byte]))
+        u_up.reg_write(UC_ARM_REG_R0, 0x20039100)
+        u_up.reg_write(UC_ARM_REG_R1, 0x20039200)
+        u_up.reg_write(UC_ARM_REG_R7, 0x20039280)
+        u_up.reg_write(UC_ARM_REG_R8, 0x20039290)
+        u_up.reg_write(UC_ARM_REG_SP, UC_STACK - 24)
+        u_up.reg_write(UC_ARM_REG_LR, UC_SENTINEL | 1)
+        # 端到端贯穿叶函数 unpack_hook_va -> cave_unpack(B.W) -> pop.w {r4..sb}; bx lr -> UC_SENTINEL!
+        u_up.emu_start(ext.unpack_hook_va | 1, UC_SENTINEL, 0, 1000)
+        unpk_lr_ok = (u_up.reg_read(_UC_PC) == UC_SENTINEL and u_up.reg_read(UC_ARM_REG_LR) == (UC_SENTINEL | 1))
+        unpk_r0 = u_up.mem_read(0x20039290, 1)[0]
+        unpk_key = u_up.mem_read(ext.ext_sram + 0x10, 1)[0]
+        unpk_opt = u_up.mem_read(ext.ext_sram + 0x11, 1)[0]
+        unpk_ar = u_up.mem_read(ext.ext_sram + AR_OFF_FLAG, 1)[0] if ar_on else 0
+
+        # 空白 Flash 0xFF 解包 -> KEY=0, OPT=0, AR=0 且 r0 保留 0xFF，且完整 bx lr 安全返回
+        u_vg = _uc_create(spec, payload)
+        u_vg.mem_write(0x20039100 + ext.flash_last_off, b"\xff")
+        u_vg.mem_write(ext.ext_sram + 0x10, bytes([1, 1, 0, 0]))
+        if ar_on:
+            u_vg.mem_write(ext.ext_sram + AR_OFF_FLAG, bytes([1]))
+        u_vg.reg_write(UC_ARM_REG_R0, 0x20039100)
+        u_vg.reg_write(UC_ARM_REG_R1, 0x20039200)
+        u_vg.reg_write(UC_ARM_REG_R7, 0x20039280)
+        u_vg.reg_write(UC_ARM_REG_R8, 0x20039290)
+        u_vg.reg_write(UC_ARM_REG_SP, UC_STACK - 24)
+        u_vg.reg_write(UC_ARM_REG_LR, UC_SENTINEL | 1)
+        u_vg.emu_start(ext.unpack_hook_va | 1, UC_SENTINEL, 0, 1000)
+        vg_ok = (u_vg.reg_read(_UC_PC) == UC_SENTINEL
+                 and u_vg.reg_read(UC_ARM_REG_LR) == (UC_SENTINEL | 1)
+                 and u_vg.mem_read(0x20039290, 1)[0] == 0xFF
+                 and u_vg.mem_read(ext.ext_sram + 0x10, 2) == bytearray([0, 0])
+                 and (not ar_on or u_vg.mem_read(ext.ext_sram + AR_OFF_FLAG, 1)[0] == 0))
+        want_pk = 0xE1 if ar_on else 0xC1
 
     # Factory Reset 归零验证
     u_fr = _uc_create(spec, payload)
@@ -6795,7 +6933,6 @@ def _verify_speedlight_ext(
              and bytes(u_fr.mem_read(ext.ext_sram + 0x10, 2)) == b"\x00\x00"
              and (not ar_on or bytes(u_fr.mem_read(ext.ext_sram + AR_OFF_FLAG, 2)) == b"\x00\x00")
              and u_fr.mem_read(spec.prev_id_addr, 1)[0] == 0xFF)
-    want_pk = 0xE1 if ar_on else 0xC1
     check(packed_byte == want_pk and unpk_lr_ok and unpk_r0 == 1 and unpk_key == 1 and unpk_opt == 1
           and (not ar_on or unpk_ar == 1) and vg_ok and fr_ok,
           "Flash 持久化闭环(端到端bx lr零破坏LR): pack=0x%02X -> unpack(r0=%d,KEY=%d,OPT=%d,AR=%d) + 空白0xFF + 出厂归零"
@@ -6965,7 +7102,7 @@ def _verify_speedlight_ext(
     rx_1024 = run_rf_rx(0x64, 0)
     rx_fe = run_rf_rx(0xFE, 0)
     rx_clr = run_rf_rx(0x32, 1)
-    want_max = 0x64 if u1024 else 0x50
+    want_max = 0x64 if (u1024 or ext.thiery_unpack_va) else 0x50
     rx_ok = (rx_1024["pwr"] == want_max and rx_1024["od"] == 0
              and (not od11 or (rx_fe["pwr"] == 0 and rx_fe["od"] == 1 and rx_fe["prev"] == b"\xfe" * 6
                                and rx_clr["pwr"] == 0x32 and rx_clr["od"] == 0 and rx_clr["prev"] == b"\xfe" * 6)))
@@ -6986,77 +7123,78 @@ def _verify_speedlight_ext(
           % (rx_1024["pwr"], rx_fe["pwr"], rx_fe["od"], "OK" if tx_ok else "FAIL"))
 
     # 11) 16 组拓展（A..F=0x0A..0x0F, 0..9=0x00..0x09）：4x4 选择器 + 点击 + 徽章 + 开机恢复 + 按键循环
-    grp_stubs = [
-        ext.lv_is_valid, ext.lv_lbl_create, ext.lv_set_text, ext.lv_set_text_fmt,
-        ext.lv_set_pos, ext.lv_set_size, ext.lv_bg_color, ext.lv_bg_opa,
-        ext.lv_text_color, ext.lv_text_font, ext.lv_radius, ext.lv_border_w_va,
-        ext.lv_add_flag, ext.lv_add_event_cb, ext.lv_align_va,
-    ]
-    u_gp = _uc_create(spec, payload, extra_stubs=grp_stubs)
-    u_gp.mem_write(ext.grp_ui_struct_ram + 0x84, struct.pack("<I", 0x2003D000))
-    u_gp.reg_write(UC_ARM_REG_R6, ext.grp_ui_struct_ram)
-    gp_chars: list[str] = []
-    gp_pos: list[tuple[int, int]] = []
-    gp_oid = [0x2003D100]
+    if not ext.skip_16grp:
+        grp_stubs = [
+            ext.lv_is_valid, ext.lv_lbl_create, ext.lv_set_text, ext.lv_set_text_fmt,
+            ext.lv_set_pos, ext.lv_set_size, ext.lv_bg_color, ext.lv_bg_opa,
+            ext.lv_text_color, ext.lv_text_font, ext.lv_radius, ext.lv_border_w_va,
+            ext.lv_add_flag, ext.lv_add_event_cb, ext.lv_align_va,
+        ]
+        u_gp = _uc_create(spec, payload, extra_stubs=grp_stubs)
+        u_gp.mem_write(ext.grp_ui_struct_ram + 0x84, struct.pack("<I", 0x2003D000))
+        u_gp.reg_write(UC_ARM_REG_R6, ext.grp_ui_struct_ram)
+        gp_chars: list[str] = []
+        gp_pos: list[tuple[int, int]] = []
+        gp_oid = [0x2003D100]
 
-    def hk_gp(_uc, addr, _sz, _u):
-        if addr == ext.lv_lbl_create:
-            oid = gp_oid[0]
-            gp_oid[0] += 0x10
-            _uc.reg_write(UC_ARM_REG_R0, oid)
-        elif addr == ext.lv_set_pos:
-            gp_pos.append((_uc.reg_read(UC_ARM_REG_R1), _uc.reg_read(UC_ARM_REG_R2)))
-        elif addr == ext.lv_set_text_fmt:
-            gp_chars.append(chr(_uc.reg_read(UC_ARM_REG_R2) & 0xFF))
+        def hk_gp(_uc, addr, _sz, _u):
+            if addr == ext.lv_lbl_create:
+                oid = gp_oid[0]
+                gp_oid[0] += 0x10
+                _uc.reg_write(UC_ARM_REG_R0, oid)
+            elif addr == ext.lv_set_pos:
+                gp_pos.append((_uc.reg_read(UC_ARM_REG_R1), _uc.reg_read(UC_ARM_REG_R2)))
+            elif addr == ext.lv_set_text_fmt:
+                gp_chars.append(chr(_uc.reg_read(UC_ARM_REG_R2) & 0xFF))
 
-    u_gp.hook_add(UC_HOOK_CODE, hk_gp)
-    u_gp.emu_start(ext.grp_picker_loop_va | 1, ext.grp_picker_resume_va, 0, 20000)
-    max_x = max(p[0] for p in gp_pos) + (104 if ext.is_v100 else 70)
-    max_y = max(p[1] for p in gp_pos) + (50 if ext.is_v100 else 40)
-    scr_w, scr_h = (480, 320) if ext.is_v100 else (320, 240)
-    picker_ok = ("".join(gp_chars) == "ABCDEF0123456789" and max_x <= scr_w and max_y <= scr_h)
+        u_gp.hook_add(UC_HOOK_CODE, hk_gp)
+        u_gp.emu_start(ext.grp_picker_loop_va | 1, ext.grp_picker_resume_va, 0, 20000)
+        max_x = max(p[0] for p in gp_pos) + (104 if ext.is_v100 else 70)
+        max_y = max(p[1] for p in gp_pos) + (50 if ext.is_v100 else 40)
+        scr_w, scr_h = (480, 320) if ext.is_v100 else (320, 240)
+        picker_ok = ("".join(gp_chars) == "ABCDEF0123456789" and max_x <= scr_w and max_y <= scr_h)
 
-    # 点击组 F (idx=5 -> wire=0x0F), 组 0 (idx=6 -> wire=0x00), 组 9 (idx=15 -> wire=0x09)
-    cb_ok = True
-    for click_idx, want_wire, want_cur in (
-        (0, 0x0A, ext.grp_cur_base),
-        (4, 0x0E, 4 + ext.grp_cur_base),
-        (5, 0x0F, ext.grp_cur_base),
-        (6, 0x00, ext.grp_cur_base),
-        (15, 0x09, ext.grp_cur_base),
-    ):
-        btn_ptr = struct.unpack_from("<I", u_gp.mem_read(ext.ext_sram + 0x40 + click_idx * 4, 4), 0)[0]
-        ucb = _uc_create(spec, payload)
-        ucb.mem_write(ext.ext_sram + 0x40, bytes(u_gp.mem_read(ext.ext_sram + 0x40, 64)))
-        ucb.reg_write(UC_ARM_REG_R4, btn_ptr)
-        ucb.emu_start(ext.grp_picker_cb_hook_va | 1, ext.grp_picker_cb_resume_va, 0, 2000)
-        if not (ucb.reg_read(UC_ARM_REG_R0) == want_wire
-                and ucb.reg_read(UC_ARM_REG_R5) == ext.grp_ui_struct_ram
-                and ucb.reg_read(UC_ARM_REG_R6) == 0
-                and ucb.mem_read(ext.rf_rx_grp_ram, 1)[0] == want_wire
-                and ucb.mem_read(spec.settings_base + ext.grp_set_off, 1)[0] == want_wire
-                and ucb.mem_read(ext.cur_grp_ram, 1)[0] == want_cur):
-            cb_ok = False
+        # 点击组 F (idx=5 -> wire=0x0F), 组 0 (idx=6 -> wire=0x00), 组 9 (idx=15 -> wire=0x09)
+        cb_ok = True
+        for click_idx, want_wire, want_cur in (
+            (0, 0x0A, ext.grp_cur_base),
+            (4, 0x0E, 4 + ext.grp_cur_base),
+            (5, 0x0F, ext.grp_cur_base),
+            (6, 0x00, ext.grp_cur_base),
+            (15, 0x09, ext.grp_cur_base),
+        ):
+            btn_ptr = struct.unpack_from("<I", u_gp.mem_read(ext.ext_sram + 0x40 + click_idx * 4, 4), 0)[0]
+            ucb = _uc_create(spec, payload)
+            ucb.mem_write(ext.ext_sram + 0x40, bytes(u_gp.mem_read(ext.ext_sram + 0x40, 64)))
+            ucb.reg_write(UC_ARM_REG_R4, btn_ptr)
+            ucb.emu_start(ext.grp_picker_cb_hook_va | 1, ext.grp_picker_cb_resume_va, 0, 2000)
+            if not (ucb.reg_read(UC_ARM_REG_R0) == want_wire
+                    and ucb.reg_read(UC_ARM_REG_R5) == ext.grp_ui_struct_ram
+                    and ucb.reg_read(UC_ARM_REG_R6) == 0
+                    and ucb.mem_read(ext.rf_rx_grp_ram, 1)[0] == want_wire
+                    and ucb.mem_read(spec.settings_base + ext.grp_set_off, 1)[0] == want_wire
+                    and ucb.mem_read(ext.cur_grp_ram, 1)[0] == want_cur):
+                cb_ok = False
 
-    # 实体按键循环：0x0E(E)->0x0F(F)->0x00(0) 与 0x09(9)->0x0A(A) + 开机恢复 0x0F/0x00
-    btn_seq_ok = True
-    for w_in, w_out in ((0x0E, 0x0F), (0x0F, 0x00), (0x00, 0x01), (0x09, 0x0A)):
-        ubt = _uc_create(spec, payload)
-        ubt.mem_write(ext.rf_rx_grp_ram, bytes([w_in]))
-        ubt.emu_start(ext.btn_grp_start_va | 1, ext.btn_grp_end_va, 0, 500)
-        if ubt.mem_read(ext.rf_rx_grp_ram, 1)[0] != w_out:
-            btn_seq_ok = False
-    boot_ok = True
-    for w_boot in (0x00, 0x09, 0x0A, 0x0F):
-        ubo = _uc_create(spec, payload)
-        ubo.mem_write(spec.settings_base + ext.grp_set_off, bytes([w_boot]))
-        ubo.emu_start(ext.boot_grp_va | 1, ext.boot_grp_resume_va, 0, 500)
-        if ubo.mem_read(ext.rf_rx_grp_ram, 1)[0] != w_boot:
-            boot_ok = False
-    badge_font_ok = (struct.unpack_from("<I", payload, _off(ext.grp_badge_font_lit))[0] == ext.menu_font)
-    check(picker_ok and cb_ok and btn_seq_ok and boot_ok and badge_font_ok,
-          "16 组全链路 Unicorn 验证: 4x4(%s, <=%dx%d) + 点击映射 + 按键循环 + 开机持久化 + 字库替换"
-          % ("".join(gp_chars), scr_w, scr_h))
+        # 实体按键循环：0x0E(E)->0x0F(F)->0x00(0) 与 0x09(9)->0x0A(A) + 开机恢复 0x0F/0x00
+        btn_seq_ok = True
+        for w_in, w_out in ((0x0E, 0x0F), (0x0F, 0x00), (0x00, 0x01), (0x09, 0x0A)):
+            ubt = _uc_create(spec, payload)
+            ubt.mem_write(ext.rf_rx_grp_ram, bytes([w_in]))
+            ubt.emu_start(ext.btn_grp_start_va | 1, ext.btn_grp_end_va, 0, 500)
+            if ubt.mem_read(ext.rf_rx_grp_ram, 1)[0] != w_out:
+                btn_seq_ok = False
+        boot_ok = True
+        for w_boot in (0x00, 0x09, 0x0A, 0x0F):
+            ubo = _uc_create(spec, payload)
+            ubo.mem_write(spec.settings_base + ext.grp_set_off, bytes([w_boot]))
+            ubo.emu_start(ext.boot_grp_va | 1, ext.boot_grp_resume_va, 0, 500)
+            if ubo.mem_read(ext.rf_rx_grp_ram, 1)[0] != w_boot:
+                boot_ok = False
+        badge_font_ok = (struct.unpack_from("<I", payload, _off(ext.grp_badge_font_lit))[0] == ext.menu_font)
+        check(picker_ok and cb_ok and btn_seq_ok and boot_ok and badge_font_ok,
+              "16 组全链路 Unicorn 验证: 4x4(%s, <=%dx%d) + 点击映射 + 按键循环 + 开机持久化 + 字库替换"
+              % ("".join(gp_chars), scr_w, scr_h))
 
     # 12) 三层抗重放（抗重放 UI 零豆腐块 + 顶栏 AR/ATK 告警消警 + SPECK/CC2500 全闭环）
     if ar_on:
@@ -7993,10 +8131,11 @@ def verify_spec(
         _verify_luxmaster_ext(spec, payload, key, norm_opts, ext_labels, check)
 
     # 5e) 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 与 0xB9 回归 Unicorn 机器码验证
-    _verify_native_ttl_rx(spec, payload, check)
+    if not (spec.ext_sl and spec.ext_sl.skip_nttl):
+        _verify_native_ttl_rx(spec, payload, check)
 
     # 5f) 机顶原厂热靴 TTL 缺陷修复与 Master 0xE0/0xB9/0xE5 发射 Unicorn 验证
-    if sl_nttl.is_supported(spec.device_id):
+    if sl_nttl.is_supported(spec.device_id) and not (spec.ext_sl and spec.ext_sl.skip_nttl):
         sl_nttl.verify_unicorn(
             spec.device_id, payload, BASE, check,
             enabled=bool(norm_opts.get("native_ttl", False)),

@@ -22,6 +22,8 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
+import common  # noqa: E402
+from devices import v100_thiery_delta  # noqa: E402
 from families.cm4_v100 import (  # noqa: E402
     BASE,
     ORIG_S1_10,
@@ -39,28 +41,41 @@ from families.cm4_v100 import (  # noqa: E402
     verify_spec,
 )
 
+# 1/1024、主控/从属 16 组与 Direct EV TTL (0xE0..0xE5) 已由 T.hiery V100 RC9 基线原生提供
+_V100_THIERY_OPTIONS = [
+    opt for opt in make_speedlight_options()
+    if opt.get("id") not in ("unlock_1024", "overdrive_11", "native_ttl")
+]
+
 DEVICE = {
     "id": 'v100c',
     "name": 'Godox V100 C',
     "kind": "flash",
     "model": 'V100 C',
     "firmware_version": 'V9.1.2',
+    "contributor": "T.hiery",
     "image": "devices/v100c/firmware/V100C_V1.11.bin",
     "base": BASE,
     "sha256": 'a3a3107a7198eca7a5b642b299f27e99ccb7f002c29e19f21b48f1b22def75cd',
     "out_name": "V100C_V1.11_key{key:04X}.bin",
     "container_name": "V100C_V1.11_key{key:04X}_container.bin",
-    "notes": '设置菜单末尾新增独立 KEY(OFF/ON/ON+AR) 开关(RAM 0x200AADC8)、抗重放 Anti-Replay(OFF/ON，重放告警红底 ATK) 与 No Optical/关闭光控 开关，100% 保留原厂 Units(m/ft)：KEY ON -> SYNC=KEY^(ID&0x7F)；KEY OFF -> 原厂 50024/(ID+1)。双同步字点(S1+S2)保留原厂 SCAL/延时 + Flash 持久化 + 本机版本 V9.1.2 + 16 组(A..F, 0..9) + 机顶/2.4G 接收引闪/主控全支持 1/1024..1.1/1(0xFE)。裸 App 镜像，支持额外生成 G3 V2.0 容器。',
-    "options": make_speedlight_options(),
+    "notes": (
+        "T.hiery (@ggssghatsys-beep) 开发的 V100 RC9 五卡口增强基线（v100-rc9-rtc-standby-test1 · commit 496027f："
+        "常规手动低至 1/1024、无线主控/被控全支持 16 组 A–F/0–9、主控界面内存精简与联调/下拉造型灯、短按 SET/实体主页键与退出 ZOOM 选组修复、"
+        "装机主控切换/选灯/滑动与快门亮屏优化、Direct EV TTL 0xE0..0xE5 收发）融合本工坊私有密钥 + 三层抗重放 + 独立开关："
+        "设置菜单末尾新增独立 KEY(OFF/ON/ON+AR) 开关(RAM 0x200AADC8)、Anti-Replay(OFF/ON，重放告警红底 ATK) 与 No Optical/关闭光控 开关，100% 保留原厂 Units(m/ft)；"
+        "双同步字点(S1+S2)保留原厂 SCAL/延时 + 独立 EEPROM 0x4F 持久化（与 T.hiery 设置存储零冲突）+ 本机版本 V9.1.2。裸 App 镜像，支持额外生成 G3 V2.0 容器。"
+    ),
+    "options": _V100_THIERY_OPTIONS,
     "usage": {
         "on": '设置菜单末尾 -> 点击 KEY 开启密钥模式，点击紧邻的 Anti-Replay 开启抗重放（机内显示 AR，重放告警显示红底 ATK；也可点按顶栏 KEY/AR/ATK 胶囊直控或消警）',
-        "tip": '再次点击 KEY 切回 OFF 恢复原厂同步字；同菜单末尾提供 No Optical/关闭光控 开关，开启后隐藏光控引闪（S1/S2）；原厂 Units(m/ft) 100% 保留',
+        "tip": '由 T.hiery (@ggssghatsys-beep) 开发 V100 RC9 功能基线（1/1024、主控/从属 16 组、主控内存精简、联调与造型灯、短按 SET/主页键/ZOOM 修复、快门亮屏与 Direct EV TTL）；本工坊叠加私有密钥 KEY、三层抗重放 Anti-Replay、No Optical 关闭光控与顶栏快捷胶囊',
         "toggle": '设置菜单 -> KEY (OFF/ON/ON+AR)、Anti-Replay 抗重放 (OFF/ON) 与 No Optical/关闭光控 (OFF/ON)，支持顶栏直点（即时生效）',
-        "on_state": 'CC2500 同步字切换为私有 KEY^(ID&0x7F)（S1/S2 双路径）；开启 Anti-Replay 后升级 12B SPECK-64/128 滚动码+32位MAC+白化+8B前导+密钥频偏+重放拦截(收发全支持)，支持 16 组与 1/1024..1.1/1(含 0xFE)',
-        "off_state": '恢复原厂公式 50024/(ID+1)，正常配合原厂引闪器与无线同步',
+        "on_state": 'CC2500 同步字切换为私有 KEY^(ID&0x7F)（S1/S2 双路径）；开启 Anti-Replay 后升级 12B SPECK-64/128 滚动码+32位MAC+白化+8B前导+密钥频偏+重放拦截(收发全支持)，完整保留 T.hiery V100 RC9 全部功能',
+        "off_state": '恢复原厂公式 50024/(ID+1)，正常配合原厂引闪器与无线同步（保留 T.hiery V100 RC9 开发的全部 1/1024、16 组与操控优化）',
         "indicator": '设置菜单显示 KEY=ON/ON+AR、Anti-Replay=ON，主屏顶栏显示翠绿 KEY / 青底 AR / 红底 ATK 告警胶囊（点击消警；版本显示 V9.1.2）',
         "side_effect": '无（原厂 Units 单位 m/ft、CH、ID、C.Fn 同步均 100% 保持原厂功能）',
-        "persistence": '是（随原厂参数页自动 Flash 持久化保存，恢复出厂设置自动复位为 KEY OFF、Anti-Replay OFF 与光控可见）',
+        "persistence": '是（独立持久化至 EEPROM 0x4F 槽，与 T.hiery V100 RC9 参数持久化零冲突；恢复出厂设置自动复位）',
     },
 }
 
@@ -70,8 +85,8 @@ SPEC = FamilySpec(
     version='V1.11',
     file_size=1007224,
     payload_size=1007224,
-    file_sha256='a3a3107a7198eca7a5b642b299f27e99ccb7f002c29e19f21b48f1b22def75cd',
-    payload_sha256='a3a3107a7198eca7a5b642b299f27e99ccb7f002c29e19f21b48f1b22def75cd',
+    file_sha256=v100_thiery_delta.target_sha256('v100c'),
+    payload_sha256=v100_thiery_delta.target_sha256('v100c'),
     is_g3_container=False,
     embedded_name=None,
     s2=SyncSite(fn=0x0801D998, movw=0x0801D99A, resume=0x0801D9A4, orig10=ORIG_S2_10),
@@ -365,15 +380,39 @@ SPEC = FamilySpec(
             tx_delay_va=0x0801F912,
             tx_delay_orig4=bytes.fromhex('4ff41670'),
         ),
+        thiery_unpack_va=0x0807F730,
+        thiery_persist_off=0x4F,
+        skip_16grp=True,
+        skip_nttl=True,
     ),
 )
 
+_APPLY_DEVICE = {**DEVICE, "options": make_speedlight_options()}
+
+
+def _effective_opts(options: dict | None) -> dict:
+    norm = common.normalize_options(DEVICE, options)
+    norm["unlock_1024"] = False
+    norm["overdrive_11"] = False
+    norm["native_ttl"] = False
+    return norm
+
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """对原厂 V100 C V1.11 固件打私有密钥补丁（原位等长）。"""
-    return apply_spec(SPEC, DEVICE, data, key, options=options)
+    """先应用 T.hiery 开发的 V100 C RC9 增强基线，再叠加私有密钥与抗重放补丁。"""
+    rc9_img = v100_thiery_delta.apply_v100_baseline('v100c', data)
+    patched, log = apply_spec(SPEC, _APPLY_DEVICE, rc9_img, key, options=_effective_opts(options))
+    dinfo = v100_thiery_delta.V100_DELTAS['v100c']
+    rc9_entry = [{
+        "addr": BASE,
+        "offset": 0,
+        "before": "stock V100 C V1.11",
+        "after": "T.hiery V100 RC9 baseline (%d chunks, %d B)" % (dinfo["chunk_count"], dinfo["diff_bytes"]),
+        "desc": "应用 T.hiery (@ggssghatsys-beep) 开发的 V100 C RC9 增强基线 (v100-rc9-rtc-standby-test1 · 496027f)",
+    }]
+    return patched, rc9_entry + log
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
-    """静态校验 + Unicorn Cortex-M4 真机器码调用级验证。"""
-    return verify_spec(SPEC, DEVICE, patched, key, options=options)
+    """静态校验 + Unicorn Cortex-M4 全路径仿真（含 T.hiery unpack 串联）。"""
+    return verify_spec(SPEC, _APPLY_DEVICE, patched, key, options=_effective_opts(options))

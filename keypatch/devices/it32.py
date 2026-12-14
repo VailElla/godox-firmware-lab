@@ -39,10 +39,10 @@ from families.cm4_proii import (  # noqa: E402
     verify_spec,
 )
 
-# 保留抗重放、机位 TX_ID 与独立 KEY/OPT UI 选项（1/1024、五卡口群拍、八槽预设与 16 组由 PR #3 正式版基线原生提供）
+# 保留抗重放、机位 TX_ID 与独立 KEY/OPT UI 选项（1/1024、五卡口群拍、八槽预设、16 组与 Direct EV TTL 已由 T.hiery 正式版基线原生提供）
 _IT32_PR3_OPTIONS = [
     opt for opt in IT_OPTIONS
-    if opt.get("id") not in ("unlock_1024", "overdrive_11")
+    if opt.get("id") not in ("unlock_1024", "overdrive_11", "native_ttl")
 ]
 
 DEVICE = {
@@ -58,8 +58,10 @@ DEVICE = {
     "out_name": 'iT32_V9.1.2_key{key:04X}.bin',
     "container_builtin": True,
     "notes": (
-        "T.hiery (@ggssghatsys-beep) 开发的 iT32 V1.18 预设与造型灯手势待机版基线（P1–P8 自定义预设可选储存功率/焦距/造型灯、群拍开关冷启动记忆、远控造型灯与手势/主控浅睡待机修复、下拉快捷菜单「联调」整体/选定组调光与数值页上滑返回记忆、五卡口群拍、循环拨轮、16 组逐组变焦、24 mm 首格修正与 1/1024）"
-        "融合本工坊私有密钥 + 三层抗重放 + 索尼 MI 热靴 1/256 钳位保护 + 7 份 X5 子固件同步字："
+        "T.hiery (@ggssghatsys-beep) 开发的 iT32 V1.18 主控与 X5 机顶节电版基线（it32-v1.18-mounted-idle · commit 55187af："
+        "无光控主控调度与拨轮定时中断优化、已挂接 X5 机顶监听降耗与尼康/索尼回电浅睡、无线从属浅睡、USB 充电自动熄屏与防误关机、"
+        "P1–P8 自定义预设储存功率/焦距/造型灯、群拍记忆、远控造型灯手势待机、下拉「联调」、五卡口群拍、循环拨轮、16 组逐组变焦、1/1024、低功率热靴保护与 Direct EV TTL 0xE0..0xE5）"
+        "融合本工坊私有密钥 + 三层抗重放 + 7 份 X5 子固件同步字："
         "Settings 轮播新增独立 KEY 磁贴（关 / 开 / 抗重放）与 隐藏光控 开关（100% 保留原厂 Trigger Dist 引闪距离，零占用）；"
         "关(0) -> 原厂 50024/(ID+1)；开(1) -> SYNC=KEY^(ID&0x7F)；抗重放(2) -> 12B SPECK-64/128 滚动码 + 白化 + 24 位频偏 + 禁 0x1A 盲闪 + ATK 告警；"
         "原厂 G3 V2.0 容器等长重算 MD5 封回；磁吸热靴 pogo-pin 同步 bit7 及全部 7 份 X5 子固件同步字。"
@@ -67,10 +69,10 @@ DEVICE = {
     "options": _IT32_PR3_OPTIONS,
     "usage": {
         "on": "Settings 轮播滑至独立 KEY 磁贴居中点击循环 关 -> 开 -> 抗重放；或直接点击主屏状态栏 STD/KEY/AR 胶囊",
-        "tip": "由 T.hiery 开发预设与造型灯待机版（P1–P8 自定义预设分别保存功率/焦距/造型灯、群拍开关记忆、远控造型灯手势与主控浅睡待机、主控下拉「联调」、五卡口群拍、循环拨轮、16 组逐组变焦与 1/1024）；本工坊叠加索尼 MI 热靴防死机保护、独立 KEY/AR 与 OPT 磁贴一键隐藏并关闭光控 S1/S2",
+        "tip": "由 T.hiery (@ggssghatsys-beep) 开发主控与 X5 机顶节电版基线（主控/X5 机顶/无线从属浅睡节电、USB 充电熄屏保护、P1–P8 预设、造型灯手势待机、下拉「联调」、五卡口群拍、16 组逐组变焦、1/1024、低功率保护与 0xE0..0xE5）；本工坊叠加独立 KEY/AR 三层抗重放、OPT 磁贴隐藏光控与 7 份 X5 子固件同步字",
         "toggle": "独立 KEY 磁贴或主屏状态栏胶囊循环 关 / 开 / 抗重放（毫秒级即时重配 CC2500，同时清除 ATK 告警）",
         "on_state": "开: SYNC=KEY^(ID&0x7F)；抗重放: TX/RX 全链路 12B SPECK-64/128 滚动码 + 白化 + 私钥频偏 + 禁 0x1A 盲闪",
-        "off_state": "恢复原厂 50024/(ID+1) 同步字与标准 4B 帧（保留 T.hiery 开发的全部联调/群拍/预设/循环拨轮/逐组变焦/1/1024/16 组功能）",
+        "off_state": "恢复原厂 50024/(ID+1) 同步字与标准 4B 帧（完整保留 T.hiery 开发的全部节电/联调/群拍/预设/循环拨轮/逐组变焦/1/1024/16 组功能）",
         "indicator": "主屏状态栏零豆腐块 金色 KEY / 青色 AR / 红色 ATK 告警徽标；版本显示 V9.1.2",
         "side_effect": "无（原厂 Trigger Dist 引闪距离与 PA 功率控制 100% 原厂保留）",
         "persistence": "是（KEY/OPT 独立持久化至 Flash EEPROM 0x4F 槽，与 T.hiery 八槽预设存储零冲突）",
@@ -116,10 +118,12 @@ SPEC = IT30ProSpec(
     poll_cache_off=0x0B,
     poll_mode_off=0x17,
     rf_state_addr=0x20000828,
-    # T.hiery 预设页 UI 占用 0x08090000..0x08091748、存储占用 0x08094000..0x08095274，
-    # 中间 0x08091748..0x08094000 (10,424 B) 为连续 0xFF 零引用只读扇区空洞，工坊代码洞置于 0x08091800..0x08093FFF
-    cave_addr=0x08091800,
-    power_note='由 T.hiery (@ggssghatsys-beep) 开发内置 P1–P8 自定义预设（功率/焦距/造型灯）、群拍记忆、远控造型灯手势与待机修复、下拉「联调」、五卡口群拍、循环拨轮、16 组逐组变焦、24 mm 首格修正与 1/1024 补丁。',
+    # T.hiery it32-v1.18-mounted-idle 占用 0x0808F55C..0x08093DC8，
+    # 主 Flash 零引用纯 0xFF 空洞：基础 KEY 洞置于 0x08093DD0 (560 B)，
+    # 扩展洞穴分 4 段置于 0x0807E7C0 (908 B) / 0x0807B950 (1048 B) / 0x0808D850 (688 B) / 0x080871CC (516 B)，
+    # 中文回退字库 448 B 置于 0x08092840 (448 B)，全程零触碰 X5 子固件槽 (0x080AC000..0x080ECFFF)
+    cave_addr=0x08093DD0,
+    power_note='由 T.hiery (@ggssghatsys-beep) 开发内置主控与 X5 机顶节电（it32-v1.18-mounted-idle）、USB 充电熄屏保护、P1–P8 自定义预设、远控造型灯手势待机、下拉「联调」、五卡口群拍、循环拨轮、16 组逐组变焦、1/1024、低功率保护与 Direct EV TTL (0xE0..0xE5)。',
     pogo_id_va=0x080286CA,
     pogo_id_orig=bytes.fromhex('ae480078'),
     id_ram_addr=0x2000082B,
@@ -134,8 +138,8 @@ SPEC = IT30ProSpec(
     ),
     ext=ITExtSpec(
         reset_main_lit_va=0x0800C2AC,
-        ext_cave_va=0x08091900,
-        ext_cave_size=0x08094000 - 0x08091900,
+        ext_cave_va=0x0807B950,
+        ext_cave_size=1048,
         step_m_va=0x0802E504,
         step_m_orig4=bytes.fromhex('40b1ff29'),
         mpwr_ram=0x20000B05,
@@ -267,8 +271,8 @@ SPEC = IT30ProSpec(
         tx4_dly_va=0x08030B8E,
         tx4_v2_ldbuf_va=0x08030BC8,
         tx4_v2_dly_va=0x08030C08,
-        aux_cave_va=0x00000000,
-        aux_cave_size=0,
+        aux_cave_va=0x08092840,
+        aux_cave_size=448,
         od11_loop_sites=(
             (0x0801FDEE, 'bcf1ff0f01d0', 'bcf1fe0f01d2'),
             (0x0801FE02, 'bcf1ff0f18bf', 'bcf1fe0f38bf'),
@@ -277,29 +281,16 @@ SPEC = IT30ProSpec(
             (0x0801FE64, 'bcf1ff0fc6d0', 'bcf1fe0fc6d2'),
             (0x0801FE76, 'bcf1ff0f18bf', 'bcf1fe0f38bf'),
         ),
-        sony_guard=ITSonyGuardSpec(
-            tx_d1_va=0x080287F4,
-            n_groups=5,
-            brand_ram=0x200000BC,
-            multi_ram=0x1000FF34,
-            rx_multi_va=0x0801CEAA,
-            rx_multi_orig=bytes.fromhex('987a5a2888bf5a2004d8f073142838bf142000d2f073'),
-            rx_multi_buf_reg=3,
-            rx_multi_st_reg=6,
-            rx_m_b5_va=0x0801CF50,
-            rx_m_b3_oncam_va=0x0801CF9A,
-            rx_m_b3_grpa_va=0x0801CFE6,
-            rx_grp_chain_va=0x0801D070,
-            rx_grp_chain_orig4=bytes.fromhex('85f04cb9'),
-            rx_grp_chain_orig_tgt=0x080A230C,
-            rx_grp_chain_resume=0x0801D074,
-            rx_oncam_chain_va=0x0801D0D6,
-            rx_oncam_chain_orig4=bytes.fromhex('85f035b9'),
-            rx_oncam_chain_orig_tgt=0x080A2344,
-            rx_oncam_chain_resume=0x0801D0DA,
-            grp_mpwr_ram=0x1000FF20,
-            tx_d1_orig6=bytes.fromhex('d12077f0c9f9'),
+        # 低功率保护 (0x0801CF50..0x0801D0D6 + X5 Sub#0/#1/#2/#5) 与 Direct EV TTL 0xE0..0xE5 (0x0802690A -> 0x08096918)
+        # 均已由 T.hiery it32-v1.18-mounted-idle 基线原生提供
+        sony_guard=None,
+        ext_cave_segs=(
+            (0x0807B950, 1048),  # seg#0: boot_init + EEPROM + Settings Carousel UI
+            (0x0807E7C0, 908),   # seg#1: Anti-Replay SPECK-64/128 + CC2500 TX/RX
+            (0x0808D850, 688),   # seg#2: StatusBar + KEY/AR/ATK/STD/Mode labels
+            (0x080871CC, 516),   # seg#3: String table & trailing helpers
         ),
+        skip_nttl=True,
     ),
 )
 
@@ -309,9 +300,10 @@ _APPLY_DEVICE = {**DEVICE, "options": IT_OPTIONS}
 
 def _effective_opts(options: dict | None) -> dict:
     norm = common.normalize_options(DEVICE, options)
-    # 1/1024 与 16 组已由 PR #3 正式版基线原生实现，关闭 cm4_proii 旧版功率覆写避免冲突
+    # 1/1024、16 组与 Direct EV TTL 均已由 T.hiery mounted-idle 基线原生实现，关闭旧版覆写避免冲突
     norm["unlock_1024"] = False
     norm["overdrive_11"] = False
+    norm["native_ttl"] = False
     return norm
 
 
@@ -322,8 +314,8 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
         "addr": BASE,
         "offset": 0,
         "before": "stock iT32 V1.18",
-        "after": "Published preset-page baseline (%d chunks, %d B)" % (it32_pr3_delta.PR3_CHUNK_COUNT, it32_pr3_delta.PR3_DIFF_BYTES),
-        "desc": "应用 T.hiery (@ggssghatsys-beep) 的 iT32 V1.18 预设与造型灯待机版基线 (75ceac8)",
+        "after": "T.hiery mounted-idle baseline (%d chunks, %d B)" % (it32_pr3_delta.PR3_CHUNK_COUNT, it32_pr3_delta.PR3_DIFF_BYTES),
+        "desc": "应用 T.hiery (@ggssghatsys-beep) 开发的 iT32 V1.18 主控与 X5 机顶节电版基线 (it32-v1.18-mounted-idle · 55187af)",
     }]
     return patched, pr3_entry + log
 
