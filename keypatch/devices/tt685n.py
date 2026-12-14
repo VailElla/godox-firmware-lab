@@ -166,7 +166,7 @@ SPEC = {
         "fb_addr": 0x30F8,
         "disp_def": {"addr": 0x40CC, "orig_hex": 'fe01e451'},
         "case_0": {"addr": 0x4208, "orig_hex": '40e011e0'},
-        "ui_hook": {"addr": 0x5B16, "orig_hex": '0e947463', "resume_pc": 0xC6E8, "sub_ram": 0x38EB},
+        "ui_hook": {"addr": 0x5B16, "orig_hex": '0e947463', "resume_pc": 0xC6E8, "sub_ram": 0x38EB, "cfn_open_ram": 0x30CB},
         "bss_hi": {"addr": 0x16DE, "reg": 18, "orig_val": 57, "orig_hex": '29e3'},
         "extra_vcap_clamps": [
             {"entry": 0x703C, "vcap": 0x709C, "clamp": 0x70D2},

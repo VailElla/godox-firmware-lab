@@ -6,7 +6,7 @@ Godox X3 全系（C / S / N / F / O / L）Type-C USB HID 手机引闪固件补�
 1. 100% 保留原厂 USB HID IAP（G3 固件升级）功能：非魔术头帧原样透传。
 2. 100% 与现有 keypatch（私有密钥 / 常亮灯 / 抗重放）0 字节冲突：
    - 独占安全空闲 Flash 区 0x080F5000..0x080F5FFF（4 KiB，全 6 型号均为 0xFF 擦除态）
-   - 独占空白 RAM 区 0x200010D0..0x200010DF（全 6 型号 0 引用）
+   - 独占空白高区 RAM 0x2005FD80..0x2005FD8F（位于 PRESET_STATE_RAM 之后，全 6 型号 0 引用，与 LED_STATE_RAM 0x200010A0..0x200010F7 零重叠）
    - 主循环 Hook 选在 keyscan_fn 之后的下一个 BL，不碰 keyscan_fn 本身
    - 调用 send_short / send_prop 入口，因此叠加 keypatch 后自动穿透私有密钥双发！
 3. ISR 安全：USB EP1 OUT 中断仅做魔术头 + XOR 校验并拷贝 8B 到 RAM + 置位 pending（< 0.5 us），
@@ -39,7 +39,7 @@ from dataclasses import dataclass
 APP_BASE = 0x08004800
 INJ_BASE = 0x080F5000
 INJ_SIZE = 0x1000
-USB_CMD_RAM = 0x200010D0  # [0..7]=8B cmd buf, [8]=pending flag
+USB_CMD_RAM = 0x2005FD80  # [0..7]=8B cmd buf, [8]=pending flag（避开 LED_STATE_RAM 0x200010A0..0x200010F7，位于 PRESET_STATE_RAM 之后）
 ORIG_RX_FLAG_RAM = 0x2000002C
 ORIG_HOOK_OUT_BYTES = bytes.fromhex("0d4801210170")  # ldr r0,[pc,#0x34]; movs r1,#1; strb r1,[r0]
 
@@ -376,6 +376,16 @@ def build_injection(spec: X3UsbSpec) -> tuple[bytes, dict[str, int]]:
     a.cbz(0, "poll_done")
     a.movs_imm(1, 0)
     a.strb_imm(1, 4, 8)
+    # 校验魔数头 0x5A 0xA5 且 pending==1，防止高区 SRAM 冷启动未清零随机值误触发
+    a.cmp_imm(0, 1)
+    a.bne("poll_done")
+    a.ldrb_imm(0, 4, 0)
+    a.cmp_imm(0, 0x5A)
+    a.bne("poll_done")
+    a.ldrb_imm(0, 4, 1)
+    a.cmp_imm(0, 0xA5)
+    a.bne("poll_done")
+    a.strb_imm(1, 4, 0)  # 消费后清零魔数字节
 
     a.ldrb_imm(5, 4, 2)  # CMD
 

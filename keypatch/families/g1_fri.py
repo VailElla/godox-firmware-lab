@@ -1682,7 +1682,12 @@ def _build_hook_disp_def(ps: dict, base_pc: int) -> bytes:
 
 
 def _build_hook_case_0(ps: dict, base_pc: int) -> bytes:
-    """M_disp case 0x00 钩子：OD11_FLAG==1 且 pwr==0 且非 Multi 时重绘 '1.1/1'，否则原厂 '1/1'。"""
+    """M_disp case 0x00 钩子：OD11_FLAG==1 且 pwr==0 时重绘 '1.1/1'，否则原厂 '1/1'。
+
+    注意：原厂 m_disp_fn 仅用于 M 档功率渲染（Multi 档最大 1/4 不会进入 case 0x00）；
+    ps['multi_ram'] 实为拨盘编辑反白光标状态（转盘调功率时 ==2，按 SET 确认后归 0），
+    不可用其屏蔽 1.1/1，否则转盘调至 1.1/1 时会误显示 1/1 直到按确认键才刷新。
+    """
     pg = ps["disp_page"]
     big_fn = ps["big_digit_fn"]
     slash_fn = ps["slash_fn"]
@@ -1697,9 +1702,6 @@ def _build_hook_case_0(ps: dict, base_pc: int) -> bytes:
     a.emit(_avr_lds(24, ps["od11_flag"]))
     a.emit(_avr_cpi(24, 0x01))
     a.brne("oem_1_1")
-    a.emit(_avr_lds(24, ps["multi_ram"]))
-    a.emit(_avr_cpi(24, 0x02))
-    a.breq("oem_1_1")
     a.emit(_avr_movw(30, 28))
     a.emit(_avr_subi(30, p_lo))
     a.emit(_avr_sbci(31, p_hi))
@@ -1727,13 +1729,18 @@ def _build_ui_hook(
     atk_bmp_addr: int = 0,
     atk_ram: int = 0,
 ) -> bytes:
-    """主屏 UI 指示钩子：ATK!=0 显示 [ATK]，KEY==2 显示 [AR]，KEY==ON 显示 [KEY]，KEY==OFF 不绘制。"""
+    """主屏 UI 指示钩子：ATK!=0 显示 [ATK]，KEY==2 显示 [AR]，KEY==ON 显示 [KEY]，KEY==OFF/子屏/C.Fn 菜单不绘制。"""
     uh = ps["ui_hook"]
     is_ad600 = ps["is_ad600"]
-    dst = ps["fb_addr"] + ((69) if is_ad600 else (8 * 160 + 12))
+    # 非 AD600 机顶灯将徽标移至 page 8 x=35..57，彻底避让 HSS/后帘同步图标 (page 8..9 x=16..27) 与中间主体 (x>=65)
+    dst = ps["fb_addr"] + ((69) if is_ad600 else (8 * 160 + 35))
     a = _AvrAsm(base_pc)
     if not is_ad600 and uh["sub_ram"] is not None:
         a.emit(_avr_lds(24, uh["sub_ram"]))
+        a.emit(_avr_and(24, 24))
+        a.brne("tail")
+    if not is_ad600 and uh.get("cfn_open_ram") is not None:
+        a.emit(_avr_lds(24, uh["cfn_open_ram"]))
         a.emit(_avr_and(24, 24))
         a.brne("tail")
     if atk_ram and atk_bmp_addr:
@@ -6239,29 +6246,31 @@ def _verify_flash_power_and_ui(
         H = 64 if ps["is_ad600"] else 96
         fb_sz = W * H // 8
         gr_ram = ps["dial_up"]["gr_ram"]
-        def _render_md(img: bytes, pwr: int, disp: int, od: int) -> bytes:
+        def _render_md(img: bytes, pwr: int, disp: int, od: int, edit_st: int = 0) -> bytes:
             em = AvrEmu(img)
             em.load_data_section(df)
             em.sram[gr_ram] = 0
-            em.sram[ps["multi_ram"]] = 1
+            em.sram[ps["multi_ram"]] = edit_st
             em.sram[ps["pwr_arr"]] = pwr
             em.sram[ps["disp_arr"]] = disp
             em.sram[od_flag] = od
             assert em.run(ps["m_disp_fn"], max_insns=30000), em.stop_reason
             return bytes(em.sram[ps["fb_addr"]:ps["fb_addr"] + fb_sz])
 
-        fb_orig_1_1 = _render_md(orig_payload, 0, 0, 0)
-        fb_pat_1_1 = _render_md(payload, 0, 0, 0)
+        fb_orig_1_1 = _render_md(orig_payload, 0, 0, 0, 0)
+        fb_pat_1_1 = _render_md(payload, 0, 0, 0, 0)
         ok_md = (fb_pat_1_1 == fb_orig_1_1)
         pg = ps["disp_page"]
         if use_11:
-            fb_11 = _render_md(payload, 0, 0, 1)
+            fb_11 = _render_md(payload, 0, 0, 1, 0)
+            fb_11_edit = _render_md(payload, 0, 0, 1, 2)
+            fb_1_1_edit = _render_md(payload, 0, 0, 0, 2)
             dot_x = 83 if ps["is_ad600"] else 121
             has_dot = any(
                 fb_11[pg * W + x] != 0 or fb_11[(pg - 1) * W + x] != 0
                 for x in range(dot_x - 2, dot_x + 1)
             )
-            ok_md = ok_md and (fb_11 != fb_pat_1_1) and has_dot
+            ok_md = ok_md and (fb_11 != fb_pat_1_1) and has_dot and (fb_11_edit != fb_1_1_edit)
         if use_1024:
             p512 = 0x48 if ps["is_8ev"] else 0x36
             p1024 = 0x50 if ps["is_8ev"] else 0x3C
@@ -6285,22 +6294,24 @@ def _verify_flash_power_and_ui(
     H = 64 if ps["is_ad600"] else 96
     fb_sz = W * H // 8
     badge_page = 0 if ps["is_ad600"] else 8
-    badge_x0 = 69 if ps["is_ad600"] else 12
+    badge_x0 = 69 if ps["is_ad600"] else 35
     off_flag = next(v for v in range(spec.get("flag_max", 2) + 1) if v != spec["key_on_val"])
 
-    def _run_ui(img: bytes, flag_val: int, sub_val: int = 0) -> tuple[bytes, bool, int]:
+    def _run_ui(img: bytes, flag_val: int, sub_val: int = 0, cfn_val: int = 0) -> tuple[bytes, bool, int]:
         eu = AvrEmu(img, stubs={uh["resume_pc"]: lambda e: "stop"})
         eu.load_data_section(df)
         eu.sram[spec["flag_addr"]] = flag_val
         if not ps["is_ad600"] and uh["sub_ram"] is not None:
             eu.sram[uh["sub_ram"]] = sub_val
+        if not ps["is_ad600"] and uh.get("cfn_open_ram") is not None:
+            eu.sram[uh["cfn_open_ram"]] = cfn_val
         eu.regs[24] = 0x55
         ok_u = eu.run(uh["addr"], max_insns=500)
         return bytes(eu.sram[ps["fb_addr"]:ps["fb_addr"] + fb_sz]), ok_u, eu.regs[24]
 
-    fb_u_orig_on, _, _ = _run_ui(orig_payload, spec["key_on_val"], 0)
-    fb_u_pat_on, ok_on, r24_on = _run_ui(payload, spec["key_on_val"], 0)
-    fb_u_pat_off, ok_off, r24_off = _run_ui(payload, off_flag, 0)
+    fb_u_orig_on, _, _ = _run_ui(orig_payload, spec["key_on_val"], 0, 0)
+    fb_u_pat_on, ok_on, r24_on = _run_ui(payload, spec["key_on_val"], 0, 0)
+    fb_u_pat_off, ok_off, r24_off = _run_ui(payload, off_flag, 0, 0)
     base_off = ps["fb_addr"] + badge_page * W + badge_x0 - ps["fb_addr"]
     if use_ui:
         got_badge = fb_u_pat_on[base_off:base_off + 23]
@@ -6311,12 +6322,15 @@ def _verify_flash_power_and_ui(
             and ((not ps["is_ad600"]) or (r24_on == 0 and r24_off == 0))
         )
         if not ps["is_ad600"] and uh["sub_ram"] is not None:
-            fb_u_menu, ok_m, _ = _run_ui(payload, spec["key_on_val"], 1)
+            fb_u_menu, ok_m, _ = _run_ui(payload, spec["key_on_val"], 1, 0)
             ok_ui = ok_ui and ok_m and (fb_u_menu == fb_u_orig_on)
+        if not ps["is_ad600"] and uh.get("cfn_open_ram") is not None:
+            fb_u_cfn, ok_c, _ = _run_ui(payload, spec["key_on_val"], 0, 1)
+            ok_ui = ok_ui and ok_c and (fb_u_cfn == fb_u_orig_on)
         results.append((
             ok_ui,
             "UI [KEY] p%d x=%d..%d: KEY-ON=23B圆角反白 | KEY-OFF=原厂帧 | %s"
-            % (badge_page, badge_x0 + 22, badge_x0, "菜单隐藏=OK" if not ps["is_ad600"] else "r24=0"),
+            % (badge_page, badge_x0 + 22, badge_x0, "子屏/C.Fn隐藏+避让HSS=OK" if not ps["is_ad600"] else "r24=0"),
         ))
     else:
         ok_ui = ok_on and ok_off and (fb_u_pat_on == fb_u_orig_on) and (fb_u_pat_off == fb_u_orig_on)
@@ -6531,7 +6545,7 @@ def _verify_avr_anti_replay(
         uh = ps["ui_hook"]
         W = 128 if ps["is_ad600"] else 160
         badge_page = 0 if ps["is_ad600"] else 8
-        badge_x0 = 69 if ps["is_ad600"] else 12
+        badge_x0 = 69 if ps["is_ad600"] else 35
         base_off = badge_page * W + badge_x0
         def _run_badge(kv: int, atk_v: int) -> bytes:
             eu = AvrEmu(payload, stubs={uh["resume_pc"]: lambda e: "stop"})
@@ -6540,6 +6554,8 @@ def _verify_avr_anti_replay(
             eu.sram[atk_ram] = atk_v
             if not ps["is_ad600"] and uh["sub_ram"] is not None:
                 eu.sram[uh["sub_ram"]] = 0
+            if not ps["is_ad600"] and uh.get("cfn_open_ram") is not None:
+                eu.sram[uh["cfn_open_ram"]] = 0
             assert eu.run(uh["addr"], max_insns=500)
             return bytes(eu.sram[ps["fb_addr"] + base_off:ps["fb_addr"] + base_off + 23])
         b_ar = _run_badge(2, 0)

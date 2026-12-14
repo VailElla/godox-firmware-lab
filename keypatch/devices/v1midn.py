@@ -54,7 +54,7 @@ DEVICE = {
     "options": make_speedlight_options(),
     "usage": {
         "on": '设置菜单末尾 -> 点击 KEY 开启密钥模式，点击紧邻的 Anti-Replay 开启抗重放（机内显示 AR，重放告警显示红底 ATK；也可点按顶栏 KEY/AR/ATK 胶囊直控或消警）',
-        "tip": '再次点击 KEY 切回 OFF 恢复原厂同步字；同菜单末尾提供 No Optical/关闭光控 开关，开启后隐藏光控引闪（S1/S2）；原厂 Units(m/ft) 100% 保留',
+        "tip": '再次点击 KEY 切回 OFF 恢复原厂同步字；同菜单末尾提供 No Optical/关闭光控 开关，开启后隐藏光控引闪（S1/S2）；机顶原厂 TTL 精准线性修复与 Master 0xE0..0xE5 双兼容发射在默认固件中自动生效（无需机内菜单开关）；原厂 Units(m/ft) 100% 保留',
         "toggle": '设置菜单 -> KEY (OFF/ON/ON+AR)、Anti-Replay 抗重放 (OFF/ON) 与 No Optical/关闭光控 (OFF/ON)，支持顶栏直点（即时生效）',
         "on_state": 'CC2500 同步字切换为私有 KEY^(ID&0x7F)（S1/S2 双路径）；开启 Anti-Replay 后升级 12B SPECK-64/128 滚动码+32位MAC+白化+8B前导+密钥频偏+重放拦截(收发全支持)，支持 16 组与 1/1024..1.1/1(含 0xFE)',
         "off_state": '恢复原厂公式 50024/(ID+1)，正常配合原厂引闪器与无线同步',

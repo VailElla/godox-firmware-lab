@@ -1,0 +1,188 @@
+#!/usr/bin/env node
+/**
+ * studio/tests/probe_preset_option.mjs
+ *
+ * 「预设（P1-P8）」设备选项渲染探针。
+ *
+ * 背景：X3 系列刷入后固件自带 8 槽位预设页，用户要求工坊能给个开关关掉它。
+ *       后端已把 preset 从硬开关改成受 DEVICE["options"] 控制，前端必须
+ *       真的把它渲染成可用开关（而不是当成文本输入框或干脆不渲染）。
+ *
+ * 做法：从 app.js 源码抽出 renderDeviceOptions 及它依赖的真实辅助函数
+ *       （esc / riskBadgeHtml / formatOptDefault / optionIdOf / optionDefaultOf /
+ *        normalizeDeviceOptions / getDeviceOptionValue），用最小 DOM 桩执行，
+ *       然后断言生成的 HTML。
+ *
+ * 注意：本探针不复制任何业务逻辑，只执行 app.js 的真实函数体。
+ *
+ * 用法：node studio/tests/probe_preset_option.mjs
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const APP_JS = path.resolve(HERE, '../static/app.js');
+const src = fs.readFileSync(APP_JS, 'utf8');
+
+function extractFn(name) {
+  const start = src.indexOf('function ' + name + '(');
+  if (start < 0) throw new Error('未找到函数 ' + name);
+  let i = src.indexOf('{', start);
+  let depth = 0;
+  for (; i < src.length; i += 1) {
+    const ch = src[i];
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return src.slice(start, i + 1);
+    }
+  }
+  throw new Error('函数 ' + name + ' 大括号不平衡');
+}
+
+const HELPERS = [
+  'esc', 'riskBadgeHtml', 'formatOptDefault', 'optionIdOf', 'optionDefaultOf',
+  'normalizeDeviceOptions', 'getDeviceOptionValue',
+];
+
+const prelude =
+  HELPERS.map(extractFn).join('\n') + '\n' +
+  extractFn('renderDeviceOptions') + '\n' +
+  'return { renderDeviceOptions, normalizeDeviceOptions, getDeviceOptionValue };';
+
+/* ------------------------------------------------------------------ 断言 */
+let passed = 0;
+let failed = 0;
+function check(desc, cond, extra) {
+  if (cond) {
+    passed += 1;
+    console.log('  PASS  ' + desc);
+  } else {
+    failed += 1;
+    console.log('  FAIL  ' + desc + (extra ? ('  <-- ' + extra) : ''));
+  }
+}
+
+/* ------------------------------------------------------- 设备注册表（真实后端契约） */
+/*
+ * 关键：夹具不从测试里手抄，而是直接向 keypatch 后端要真实 DEVICE["options"]。
+ * 否则前端渲染得再对，也可能只是跟一份写错的副本对上了。
+ */
+import { execFileSync } from 'node:child_process';
+
+const REPO = path.resolve(HERE, '../..');
+const KEYPATCH = path.join(REPO, 'keypatch');
+const PY = process.env.PYTHON || path.join(REPO, '.venv', 'bin', 'python');
+
+const DUMP_PY = `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(KEYPATCH)})
+import devices, x3_preset
+out = {}
+for did in ("x3s", "x3c", "x3pros", "x3n", "x3f", "x3o", "x3l"):
+    m = devices.load(did)
+    spec = getattr(m, "UI_SPEC", None) or getattr(m, "SPEC", None)
+    out[did] = {
+        "id": did,
+        "model": m.DEVICE.get("model") or did,
+        "firmware_version": m.DEVICE.get("firmware_version") or "",
+        "options": m.DEVICE.get("options") or [],
+        "has_preset_engine": bool(spec is not None and x3_preset.has_preset(spec)),
+    }
+print(json.dumps(out, ensure_ascii=True))
+`;
+
+let DEVICES;
+try {
+  const raw = execFileSync(PY, ['-c', DUMP_PY], { cwd: REPO, encoding: 'utf8' });
+  DEVICES = JSON.parse(raw.trim().split('\n').pop());
+} catch (err) {
+  console.error('[ERROR] 无法从后端取真实 options（需要 .venv/bin/python 与 keypatch 可用）');
+  console.error(String(err && err.message || err).split('\n').slice(0, 6).join('\n'));
+  process.exit(2);
+}
+
+/* --------------------------------------------------------------- DOM 桩 */
+function makeRoot() {
+  const rec = { html: '' };
+  const root = {
+    classList: { add() {}, remove() {}, toggle() {} },
+    get innerHTML() { return rec.html; },
+    set innerHTML(v) { rec.html = v; },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+  };
+  return { root, rec };
+}
+
+function makeApi(devId, devOptionsMap) {
+  const { root, rec } = makeRoot();
+  const state = {
+    selected: new Set([devId]),
+    deviceOptions: devOptionsMap || {},
+    compactOptions: false,
+    devices: [DEVICES[devId]],
+    deviceFilter: 'all',
+    deviceQuery: '',
+  };
+  const api = new Function(
+    'deviceById', 'state', 'els', 'updateOptionSummary', 'ico', 'window',
+    prelude
+  )((id) => DEVICES[id] || null, state, { deviceOptionsRoot: root },
+    () => {}, () => '', {});
+  api.getRendered = () => rec.html;
+  return api;
+}
+
+function run(devId, devOptionsMap) {
+  const api = makeApi(devId, devOptionsMap);
+  api.renderDeviceOptions();
+  return api.getRendered();
+}
+
+/* ------------------------------------------------------------- 用例 */
+console.log('[1] X3-S（支持预设）必须渲染出 preset 开关，默认勾选');
+const htmlX3s = run('x3s');
+check('渲染出了 preset 控件', htmlX3s.indexOf('data-opt-id="preset"') !== -1);
+check('preset 是 checkbox（开关），不是文本/下拉',
+  /<input[^>]*type="checkbox"[^>]*data-opt-id="preset"/.test(htmlX3s) ||
+  /<input[^>]*data-opt-id="preset"[^>]*type="checkbox"/.test(htmlX3s),
+  htmlX3s.match(/<input[^>]*preset[^>]*>/));
+check('默认（未改面板）勾选为 checked',
+  /data-opt-id="preset"[^>]*checked/.test(htmlX3s) || /checked[^>]*data-opt-id="preset"/.test(htmlX3s));
+check('默认值提示显示「开」', htmlX3s.indexOf('默认:开') !== -1);
+check('说明文案带掉电原子保护字样', htmlX3s.indexOf('掉电原子') !== -1);
+
+console.log('\n[2] 面板把 preset 关掉 → 控件必须变为未勾选');
+const htmlOff = run('x3s', { x3s: { preset: false } });
+check('preset 控件不再 checked',
+  !/data-opt-id="preset"[^>]*checked/.test(htmlOff) && !/checked[^>]*data-opt-id="preset"/.test(htmlOff));
+check('其它选项仍正常渲染（min_power 下拉在）', htmlOff.indexOf('data-opt-id="min_power"') !== -1);
+
+console.log('\n[3] X3 Pro（不支持预设）不得凭空出现 preset 控件');
+const htmlPro = run('x3pros');
+check('无 preset 控件', htmlPro.indexOf('data-opt-id="preset"') === -1);
+check('仍渲染 led_prog 开关', htmlPro.indexOf('data-opt-id="led_prog"') !== -1);
+
+console.log('\n[4] 取值读取走 getDeviceOptionValue（面板值优先于默认值）');
+const PRESET_SPEC = { id: 'preset', type: 'bool', default: true };
+const apiDefault = makeApi('x3s', {});
+check('面板为空 → 取默认值 true', apiDefault.getDeviceOptionValue('x3s', PRESET_SPEC) === true);
+const apiOff = makeApi('x3s', { x3s: { preset: false } });
+check('面板设 false → 取 false', apiOff.getDeviceOptionValue('x3s', PRESET_SPEC) === false);
+
+console.log('\n[5] 全机型矩阵：有预设引擎 ⇔ 面板必须有开关（否则用户永远关不掉）');
+const allIds = Object.keys(DEVICES);
+for (const did of allIds) {
+  const row = DEVICES[did];
+  const hasOpt = (row.options || []).some((o) => o && o.id === 'preset');
+  const rendered = run(did).indexOf('data-opt-id="preset"') !== -1;
+  const label = did + (row.has_preset_engine ? '（有预设引擎）' : '（无预设引擎）');
+  check(label + ' → 选项声明=' + hasOpt + ' 渲染=' + rendered,
+    hasOpt === row.has_preset_engine && rendered === hasOpt,
+    '引擎=' + row.has_preset_engine + ' 声明=' + hasOpt + ' 渲染=' + rendered);
+}
+
+console.log('\n结果: ' + passed + ' passed, ' + failed + ' failed');
+process.exit(failed ? 1 : 0);

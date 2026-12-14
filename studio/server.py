@@ -207,8 +207,12 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
 
     if "unlock_1024" in opt_ids or "min_power_level" in opt_ids or "1/8192" in text or "1/1024" in text or "1/512" in text:
         features.append({
-            "name": "超低功率解锁 (1/256..1/8192)",
-            "effect": "解锁大光圈近距补光所需的 1/512、1/1024 及自定义 1/2048..1/8192 超微弱功率档位，避免高感/大光圈过曝。",
+            "name": "超低功率解锁 (至 1/8192)",
+            "effect": (
+                "解锁 1/1024 及自定义 1/2048..1/8192 超微弱功率档位，避免高感/大光圈过曝；"
+                "原厂下限随机型不同（X3 系 / X3 Pro 为 1/512，X2T / XProII 为 1/256，"
+                "部分灯体为 1/1024），补丁只允许在各自原厂下限之下继续下探，不改动原厂档语义。"
+            ),
         })
 
     if "overdrive_11" in opt_ids or "overdrive_level" in opt_ids or "1.3/1" in text or "1.1/1" in text:
@@ -1482,8 +1486,17 @@ class Handler(BaseHTTPRequestHandler):
                         patched, _patch_log = _call_with_options(mod.apply, src, key_val, dev_options=dev_opts)
                 except (common.PatchError, ValueError) as exc:
                     raise ApiError(str(exc), status=400)
-                if len(patched) != len(src):
-                    raise ApiError(f"{device_id} 补丁异常改变了镜像长度（{len(src)} -> {len(patched)}）")
+                # 断言必须对齐该机型的声明输出长度 out_size，而不是原厂长度：
+                # 多数机型是原位补丁（out_size == len(src)），但 AD100ProII 的 apply 会
+                # 把镜像扩容（357004 -> 368640）写入追加段。此前这里写死 len(src)，
+                # 导致 AD100ProII 走直刷恒报「补丁异常改变了镜像长度」。
+                # /api/generate 用的是 out_size，两条路径必须一致。
+                out_size = info.get("out_size", len(src))
+                if len(patched) != out_size:
+                    raise ApiError(
+                        f"{device_id} 补丁异常改变了镜像长度（原厂 {len(src)} -> 实际 {len(patched)}，"
+                        f"期望 {out_size}）"
+                    )
                 out_bytes = patched
                 tpl = info.get("out_name", "%s_key{key:04X}.bin" % device_id)
                 if hasattr(common, "format_out_name") and hasattr(common, "normalize_options"):

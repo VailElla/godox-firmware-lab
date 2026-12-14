@@ -419,6 +419,49 @@ _MIN_POWER_MAP: dict[str, tuple[int, int]] = {
 }
 _MAX_CODE_TO_MIN_POWER: dict[int, str] = {v[0]: k for k, v in _MIN_POWER_MAP.items()}
 
+# X2T / XProII 专用的 min_power 选项声明（**不得复用** ext_8192.X3_MIN_POWER_OPTION）。
+#
+# 历史与约束：X3 系列在原厂镜像实测（X3-S V1.25 / X3-C V1.38）中滚轮只有
+# 1/128、1/256、1/512 三档、boot_clamp 立即数 0x3B，因此那边的枚举改用 "stock"
+# 表示原厂 1/512，并移除了独立的 "256"/"512" 值（见 ext_8192.X3_MIN_POWER_OPTION）。
+# 但本模块服务的 16 款 trigger（x2tc/x2tn/x2tf/x2to/x2tp/x2ts 及其变体 +
+# xpro2c/xpro2n/xpro2s/xpro2f/xpro2o/xpro2l）没有 boot_clamp 这一层，档位由
+# _MIN_POWER_MAP 直接给功率码，且该表只认原六档、不认 "stock"。
+#
+# 若图省事共享 X3 的那份声明，UI 会给出 "stock" 而这个值在 _parse_power_options
+# 里必然抛 ValueError（normalize_options 判合法 → 直达设备层 → 整单 400 / CLI 报错），
+# 同时 "512" 会从枚举里消失、无法显式选择。故此处保留 2026-12-10 之前语义的
+# 独立声明：六档、1/256 标为原厂范围、产物名后缀 min256/min512。
+# 契约测试见 studio/tests/test_api.py::test_min_power_option_contract。
+X2T_MIN_POWER_OPTION = {
+    "id": "min_power",
+    "label": "最低功率下限（1/256 原厂 ~ 1/8192 实验）",
+    "description": (
+        "自定义机内 Min.Power 滚轮与功率调节可下探的最低档位："
+        "【1/256】为原厂默认范围；【1/512】【1/1024】适配多数增强灯固件（默认 1/1024）；"
+        "【1/2048 / 1/4096 / 1/8192】为高风险实验性超低功率档位（小数 -1.0~-3.0），需搭配支持对应档位的闪光灯固件；"
+        "灯端试刷如遇黑屏不开机或芯片位置发热，请立即拔电池断电并回刷稳定版。"
+    ),
+    "type": "enum",
+    "choices": [
+        {"value": "256", "label": "1/256（原厂范围）"},
+        {"value": "512", "label": "1/512"},
+        {"value": "1024", "label": "1/1024（默认）"},
+        {"value": "2048", "label": "1/2048（实验·高风险）"},
+        {"value": "4096", "label": "1/4096（实验·高风险）"},
+        {"value": "8192", "label": "1/8192（实验·高风险）"},
+    ],
+    "default": "1024",
+    "filename_tag": {
+        "256": "min256",
+        "512": "min512",
+        "1024": "",
+        "2048": "2048",
+        "4096": "4096",
+        "8192": "8192",
+    },
+}
+
 
 def _supports_custom_power(spec: TriggerSpec) -> bool:
     return bool(spec.x2t_enabled or spec.xpro_kind == "xpro2")
@@ -547,7 +590,7 @@ def make_device_dict(spec: TriggerSpec) -> dict:
     if spec.xpro_cc_init_fn or spec.x2t_enabled:
         opts_list = [antireplay.ANTI_REPLAY_OPTION, _TX_ID_ENUM_OPTION]
         if _supports_custom_power(spec):
-            opts_list.append(dict(ext_8192.X3_MIN_POWER_OPTION))
+            opts_list.append(dict(X2T_MIN_POWER_OPTION))
             opts_list.append(dict(ext_8192.OVERDRIVE_LEVEL_OPTION))
         if spec.device_id in trigger_native_ttl.SUPPORTED_DEVICE_IDS:
             opts_list.append(trigger_native_ttl.make_native_ttl_option(spec.device_id))

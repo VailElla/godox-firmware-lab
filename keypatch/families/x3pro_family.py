@@ -58,6 +58,7 @@ AR_SEQ_RAM = 0x2000109E             # 抗重放 6-bit 滚动序号（0..63）
 KEY_UI_READY_RAM = 0x2000109F       # SetView_DistanceView 独立 KEY 控件初始化完成标志
 PRESET_FROM_DRAWER_RAM = 0x200010A1 # 1=从下滑菜单进入 SetView_PresetView（退出直返主屏），0=从设置页进入（退出回设置页）
 DRAWER_PRESET_REQ_RAM = 0x200010A2  # 1=旋钮在下滑菜单第 10 项「预设」按下确认，由 Screen1_1View::handleTickEvent 消费
+AR_PHY_CACHE_RAM = 0x200010A4       # u32: 抗重放 CC2500 温缓存签名 ((ch<<16)|(id<<8)|0xA5)，0=原厂 PHY；热路径零 SCAL 达成 1/250s 全速同步
 PRESET_ITEM_RAM = 0x20182000        # 下滑菜单第 4 行原生 SetView_Item 对象（~0x3E4 B，0x20180000..0x20180FFF 为 led_prog，此区全 5 版 100% 空闲）
 PAGE_ID_RAM = 0x20000087            # 全 5 版统一全局当前页 ID（0=主屏, 1=设置, 0x0D=预设）
 
@@ -106,9 +107,10 @@ class X3ProExtras:
     gc_shift: int                # GroupCard 相对 X3Pro-C 的字段偏移（C=0, S/N/F/O=0x58）
     pm_fn: int                   # Screen1_1View::vt[+0x60] 触摸 +/- 功率调整入口
     fmt_fn: int                  # Screen1_1View::vt[+0x5c] 功率数字格式化入口
-    # 版本号原位槽（8B: 'v1.xx\0\0\0' -> 'v9.1.2\0\0'）
+    # 版本号原位槽与唯一版本字符串指针（保留 ver_addr 原串不覆写，避免 ARM 编译器尾合并共享 '2'/'4'/'8' 被破坏成 '.2'！）
     ver_addr: int = 0
     ver_orig: bytes = b""
+    ver_ptr_addr: int = 0
     # 独立第 15 项设置入口（锁频模式 / KEY Mode）+ 双模 SetView_DistanceView + 持久化/主屏 tick 同步
     unpack_settings: int = 0
     unpack_orig: bytes = b""
@@ -141,10 +143,13 @@ class X3ProExtras:
     fmt_orig_tid: int = 0
     fmt_small_tid: int = 0
     fmt_ta_delta: int = 0x621C
-    # 抗重放 CC2500 32 信道表 + 抗重放行通配符 tid
+    # 抗重放 CC2500 32 信道表 + 抗重放行通配符 tid + 温缓存低延迟同步钩子
     freq_f2_tbl: int = 0
     freq_f1_tbl: int = 0
     freq_f0_tbl: int = 0
+    set_ch_fn: int = 0           # CC2500 set_channel 入口 (10 b5 04 46)，切换信道时失效 AR_PHY_CACHE_RAM
+    prearm_fn: int = 0           # hotshoe_prearm 入口 (30 b5 01 24)，AR=1 时阻断 1B 0xD5 盲闪预装
+    delay_us_tim: int = 0        # 硬件定时器精确微秒延时（用于 AR 精确 900us 发包窗口）
     f43_wc_tid: int = 0
     fdist_wc_tid: int = 0
     font4_n: int = 3
@@ -1065,7 +1070,10 @@ def build_font_extension(orig_image: bytes, base: int, glist_va: int, gdata_va: 
 # ===========================================================================
 _X3PRO_MIN_POWER_MAP: dict[str, tuple[int, int]] = {
     # key -> (n_stops, max_pwr_code)
-    "256":  (2, 0x50),
+    # X3 Pro 无 boot_clamp 函数：原厂「3 档」即 1/128~1/512，等价于 X3 系列的
+    # "stock"（原厂 1/512 下限）。因此不设独立 "stock" 键，由
+    # _resolve_x3pro_power_opts 把 stock 归一化到 "512"，
+    # 否则两个键 n_stops 同为 3 会撞坏 _X3PRO_NSTOPS_TO_MINP 反查表。
     "512":  (3, 0x5A),
     "1024": (4, 0x64),
     "2048": (5, 0x6E),
@@ -1091,6 +1099,9 @@ _STEP_SETUP_SPECS: dict[str, tuple[int, str, int]] = {
 def _resolve_x3pro_power_opts(min_power: str = "1024",
                               overdrive_level: str = "1.1") -> tuple[str, int, int, str, bool]:
     mp = str(min_power or "1024").strip()
+    # 统一 min_power 枚举里的 "stock"（=原厂 1/512）在 X3 Pro 上等价于 512 档
+    if mp == "stock":
+        mp = "512"
     if mp not in _X3PRO_MIN_POWER_MAP:
         mp = "1024"
     n_stops, max_pwr = _X3PRO_MIN_POWER_MAP[mp]
@@ -1123,6 +1134,12 @@ def build_extras_blob(ex: X3ProExtras, orig_image: bytes, base: int,
         return s + b"\x00" * (size - len(s))
 
     # ---- 先放短常量字符串（4B 对齐，后续直接 movw/movt 零前向引用）----
+    if ex.ver_ptr_addr:
+        while len(a.buf) % 4:
+            a.emit(b"\xff")
+        info["str_fw_ver"] = a.here()
+        a.emit(FW_VER_BRAND)                      # 8 B "v9.1.2\0\0"（独立副本，绝不覆写原厂尾合并字符串）
+
     str_topbar_key = 0
     if touch_ui:
         while len(a.buf) % 4:
@@ -1901,10 +1918,19 @@ def build_extras_regions(ex: X3ProExtras, orig_image: bytes, base: int,
         return asm.build()
 
     if ex.ver_addr and ex.ver_orig:
-        regions.append((
-            ex.ver_addr, ex.ver_orig, FW_VER_BRAND,
-            "固件版本号原位升级 %r -> 'v9.1.2'" % ex.ver_orig.rstrip(b"\x00").decode("ascii", errors="replace"),
-        ))
+        if ex.ver_ptr_addr and extra_info.get("str_fw_ver"):
+            regions.append((
+                ex.ver_ptr_addr,
+                struct.pack("<I", ex.ver_addr),
+                struct.pack("<I", extra_info["str_fw_ver"]),
+                "固件版本号指针 0x%08X 重指代码洞 'v9.1.2' (0x%08X)，保留原厂 0x%08X 尾合并串零破坏"
+                % (ex.ver_ptr_addr, extra_info["str_fw_ver"], ex.ver_addr),
+            ))
+        else:
+            regions.append((
+                ex.ver_addr, ex.ver_orig, FW_VER_BRAND,
+                "固件版本号原位升级 %r -> 'v9.1.2'" % ex.ver_orig.rstrip(b"\x00").decode("ascii", errors="replace"),
+            ))
 
     if touch_ui:
         f4_gl, f4_gd, f4_n = extra_info["font4_meta"]
@@ -2245,6 +2271,10 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
 
     # 1) 同步字函数分流（CH + ID 双区分：KEY_ON != 0 时 SYNC = KEY ^ (ID & 0x7F)）
     a.label("inj_sync")
+    if eff_ar:
+        _emit_addr(3, AR_PHY_CACHE_RAM)
+        a.movs(2, 0)
+        a.str_imm(2, 3, 0)               # 同步字重写/初始化时失效 AR PHY 温缓存
     _emit_addr(3, flag_ram)
     a.ldrb(3, 3)
     a.cmp_imm(3, 0)
@@ -2324,7 +2354,9 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
         a.movs(2, 0)
         a.strb(2, 5, 0)              # state = 0
         a.b_w(spec.rf_pump_epi)
-        a.label("pump_c0_no_ar")
+    a.label("pump_c0_no_ar")
+    if eff_ar:
+        a.bl("ar_ensure_stock_phy")
     _emit_addr(3, spec.rf_dual_ram)
     a.ldrb(0, 3)
     a.cmp_imm(0, 0)
@@ -2336,6 +2368,8 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
     a.movs(0, 0)
     a.strb(0, 3)
     a.label("pump_c0_ord")
+    if eff_ar:
+        a.bl("ar_ensure_stock_phy")
     a.bl("set_ord")
     a.label("pump_c0_ret")
     a.emit(spec.rf_pump_c0_orig)      # cpsid i; movs r2, #1
@@ -2450,9 +2484,11 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
     _emit_addr(3, spec.tx_buf)
     a.strh(5, 3, 0)
     a.b_w("btn_rf_done")
-    # 关闭：静默立即切回普通 SYNC
+    # 关闭：静默立即切回普通 SYNC（若先前处于 AR 温缓存态则恢复原厂 CC2500 PHY）
     a.label("btn_rf_off")
     a.bl(spec.radio_wake)
+    if eff_ar:
+        a.bl("ar_ensure_stock_phy")
     a.bl("set_ord")
     _emit_addr(3, spec.busy_flag)
     a.movs(0, 0)
@@ -2491,11 +2527,84 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
         a.bl("ar_wreg1")
         a.pop(0x10, pc=True)
 
-        # 主函数：ar_send_frame(r0 = u32 payload4_le)
+        # 辅助 3：退出 AR 模式前懒恢复原厂 CC2500 PHY（热路径 AR_PHY_CACHE_RAM==0 仅 4 条指令直返，零开销）
+        ar_delay_fn = ex.delay_us_tim or spec.delay_us
+        a.label("ar_ensure_stock_phy")
+        _emit_addr(3, AR_PHY_CACHE_RAM)
+        a.ldr_imm(2, 3, 0)
+        a.cmp_imm(2, 0)
+        a.bne("ar_rst_do")
+        a.bx_lr()
+        a.label("ar_rst_do")
+        a.push(0x30, lr=True)        # push {r4, r5, lr} -> wait 12B, push {r4, r5, r6, lr} for 8B align
+        a.sub_sp(4)
+        a.movs(2, 0)
+        a.str_imm(2, 3, 0)               # 清 AR_PHY_CACHE_RAM = 0
+        a.movs(0, 0x36)              # SIDLE
+        a.bl(spec.strobe)
+        a.movs(0, 0x08)
+        a.movs(1, 0x00)
+        a.bl("ar_wreg1")             # PKTCTRL0 = 0x00
+        a.movs(0, 0x06)
+        a.movs(1, 4)
+        a.bl("ar_wreg1")             # PKTLEN = 4
+        _emit_addr(3, spec.settings)
+        a.ldrb(5, 3, 0)
+        a.and_imm(5, 5, 0x1F)
+        _emit_addr(1, ex.freq_f2_tbl)
+        a.ldrb_reg(4, 1, 5)
+        a.lsls_imm(4, 4, 16)
+        _emit_addr(1, ex.freq_f1_tbl)
+        a.ldrb_reg(2, 1, 5)
+        a.lsls_imm(2, 2, 8)
+        a.orrs(4, 2)
+        _emit_addr(1, ex.freq_f0_tbl)
+        a.ldrb_reg(2, 1, 5)
+        a.orrs(4, 2)
+        a.mov(0, 4)
+        a.bl("ar_set_freq")          # 恢复原厂 FREQ2/1/0
+        a.movs(0, 0x33)              # SCAL
+        a.bl(spec.strobe)
+        a.movw(0, 700)
+        a.bl(ar_delay_fn)
+        a.movs(0, 0x36)              # SIDLE
+        a.bl(spec.strobe)
+        a.add_sp(4)
+        a.pop(0x30, pc=True)
+
+        # 辅助 4：set_channel 入口钩子（切信道/重初始化时失效 AR_PHY_CACHE_RAM）
+        if ex.set_ch_fn:
+            a.label("inj_set_ch")
+            a.push(0x10, lr=True)    # 原 push {r4, lr}
+            a.mov(4, 0)              # 原 mov r4, r0
+            _emit_addr(3, AR_PHY_CACHE_RAM)
+            a.movs(2, 0)
+            a.str_imm(2, 3, 0)
+            a.b_w(ex.set_ch_fn + 4)
+
+        # 辅助 5：hotshoe_prearm 守卫（KEY=1 && AR=1 时阻断 1B 0xD5 盲闪预装，确保快门直走极速 12B SPECK）
+        if ex.prearm_fn:
+            a.label("inj_ar_prearm_guard")
+            _emit_addr(3, flag_ram)
+            a.ldrb(2, 3, 0)
+            a.cmp_imm(2, 0)
+            a.beq("ar_pre_orig")
+            _emit_addr(3, AR_ON_FLAG_RAM)
+            a.ldrb(2, 3, 0)
+            a.cmp_imm(2, 0)
+            a.beq("ar_pre_orig")
+            a.bx_lr()
+            a.label("ar_pre_orig")
+            a.push(0x30, lr=True)    # 原 push {r4, r5, lr}
+            a.bl("ar_ensure_stock_phy")
+            a.movs(4, 1)             # 原 movs r4, #1
+            a.b_w(ex.prearm_fn + 4)
+
+        # 主函数：ar_send_frame(r0 = u32 payload4_le) —— 温缓存零 SCAL 极速发射（支持 1/250s 全速同步）
         freq_delta_u24 = antireplay.derive_cc2500_freq_delta(key) & 0xFFFFFF
         a.label("ar_send_frame")
         a.push(0xF8, lr=True)        # push {r3, r4, r5, r6, r7, lr} (24B, 8B 对齐)
-        a.sub_sp(32)                 # [sp+0..11]=frame12, [sp+12..19]=xy, [sp+24]=ch_idx
+        a.sub_sp(32)                 # [sp+0..11]=frame12, [sp+12..19]=xy, [sp+24]=ch_idx, [sp+28]=rf_id
         a.mov(4, 0)                  # r4 = payload4
         _emit_addr(3, spec.settings)
         a.ldrb(0, 3, 0)              # SETTINGS[0] = ch_idx (0..31)
@@ -2503,6 +2612,7 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
         a.str_sp(0, 24)
         a.ldrb(6, 3, spec.id_off)    # r6 = rf_id (0..99)
         a.and_imm(6, 6, 0x7F)
+        a.str_sp(6, 28)
 
         # 取并推进 (EPOCH, SEQ) -> ctr24 (r5)
         _emit_addr(1, AR_EPOCH_RAM)
@@ -2589,8 +2699,24 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
         a.eors(2, 3)                 # tag = tag_lo ^ tag_hi
         a.str_sp(2, 8)               # frame[8..11] = TAG
 
-        # 计算原厂 freq24 (r6) 与密钥频偏 freq_ar (r7)
+        # 三层物理反制 CC2500 温缓存发射序列：
+        #   - 冷路径（首次/换信道/换 ID/切回 AR）：写 SYNC=KEY^ID + 偏移 FREQ + WHITE_DATA=1 + PKTLEN=12 + SCAL(700us) 并登记缓存；
+        #   - 热路径（后续全部连拍与快门引闪帧）：CC2500 已锁定校准在 AR 频点与 12B 白化态，直接跳过 SCAL/写频点，
+        #     ~40us 即起跳 STX，且发完不回刷原厂 SCAL（退出 AR 时由 ar_ensure_stock_phy 懒还原），消除 1/125s~1/250s 同步延迟！
+        a.bl(spec.radio_wake)
         a.ldr_sp(5, 24)              # r5 = ch_idx (0..31)
+        a.ldr_sp(6, 28)              # r6 = rf_id (0..127)
+        a.lsls_imm(4, 5, 16)
+        a.lsls_imm(1, 6, 8)
+        a.orrs(4, 1)
+        a.movs(1, 0xA5)
+        a.orrs(4, 1)                 # r4 = want_cache = (ch<<16)|(id<<8)|0xA5
+        _emit_addr(3, AR_PHY_CACHE_RAM)
+        a.ldr_imm(0, 3, 0)
+        a.cmp_reg(0, 4)
+        a.beq("ar_phy_warm")
+
+        # 冷路径：计算偏移后频点并校准一次 CC2500
         _emit_addr(1, ex.freq_f2_tbl)
         a.ldrb_reg(6, 1, 5)
         a.lsls_imm(6, 6, 16)
@@ -2602,10 +2728,7 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
         a.ldrb_reg(2, 1, 5)
         a.orrs(6, 2)                 # r6 = factory freq24
         _emit_addr(7, freq_delta_u24)
-        a.add_reg(7, 6, 7)           # r7 = (freq24 + delta) (ar_set_freq 仅取低 24-bit)
-
-        # 三层物理反制 CC2500 发送序列：SYNC=KEY^ID + 频偏 + WHITE_DATA=1 + PKTLEN=12 + 严格纯单发
-        a.bl(spec.radio_wake)
+        a.add_reg(7, 6, 7)           # r7 = (freq24 + delta)
         a.bl("set_key")
         a.movs(0, 0x36)              # SIDLE
         a.bl(spec.strobe)
@@ -2620,7 +2743,11 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
         a.movs(0, 0x33)              # SCAL
         a.bl(spec.strobe)
         a.movw(0, 700)
-        a.bl(spec.delay_us)
+        a.bl(ar_delay_fn)
+        _emit_addr(3, AR_PHY_CACHE_RAM)
+        a.str_imm(4, 3, 0)               # 登记温缓存签名，后续所有帧零 SCAL 发射！
+
+        a.label("ar_phy_warm")
         _emit_addr(0, TX_RF_SW_GPIO)
         a.movs(1, 1)
         a.movs(2, 1)
@@ -2635,8 +2762,8 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
         a.bl(spec.write_reg)         # TXFIFO 12B burst
         a.movs(0, 0x35)              # STX
         a.bl(spec.strobe)
-        a.movw(0, 1200)
-        a.bl(spec.delay_us)
+        a.movw(0, 900)
+        a.bl(ar_delay_fn)            # 精确 900us（完整覆盖 640~768us 12B 空口 + ~80us 起振）
         a.movs(0, 0x3B)              # SFTX
         a.bl(spec.strobe)
         a.movs(0, 0x36)              # SIDLE
@@ -2649,22 +2776,6 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
         a.movs(1, 2)
         a.movs(2, 0)
         a.bl(spec.gpio_write)
-
-        # 立即恢复原厂 CC2500 寄存器（PKTCTRL0=0x00, PKTLEN=4, 原厂 FREQ2/1/0, SCAL, SIDLE）
-        a.movs(0, 0x08)
-        a.movs(1, 0x00)
-        a.bl("ar_wreg1")
-        a.movs(0, 0x06)
-        a.movs(1, 4)
-        a.bl("ar_wreg1")
-        a.mov(0, 6)
-        a.bl("ar_set_freq")
-        a.movs(0, 0x33)
-        a.bl(spec.strobe)
-        a.movw(0, 700)
-        a.bl(spec.delay_us)
-        a.movs(0, 0x36)
-        a.bl(spec.strobe)
         _emit_addr(1, spec.busy_flag)
         a.movs(0, 0)
         a.strb(0, 1, 0)
@@ -2709,6 +2820,8 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
             _emit_addr(2, AR_SEQ_RAM)
             a.movs(3, 0)
             a.strb(3, 2, 0)
+            _emit_addr(2, AR_PHY_CACHE_RAM)
+            a.str_imm(3, 2, 0)           # 开机清零 AR PHY 温缓存
             _emit_addr(2, AR_EPOCH_RAM)
             a.ldrh(3, 2, 0)
             a.cmp_imm(3, 0)
@@ -3935,6 +4048,8 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
         a.label(label)
         a.push(0x10, lr=True)        # 原 push {r4, lr}
         a.bl(spec.radio_wake)        # 原 bl RADIO_WAKE
+        if eff_ar:
+            a.bl("ar_ensure_stock_phy")
         a.bl("set_key" if is_key else "set_ord")
         a.b_w(resume)
 
@@ -4014,8 +4129,13 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
     }
     if eff_ar:
         layout["ar_send_frame"] = a.labels["ar_send_frame"]
+        layout["ar_ensure_stock_phy"] = a.labels["ar_ensure_stock_phy"]
         layout["ar_k128"] = ar_k128_va
         layout["speck64_128_enc"] = speck_va
+        if ex is not None and ex.set_ch_fn:
+            layout["inj_set_ch"] = a.labels["inj_set_ch"]
+        if ex is not None and ex.prearm_fn:
+            layout["inj_ar_prearm_guard"] = a.labels["inj_ar_prearm_guard"]
     if eff_ded_ui:
         for k in (
             "inj_unpack_sanitize", "inj_sv_ctor_tail", "inj_sv_setup_tail",
@@ -4090,6 +4210,17 @@ def _patched_regions(spec: X3ProSpec, key: int, touch_ui: bool = True,
          "同步字函数 0x%08X 10B 改写：KEY_ON -> KEY^(ID&0x7F)，否则原厂 50024/(ID+1)"
          % spec.sync_patch_addr),
     ]
+    if layout.get("eff_ar") and ex is not None:
+        if ex.set_ch_fn and "inj_set_ch" in layout:
+            regions.append((
+                ex.set_ch_fn, bytes.fromhex("10b50446"), _bw(ex.set_ch_fn, layout["inj_set_ch"]),
+                "set_channel(0x%08X) -> inj_set_ch（切信道时失效 AR_PHY_CACHE_RAM 温缓存）" % ex.set_ch_fn,
+            ))
+        if ex.prearm_fn and "inj_ar_prearm_guard" in layout:
+            regions.append((
+                ex.prearm_fn, bytes.fromhex("30b50124"), _bw(ex.prearm_fn, layout["inj_ar_prearm_guard"]),
+                "hotshoe_prearm(0x%08X) -> inj_ar_prearm_guard（AR=1 阻断 1B 0xD5 盲闪预装，保证快门直走 12B SPECK 温缓存极速发射）" % ex.prearm_fn,
+            ))
     if not (eff_ded_ui and ex is not None):
         # 仅在关闭触摸屏独立 KEY Mode（touch_ui=False）时才回退劫持 PA6 长按作为物理开关；
         # 默认独立触摸屏模式下 100% 保留原厂开关键（PA6）长按关机功能！
@@ -4522,7 +4653,7 @@ def _uc_run(spec: X3ProSpec, image: bytes, entry: int, regs: dict | None = None,
             seq.append(("strobe", _uc.reg_read(UC_ARM_REG_R0) & 0xFF))
         elif address == spec.radio_wake:
             _uc.mem_write(spec.busy_flag, b"\x01")
-        elif address in (spec.delay_us, spec.gpio_write, spec.screen_click_fn):
+        elif address in (spec.delay_us, spec.gpio_write, spec.screen_click_fn) or (spec.extras and spec.extras.delay_us_tim and address == spec.extras.delay_us_tim):
             pass
         elif address == spec.gpio_read:
             _uc.reg_write(UC_ARM_REG_R0, 0 if gpio_pressed else 1)
@@ -5345,7 +5476,7 @@ def _check_dedicated_key_ui_and_dist(spec: X3ProSpec, patched: bytes, key: int,
             d_calls.append(("di_setid", _u.reg_read(UC_ARM_REG_R0), _u.reg_read(UC_ARM_REG_R1)))
         elif addr == ex.inv_fn:
             d_calls.append(("inv", _u.reg_read(UC_ARM_REG_R0)))
-        elif addr in (spec.write_reg, spec.strobe, spec.delay_us, spec.gpio_write, spec.screen_click_fn):
+        elif addr in (spec.write_reg, spec.strobe, spec.delay_us, spec.gpio_write, spec.screen_click_fn) or (ex.delay_us_tim and addr == ex.delay_us_tim):
             pass
         elif addr == spec.radio_wake:
             _u.mem_write(spec.busy_flag, b"\x01")
@@ -5731,17 +5862,19 @@ def _check_anti_replay_tx(spec: X3ProSpec, patched: bytes, key: int,
     out: list[tuple[bool, str]] = []
 
     def _run_ar_case(entry: int, ch_idx: int, ident: int, payload4: bytes,
-                     epoch: int, seq_in: int, is_pump: bool = False) -> dict:
+                     epoch: int, seq_in: int, is_pump: bool = False,
+                     init_phy_cache: int = 0, ar_on: int = 1, key_on: int = 1) -> dict:
         uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         uc.mem_map(UC_FLASH, UC_FLASH_SIZE)
         uc.mem_map(UC_RAM, UC_RAM_SIZE)
         uc.mem_write(spec.base, patched)
         uc.mem_write(UC_SENTINEL, bytes.fromhex("fee7"))
         uc.mem_write(spec.settings, bytes([ch_idx & 0x1F, ident & 0xFF, 0, 3]))
-        uc.mem_write(flag_ram, b"\x01")
-        uc.mem_write(AR_ON_FLAG_RAM, b"\x01")
+        uc.mem_write(flag_ram, bytes([key_on]))
+        uc.mem_write(AR_ON_FLAG_RAM, bytes([ar_on]))
         uc.mem_write(AR_EPOCH_RAM, struct.pack("<H", epoch))
         uc.mem_write(AR_SEQ_RAM, bytes([seq_in & 0x3F]))
+        uc.mem_write(AR_PHY_CACHE_RAM, struct.pack("<I", init_phy_cache))
         uc.mem_write(FORCE_SAVE_RAM, b"\x00")
         uc.mem_write(spec.busy_flag, b"\x00")
         uc.mem_write(spec.rf_dual_ram, b"\x00")
@@ -5752,6 +5885,10 @@ def _check_anti_replay_tx(spec: X3ProSpec, patched: bytes, key: int,
         fifos: list[bytes] = []
         syncs: list[int] = []
         strobes: list[int] = []
+        delays: list[int] = []
+        ar_dly_addrs = {spec.delay_us}
+        if ex.delay_us_tim:
+            ar_dly_addrs.add(ex.delay_us_tim)
 
         def _hk(_u, addr, _sz, _ud):
             if addr == UC_SENTINEL:
@@ -5771,7 +5908,9 @@ def _check_anti_replay_tx(spec: X3ProSpec, patched: bytes, key: int,
                 strobes.append(_u.reg_read(UC_ARM_REG_R0) & 0xFF)
             elif addr == spec.radio_wake:
                 _u.mem_write(spec.busy_flag, b"\x01")
-            elif addr in (spec.delay_us, spec.gpio_write):
+            elif addr in ar_dly_addrs:
+                delays.append(_u.reg_read(UC_ARM_REG_R0) & 0xFFFF)
+            elif addr == spec.gpio_write:
                 pass
             else:
                 return
@@ -5800,6 +5939,8 @@ def _check_anti_replay_tx(spec: X3ProSpec, patched: bytes, key: int,
             "fifos": fifos,
             "syncs": syncs,
             "strobes": strobes,
+            "delays": delays,
+            "phy_cache_after": struct.unpack("<I", uc.mem_read(AR_PHY_CACHE_RAM, 4))[0],
             "epoch_after": struct.unpack("<H", uc.mem_read(AR_EPOCH_RAM, 2))[0],
             "seq_after": uc.mem_read(AR_SEQ_RAM, 1)[0],
             "force_save": uc.mem_read(FORCE_SAVE_RAM, 1)[0],
@@ -5807,20 +5948,21 @@ def _check_anti_replay_tx(spec: X3ProSpec, patched: bytes, key: int,
             "tail": uc.mem_read(spec.rf_head_ram + 1, 1)[0],
         }
 
-    # 校验 CC2500 物理层反制 + 12B SPECK 验签（TX4 / TX2 / RF_PUMP + 64 闪进位）
+    # 校验 CC2500 物理层反制 + 温缓存低延迟 + 12B SPECK 验签（TX4 / TX2 / RF_PUMP + 64 闪进位）
     cases = [
         ("TX4(CH1,ID=5)", spec.tx4, 0, 5, b"\xa9\x00\xd1\x32", 7, 3, False),
         ("TX2(CH16,ID=37)", spec.tx2, 15, 37, b"\xd5\x09\x00\x00", 12, 19, False),
         ("RF_PUMP(CH32,ID=99)", spec.rf_pump, 31, 99, b"\xa9\x05\xd8\x38", 20, 63, True),
     ]
     for tag, fn, ch_idx, ident, payload4, ep, sq, is_pump in cases:
-        r = _run_ar_case(fn, ch_idx, ident, payload4, ep, sq, is_pump=is_pump)
+        r = _run_ar_case(fn, ch_idx, ident, payload4, ep, sq, is_pump=is_pump, init_phy_cache=0)
         exp_payload = payload4[:2] + b"\x00\x00" if fn == spec.tx2 else payload4
         exp_ctr = ((ep << 6) | sq) & 0xFFFFFF
+        want_cache = ((ch_idx & 0x1F) << 16) | ((ident & 0x7F) << 8) | 0xA5
         # 1) 严格纯单发 + 12B 长度 + unpack_secure_frame 100% 验签通过
         dec = (antireplay.unpack_secure_frame(key, r["fifos"][0], channel=ch_idx + 1, rf_id=ident)
                if len(r["fifos"]) == 1 else {"ok": False, "reason": "fifo_cnt_%d" % len(r["fifos"])})
-        # 2) CC2500 物理层反制寄存器写入与恢复检验
+        # 2) 冷路径：首次校准一次 CC2500 物理层反制寄存器并登记温缓存（发完不再二次 SCAL 还原）
         orig_f2 = patched[_off(spec, ex.freq_f2_tbl) + ch_idx]
         orig_f1 = patched[_off(spec, ex.freq_f1_tbl) + ch_idx]
         orig_f0 = patched[_off(spec, ex.freq_f0_tbl) + ch_idx]
@@ -5832,11 +5974,13 @@ def _check_anti_replay_tx(spec: X3ProSpec, patched: bytes, key: int,
         f0_seq = [d[0] for reg, d in r["wregs"] if reg == 0x0F]
         cc_ok = (
             r["syncs"] == [common.private_sync(key, ident)]
-            and pktctrl_seq == [0x40, 0x00]
-            and pktlen_seq == [12, 4]
-            and f2_seq == [ar_f2, orig_f2]
-            and f1_seq == [ar_f1, orig_f1]
-            and f0_seq == [ar_f0, orig_f0]
+            and pktctrl_seq == [0x40]
+            and pktlen_seq == [12]
+            and f2_seq == [ar_f2]
+            and f1_seq == [ar_f1]
+            and f0_seq == [ar_f0]
+            and r["strobes"].count(0x33) == 1
+            and r["phy_cache_after"] == want_cache
             and r["busy"] == 0
         )
         # 3) 滚动计数推进 & 64 闪进位检验
@@ -5854,10 +5998,54 @@ def _check_anti_replay_tx(spec: X3ProSpec, patched: bytes, key: int,
             and dec.get("tx_id") == (tx_id & 3)
             and cc_ok and ctr_adv_ok
         )
-        out.append((ok, "抗重放 %s: 纯单发12B=%s SPECK验签=%s(ctr=%d,tx_id=%d) WHITE/PKTLEN12/频偏+恢复=%s 进位(ep=%d,seq=%d,save=%d)"
+        out.append((ok, "抗重放 %s: 纯单发12B=%s SPECK验签=%s(ctr=%d,tx_id=%d) WHITE/PKTLEN12/频偏+温缓存=%s 进位(ep=%d,seq=%d,save=%d)"
                     % (tag, len(r["fifos"]) == 1 and len(r["fifos"][0]) == 12, dec.get("ok"),
                        dec.get("ctr", -1), dec.get("tx_id", -1), cc_ok,
                        r["epoch_after"], r["seq_after"], r["force_save"])))
+
+    # 校验热路径零 SCAL 极速引闪（支持 1/250s 全速同步）+ 退出 AR 懒还原原厂 PHY + hotshoe_prearm 守卫
+    w_ch, w_id = 15, 37
+    want_c = ((w_ch & 0x1F) << 16) | ((w_id & 0x7F) << 8) | 0xA5
+    r_warm = _run_ar_case(spec.tx2, w_ch, w_id, b"\xd5\x19\x00\x00", 12, 20, init_phy_cache=want_c)
+    dec_w = antireplay.unpack_secure_frame(key, r_warm["fifos"][0], channel=w_ch + 1, rf_id=w_id) if len(r_warm["fifos"]) == 1 else {"ok": False}
+    warm_ok = (
+        len(r_warm["fifos"]) == 1
+        and dec_w.get("ok") is True
+        and dec_w.get("payload4") == b"\xd5\x19\x00\x00"
+        and r_warm["strobes"] == [0x35, 0x3B, 0x36]   # 零 SCAL！直接 STX -> SFTX -> SIDLE
+        and r_warm["syncs"] == []
+        and [reg for reg, _ in r_warm["wregs"]] == [0x7F]
+        and r_warm["delays"] == [900]
+        and r_warm["phy_cache_after"] == want_c
+    )
+    r_rst = _run_ar_case(spec.tx2, w_ch, w_id, b"\xd5\x19\x00\x00", 12, 21, init_phy_cache=want_c, ar_on=0, key_on=0)
+    orig_f2 = patched[_off(spec, ex.freq_f2_tbl) + w_ch]
+    orig_f1 = patched[_off(spec, ex.freq_f1_tbl) + w_ch]
+    orig_f0 = patched[_off(spec, ex.freq_f0_tbl) + w_ch]
+    rst_ok = (
+        r_rst["phy_cache_after"] == 0
+        and [d[0] for reg, d in r_rst["wregs"] if reg == 0x08] == [0x00]
+        and [d[0] for reg, d in r_rst["wregs"] if reg == 0x06] == [4]
+        and [d[0] for reg, d in r_rst["wregs"] if reg == 0x0D] == [orig_f2]
+        and [d[0] for reg, d in r_rst["wregs"] if reg == 0x0E] == [orig_f1]
+        and [d[0] for reg, d in r_rst["wregs"] if reg == 0x0F] == [orig_f0]
+        and 0x33 in r_rst["strobes"]
+    )
+    pre_ok = True
+    if ex.prearm_fn:
+        r_pre_ar = _run_ar_case(ex.prearm_fn, w_ch, w_id, b"\x00\x00\x00\x00", 12, 21, init_phy_cache=want_c, ar_on=1, key_on=1)
+        r_pre_off = _run_ar_case(ex.prearm_fn, w_ch, w_id, b"\x00\x00\x00\x00", 12, 21, init_phy_cache=want_c, ar_on=0, key_on=0)
+        pre_ok = (
+            r_pre_ar["wregs"] == []
+            and r_pre_ar["phy_cache_after"] == want_c
+            and r_pre_off["phy_cache_after"] == 0
+            and any(reg == 0x06 and d == b"\x01" for reg, d in r_pre_off["wregs"])
+        )
+    out.append((
+        warm_ok and rst_ok and pre_ok,
+        "抗重放 1/250s 温缓存极速同步实证: 热路径零SCAL直发(strobes=%s,delay=%s)=%s | 退AR懒恢复原厂PHY=%s | hotshoe_prearm守卫=%s"
+        % ([hex(x) for x in r_warm["strobes"]], r_warm["delays"], warm_ok, rst_ok, pre_ok),
+    ))
     return out
 
 
@@ -5985,16 +6173,31 @@ def check_power_ext_common(patched: bytes, base: int, ex: X3ProExtras,
     top_code = 0xFE if overdrive_en else 0x00
 
     out: list[tuple[bool, str]] = []
-    # 0) 静态检查固件版本号 v9.1.2 及真实 Font[22] 宽度
+    # 0) 静态检查固件版本号 v9.1.2 及真实 Font[22] 宽度（指针重指模式下同时断言原厂 ver_addr 尾合并串完好）
     if ex.ver_addr and ex.ver_orig:
-        got_ver = bytes(patched[ex.ver_addr - base:ex.ver_addr - base + 8])
         ver_px_ok = True
         ver_px = 0
         if tgfx_get_text:
             ver_px_ok, ver_px = _measure_font_string_px(patched, base, tgfx_get_text, 22, "v9.1.2")
-        out.append((got_ver == FW_VER_BRAND and ver_px_ok and ver_px <= 126,
-                    "固件版本号 0x%08X=%r（期望 'v9.1.2'，Font[22]实测宽 %dpx <= 126px）"
-                    % (ex.ver_addr, got_ver.rstrip(b"\x00").decode("ascii", errors="replace"), ver_px)))
+        if ex.ver_ptr_addr:
+            ptr_va = struct.unpack_from("<I", patched, ex.ver_ptr_addr - base)[0]
+            got_ver = (
+                bytes(patched[ptr_va - base:ptr_va - base + 8])
+                if base <= ptr_va <= base + len(patched) - 8
+                else b""
+            )
+            orig_intact = bytes(patched[ex.ver_addr - base:ex.ver_addr - base + len(ex.ver_orig)]) == ex.ver_orig
+            out.append((
+                got_ver == FW_VER_BRAND and orig_intact and ver_px_ok and ver_px <= 126,
+                "固件版本号指针 0x%08X->0x%08X=%r（原厂尾合并串 0x%08X 完好=%s，Font[22]宽 %dpx <= 126px）"
+                % (ex.ver_ptr_addr, ptr_va, got_ver.rstrip(b"\x00").decode("ascii", errors="replace"),
+                   ex.ver_addr, orig_intact, ver_px),
+            ))
+        else:
+            got_ver = bytes(patched[ex.ver_addr - base:ex.ver_addr - base + 8])
+            out.append((got_ver == FW_VER_BRAND and ver_px_ok and ver_px <= 126,
+                        "固件版本号 0x%08X=%r（期望 'v9.1.2'，Font[22]实测宽 %dpx <= 126px）"
+                        % (ex.ver_addr, got_ver.rstrip(b"\x00").decode("ascii", errors="replace"), ver_px)))
 
     if ex.step_wheel_n_addr:
         got_wn = patched[ex.step_wheel_n_addr - base]
@@ -6167,7 +6370,7 @@ def check_power_ext_common(patched: bytes, base: int, ex: X3ProExtras,
         sys_pers_ok = True
         for sc_va in (ex.unpack_syscfg_cmp, ex.preset_syscfg_cmp):
             # sc_va - 4 = `sub.w r2, r3, #0x46; cmp r2, #span; it hi; movhi r3, #0x46` (10 B)
-            for mp_in, want_mp in ((0x46, 0x46), (0x64, 0x64), (max_pwr, max_pwr), (max_pwr + 10, 0x46)):
+            for mp_in, want_mp in ((0x46, 0x46), (0x64, 0x64 if max_pwr >= 0x64 else 0x46), (max_pwr, max_pwr), (max_pwr + 10, 0x46)):
                 uc.reg_write(UC_ARM_REG_SP, stack_top)
                 uc.reg_write(UC_ARM_REG_CPSR, 0x01000000)
                 uc.reg_write(UC_ARM_REG_R3, mp_in)
@@ -6286,11 +6489,20 @@ def check_power_ext_common(patched: bytes, base: int, ex: X3ProExtras,
     fmt_ok = True
     fmt_desc = []
     for pwr, dec_mode, exp_s, exp_d, exp_tid, exp_fid in (
+        (0x00, 0, "1",    1, ex.fmt_orig_tid,  44),
+        (0x0A, 0, "2",    1, ex.fmt_orig_tid,  44),
+        (0x14, 0, "4",    1, ex.fmt_orig_tid,  44),
+        (0x1E, 0, "8",    1, ex.fmt_orig_tid,  44),
+        (0x28, 0, "16",   2, ex.fmt_orig_tid,  44),
+        (0x32, 0, "32",   2, ex.fmt_orig_tid,  44),
+        (0x3C, 0, "64",   2, ex.fmt_orig_tid,  44),
+        (0x46, 0, "128",  3, ex.fmt_orig_tid,  44),
+        (0x50, 0, "256",  3, ex.fmt_orig_tid,  44),
+        (0x5A, 0, "512",  3, ex.fmt_orig_tid,  44),
         (0x64, 0, "1024", 4, ex.fmt_small_tid, 16),
         (0x82, 0, "8192", 4, ex.fmt_small_tid, 16),
         (0x64, 1, "0.0",  0, ex.fmt_orig_tid,  44),
         (0x82, 1, "-3.0", 0, ex.fmt_small_tid, 16),
-        (0x5A, 0, "512",  3, ex.fmt_orig_tid,  44),
         (0xFE, 0, od_main, 3 if overdrive_en else 1, ex.fmt_orig_tid, 44),
         (0xFE, 1, od_dec,  0, ex.fmt_small_tid, 16),
     ):
@@ -6356,7 +6568,8 @@ def check_led_prog_joint_common(patched: bytes, orig: bytes, base: int, key: int
                                 rf_fifo: int, rf_dual_ram: int, flag_ram: int,
                                 touch_ui: bool = True, dual_send: bool = True,
                                 fixed_key_id: int | None = None,
-                                allowed_tail_offsets: set[int] | None = None) -> list[tuple[bool, str]]:
+                                allowed_tail_offsets: set[int] | None = None,
+                                delay_us_tim: int = 0) -> list[tuple[bool, str]]:
     """静态 + Unicorn 联合实证：x3pro_led_prog HYBRID 闪光同步脉冲与 KEY^ID 双发 100% 无缝串联！"""
     from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_CODE
     from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
@@ -6414,7 +6627,7 @@ def check_led_prog_joint_common(patched: bytes, orig: bytes, base: int, key: int
             elif reg == 0x7F:
                 fifo_seq.append(raw)
             _uc.reg_write(UC_ARM_REG_PC, _uc.reg_read(UC_ARM_REG_LR) | 1)
-        elif addr in (strobe, delay_us, gpio_write):
+        elif addr in (strobe, delay_us, gpio_write) or (delay_us_tim and addr == delay_us_tim):
             _uc.reg_write(UC_ARM_REG_PC, _uc.reg_read(UC_ARM_REG_LR) | 1)
         elif addr == lspec.hal_uart_transmit:
             buf_p = _uc.reg_read(UC_ARM_REG_R1)

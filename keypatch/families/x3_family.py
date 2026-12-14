@@ -444,6 +444,19 @@ def make_device_dict(spec: X3Spec) -> dict:
             "default": True,
             "filename_tag": {False: "nousb"},
         },
+        {
+            "id": "preset",
+            "label": "8 槽位预设 P1-P8（主屏快捷栏 + 设置页）",
+            "description": (
+                "默认启用：设置网格末尾新增「预设 / Preset」页（Page 16），并挂到主屏下拉快捷栏，"
+                "支持 P1..P8 共 8 槽位保存/读取/删除；双 2KB 扇区 A/B 掉电原子保护 + CRC16，"
+                "读取时自动保留亮度/语言/KEY/抗重放状态并直返主屏生效。"
+                "关闭则不注入预设页、快捷栏与对应扇区逻辑，设置菜单与原厂一致，仅保留其它已启用增强功能。"
+            ),
+            "type": "bool",
+            "default": True,
+            "filename_tag": {False: "nopreset"},
+        },
     ]
     if spec.has_ext_ui:
         opts.append(dict(ext_8192.X3_MIN_POWER_OPTION))
@@ -2753,11 +2766,11 @@ def build_led_injection(spec: X3Spec, touch_ui: bool = True, led_mgr: bool = Tru
         a.cmp_reg(4, 0); a.bne_far("lcb_chk_off")
         a.movs(0, 1); a.strb_imm(0, 5, 1)
         a.movs(0, 0x89); a.bl(spec.send_short)
-        a.movw(0, 500); a.bl(spec.delay)
+        a.movw(0, 800); a.bl(spec.delay)
         a.mov(0, 7); a.movs(1, 0xD3); a.movs(2, 1); a.bl(spec.send_prop)
-        a.movw(0, 500); a.bl(spec.delay)
+        a.movw(0, 800); a.bl(spec.delay)
         a.mov(0, 7); a.movs(1, 0xD6); a.movs(2, 0); a.bl(spec.send_prop)
-        a.movw(0, 500); a.bl(spec.delay)
+        a.movw(0, 800); a.bl(spec.delay)
         a.mov(0, 7); a.movs(1, 0xD1)
         a.ldrb(0, 5, 5)
         a.cmp_imm(0, 0); a.bne("lcb_on_zero")
@@ -2775,7 +2788,7 @@ def build_led_injection(spec: X3Spec, touch_ui: bool = True, led_mgr: bool = Tru
         a.movs(0, 0); a.strb_imm(0, 5, 1)
         a.mov(0, 7); a.movs(1, 0xD3); a.movs(2, 0); a.bl(spec.send_prop)
         a.cmp_imm(7, 0x50); a.bne_far("lcb_refresh")
-        a.movw(0, 500); a.bl(spec.delay)
+        a.movw(0, 800); a.bl(spec.delay)
         a.movs(0, 0x88); a.bl(spec.send_short)
         a.b_w("lcb_refresh")
 
@@ -2792,7 +2805,7 @@ def build_led_injection(spec: X3Spec, touch_ui: bool = True, led_mgr: bool = Tru
         a.strb_imm(2, 5, 2); a.strb_imm(2, 5, 6)
         a.mov(6, 2)
         a.mov(0, 7); a.movs(1, 0xD6); a.movs(2, 0); a.bl(spec.send_prop)
-        a.movw(0, 500); a.bl(spec.delay)
+        a.movw(0, 800); a.bl(spec.delay)
         a.ldrb(0, 5, 5)
         a.cmp_imm(0, 0); a.beq("lcb_dim_tx")
         a.movs(6, 0)
@@ -2851,7 +2864,7 @@ def build_led_injection(spec: X3Spec, touch_ui: bool = True, led_mgr: bool = Tru
         a.ldrb(6, 5, 6)
         a.label("lcb_fl_tx")
         a.mov(0, 7); a.movs(1, 0xD6); a.movs(2, 0); a.bl(spec.send_prop)
-        a.movw(0, 500); a.bl(spec.delay)
+        a.movw(0, 800); a.bl(spec.delay)
         a.mov(0, 7); a.movs(1, 0xD1); a.mov(2, 6); a.bl(spec.send_prop)
 
         a.label("lcb_refresh")
@@ -3006,11 +3019,22 @@ def detect_power_range_from_image(spec: X3Spec, patched: bytes) -> tuple[str, st
     o_ext = _off(spec, spec.ext_inj_base)
     ext_slice = patched[o_ext:o_ext + spec.ext_inj_size]
     min_pwr = "1024"
-    for key_str in ("8192", "4096", "2048", "1024", "512", "256"):
+    for key_str in ("8192", "4096", "2048", "1024", "512", "stock"):
         n_stops = ext_8192.X3_MIN_POWER_STOPS[key_str][0]
         if (ext_8192.x3_minpwr_roller_opts(n_stops).encode("ascii") + b"\x00") in ext_slice:
             min_pwr = key_str
             break
+    # "stock" 与 "512" 的滚轮表逐字节相同（都是 3 档 1/128~1/512），必须靠
+    # boot_clamp 立即数消歧：原厂不动时为 0x3B（=stock），收窄到 1/512 时为 0x1E。
+    if min_pwr == "512":
+        bc_off = _off(spec, spec.boot_clamp_fn) if spec.boot_clamp_fn else -1
+        bc_val = None
+        if bc_off >= 0:
+            idx = patched.find(bytes.fromhex("a3f13d00"), bc_off, bc_off + 0x100)
+            if idx != -1 and idx + 5 < len(patched) and patched[idx + 5] == 0x28:
+                bc_val = patched[idx + 4]
+        if bc_val == 0x3B:
+            min_pwr = "stock"
     if b"1.3/1\x00" in ext_slice:
         od_lv = "1.3"
     elif b"1.1/1\x00" in ext_slice:
@@ -3959,6 +3983,7 @@ def apply(spec: X3Spec, data: bytes, key: int,
     anti_replay = bool(norm.get("anti_replay", True))
     tx_id = int(norm.get("tx_id", 0)) & 0x03
     usb_trigger = bool(norm.get("usb_trigger", True))
+    preset = bool(norm.get("preset", True))
     native_ttl = bool(norm.get("native_ttl", True))
     min_power = str(norm.get("min_power", "1024"))
     if min_power not in ext_8192.X3_MIN_POWER_STOPS:
@@ -3988,7 +4013,7 @@ def apply(spec: X3Spec, data: bytes, key: int,
             spec, key, touch_ui=touch_ui, led_mgr=led_mgr,
             anti_replay=anti_replay, tx_id=tx_id, usb_trigger=usb_trigger,
             overdrive_en=overdrive_en, min_stops=min(4, n_stops),
-            native_ttl=native_ttl):
+            preset=preset, native_ttl=native_ttl):
         o = _off(spec, addr)
         got = bytes(buf[o:o + len(before)])
         if got != before:
@@ -6164,6 +6189,8 @@ def verify(spec: X3Spec, patched: bytes, key: int,
     has_cttl, _, _ = _detect_canon_ttl_info(spec, patched)
     if options is None:
         touch_ui = bool(spec.has_touch_ui and _decode_bw(spec, patched, spec.boot_clamp_pop) == spec.ui_inj_base)
+        # 无 options 时按镜像反解结果自我一致（预设状态即 has_pr 本身）
+        opt_preset = has_pr
         o_cmp = _off(spec, spec.set_menu_cb_cmp)
         cmp_val = patched[o_cmp]
         if touch_ui or has_pr or has_cttl:
@@ -6180,6 +6207,7 @@ def verify(spec: X3Spec, patched: bytes, key: int,
         anti_replay = bool(norm.get("anti_replay", True) and spec.has_anti_replay)
         tx_id = int(norm.get("tx_id", 0)) & 0x03
         usb_trigger = bool(norm.get("usb_trigger", True))
+        opt_preset = bool(norm.get("preset", True))
         min_power = str(norm.get("min_power", "1024"))
         if min_power not in ext_8192.X3_MIN_POWER_STOPS:
             min_power = "1024"
@@ -6248,6 +6276,12 @@ def verify(spec: X3Spec, patched: bytes, key: int,
         orig = bytes(orig_buf)
     results.append((common.sha256_hex(orig) == spec.sha256,
                     "还原原厂镜像 sha256 精确匹配（补丁区域外 0 改动）"))
+    # 预设页开关必须与镜像实际内容一致：调用方要求「关」但镜像里还残留预设页注入，
+    # 或要求「开」却没注入，都说明 apply 与 verify 对 preset 的理解已经漂移。
+    # 机型本身没有预设引擎时，实际恒为不注入，这里先按同一规则归一，避免假失败。
+    results.append((bool(has_pr) == bool(opt_preset and x3_preset.has_preset(spec)),
+                    "预设页开关与镜像一致（options.preset=%s，机型支持=%s，镜像实际注入=%s）"
+                    % (opt_preset, x3_preset.has_preset(spec), has_pr)))
     if not use_ext8192 and bc_imm == 0x3B and overdrive_lv != "1.3":
         regions = _patched_regions(spec, key, touch_ui=touch_ui, led_mgr=led_mgr,
                                    anti_replay=anti_replay, tx_id=tx_id, usb_trigger=usb_trigger,

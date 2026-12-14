@@ -210,6 +210,17 @@ def verify_model(model: str) -> tuple[int, int]:
     calls_idle, pend_idle = run_poll_hook(patched, spec, None, 0)
     check(calls_idle == [("orig_main", 0, 0, 0)] and pend_idle == 0, f"Idle poll: {calls_idle}")
 
+    # 9. Cold-boot high-SRAM garbage rejection & zero overlap with LED_STATE_RAM (0x200010A0..0x200010F7)
+    calls_garb, pend_garb = run_poll_hook(patched, spec, b"\xFF\xFF\x01\x01\x00\x00\x00\x00", 0xFF)
+    calls_garb2, pend_garb2 = run_poll_hook(patched, spec, b"\xDE\xAD\x01\x01\x00\x00\x00\x00", 1)
+    no_led_overlap = (USB_CMD_RAM + 16 <= 0x200010A0) or (USB_CMD_RAM >= 0x200010F8)
+    check(
+        no_led_overlap
+        and calls_garb == [("orig_main", 0, 0, 0)] and pend_garb == 0
+        and calls_garb2 == [("orig_main", 0, 0, 0)] and pend_garb2 == 0,
+        f"Cold-boot garbage / LED overlap: overlap={not no_led_overlap}, g1={calls_garb}, g2={calls_garb2}",
+    )
+
     print(f"[{'PASS' if passed == total else 'FAIL'}] {model:4s}: {passed}/{total} PASS  (diff={info['diff_bytes']} B, inj={info['inj_len']} B)")
     return passed, total
 

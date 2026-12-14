@@ -364,6 +364,7 @@ def make_device_info(spec: dict) -> dict:
                 f"原厂 LIGHT 背光完全不受影响；KEY 选框内置三态 OFF(0) / ON(1) / ON+AR(2 抗重放)，改值即时刷新同步字/白化/包长/频偏并掉电保存；"
                 f"开启抗重放（ON+AR）后收发均走 12B SPECK-64/128 滚动码验签，拦截重放/篡改时主屏顶栏显示反白 [ATK] 告警；"
                 f"C.Fn 第 {opt_page} 页第 {opt_row} 行 NO-OPT 设为 ON(1) 可彻底屏蔽关闭 S1/S2 光控引闪模式；"
+                f"机顶直插 TTL 精准线性缺陷修复与 Master 0xB9/0xE0/0xE5 双兼容发射在默认固件中自动生效，无需机内菜单开关；"
                 f"从机 RX 模式按 GR 键或拨轮可循环 16 分组（A..F / 0..9）；双键 CLEAR 复位全部新增项为默认"
             ),
             "toggle": f"C.Fn 菜单独立项 KEY（第 {key_page} 页第 {key_row} 行）：OFF 原厂 / ON 私有密钥 / ON+AR 抗重放（即时生效）",

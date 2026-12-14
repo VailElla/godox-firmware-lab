@@ -494,6 +494,188 @@ class StudioApiTest(unittest.TestCase):
         self.assertEqual(status, 404)
         self.assertFalse(parsed["ok"])
 
+    def test_direct_flash_out_size_expanding_device(self):
+        """直刷分支的长度断言必须对齐 out_size，不能写死原厂长度。
+
+        AD100ProII 的 apply 会把镜像扩容（357004 -> 368640 = out_size），
+        此前 server.py 直刷分支用 `len(patched) != len(src)` 断言，导致该机型
+        走 /api/flasher/direct-flash 恒报 400「补丁异常改变了镜像长度」。
+        这里用 dry_run 走完整链路（不触碰真实硬件），锁住该行为。
+        """
+        info = self.devices.get("ad100proii")
+        if not info or not info["firmware"]["matches"]:
+            self.skipTest("AD100ProII 原厂固件未就位")
+        # 先确认前提：该机型确实是扩容机型，否则本用例测不到东西
+        self.assertNotEqual(info.get("out_size"), info["firmware"]["size"],
+                            "AD100ProII 应为扩容机型，用例前提不成立")
+        status, parsed, _, _ = jrequest(
+            self.port, "/api/flasher/direct-flash", "POST",
+            {"device_id": "ad100proii", "mode": "patch", "key": "0xD798",
+             "dry_run": True, "user_confirmed_model": True,
+             "auto_fetch": False, "verify": False},
+            timeout=240)
+        self.assertEqual(status, 200, parsed)
+        fw = parsed.get("firmware") or {}
+        self.assertEqual(fw.get("file_size"), info["out_size"],
+                         "直刷产物长度应等于 out_size，实际 %r" % (fw.get("file_size"),))
+        # 直刷与导出路径必须产出同一份固件（两条路径的断言口径也要一致）。
+        # 期望值是用 README 里的示例密钥 0xD798、默认档（1/1024）跑 keypatch.py 得到的；
+        # 产物随密钥变化，所以这里固定用这把公开密钥，便于任何人复现。
+        self.assertEqual(fw.get("sha256"), "ff417ebb7ccba150435a3064c9be70f9145e5d379351f5c3d5adcf1fdd29fe14",
+                         "AD100ProII 直刷产物 sha256 应与 /api/generate 一致")
+
+    def test_direct_flash_preset_option(self):
+        """直刷必须能把 options.preset=false 带到产物名（证明设备增强选项没被丢弃）。"""
+        if "x3s" not in self.ready_ids:
+            self.skipTest("X3-S 原厂固件未就位")
+        status, parsed, _, _ = jrequest(
+            self.port, "/api/flasher/direct-flash", "POST",
+            {"device_id": "x3s", "mode": "patch", "key": "0xD798",
+             "dry_run": True, "user_confirmed_model": True,
+             "auto_fetch": False, "verify": False,
+             "options": {"preset": False}},
+            timeout=240)
+        self.assertEqual(status, 200, parsed)
+        fname = (parsed.get("firmware") or {}).get("filename") or ""
+        self.assertIn("nopreset", fname, "关闭预设后产物名应带 nopreset：%r" % (fname,))
+
+    def test_min_power_option_contract(self):
+        """min_power 选项声明必须与各自的落地解析层一致（无需原厂固件即可跑）。
+
+        背景：``ext_8192.X3_MIN_POWER_OPTION`` 是被三个 family 复用的共享 dict。
+        2026-12-10 把它的 choices 从 ``256/512/1024/...`` 改成 ``stock/1024/...`` 后，
+        ``trigger_cm0_m4._MIN_POWER_MAP`` 仍只认原六档，于是 16 款 X2T/XProII 在选项
+        面板选「原厂」时会带着 ``stock`` 直达设备层并抛 ValueError（Studio 侧表现为
+        整单 400，CLI 侧直接报错）。这 16 款在本机都没有原厂固件，e2e 全部 skip，
+        字节级回归抓不到，只能在选项层用本用例守住。
+
+        断言四件事：
+
+        1. 两类机型的 choices 互不串味：trigger 必须原六档且不含 ``stock``；
+           X3 必须含 ``stock`` 且不含 ``256``/``512``。
+        2. 声明里的每个取值都能被各自的解析层吃下：trigger 六档逐个走
+           ``_parse_power_options`` 且功率码符合 ``_MIN_POWER_MAP``；X3 的 ``stock``
+           走 family 归一化（X3 Pro 归一到 512 档），解析结果必须是已知合法档位。
+        3. 覆盖度守卫：16 款 trigger + 11 款 X3，防止将来漏改或多改。
+        4. ``map_unified_options`` 对 trigger 的显式回退：``stock`` 必须落 ``256``
+           （因为 trigger 的 choices 里没有 ``stock``），X3 侧则保持 ``stock``。
+        """
+        import importlib
+
+        import ext_8192
+        from families import trigger_cm0_m4 as trig_fam
+        from families import x3_family, x3pro_family
+
+        if REPO not in sys.path:
+            sys.path.append(REPO)
+        from flasher.auto_match import map_unified_options  # noqa: E402
+
+        # trigger_cm0_m4._MIN_POWER_MAP 的原六档与其钳位功率码
+        TRIG_CHOICES = ["256", "512", "1024", "2048", "4096", "8192"]
+        TRIG_PWR_CODE = {"256": 0x50, "512": 0x5A, "1024": 0x64,
+                         "2048": 0x6E, "4096": 0x78, "8192": 0x82}
+
+        def min_power_opt(row):
+            for opt in (row.get("options") or []):
+                if isinstance(opt, dict) and opt.get("id") == "min_power":
+                    return opt
+            return None
+
+        def choice_values(opt):
+            return [str(c.get("value") if isinstance(c, dict) else c)
+                    for c in (opt.get("choices") or [])]
+
+        # 机型列表一律从真实注册表取（仅限引闪器 trigger 家族），不手抄 id
+        x3_ids, trig_ids = [], []
+        for dev_id, row in self.devices.items():
+            if row.get("kind") != "trigger":
+                continue
+            opt = min_power_opt(row)
+            if not opt:
+                continue
+            ids = x3_ids if "stock" in choice_values(opt) else trig_ids
+            ids.append(dev_id)
+
+        # 3) 覆盖度守卫
+        self.assertEqual(len(trig_ids), 16,
+                         "trigger 侧声明 min_power 的机型应为 16 款，实际 %r" % (sorted(trig_ids),))
+        self.assertEqual(len(x3_ids), 11,
+                         "X3 侧声明 min_power 的机型应为 11 款，实际 %r" % (sorted(x3_ids),))
+
+        # 1) + 2) trigger：原六档、无 stock，六档全部可解析
+        for dev_id in sorted(trig_ids):
+            opt = min_power_opt(self.devices[dev_id])
+            values = choice_values(opt)
+            self.assertEqual(sorted(values), sorted(TRIG_CHOICES),
+                             "%s 的 min_power choices 应保持原六档，实际 %r" % (dev_id, values))
+            self.assertNotIn("stock", values,
+                             "%s 的 min_power 不得出现 stock（该机型解析层只认六档）" % dev_id)
+            label_256 = [c.get("label") for c in opt["choices"]
+                         if isinstance(c, dict) and c.get("value") == "256"]
+            self.assertTrue(label_256 and "原厂" in label_256[0],
+                            "%s 的 1/256 档标签应标注原厂范围，实际 %r" % (dev_id, label_256))
+            tags = opt.get("filename_tag") or {}
+            self.assertEqual(tags.get("256"), "min256",
+                             "%s 的 256 档产物名后缀应为 min256，实际 %r" % (dev_id, tags.get("256")))
+            self.assertEqual(tags.get("512"), "min512",
+                             "%s 的 512 档产物名后缀应为 min512，实际 %r" % (dev_id, tags.get("512")))
+
+            mod = importlib.import_module("devices.%s" % dev_id)
+            for value in TRIG_CHOICES:
+                mp_key, max_code, _s3, _od_lv, _od_en = trig_fam._parse_power_options(
+                    mod.SPEC, {"min_power": value})
+                self.assertEqual(mp_key, value,
+                                 "%s 的 min_power=%r 解析后档位应保持 %r，实际 %r"
+                                 % (dev_id, value, value, mp_key))
+                self.assertEqual(max_code, TRIG_PWR_CODE[value],
+                                 "%s 的 min_power=%r 应解析出功率码 0x%02X，实际 0x%02X"
+                                 % (dev_id, value, TRIG_PWR_CODE[value], max_code))
+
+        # 1) + 2) X3：只有 stock，且 stock 能被各自 family 归一化到合法档位
+        for dev_id in sorted(x3_ids):
+            opt = min_power_opt(self.devices[dev_id])
+            values = choice_values(opt)
+            self.assertIn("stock", values,
+                          "%s 的 min_power 必须提供 stock（原厂 1/512），实际 %r" % (dev_id, values))
+            self.assertNotIn("256", values,
+                             "%s 的 min_power 不应再有 256 档，实际 %r" % (dev_id, values))
+            self.assertNotIn("512", values,
+                             "%s 的 min_power 不应再有独立 512 档（由 stock 表示），实际 %r"
+                             % (dev_id, values))
+
+            mod = importlib.import_module("devices.%s" % dev_id)
+            spec = getattr(mod, "SPEC", None)
+            if isinstance(spec, x3pro_family.X3ProSpec):
+                # X3 Pro 无 boot_clamp 函数，stock 在 _resolve_x3pro_power_opts
+                # 里归一化到 512 档；归一后的 (n_stops, max_pwr) 必须与 stock 档一致，
+                # 否则两个键同为 3 档会撞坏 _X3PRO_NSTOPS_TO_MINP 反查表。
+                mp, n_stops, max_pwr, _od, _en = x3pro_family._resolve_x3pro_power_opts("stock")
+                stock_stops, stock_max, _bc = ext_8192.X3_MIN_POWER_STOPS["stock"]
+                self.assertEqual(mp, "512",
+                                 "%s 的 stock 应归一化到 512 档，实际 %r" % (dev_id, mp))
+                self.assertEqual((n_stops, max_pwr), (stock_stops, stock_max),
+                                 "%s 归一化后的档位/功率码应与 stock 档一致，实际 %r"
+                                 % (dev_id, (n_stops, max_pwr)))
+            else:
+                norm = x3_family.normalize_x3_options(mod.DEVICE, {"min_power": "stock"})
+                self.assertEqual(norm.get("min_power"), "stock",
+                                 "%s 的 stock 应被接受并原样保留，实际 %r"
+                                 % (dev_id, norm.get("min_power")))
+                self.assertIn(norm["min_power"], ext_8192.X3_MIN_POWER_STOPS,
+                              "%s 的 stock 必须是 X3_MIN_POWER_STOPS 的合法键" % dev_id)
+
+        # 4) map_unified_options 的回退：trigger 落 256、X3 保持 stock
+        for dev_id in ("x2tc", "xpro2c"):
+            mapped = map_unified_options(self.devices[dev_id], {"min_power": "stock"})
+            self.assertEqual(mapped.get("min_power"), "256",
+                             "%s 的 stock 应回退为 256（choices 无 stock），实际 %r"
+                             % (dev_id, mapped.get("min_power")))
+        for dev_id in ("x3s", "x3pro"):
+            mapped = map_unified_options(self.devices[dev_id], {"min_power": "stock"})
+            self.assertEqual(mapped.get("min_power"), "stock",
+                             "%s 的 stock 应原样下发，实际 %r"
+                             % (dev_id, mapped.get("min_power")))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

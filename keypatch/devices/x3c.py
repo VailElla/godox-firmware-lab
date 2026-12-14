@@ -2146,7 +2146,9 @@ def apply_keys(data: bytes, key: int, mode: str = "keybtn2",
         ar_font_addr=ar_font_addr, ar_send_addr=ar_send_addr)
         if touch_ui else [])
     x3_preset = x3_family._load_x3_preset()
-    use_preset = x3_preset.has_preset(UI_SPEC)
+    # 预设页此前是硬开关（只看机型是否支持），现改为受 options["preset"] 控制：
+    # 默认 True 时与旧行为完全一致（默认产物 sha 不变），关掉则不注入预设页/快捷栏。
+    use_preset = bool(norm.get("preset", True) and x3_preset.has_preset(UI_SPEC))
     preset_page_addr = 0
     preset_font_addr = 0
     preset_regions: list = []
@@ -3138,6 +3140,8 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
         usb_trigger = x3_family.detect_usb_trigger_from_image(UI_SPEC, patched)
         canon_ttl = has_cttl
         min_power, overdrive_lv = x3_family.detect_power_range_from_image(UI_SPEC, patched)
+        # 无 options 时按镜像反解结果自我一致（预设状态即 has_pr 本身）
+        opt_preset = has_pr
     else:
         norm = x3_family.normalize_x3_options(DEVICE, options)
         touch_ui = bool(norm.get("touch_ui", True))
@@ -3146,6 +3150,7 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
         tx_id = int(norm.get("tx_id", 0)) & 0x03
         usb_trigger = bool(norm.get("usb_trigger", True))
         canon_ttl = bool(norm.get("canon_ttl", True))
+        opt_preset = bool(norm.get("preset", True))
         min_power = str(norm.get("min_power", "1024"))
         if min_power not in ext_8192.X3_MIN_POWER_STOPS:
             min_power = "1024"
@@ -3233,6 +3238,11 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
         orig = bytes(orig_buf)
     results.append((common.sha256_hex(orig) == DEVICE["sha256"],
                     "还原原厂镜像 sha256 精确匹配（补丁区域外 0 改动）"))
+    # 预设页开关必须与镜像实际内容一致：调用方要求「关」但镜像里还残留预设页注入，
+    # 或要求「开」却没注入，都说明 apply 与 verify 对 preset 的理解已经漂移。
+    results.append((bool(has_pr) == bool(opt_preset and x3_preset.has_preset(UI_SPEC)),
+                    "预设页开关与镜像一致（options.preset=%s，机型支持=%s，镜像实际注入=%s）"
+                    % (opt_preset, x3_preset.has_preset(UI_SPEC), has_pr)))
     if not use_ext8192 and bc_imm == 0x3B and overdrive_lv != "1.3":
         diffs = [i for i in range(len(patched)) if patched[i] != orig[i]]
         expected = (_expected_diff_offsets(key, flag_ram=flag_ram, led_mgr=led_mgr,

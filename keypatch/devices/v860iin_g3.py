@@ -110,14 +110,17 @@ _DELAY_CAVE_A_CALLERS: tuple[int, ...] = (0x0800F6C8, 0x0800F6EA, 0x0800F6FA, 0x
 _DELAY_CAVE_B_CALLERS: tuple[int, ...] = (0x0800ECC8, 0x080100D8, 0x08010FAA)
 
 # 保留向量槽与未启用 Default_Handler 槽
-_VEC_HELPERS = 0x08003010     # vec[4..10]  (28 B 全零): freset1(8B) + freset2(8B) + sb_clamp(12B)
+_VEC_HELPERS = 0x08003010     # vec[4..10]  (28 B 全零): fr1_wrap(16B) + sb_clamp(12B)
+_VEC_FR2 = 0x08003030         # vec[12..13] (8 B 全零):  freset2(8B)
 _VEC_PREARM = 0x08003090      # vec[36..41] (24 B Default_Handler): ar_prearm_guard (仅 AR 开启)
+
+_FRESET1_FN = 0x08005824      # 原厂叶函数 (bx lr)，不可在函数体内插入 BL，须在调用点外包
+_FRESET1_CALLERS: tuple[int, ...] = (0x0800CB46, 0x0800E996)
 
 _ORIG_VER_60 = bytes.fromhex(
     "28211f220b2002f063fa282221210b2002f05efa35221a210b2002f059fa"
     "022211210b2002f054fa40220a210b2002f04ffa002207210b2002f04afa"
 )
-_ORIG_FRESET1_4 = bytes.fromhex("c8710872")
 _ORIG_FRESET2_4 = bytes.fromhex("e5712572")
 _ORIG_SB_4 = bytes.fromhex("12780221")
 _ORIG_P2_HOOK_4 = bytes.fromhex("02f08bf8")
@@ -148,22 +151,21 @@ def _build_ver_patch() -> bytes:
     return blob
 
 
-def _build_vec_helpers() -> tuple[bytes, int, int, int]:
-    """在 0x08003010 (28 B) 放置 2 处 Factory Reset 清零与 1 处滚动条索引钳位。"""
+def _build_vec_helpers() -> tuple[bytes, bytes, int, int, int]:
+    """在 0x08003010 (28 B) 与 0x08003030 (8 B) 放置叶安全 Factory Reset 包装与滚动条索引钳位。"""
     a = cm0_flash.Asm(_VEC_HELPERS)
-    # 1) freset1: 替换 0x08005874 (strb r0,[r1,#7]; strb r0,[r1,#8]) -> 顺带清 [r1,#9]
+    # 1) fr1_wrap (16 B): 外包原厂叶函数 0x08005824（返回时 r0==0），顺带清零 settings[9]
+    #    注意：0x08005824 无 push {lr}（末尾 bx lr），绝不可在函数体内打 BL，否则 LR 被覆写导致开机死循环！
     a.label("fr1")
-    a.emit(cm0_flash.t_strb_imm(0, 1, 7))
-    a.emit(cm0_flash.t_strb_imm(0, 1, 8))
-    a.emit(cm0_flash.t_strb_imm(0, 1, 9))
-    a.emit(cm0_flash.t_bx_lr())
-    # 2) freset2: 替换 0x0800CBDA (strb r5,[r4,#7]; strb r5,[r4,#8]) -> 顺带清 [r4,#9]
-    a.label("fr2")
-    a.emit(cm0_flash.t_strb_imm(5, 4, 7))
-    a.emit(cm0_flash.t_strb_imm(5, 4, 8))
-    a.emit(cm0_flash.t_strb_imm(5, 4, 9))
-    a.emit(cm0_flash.t_bx_lr())
-    # 3) sb_clamp: 替换 0x08004504 (ldrb r2,[r2]; movs r1,#2) -> 钳位 r2 <= 8
+    a.emit(cm0_flash.t_push(0, lr=True))
+    a.bl(_FRESET1_FN)
+    a.ldr_pc(1, "lit_kf")
+    a.emit(cm0_flash.t_strb_imm(0, 1, 0))
+    a.emit(cm0_flash.t_pop(0, pc=True))
+    a.align4()
+    a.label("lit_kf")
+    a.word(_KEY_FLAG_ADDR)
+    # 2) sb_clamp (12 B): 替换 0x08004504 (ldrb r2,[r2]; movs r1,#2) -> 钳位 r2 <= 8
     a.label("sb")
     a.emit(cm0_flash.t_ldrb_imm(2, 2, 0))
     a.emit(cm0_flash.t_cmp_imm(2, 8))
@@ -172,9 +174,19 @@ def _build_vec_helpers() -> tuple[bytes, int, int, int]:
     a.label("sb_ok")
     a.emit(cm0_flash.t_movs_imm(1, 2))
     a.emit(cm0_flash.t_bx_lr())
-    blob = a.finish()
-    assert len(blob) == 28, len(blob)
-    return blob, a.labels["fr1"], a.labels["fr2"], a.labels["sb"]
+    blob1 = a.finish()
+    assert len(blob1) == 28, len(blob1)
+
+    # 3) fr2 (8 B @ 0x08003030): 替换 0x0800CBDA (非叶函数内 strb r5,[r4,#7..8]) -> 顺带清 [r4,#9]
+    a2 = cm0_flash.Asm(_VEC_FR2)
+    a2.label("fr2")
+    a2.emit(cm0_flash.t_strb_imm(5, 4, 7))
+    a2.emit(cm0_flash.t_strb_imm(5, 4, 8))
+    a2.emit(cm0_flash.t_strb_imm(5, 4, 9))
+    a2.emit(cm0_flash.t_bx_lr())
+    blob2 = a2.finish()
+    assert len(blob2) == 8, len(blob2)
+    return blob1, blob2, a.labels["fr1"], a2.labels["fr2"], a.labels["sb"]
 
 
 def _build_p2_key_hook() -> bytes:
@@ -247,7 +259,7 @@ def _build_ar_prearm_guard() -> bytes:
     return blob + b"\x00" * (24 - len(blob))
 
 
-_VEC_HELPERS_BLOB, _FR1_VA, _FR2_VA, _SB_VA = _build_vec_helpers()
+_VEC_HELPERS_BLOB, _VEC_FR2_BLOB, _FR1_VA, _FR2_VA, _SB_VA = _build_vec_helpers()
 _P2_KEY_HOOK_BLOB = _build_p2_key_hook()
 
 
@@ -306,17 +318,26 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
         f"Unicorn Flash Pack (0x08004D90)：settings[9] (KEY=0..{max_key}) 原生持久化于记录字节 +0x37",
     ))
 
-    # 2) Factory Reset (0x08005824) 自动清零 settings[9]
+    # 2) Factory Reset 包装 (_FR1_VA -> 0x08005824) 叶安全返回且自动清零 settings[9]（回归防开机死循环）
+    from unicorn.arm_const import UC_ARM_REG_PC  # type: ignore
+
     mu_fr = cm0_flash.run_uc_call(
         patched,
-        0x08005824,
+        _FR1_VA,
         ram_init={_KEY_FLAG_ADDR: bytes([max_key]), _SETTINGS_BASE + 7: b"\x25"},
     )
+    fr_pc = mu_fr.reg_read(UC_ARM_REG_PC) & ~1
     fr_key = mu_fr.mem_read(_KEY_FLAG_ADDR, 1)[0]
     fr_id = mu_fr.mem_read(_SETTINGS_BASE + 7, 1)[0]
+    mu_fr_orig = cm0_flash.run_uc_call(
+        patched,
+        _FRESET1_FN,
+        ram_init={_SETTINGS_BASE + 7: b"\x25"},
+    )
+    fr_orig_pc = mu_fr_orig.reg_read(UC_ARM_REG_PC) & ~1
     res.append((
-        fr_key == 0 and fr_id == 0,
-        f"Unicorn Factory Reset (0x08005824) 自动清零 KEY={fr_key} / ID={fr_id}",
+        fr_pc == cm0_flash.UC_SENTINEL and fr_orig_pc == cm0_flash.UC_SENTINEL and fr_key == 0 and fr_id == 0,
+        f"Unicorn Factory Reset 包装 (0x{_FR1_VA:08X} -> 0x{_FRESET1_FN:08X}) 正常返回哨兵 (PC=0x{fr_pc:08X}) 且清零 KEY={fr_key} / ID={fr_id}",
     ))
 
     # 3) C.Fn 菜单索引环绕 (DEC 0->9, INC 9->0)
@@ -417,9 +438,14 @@ SPEC = cm0_flash.Cm0FlashSpec(
         # 2) C.Fn 改值即时刷新 CC2500 同步字（保留 LCD 项 #6 独立分支）
         (0x08005180, b"\x02\xd1", b"\x00\xbf", "C.Fn 递减处理：非 LCD 项改值即时调用 SYNC_FN 刷新同步字与 AR PHY"),
         (0x0800BD56, b"\x02\xd1", b"\x00\xbf", "C.Fn 递增处理：非 LCD 项改值即时调用 SYNC_FN 刷新同步字与 AR PHY"),
-        # 3) 保留向量槽辅助（2 处 Factory Reset 清零 + 滚动条钳位）
-        (_VEC_HELPERS, b"\x00" * 28, _VEC_HELPERS_BLOB, "保留向量槽 0x08003010：Factory Reset 清 KEY 与滚动条索引钳位"),
-        (0x08005874, _ORIG_FRESET1_4, cm0_flash.t_bl(0x08005874, _FR1_VA), "Factory Reset #1 (0x08005824) 清零 settings[9] (KEY=0)"),
+        # 3) 保留向量槽辅助（叶安全 Factory Reset 包装 + Factory Reset #2 + 滚动条钳位）
+        (_VEC_HELPERS, b"\x00" * 28, _VEC_HELPERS_BLOB, "保留向量槽 0x08003010：叶安全 Factory Reset 包装 (fr1_wrap) 与滚动条索引钳位"),
+        (_VEC_FR2, b"\x00" * 8, _VEC_FR2_BLOB, "保留向量槽 0x08003030：Factory Reset #2 清 KEY 辅助"),
+        *tuple(
+            (c, cm0_flash.t_bl(c, _FRESET1_FN), cm0_flash.t_bl(c, _FR1_VA),
+             f"Factory Reset #1 调用点 @0x{c:08X} 外包叶安全清零 settings[9] (KEY=0)")
+            for c in _FRESET1_CALLERS
+        ),
         (0x0800CBDA, _ORIG_FRESET2_4, cm0_flash.t_bl(0x0800CBDA, _FR2_VA), "Factory Reset #2 (0x0800CBCA) 清零 settings[9] (KEY=0)"),
         (0x08004504, _ORIG_SB_4, cm0_flash.t_bl(0x08004504, _SB_VA), "C.Fn 滚动条查表钳位 min(idx, 8) 防第 10 项越界"),
         # 4) 合并冗余 delay_us 副本 A/B 腾出 96 B 洞渲染 Page 2 Row 1 KEY
