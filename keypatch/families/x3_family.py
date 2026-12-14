@@ -253,7 +253,7 @@ class X3Spec:
     devinfo_build_hook_orig: bytes = b""  # 该处原厂 4B（add sp,#imm / mov r0,r4）
     devinfo_build_resume: int = 0        # 构建函数续跑地址（原厂 pop.w 处）
     devinfo_frame_hook: int = 0          # page 13 每帧分派汇合点（替换 4B）
-    devinfo_frame_hook_orig: bytes = b""  # 该处原厂 4B（ldrb r1,[r6,#0xf] 等）
+    devinfo_frame_hook_orig: bytes = b""  # 该处原厂 4B（ldrb r0,[r6,#7] + cmp r0,#0）
     devinfo_frame_resume: int = 0        # 每帧段续跑地址（r0!=0 分支）
     devinfo_frame_zero_target: int = 0   # 每帧段 r0==0 时的分支目标（复刻原厂条件跳）
     devinfo_permille_hook: int = 0       # 独立 permille 落盘钩（顶栏未启用时可选，替换 4B）
@@ -7558,8 +7558,8 @@ def verify_devinfo_batt_disabled(spec: X3Spec, orig: bytes, patched: bytes) -> l
     #    这条抓的是「开关串扰」—— 若 apply 里某处误用 devinfo_batt 变量去门控了其它补丁，
     #    gap 会多出或 fill 会非空，立即 FAIL。
     #
-    #    注意：不能拿「注入段长度 318 B」当字节差。注入段里有 2 个字节本身即 0xFF，
-    #    与原厂相同、不构成差异，实测覆盖是 316 B（+ 挂载点 12 B = 328 B）。早期按
+    #    注意：不能拿「注入段长度 314 B」当字节差。注入段里有 1 个字节本身即 0xFF，
+    #    与原厂相同、不构成差异，实测覆盖是 313 B（+ 挂载点 12 B = 325 B）。早期按
     #    「len(code)」写等式会假 FAIL —— 这正是本条断言被重写的原因。
     try:
         enabled, _lo = build_devinfo_batt_injection(spec)
@@ -9187,7 +9187,7 @@ def verify(spec: X3Spec, patched: bytes, key: int,
         results.extend(verify_batt_num_suite(spec, orig, patched))
 
     # 5n-5) 设备信息页电池电量行（建标 / permille->pct / 去抖 / 每帧分流）
-    #   受 devinfo_batt 开关控制：启用跑 16 条功能断言；关闭则**不跳过**，改跑
+    #   受 devinfo_batt 开关控制：启用跑 19 条功能断言；关闭则**不跳过**，改跑
     #   「关闭态洁净性」断言（注入区全 0xFF + 三个挂载点逐字节等于原厂字节），
     #   证明关闭是真的干净，而不是「没跑」。
     if spec.has_devinfo_batt:

@@ -41,7 +41,7 @@ Godox **X3-C** TTL 引闪器的固件逆向资料与 Unicorn 模拟机。
     * 完整覆盖 `power_step(0x0801A38C)`（`0.1 EV` 102 档 / `0.3 EV` 32 档双向严密保留 `1/1 (0x00)` 绝不跳档）、`bar_max(0x0800AE28)`/`bar_pos(0x0800AE50)`/`slider_val2pwr(0x0800AD00)`、`format_power(0x0800776C)`/`multi_fmt(0x0800FF7C)`、`Min.Power` 8 项滚轮（`0x08015D70`/`0x08015FBE`/`0x08016034`）、`step_cb(0x080160B8)`、`boot_clamp(0x08026430`/`0x0802653C)`（重启保留 `0xFE`）及 ALL 组上下限（`0x0801B6CE`/`0x0801B796`/`0x0800A4FE`/`0x0800A736`）；
   * **满功率锁定**：旁路 `0x08012904` CC2500 PA 降功率分支（`0x46 → 0xFF`），无论 `KEY ON` 还是 `KEY OFF` 均锁定 1-100m 满功率 `PATABLE[0x3E]=0xFF`；
   * **字库适配说明**：经 LVGL 字库 `0x08067C18`（CN 183 码点）/ `0x0804ED50`（EN 95）/ `0x0805C9F4`（Big45 95）/ `0x080489A0`（Font16 157）静态验证，全部新增与扩展文案（含 `KEY`、`闪灯:开/关`、`Flash:ON/OFF`、`1/1024`、`1.1/1`、`10.1`、`0.0`）100% 零缺字、零豆腐块；
-  * **选项组合**：默认 `touch_ui=True, led_mgr=True` 原位差异 **4,608 B**（core 420 B + btn 426 B + ui 260 B + led 2,028 B + ext 1,361 B + 入口/PA/文本），**`58/58 PASS`**；`led_mgr=False`（`_noled`）差异 **2,518 B**（**44/44 PASS**）；`touch_ui=False`（`_notouch`）差异 **4,288 B**（**47/47 PASS**）；全关 **2,198 B**（**33/33 PASS**）；总长 **1,021,468 B** 不变；`devices/x3c/emu/run.py` 8,000,000 指令整机启动回归 **`HFSR=0x00000000 CFSR=0x00000000` 0 Fault PASS**。
+  * **选项组合**（2026-12-15 实测）：默认（含顶栏重排 + 电量行）逐字节差异 **14,854 B**，**`120/120 PASS`**；`devinfo_batt=false` **14,529 B**（**105/105 PASS**）；`led_mgr=False`（`_noled`）**12,307 B**（**110/110 PASS**）；`touch_ui=False`（`_notouch`）**12,434 B**（**107/107 PASS**）；全关（三项均 false）**9,655 B**（**81/81 PASS**）；总长 **1,021,468 B** 不变；`devices/x3c/emu/run.py` 8,000,000 指令整机启动回归 **`HFSR=0x00000000 CFSR=0x00000000` 0 Fault PASS**。
 
 ## 顶栏图标等 ink 间隙重排（`topbar_reflow`）
 

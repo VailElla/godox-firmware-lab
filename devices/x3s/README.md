@@ -30,11 +30,9 @@ Godox **X3-S** TTL 引闪器（Sony 热靴版，与 **X3-C** 同属 X3 平台）
 7. **设备信息页电池电量行（`Battery: NN%`）**：在原生「设置 → 设备信息」页（Page 13）的 `Model` / `Firmware` 两行下方 `y=144` 处新增一行电量，复用原厂 permille 链（`permille = ch0*1000/ch1`）换算，**每帧刷新 + 整数去抖**（仅百分比变化才重绘），不新增采样、不改电压门限、不做图标改造。
    **主屏顶栏电量数字已按需求移除**（`batt_ratio_hook=0` → `has_batt_num=False`，顶栏注入段/几何/去抖断言整体退出构建；恢复只需把该字段改回 `0x08005E94`）；
    **原厂电量显示（电池图标 + 分档）完好保留**——`0x08005E94` 钩是**透明旁路**：存 `r0` 到 RAM → 原样重放 `ldr r1,[pc,#0x10c]`/`ldrb r2,[r1]` → 回 `0x08005E98`。实测 5 组输入（`r0=300/700/900/1100/5000`，初始档 0/1/2/3/3）下 orig 与 patched 的 `r0-r7+sp` 及 16 B 状态块**逐字段完全一致**；4 套原厂字库（`0x0806F02C` 电池图标 / `0x0804BAC0` CH+数字 / `0x08048880` font_16 / `0x0804EC30` / `0x08067AF8`）前 128 B 零改动。
-8. **可选兼容变体**：当前实测 **默认 `80/80 PASS`（`keypatch.py patch --verify`，差异 12,233 B）**，
-   `selftest.py --test-options` 默认变体另加 4 条自带断言 = **84 项**，
-   再加 15 个选项变体（`touch_ui` / `led_mgr` / `anti_replay` / `tx_id` / `usb_trigger` /
-   `preset` / `devinfo_batt` / `min_power` / `overdrive_level`）**合计 1,257 项（x3s 段）全 PASS / 0 FAIL**（全库 6,144 项）；`fixed` 模式保持历史对照。
-   （差异字节从 12,472 → 12,233 少了 239 B，正是顶栏电量注入段与挂载点随 `batt_ratio_hook=0` 退出构建所释放的空间。）
+8. **可选兼容变体**：当前实测 **默认 `104/104 PASS`（`keypatch.py patch --verify`，逐字节差异 19,044 B）**；
+   `devinfo_batt=false` **89/89 PASS**（18,719 B）。
+   `selftest.py --test-options` 按选项组合逐个重跑，项数随选项与断言增加而变化，**以命令输出为准**（`fixed` 模式保持历史对照）。
 
 ### 电量行开关（`devinfo_batt`）
 
@@ -44,7 +42,7 @@ Godox **X3-S** TTL 引闪器（Sony 热靴版，与 **X3-C** 同属 X3 平台）
 | 项 | 启用（默认） | 关闭（`--opt devinfo_batt=false`） |
 |---|---|---|
 | 补丁点 | 写入注入段 `0x080F5A00`（314 B）+ 3 个挂载点 `B.W` | **一个都不写**，三个挂载点保持原厂字节 |
-| 预期差异 | 12,510 B | **12,185 B**（= 12,510 − 325 = 少 325 B；325 = 注入段实际差异 313 B + 3×4 B，注入段 314 B 中 1 B 本身即 `0xFF`） |
+| 预期差异 | 19,044 B | **18,719 B**（= 19,044 − 325 = 少 325 B；325 = 注入段实际差异 313 B + 3×4 B，注入段 314 B 中 1 B 本身即 `0xFF`） |
 | 产物名 | `X3_S_v1.25_app_keyAE2D.bin` | `X3_S_v1.25_app_keyAE2D_**nobatt**.bin`（`filename_tag: {False: "nobatt"}`） |
 | 验证套件 | `verify_devinfo_batt_suite`（19 条功能断言） | `verify_devinfo_batt_disabled`（4 条洁净性断言，**不跳过**） |
 | 断言总数 | 104 PASS | 89 PASS |
@@ -59,10 +57,11 @@ Godox **X3-S** TTL 引闪器（Sony 热靴版，与 **X3-C** 同属 X3 平台）
 镜像反解（`detect_devinfo_batt_from_image`）判据用**建标挂载点**而非注入区 —— 「全 0xFF」本身有歧义（也可能是别的模块占用/未擦除态），
 只有挂载点是否被改成指向 `0x080F5A00` 的 `B.W` 才真正决定该功能是否生效。
 
-**统一配置映射**：`flasher/auto_match.py` 的 `map_unified_options` 支持 `battery_pct`（bool，默认 `True`）→ `devinfo_batt`，
-所以「G1-G3 刷机」页的「电量显示」芯片关闭后，批量刷机产出的也是 `_nobatt.bin`，与单机选项路径行为一致。
+**统一配置映射（已移除）**：`flasher/auto_match.py` 的 `map_unified_options` **不再**映射 `battery_pct`；
+统一刷入路径不写 `devinfo_batt`（走设备默认值），电量行开关**只在「单独设备设置」**提供，
+旧存档/旧脚本即使仍带 `battery_pct` 也会被忽略。
 
-### 补丁点（全部原位，文件长度不变 1,012,268 B，默认 `touch_ui=True, led_mgr=True` 共 12,233 字节差异）
+### 补丁点（全部原位，文件长度不变 1,012,268 B，默认 `touch_ui=True, led_mgr=True` 共 19,044 字节差异）
 
 | # | 地址 | 内容 | 说明 |
 |---|---|---|---|
@@ -272,7 +271,7 @@ tools\python\python.exe keypatch\dev\x3s\boot_regression.py   # 原厂 vs 补丁
 tools\python\python.exe keypatch\dev\x3s\analyze.py           # 静态地址映射/反汇编证据
 ```
 
-* **模块 verify 80 项 PASS**（`keypatch.py patch --verify`；`selftest --test-options` 15 个选项变体合计 1,257 项全 PASS / 0 FAIL；关闭 `devinfo_batt` 时为 68 项 PASS）：入口跳转、注入区、差异范围、原厂长按阈值未改、
+* **模块 verify 104 项 PASS**（`keypatch.py patch --verify`，逐字节差异 19,044 B；关闭 `devinfo_batt` 时为 89 项 / 18,719 B；`selftest --test-options` 的项数随选项组合与断言增加而变化，以命令输出为准）：入口跳转、注入区、差异范围、原厂长按阈值未改、
   原厂自证、KEY 关单发 / KEY 开双发 / **KEY^eff_id CH+ID 双区分矩阵(`0/1/5/37/99/OFF`)** / LED 开关与 `0x19` 双发 / 白名单外单发 / property 双发 / ID=99 兼容 / 长按切换与 `[D5 00]` `KEY^eff_id` 同步 /
   触屏点击 `KEY ON`/`KEY OFF` 提示音(`KEY^eff_id`)+SYNC+`save_wrap` / 非点击与忙碌屏蔽 / CC2500 PA `0x3E==0xFF` 实跑 /
   4 套字库（EN/CN/Big45/Font16）零缺字 / **常亮灯 Tile 13 + Page 14 + HYBRID 闪灯模式(`09/19/1A/21` 自动恢复 `saved_dim`) + 主屏顶部 `KEY` 徽章 + `1/1024~1/1~1.1/1` 双向不跳档全功率测试 + 设备信息页 `Battery: NN%` **19 条**专项断言（挂载/数据源守卫 / 静态 3 挂载点 / 逐字节期望值 / 字库码点 / 字库-语言匹配 / 横向几何 / 纵向几何 + **负控与边界正控** / permille 端到端落盘 / 建标 + **parent 来源** + **来源隔离** + **负控** / 守卫零副作用 / 每帧段 r6 现场保护 / 换算含 dirty 双分支 / 去抖 + 句柄失效 / **端到端升级按钮未被挤出** / **原厂分档链透明性** / 顶栏停用说明）PASS**；
