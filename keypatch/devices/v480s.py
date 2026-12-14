@@ -35,10 +35,31 @@ from families.cm4_v100 import (  # noqa: E402
     SonyGuardSpec,
     SpeedlightExtSpec,
     SyncSite,
+    _patch_entries,
     apply_spec,
     make_speedlight_options,
     verify_spec,
 )
+import common  # noqa: E402
+import container  # noqa: E402
+from v480s_sony_oem_patch import (  # noqa: E402
+    patch_v480s_sony_oem,
+    unpatch_sony_oem_to_v9,
+    verify_v480s_sony_oem,
+)
+
+OPT_SONY_OEM_FIX = {
+    "id": "sony_oem_fix",
+    "type": "bool",
+    "default": True,
+    "label": "Sony MI 原厂协议修复 + 相机待机唤醒修复 + 机内色温开关 (5300K/5600K)",
+    "description": (
+        "6 层 Sony MI 原厂协议增强：修复 B2F/F2B 24-105mm 变焦错档与 IVNf/VNf 虚高、修正型号名为 GODOX V480S、"
+        "清除 Frame3 无效 135/200mm 能力位、开启 8-bit 闪光色温信息联动、修复 4 处相机待机唤醒首张不闪缺陷，"
+        "并在设置菜单末尾新增「闪光 CT / Flash CT」(5300K 官方宣称 / 5600K 原厂原值) 断电保存实时开关。"
+    ),
+    "filename_tag": {False: "nosony"},
+}
 
 DEVICE = {
     "id": 'v480s',
@@ -52,7 +73,7 @@ DEVICE = {
     "out_name": "V480S_V1.03_key{key:04X}.bin",
     "container_builtin": True,
     "notes": '设置菜单末尾新增独立 KEY(OFF/ON/ON+AR) 开关(RAM 0x2005D220)、抗重放 Anti-Replay(OFF/ON，重放告警红底 ATK) 与 No Optical/关闭光控 开关，100% 保留原厂 Units(m/ft)：KEY ON -> SYNC=KEY^(ID&0x7F)；KEY OFF -> 原厂 50024/(ID+1)。双同步字点(S1+S2)保留原厂 SCAL/延时 + Flash 持久化 + 本机版本 V9.1.2 + 16 组(A..F, 0..9) + 机顶/2.4G 接收引闪/主控全支持 1/1024..1.1/1(0xFE)。原厂文件为 G3 V2.0 容器，输出等长容器并自动重算 MD5。',
-    "options": make_speedlight_options(),
+    "options": make_speedlight_options() + [dict(OPT_SONY_OEM_FIX)],
     "usage": {
         "on": '设置菜单末尾 -> 点击 KEY 开启密钥模式，点击紧邻的 Anti-Replay 开启抗重放（机内显示 AR，重放告警显示红底 ATK；也可点按顶栏 KEY/AR/ATK 胶囊直控或消警）',
         "tip": '再次点击 KEY 切回 OFF 恢复原厂同步字；同菜单末尾提供 No Optical/关闭光控 开关，开启后隐藏光控引闪（S1/S2）；原厂 Units(m/ft) 100% 保留',
@@ -382,10 +403,40 @@ SPEC = FamilySpec(
 
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """对原厂 V480 S V1.03 固件打私有密钥补丁（原位等长）。"""
-    return apply_spec(SPEC, DEVICE, data, key, options=options)
+    """对原厂 V480 S V1.03 固件打私有密钥与 Sony MI 原厂协议增强补丁（原位等长）。"""
+    norm_opts = common.normalize_options(DEVICE, options)
+    patched, log = apply_spec(SPEC, DEVICE, data, key, options=norm_opts)
+    if norm_opts.get("sony_oem_fix", True):
+        patched, meta = patch_v480s_sony_oem(patched)
+        log.append({
+            "addr": 0x080095D0,
+            "before": f"HS sum32={meta['hs_sum32_before']}",
+            "after": f"HS sum32={meta['hs_sum32_after']} (+{meta['cave_size']}B)",
+            "desc": f"Sony MI 热靴子 MCU 5 层原厂协议与相机待机唤醒修复 ({meta['hs_changed_bytes']} B)",
+        })
+        if not meta["main_mcu_untouched"]:
+            log.append({
+                "addr": int(meta["main_cave_va"], 16),
+                "before": "0xFF cave",
+                "after": f"ct_menu +{meta['main_cave_size']}B",
+                "desc": f"主控「闪光 CT / Flash CT」(5300K/5600K) 机内菜单开关与 SPI3 转发 ({meta['main_changed_bytes']} B)",
+            })
+    return patched, log
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
-    """静态校验 + Unicorn Cortex-M4 真机器码调用级验证。"""
-    return verify_spec(SPEC, DEVICE, patched, key, options=options)
+    """静态校验 + Unicorn Cortex-M4 (主控) & Cortex-M0 (热靴) 双核调用级验证。"""
+    norm_opts = common.normalize_options(DEVICE, options)
+    if not norm_opts.get("sony_oem_fix", True):
+        return verify_spec(SPEC, DEVICE, patched, key, options=norm_opts)
+
+    cinfo = container.verify(patched)
+    if not cinfo["ok"] or cinfo["payload"] != SPEC.payload_size:
+        return [(False, "G3 V2.0 容器校验失败，无法还原验证")]
+
+    payload = patched[:cinfo["payload"]]
+    v9_entries, _ = _patch_entries(SPEC, common.validate_key(key), norm_opts, payload)
+    v9_restored = unpatch_sony_oem_to_v9(patched, v9_entries)
+    results = verify_spec(SPEC, DEVICE, v9_restored, key, options=norm_opts)
+    results += verify_v480s_sony_oem(patched)
+    return results
