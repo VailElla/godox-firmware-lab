@@ -114,6 +114,60 @@ SPEC = x3_family.X3Spec(
     topbar_hook_bw_orig=bytes.fromhex("2af043b8"),
     topbar_update=0x0803834C,
     topbar_update_pop=0x080384E8,
+    # ---- 顶栏图标等间隙重排（2026-12-15 移植）----
+    # ★ 顶栏创建函数整体比 X3-S 后移 0x48（0x0800DF48..0x0800E2C2），但：
+    #   29 条坐标立即数（43/78/204/172/138/239/267/299）**逐条一致**；
+    #   句柄表 0x200422F8 **同址**；Hide flag 0x2000005A(x2)/0x200003DC 语义相同；
+    #   6 个图标资源描述符整体 +0x60 平移，尺寸字段（23/21 等）逐字节相同 => 几何原样复用。
+    topbar_reflow=True,
+    topbar_icon_geom=(
+        ("ic138", 0x0C, 138, 25, 0),
+        ("ic172", 0x10, 172, 22, 1),
+        ("ic204", 0x08, 204, 27, 1),
+        ("ic239", 0x14, 239, 16, 0),
+        ("ic267", 0x18, 267, 23, 0),
+    ),
+    topbar_batt_x=299,
+    topbar_batt_box_w=30,
+    topbar_key_x=112,
+    topbar_key_w=38,
+    topbar_icon_gap=8,
+    topbar_gap_to_key=3,
+    topbar_reflow_align_fn=0x0802DA8C,           # lv_obj_align（与 x3s 0x0802DA2C 函数签名逐字节同）
+    topbar_reflow_ram=0x20012B40,
+    topbar_handle_tab=0x200422F8,
+    topbar_hide68_flag=0x2000005A,
+    topbar_hideB_flag=0x200003DC,
+    # ---- 设备信息页「Battery: NN%」行（2026-12-15 移植）----
+    # ★★ parent 取 **r7**：构建函数 0x08006FDC `mov r7,r0`（与 X3-S 同一套函数体）。
+    devinfo_build_fn=0x08006FD8,
+    devinfo_build_hook=0x08007348,
+    devinfo_build_hook_orig=bytes.fromhex("04b02046"),
+    devinfo_build_resume=0x0800734C,
+    # ★ 每帧段比 X3-S 后移 0x54（0x080152C0），r0==0 分支目标 0x08014B5E（非 0x08014B0A）。
+    devinfo_frame_hook=0x080152C0,
+    devinfo_frame_hook_orig=bytes.fromhex("f0790028"),
+    devinfo_frame_resume=0x080152C8,
+    devinfo_frame_zero_target=0x08014B5E,
+    devinfo_page_ram=0x2000050C,
+    devinfo_lbl_ram=0x20012B00,
+    devinfo_last_ram=0x20012B04,
+    devinfo_buf_ram=0x20012B08,
+    devinfo_permille_ram=0x20012B20,
+    devinfo_permille_hook=0x08005E94,
+    devinfo_permille_hook_orig=bytes.fromhex("43490a78"),
+    devinfo_permille_resume=0x08005E98,
+    devinfo_x_ofs=20,
+    devinfo_y_ofs=144,
+    devinfo_font_addr=0x0804EC90,                # font_en（29px，ink 实测 'Battery: 100%'=172.81px 同 x3s）
+    devinfo_inj_base=0x080F5A00,
+    devinfo_inj_size=0x600,
+    devinfo_parent_reg=7,
+    # ★ batt_snprintf 与 X3-S 16 B 逐字节同；门控字节 literal 同 0x20000068。
+    batt_snprintf=0x08004C48,
+    batt_gate_ram=0x20000068,
+    batt_ratio_hook=0,
+    batt_ratio_hook_orig=bytes.fromhex("43490a78"),
     lv_obj_is_valid=0x08030300,
     lv_obj_add_flag=0x0802D96A,
     lv_obj_clear_flag=0x0802E21A,

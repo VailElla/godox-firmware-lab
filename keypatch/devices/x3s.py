@@ -177,6 +177,7 @@ UI_SPEC = x3_family.X3Spec(
     #     绝不可读 [devinfo_page_ram]=0x2000050C —— 该对象在 0x08014B6E 被
     #     lv_obj_clean 清空，属屏幕级对象，挂错层级会让升级按钮消失（2026-12-13 真机回归）。
     # 注入后重放两条原指令，再 B.W 回 0x0800734C（`pop.w {r4,r5,r6,r7,r8,lr}`）续跑。
+    devinfo_build_fn=0x08006FD8,                  # 页面构建函数入口（端到端守卫完整跑它）
     devinfo_build_hook=0x08007348,
     devinfo_build_hook_orig=bytes.fromhex("04b02046"),
     devinfo_build_resume=0x0800734C,

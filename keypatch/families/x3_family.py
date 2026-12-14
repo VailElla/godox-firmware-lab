@@ -259,7 +259,14 @@ class X3Spec:
     devinfo_permille_hook: int = 0       # 独立 permille 落盘钩（顶栏未启用时可选，替换 4B）
     devinfo_permille_hook_orig: bytes = b""  # 该处原厂 4B；为 0 则复用 batt 的落盘槽
     devinfo_permille_resume: int = 0     # 该钩重放原厂两条指令后的续跑地址
-    devinfo_page_ram: int = 0            # ★ 屏幕级对象槽（被 lv_obj_clean 清理），**不作 parent**；parent 权威来源是 r7
+    devinfo_page_ram: int = 0            # ★ 屏幕级对象槽（被 lv_obj_clean 清理），**不作 parent**
+    # ★★ parent 的**权威来源是原厂页面构建函数里保存入参的那个寄存器**。
+    #   各机型寄存器分配不同，绝不能跨机型套用：
+    #     x3s（0x08006FD8）: 0x08006FDC `mov r7,r0` → **r7**（全函数 18 处 `mov r0,r7`）
+    #     x3c（0x08006FD4）: 0x08006FD8 `mov r6,r0` → **r6**（对应位置寄存器换了）
+    #   实测依据：x3c 全函数仅 1 处写 r6（开场 mov），到建标挂载点 0x0800731E 未被改写。
+    devinfo_parent_reg: int = 7
+    devinfo_build_fn: int = 0            # 页面构建函数入口（端到端守卫跑整个函数；x3s=0x08006FD8 / x3c=0x08006FD4）
     devinfo_lbl_ram: int = 0             # 电量 label 句柄槽
     devinfo_last_ram: int = 0            # 上次显示的整数百分比（去抖）
     devinfo_buf_ram: int = 0             # 文本格式化缓冲（24B）
@@ -4291,8 +4298,12 @@ def build_devinfo_batt_injection(spec: X3Spec) -> tuple[bytes, dict]:
     #     即该槽存的是**被 clear 的屏幕级对象**，不是本次构建的页面根容器。
     #     把电量 label 挂到它下面 = 与页面容器同级/错层，导致对象树层级错乱，
     #     原厂升级按钮（挂在 r7 下）被挤出可见区域 —— 表现为「三行都在、底部按钮空白」。
-    #     => 直接用 r7，与原厂 18 处 parent 完全同源，零层级风险。
-    a.mov(5, 7)                                       # r5 = r7 = 页面根容器（权威）
+    #     => 直接用原厂保存入参的那个寄存器（`devinfo_parent_reg`），与原厂全部 parent
+    #        同源，零层级风险。**该寄存器随机型不同（x3s=r7 / x3c=r6），不可跨机型套用**：
+    #          x3s 0x08006FDC `mov r7,r0`
+    #          x3c 0x08006FD8 `mov r6,r0`（对应位置寄存器分配不同）
+    #        两机型均已静态确认：该寄存器在函数内仅开场写一次，到挂载点从未被改写。
+    a.mov(5, int(spec.devinfo_parent_reg))             # r5 = 页面根容器（权威来源）
     a.cmp_imm(5, 0)
     a.beq_far("hdb_ret")
     a.mov(0, 5)
@@ -7809,7 +7820,11 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
     #       因此本断言预置 **r7** 而非内存槽，并显式断言 `devinfo_page_ram` 的值**被忽略**
     #       （即使把该槽写成垃圾值，建标仍须成功且 parent 恰为 r7）——这正是旧断言
     #       的盲区：它把内存槽当 parent 来验，与错误实现共享同一真值源，形成假绿。
+    #       ★ 2026-12-15：该寄存器**随机型不同**（x3s=r7 / x3c=r6），由
+    #         `spec.devinfo_parent_reg` 给出；断言必须预置同一寄存器，否则跨机型假 FAIL。
     _PARENT = 0x20055000
+    _PREG = {6: UC_ARM_REG_R6, 7: UC_ARM_REG_R7}[int(spec.devinfo_parent_reg)]
+    _PRN = "r%d" % int(spec.devinfo_parent_reg)
     _BAIT4 = 0x20058000          # ★ 与 _PARENT 不同的诱饵，使本断言自身具备鉴别力
     uc, st = mk_uc()
     uc.mem_write(spec.devinfo_page_ram, struct.pack("<I", _BAIT4))
@@ -7817,7 +7832,7 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
     uc.mem_write(spec.devinfo_last_ram, b"\x00")
     uc.mem_write(UC_STACK, struct.pack("<4I", 0, 0, 0, UC_SENTINEL | 1))
     uc.reg_write(UC_ARM_REG_SP, UC_STACK)
-    uc.reg_write(UC_ARM_REG_R7, _PARENT)               # ★ parent 权威来源
+    uc.reg_write(_PREG, _PARENT)                       # ★ parent 权威来源（机型相关）
     hit = _emu_to(uc, lo["hook_devinfo_build"], spec.devinfo_build_resume)
     lbl_ptr = struct.unpack("<I", bytes(uc.mem_read(spec.devinfo_lbl_ram, 4)))[0]
     create_ok = (
@@ -7831,10 +7846,10 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
         and bytes(uc.mem_read(spec.devinfo_last_ram, 1))[0] == 0xFF
     )
     results.append((create_ok,
-                    "Unicorn 设备信息页电量建标：parent=r7=0x%08X（原厂页面根容器，"
+                    "Unicorn 设备信息页电量建标：parent=%s=0x%08X（原厂页面根容器，"
                     "内存槽 0x%08X 内放诱饵 0x%08X 必须被忽略）/align=1(x=%d,y=%d)/"
                     "字体 0x%08X/占位符 'Battery: --'/去抖哨兵 0xFF/重放后回到 0x%08X"
-                    % (_PARENT, spec.devinfo_page_ram, _BAIT4, int(spec.devinfo_x_ofs),
+                    % (_PRN, _PARENT, spec.devinfo_page_ram, _BAIT4, int(spec.devinfo_x_ofs),
                        int(spec.devinfo_y_ofs), font, spec.devinfo_build_resume)))
 
     # 4a) **parent 来源隔离守卫**（自证 #4 用的是 r7 而不是内存槽）：
@@ -7846,17 +7861,17 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
     uc2.mem_write(spec.devinfo_last_ram, b"\x00")
     uc2.mem_write(UC_STACK, struct.pack("<4I", 0, 0, 0, UC_SENTINEL | 1))
     uc2.reg_write(UC_ARM_REG_SP, UC_STACK)
-    uc2.reg_write(UC_ARM_REG_R7, _PARENT)
+    uc2.reg_write(_PREG, _PARENT)
     hit2 = _emu_to(uc2, lo["hook_devinfo_build"], spec.devinfo_build_resume)
     got_parent = st2["labels"][0][2] if st2["labels"] else None
     iso_ok = (hit2 and len(st2["labels"]) == 1 and got_parent == _PARENT
               and got_parent != 0x20057000)
     results.append((iso_ok,
                     "设备信息页电量建标 parent 来源隔离守卫：把 [0x%08X] 写成诱饵 0x20057000、"
-                    "r7=0x%08X，实测建标 parent=0x%08X —— 必须取 r7 而非内存槽"
+                    "%s=0x%08X，实测建标 parent=0x%08X —— 必须取 %s 而非内存槽"
                     "（回归「升级按钮消失」：内存槽是被 lv_obj_clean 清掉的屏幕级对象）"
-                    % (spec.devinfo_page_ram, _PARENT,
-                       got_parent if got_parent is not None else 0)))
+                    % (spec.devinfo_page_ram, _PRN, _PARENT,
+                       got_parent if got_parent is not None else 0, _PRN)))
 
     # 4b) #4 负控（自证鉴别力）：把 y_ofs 偏移 +8 造变异 spec，用它的 build 生成注入段、
     #     组装最小镜像（注入区 + 两个 6B 挂载段），再用**原 spec** 的建标比对逻辑去跑，
@@ -7878,7 +7893,7 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
         uc.mem_write(spec.devinfo_last_ram, b"\x00")
         uc.mem_write(UC_STACK, struct.pack("<4I", 0, 0, 0, UC_SENTINEL | 1))
         uc.reg_write(UC_ARM_REG_SP, UC_STACK)
-        uc.reg_write(UC_ARM_REG_R7, 0x20055000)        # ★ parent 权威来源（同 #4，否则变异版直接跳过建标）
+        uc.reg_write(_PREG, 0x20055000)                # ★ parent 权威来源（同 #4，否则变异版直接跳过建标）
         _hit = _emu_to(uc, m_lo["hook_devinfo_build"], spec.devinfo_build_resume)
         # 用「与 #4 完全相同的比对表达式」评估变异镜像，必须为 False（证明对参数有鉴别力）。
         _m_lbl = struct.unpack("<I", bytes(uc.mem_read(spec.devinfo_lbl_ram, 4)))[0]
@@ -8163,7 +8178,9 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
                 _va += 2
             return _tgt
 
-        _FN_S, _FN_E = 0x08006FD8, 0x0800734C
+        # ★ 两机型入口地址不同（x3s 0x08006FD8 / x3c 0x08006FD4），必须由 spec 给出；
+        #   硬编码 x3s 地址会让 x3c 从错误位置启动 → pc=0 跑飞、到达判定恒 False。
+        _FN_S, _FN_E = int(spec.devinfo_build_fn), int(spec.devinfo_build_resume)
         _SEM = {spec.lbl_create_fn, spec.lv_obj_add_flag, spec.lv_obj_clear_flag,
                 spec.lv_label_set_text, spec.lv_obj_is_valid}
         _ALIGN = getattr(spec, "topbar_reflow_align_fn", 0)
@@ -8263,11 +8280,11 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
                 _e2e_ok = False
                 _e2e_detail.append("err orig=%s patched=%s" % (_A["err"], _B["err"]))
         results.append((_e2e_ok,
-                        "端到端「升级按钮未被挤出」行为级守卫（跑完整页面构建 0x08006FD8）："
-                        "orig/patched 均到达 0x%08X、栈平衡一致、原厂 17 个 BL 调用全保留、"
+                        "端到端「升级按钮未被挤出」行为级守卫（跑完整页面构建 0x%08X）："
+                        "orig/patched 均到达 0x%08X、栈平衡一致、原厂 %d 个 BL 调用全保留、"
                         "升级按钮显隐判决逐字段一致（upg=1 show / upg=0 hide）、"
                         "Battery label parent==入参真容器 0x%08X 且 != 诱饵槽 0x%08X%s"
-                        % (_FN_E, _PAGE, _BAIT,
+                        % (_FN_S, _FN_E, len(_A["seq"]), _PAGE, _BAIT,
                            ("；异常：" + " / ".join(_e2e_detail)) if _e2e_detail else "")))
     except Exception as _e:  # noqa: BLE001
         results.append((False, "端到端「升级按钮未被挤出」守卫执行失败：%s: %s"

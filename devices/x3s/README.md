@@ -47,7 +47,7 @@ Godox **X3-S** TTL 引闪器（Sony 热靴版，与 **X3-C** 同属 X3 平台）
 | 预期差异 | 12,510 B | **12,185 B**（= 12,510 − 325 = 少 325 B；325 = 注入段实际差异 313 B + 3×4 B，注入段 314 B 中 1 B 本身即 `0xFF`） |
 | 产物名 | `X3_S_v1.25_app_keyAE2D.bin` | `X3_S_v1.25_app_keyAE2D_**nobatt**.bin`（`filename_tag: {False: "nobatt"}`） |
 | 验证套件 | `verify_devinfo_batt_suite`（19 条功能断言） | `verify_devinfo_batt_disabled`（4 条洁净性断言，**不跳过**） |
-| 断言总数 | 98 PASS | 83 PASS |
+| 断言总数 | 104 PASS | 89 PASS |
 
 **关闭态洁净性断言**（对应「关闭必须完全等同于此功能从未存在」）：
 

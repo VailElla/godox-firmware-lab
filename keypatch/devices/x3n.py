@@ -114,6 +114,60 @@ SPEC = x3_family.X3Spec(
     topbar_hook_bw_orig=bytes.fromhex("2af037b8"),
     topbar_update=0x080382EC,
     topbar_update_pop=0x08038488,
+    # ---- 顶栏图标等间隙重排（2026-12-15 移植）----
+    # ★ 实测：顶栏创建函数 0x0800DF00..0x0800E27A 与 X3-S **逐字节相同**（890 B 零差异），
+    #   句柄表 0x200422F8、坐标立即数（43/78/204/172/138/239/267/299）、
+    #   6 个图标资源描述符（0x0806E280 等）全部同址 => 几何参数原样复用。
+    topbar_reflow=True,
+    topbar_icon_geom=(
+        ("ic138", 0x0C, 138, 25, 0),
+        ("ic172", 0x10, 172, 22, 1),
+        ("ic204", 0x08, 204, 27, 1),
+        ("ic239", 0x14, 239, 16, 0),
+        ("ic267", 0x18, 267, 23, 0),
+    ),
+    topbar_batt_x=299,
+    topbar_batt_box_w=30,
+    topbar_key_x=112,
+    topbar_key_w=38,
+    topbar_icon_gap=8,
+    topbar_gap_to_key=3,
+    topbar_reflow_align_fn=0x0802DA2C,
+    topbar_reflow_ram=0x20012B40,
+    topbar_handle_tab=0x200422F8,
+    topbar_hide68_flag=0x2000005A,
+    topbar_hideB_flag=0x200003DC,
+    # ---- 设备信息页「Battery: NN%」行（2026-12-15 移植）----
+    # ★★ parent 取 **r7**：构建函数 0x08006FDC `mov r7,r0`，全函数 18 处 `mov r0,r7`；
+    #    绝不读 [0x2000050C]（该对象在 0x08014B6E 被 lv_obj_clean 清空）。
+    devinfo_build_fn=0x08006FD8,
+    devinfo_build_hook=0x08007348,
+    devinfo_build_hook_orig=bytes.fromhex("04b02046"),
+    devinfo_build_resume=0x0800734C,
+    devinfo_frame_hook=0x0801526C,
+    devinfo_frame_hook_orig=bytes.fromhex("f0790028"),
+    devinfo_frame_resume=0x08015274,
+    devinfo_frame_zero_target=0x08014B0A,
+    devinfo_page_ram=0x2000050C,
+    devinfo_lbl_ram=0x20012B00,
+    devinfo_last_ram=0x20012B04,
+    devinfo_buf_ram=0x20012B08,
+    devinfo_permille_ram=0x20012B20,
+    devinfo_permille_hook=0x08005E94,
+    devinfo_permille_hook_orig=bytes.fromhex("43490a78"),
+    devinfo_permille_resume=0x08005E98,
+    devinfo_x_ofs=20,
+    devinfo_y_ofs=144,
+    devinfo_font_addr=0x0804EC30,
+    devinfo_inj_base=0x080F5A00,
+    devinfo_inj_size=0x600,
+    devinfo_parent_reg=7,
+    # ★ batt_snprintf 必须保留：设备信息页电量行共用原厂 snprintf。
+    #   实测 0x08004C48 起 16 B 与 X3-S / X3-C / X3-L / X3-N / X3-O **逐字节相同**。
+    batt_snprintf=0x08004C48,
+    batt_gate_ram=0x20000068,                    # 原厂 permille 钩重放所读门控字节（literal@0x08005FA4）
+    batt_ratio_hook=0,                           # 顶栏电量数字停用（沿用 X3-S 决策）
+    batt_ratio_hook_orig=bytes.fromhex("43490a78"),
     lv_obj_is_valid=0x080302A0,
     lv_obj_add_flag=0x0802D90A,
     lv_obj_clear_flag=0x0802E1BA,
