@@ -205,6 +205,9 @@ def map_unified_options(
     - `led_suite`   (bool, 默认 True)   -> led_mgr / led_prog / led_flash_mode
     - `usb_trigger` (bool, 默认 True)   -> usb_trigger
     - `tx_id`       (str,  默认 "0")    -> tx_id
+
+    注：`devinfo_batt`（X3-S 设备信息页电量行）**不由统一配置映射** ——
+    它只在「单独设备设置」里提供开关；统一刷入时不传该键，走设备选项默认值。
     - `power_ext`   (bool, 向后兼容旧字段，仅当未显式传 min_power/max_power 时生效)
     """
     if not isinstance(unified_cfg, dict) or not unified_cfg:
@@ -254,6 +257,9 @@ def map_unified_options(
             mapped[oid] = led_on
         elif oid == "usb_trigger" and is_bool:
             mapped[oid] = usb_trig_on
+        elif oid == "devinfo_batt" and is_bool:
+            # 统一刷入不映射该键：仅单独设备设置提供开关，这里不写 = 走设备默认值
+            pass
         elif oid == "min_power" and is_enum:
             choices = {
                 str(c.get("value") if isinstance(c, dict) else c)

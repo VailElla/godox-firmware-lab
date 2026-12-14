@@ -1177,7 +1177,7 @@ class TestAutoMatchAndUnifiedConfig(unittest.TestCase):
             "id": "x3c",
             "options": [
                 {"id": "min_power", "type": "enum", "default": "1024", "choices": [
-                    {"value": "256"}, {"value": "512"}, {"value": "1024"},
+                    {"value": "stock"}, {"value": "1024"},
                     {"value": "2048"}, {"value": "4096"}, {"value": "8192"},
                 ]},
                 {"id": "overdrive_level", "type": "enum", "default": "1.1", "choices": [
@@ -1187,7 +1187,20 @@ class TestAutoMatchAndUnifiedConfig(unittest.TestCase):
         }
         self.assertEqual(
             map_unified_options(x3_meta, {"min_power": "stock", "max_power": "stock"}),
-            {"min_power": "256", "overdrive_level": "off"},
+            {"min_power": "stock", "overdrive_level": "off"},
+        )
+        # 灯体机型（原厂范围含 1/256，choices 无 "stock"）仍须映射为 256
+        ad100_meta = {
+            "id": "ad100proii",
+            "options": [
+                {"id": "min_power", "type": "enum", "default": "1024", "choices": [
+                    {"value": "256"}, {"value": "512"}, {"value": "1024"},
+                ]},
+            ],
+        }
+        self.assertEqual(
+            map_unified_options(ad100_meta, {"min_power": "stock"}),
+            {"min_power": "256"},
         )
         self.assertEqual(
             map_unified_options(x3_meta, {"min_power": "2048", "max_power": "1.1"}),
@@ -1222,6 +1235,24 @@ class TestAutoMatchAndUnifiedConfig(unittest.TestCase):
         self.assertEqual(
             map_unified_options(v860iiis_meta, {"min_power": "512", "max_power": "1.1"}),
             {"unlock_1024": True},
+        )
+        # devinfo_batt（X3-S 设备信息页电量行）**不由统一配置映射**：
+        # 统一刷入时不写该键 → 走设备选项默认值；开关只在「单独设备设置」里提供。
+        batt_meta = {
+            "id": "x3s",
+            "options": [
+                {"id": "anti_replay", "type": "bool", "default": True},
+                {"id": "devinfo_batt", "type": "bool", "default": True},
+            ],
+        }
+        self.assertEqual(
+            map_unified_options(batt_meta, {"anti_replay": True}),
+            {"anti_replay": True},
+        )
+        # 即使旧存档/旧脚本仍带 battery_pct，统一路径也必须忽略它
+        self.assertEqual(
+            map_unified_options(batt_meta, {"anti_replay": True, "battery_pct": False}),
+            {"anti_replay": True},
         )
 
     def test_match_connected_device_hierarchy_and_safety(self) -> None:
