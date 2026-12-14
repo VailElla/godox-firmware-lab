@@ -23,15 +23,13 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -44,28 +42,30 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * OpenFlash 固件定制与 OTG 刷机台（1:1 对齐电脑工作台全功能）：
- * - 内嵌 Chaquopy 真 Python keypatch 引擎：完整支持全部 124+ 机型、统一功率范围设定、
- *   以及每台设备全部增强选项（抗重放/1/512/1/1024/1.1-1.3超频/1/8192实验档/UI重构/USB协同/常亮灯编程/多机位TX_ID等）
- * - 支持多机批量生成、单独导出、以及免导出内存一键 USB-C OTG 直刷（G1/G2/G3 防变砖联锁）
+ * OpenFlash 固件工坊（三步聚焦向导 + 底部固定主操作栏 + 全功能真 Python keypatch + G1/G2/G3 OTG 直刷）
+ *
+ * Step 1 · 选设备   : 2 列可视化机型卡片一键点选（支持搜索/分类/多选/USB 自动识别定位）
+ * Step 2 · 配密钥与功能 : 超大焦点密钥卡 + 功率范围选择器 + 清爽精简的每机型全部真实开关（支持展开详情）
+ * Step 3 · 生成与刷机 : 固件结果卡（导出/直刷）+ USB-C OTG 防变砖刷机台 + 外部固件导入
  */
 class FlashStudioActivity : AppCompatActivity() {
 
     companion object {
         private const val ACTION_USB_PERMISSION = "io.github.shengmojiaogexing.openflashtrigger.FLASH_USB_PERM"
+
         private val MIN_POWER_CHOICES = listOf(
             "stock" to "原厂默认",
             "256" to "1/256",
             "512" to "1/512",
-            "1024" to "1/1024 (默认)",
-            "2048" to "1/2048 (实验)",
-            "4096" to "1/4096 (高风险)",
-            "8192" to "1/8192 (高风险)"
+            "1024" to "1/1024（推荐）",
+            "2048" to "1/2048（实验）",
+            "4096" to "1/4096（高风险）",
+            "8192" to "1/8192（高风险）"
         )
         private val MAX_POWER_CHOICES = listOf(
-            "stock" to "1/1 (原厂)",
-            "1.1" to "1.1/1 (默认)",
-            "1.3" to "1.3/1 (高风险)"
+            "stock" to "1/1（原厂）",
+            "1.1" to "1.1/1（推荐）",
+            "1.3" to "1.3/1（高风险）"
         )
     }
 
@@ -75,14 +75,13 @@ class FlashStudioActivity : AppCompatActivity() {
     private val cancelFlag = AtomicBoolean(false)
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 
+    private var activeStep: Int = 0 // 0=选设备, 1=配密钥与功能, 2=生成与刷机
     private var allDevices: List<MobileKeypatchBridge.FullDeviceMeta> = emptyList()
-    private var filteredDevices: List<MobileKeypatchBridge.FullDeviceMeta> = emptyList()
     private var deviceFilterTag: String = "ALL"
-    private var activeWorkspace: Int = 0
-    private var selectedDeviceIds: MutableList<String> = mutableListOf()
-    private var focusedDevice: MobileKeypatchBridge.FullDeviceMeta? = null
+    private var searchQuery: String = ""
+    private val selectedDeviceIds = mutableListOf<String>()
+    private var importStockTarget: MobileKeypatchBridge.FullDeviceMeta? = null
 
-    // 与电脑工作台一致的选项状态
     private var globalMinPower: String = "1024"
     private var globalMaxPower: String = "1.1"
     private var makeG3Container: Boolean = false
@@ -91,53 +90,51 @@ class FlashStudioActivity : AppCompatActivity() {
 
     private var currentDevice: GodoxUsbDeviceInfo? = null
     private var currentFirmware: FirmwareProbe.FirmwareInfo? = null
-    private var generatedList: MutableList<FirmwarePatcher.GeneratedFirmware> = mutableListOf()
+    private val generatedList = mutableListOf<FirmwarePatcher.GeneratedFirmware>()
     private var pendingExportTarget: FirmwarePatcher.GeneratedFirmware? = null
     private var presets: MutableList<FirmwarePatcher.KeyPreset> = mutableListOf()
+    private val logLines = mutableListOf<String>()
 
-    // UI refs
-    private lateinit var btnTabCustom: TextView
-    private lateinit var btnTabFlasher: TextView
-    private lateinit var paneCustom: LinearLayout
-    private lateinit var paneFlasher: LinearLayout
+    // 顶栏与步骤条
     private lateinit var tvUsbPill: TextView
+    private val stepPills = arrayOfNulls<TextView>(3)
+    private val stepPanes = arrayOfNulls<View>(3)
+    private lateinit var tvBottomHint: TextView
+    private lateinit var btnBottomPrimary: TextView
+
+    // Step 1
+    private lateinit var usbAutoBanner: LinearLayout
+    private lateinit var tvUsbAutoText: TextView
     private lateinit var filterRow: LinearLayout
     private lateinit var etSearch: EditText
-    private lateinit var spDevice: Spinner
-    private lateinit var selectedChipsRow: LinearLayout
-    private lateinit var tvStockStatus: TextView
+    private lateinit var deviceGrid: LinearLayout
+
+    // Step 2
     private lateinit var etKey16: EditText
     private lateinit var tvKeyStatus: TextView
-    private lateinit var tvSync1: TextView
-    private lateinit var tvSync0: TextView
-    private lateinit var tvSyncDec: TextView
-    private lateinit var etArSecret: EditText
-    private lateinit var tvArStatus: TextView
-    private lateinit var presetContainer: LinearLayout
-    private lateinit var swG3Container: Switch
-    private lateinit var spMinPower: Spinner
-    private lateinit var spMaxPower: Spinner
-    private lateinit var tvPowerBadge: TextView
+    private lateinit var tvArSummary: TextView
+    private lateinit var presetRow: LinearLayout
+    private lateinit var tvPowerRangeBadge: TextView
+    private lateinit var tvMinPowerVal: TextView
+    private lateinit var tvMaxPowerVal: TextView
     private lateinit var btnToggleDetail: TextView
     private lateinit var optionsContainer: LinearLayout
-    private lateinit var btnGenerate: TextView
-    private lateinit var generatedResultsBox: LinearLayout
+    private lateinit var swG3Container: Switch
 
-    // 刷机台 UI refs
-    private lateinit var tvUsbDetail: TextView
-    private lateinit var tvFwBadge: TextView
-    private lateinit var tvFwDetail: TextView
-    private lateinit var btnDirectMemFlash: TextView
+    // Step 3
+    private lateinit var tvFlashUsbTitle: TextView
+    private lateinit var tvFlashUsbSub: TextView
+    private lateinit var generatedListBox: LinearLayout
+    private lateinit var tvSelectedFwCard: TextView
     private lateinit var tvSafetyBanner: TextView
     private lateinit var cbManualConfirm: CheckBox
     private lateinit var swVerify: Switch
     private lateinit var swDryRun: Switch
+    private lateinit var progressPanel: LinearLayout
     private lateinit var tvStage: TextView
+    private lateinit var tvPct: TextView
     private lateinit var pbProgress: ProgressBar
-    private lateinit var btnFlash: TextView
-    private lateinit var btnCancel: TextView
-    private lateinit var tvLog: TextView
-    private lateinit var svLog: ScrollView
+    private lateinit var btnCancelFlash: TextView
 
     private val pickExternalFwLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -155,10 +152,11 @@ class FlashStudioActivity : AppCompatActivity() {
             worker.execute {
                 try {
                     contentResolver.openOutputStream(uri)?.use { it.write(gen.bytes) }
-                    appendLog("已导出固件: ${gen.filename} (${gen.bytes.size}B)")
+                    appendLog("已导出: ${gen.filename} (${gen.bytes.size}B)")
                     runOnUiThread { Toast.makeText(this, "已保存 ${gen.filename}", Toast.LENGTH_SHORT).show() }
                 } catch (e: Throwable) {
                     appendLog("导出失败: ${e.message}")
+                    runOnUiThread { Toast.makeText(this, "导出失败: ${e.message}", Toast.LENGTH_SHORT).show() }
                 }
             }
         }
@@ -169,18 +167,18 @@ class FlashStudioActivity : AppCompatActivity() {
             when (intent.action) {
                 ACTION_USB_PERMISSION -> {
                     val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-                    appendLog(if (granted) "已获取 USB OTG 刷机权限" else "用户拒绝了 USB OTG 权限")
+                    appendLog(if (granted) "已获取 USB OTG 权限" else "用户拒绝了 USB OTG 权限")
                     if (granted) scanUsbDevices(requestPermissionIfMissing = false)
                 }
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
-                    appendLog("检测到 USB OTG 设备接入，自动扫描识别中...")
+                    appendLog("检测到 USB OTG 接入")
                     scanUsbDevices(requestPermissionIfMissing = true)
                 }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
-                    appendLog("USB OTG 设备已断开")
+                    appendLog("USB OTG 已断开")
                     if (!busyFlag.get()) {
                         currentDevice = null
-                        refreshUi()
+                        refreshAllUi()
                     }
                 }
             }
@@ -195,12 +193,14 @@ class FlashStudioActivity : AppCompatActivity() {
         runCatching { TriggerHub.disconnect() }
 
         presets = FirmwarePatcher.loadPresets(this).toMutableList()
-        buildUi()
+        buildRootUi()
 
         val (lastKey, lastAr) = FirmwarePatcher.loadLastKeys(this)
         etKey16.setText(lastKey)
-        etArSecret.setText(lastAr)
+        currentArSecret = lastAr
+        validateKeyUi()
         renderPresets()
+        switchStep(0)
 
         val filter = IntentFilter().apply {
             addAction(ACTION_USB_PERMISSION)
@@ -214,27 +214,30 @@ class FlashStudioActivity : AppCompatActivity() {
             registerReceiver(usbReceiver, filter)
         }
 
-        appendLog("正在初始化手机端真 Python keypatch 全功能引擎...")
+        appendLog("正在初始化内置 Python 3.12 keypatch 引擎...")
         worker.execute {
             try {
                 val devs = MobileKeypatchBridge.loadAllDevices(this)
                 runOnUiThread {
                     allDevices = devs
-                    filteredDevices = devs
                     if (selectedDeviceIds.isEmpty()) {
-                        devs.firstOrNull { it.id == "ad100" }?.let { selectDevice(it.id, addToList = true) }
-                            ?: devs.firstOrNull()?.let { selectDevice(it.id, addToList = true) }
+                        devs.firstOrNull { it.id == "ad100" }?.let { ensureDeviceSelected(it.id, select = true) }
+                            ?: devs.firstOrNull()?.let { ensureDeviceSelected(it.id, select = true) }
                     }
-                    updateDeviceSpinner("")
+                    renderDeviceGrid()
                     renderDeviceOptionsPanel()
-                    appendLog("Python keypatch 引擎就绪：已加载全部 ${devs.size} 款机型与完整桌面级增强选项！")
+                    refreshAllUi()
+                    appendLog("就绪：已加载 ${devs.size} 款神牛设备")
                     scanUsbDevices(requestPermissionIfMissing = true)
                 }
             } catch (e: Throwable) {
-                appendLog("Python 引擎初始化失败: ${e.message}")
+                appendLog("引擎初始化失败: ${e.message}")
+                runOnUiThread { Toast.makeText(this, "引擎初始化失败: ${e.message}", Toast.LENGTH_LONG).show() }
             }
         }
     }
+
+    private var currentArSecret: String = ""
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(usbReceiver) }
@@ -242,794 +245,826 @@ class FlashStudioActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun makeCard(title: String, rightBadge: View? = null): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = CyberUi.box(this@FlashStudioActivity, CyberUi.SURFACE, CyberUi.BORDER, 16)
-            setPadding(CyberUi.dp(14), CyberUi.dp(12), CyberUi.dp(14), CyberUi.dp(14))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = CyberUi.dp(12) }
-        }
-        val hdr = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = CyberUi.dp(8) }
-        }
-        hdr.addView(
-            TextView(this).apply {
-                text = title
-                textSize = 14.5f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(Color.parseColor(CyberUi.TEXT))
-            },
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        )
-        if (rightBadge != null) hdr.addView(rightBadge)
-        card.addView(hdr)
-        return card
-    }
-
-    private fun makePillBtn(label: String, bgHex: String, textHex: String = CyberUi.TEXT, borderHex: String = CyberUi.BORDER): TextView =
-        TextView(this).apply {
-            text = label
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor(textHex))
-            background = CyberUi.box(this@FlashStudioActivity, bgHex, borderHex, 10)
-            setPadding(CyberUi.dp(12), CyberUi.dp(9), CyberUi.dp(12), CyberUi.dp(9))
-        }
-
-    private fun buildUi() {
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor(CyberUi.BG))
-            isFillViewport = true
-        }
+    // =========================================================================
+    // 根骨架：顶栏 + 3 步聚焦导航条 + 内容区 + 固定底部主操作栏
+    // =========================================================================
+    private fun buildRootUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(CyberUi.dp(14), CyberUi.dp(14), CyberUi.dp(14), CyberUi.dp(28))
+            setBackgroundColor(Color.parseColor(CyberUi.BG))
         }
-        scroll.addView(root)
 
-        // ==================== 顶栏 ====================
+        // 1. 极简单行顶栏 (52dp)
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, CyberUi.dp(12))
+            setPadding(CyberUi.dp(14), CyberUi.dp(10), CyberUi.dp(14), CyberUi.dp(8))
         }
-        val btnBack = makePillBtn("返回", CyberUi.SURFACE, CyberUi.CYAN, CyberUi.BORDER).apply {
-            setOnClickListener { finish() }
+        val btnBack = makeCompactBtn("←", CyberUi.SURFACE, CyberUi.TEXT).apply {
+            setPadding(CyberUi.dp(12), CyberUi.dp(6), CyberUi.dp(12), CyberUi.dp(6))
+            setOnClickListener {
+                if (activeStep > 0 && !busyFlag.get()) switchStep(activeStep - 1) else finish()
+            }
         }
-        val titleCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(CyberUi.dp(10), 0, CyberUi.dp(8), 0)
-        }
-        titleCol.addView(TextView(this).apply {
-            text = "OPENFLASH // FULL PYTHON ENGINE"
-            textSize = 9.5f
-            letterSpacing = 0.16f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor(CyberUi.CYAN))
-        })
-        titleCol.addView(TextView(this).apply {
-            text = "固件定制与 OTG 刷机"
-            textSize = 17f
+        val tvTitle = TextView(this).apply {
+            text = "固件工坊"
+            textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor(CyberUi.TEXT))
-        })
+            setPadding(CyberUi.dp(10), 0, 0, 0)
+        }
         tvUsbPill = TextView(this).apply {
-            text = "USB 未连接"
-            textSize = 11.5f
+            text = "USB 未连"
+            textSize = 11f
             typeface = Typeface.MONOSPACE
             setTextColor(Color.parseColor(CyberUi.SUBTEXT))
-            background = CyberUi.box(this@FlashStudioActivity, CyberUi.SURFACE_ALT, CyberUi.BORDER, 99)
+            background = CyberUi.box(this@FlashStudioActivity, CyberUi.SURFACE, CyberUi.BORDER, 99)
             setPadding(CyberUi.dp(10), CyberUi.dp(5), CyberUi.dp(10), CyberUi.dp(5))
-            setOnClickListener { scanUsbDevices(requestPermissionIfMissing = true) }
+            setOnClickListener {
+                scanUsbDevices(requestPermissionIfMissing = true)
+                switchStep(2)
+            }
+        }
+        val btnLog = makeCompactBtn("日志", CyberUi.SURFACE, CyberUi.SUBTEXT).apply {
+            textSize = 11.5f
+            setPadding(CyberUi.dp(9), CyberUi.dp(5), CyberUi.dp(9), CyberUi.dp(5))
+            setOnClickListener { showLogDialog() }
         }
         topBar.addView(btnBack)
-        topBar.addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        topBar.addView(tvUsbPill)
+        topBar.addView(tvTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        topBar.addView(tvUsbPill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = CyberUi.dp(6) })
+        topBar.addView(btnLog)
         root.addView(topBar)
 
-        // ==================== 桌面版同款双工作区切换栏 ====================
-        val tabBar = LinearLayout(this).apply {
+        // 2. 三步聚焦导航条（1 选设备 · 2 配密钥与功能 · 3 生成与刷机）
+        val stepper = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = CyberUi.box(this@FlashStudioActivity, CyberUi.SURFACE, CyberUi.BORDER, 12)
             setPadding(CyberUi.dp(4), CyberUi.dp(4), CyberUi.dp(4), CyberUi.dp(4))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = CyberUi.dp(12)
+                marginStart = CyberUi.dp(14); marginEnd = CyberUi.dp(14); bottomMargin = CyberUi.dp(10)
             }
         }
-        btnTabCustom = makePillBtn("01 固件定制 (全选项)", CyberUi.ACCENT, CyberUi.BG, CyberUi.ACCENT).apply {
-            setOnClickListener { switchWorkspace(0) }
+        val labels = arrayOf("1 选设备", "2 配密钥与功能", "3 刷机与导出")
+        for (i in 0..2) {
+            val pill = TextView(this).apply {
+                text = labels[i]
+                textSize = 12.5f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(CyberUi.dp(6), CyberUi.dp(8), CyberUi.dp(6), CyberUi.dp(8))
+                setOnClickListener { if (!busyFlag.get()) switchStep(i) }
+            }
+            stepPills[i] = pill
+            stepper.addView(pill, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
-        btnTabFlasher = makePillBtn("02 G1-G3 USB 直刷台", CyberUi.SURFACE, CyberUi.SUBTEXT, CyberUi.SURFACE).apply {
-            setOnClickListener { switchWorkspace(1) }
+        root.addView(stepper)
+
+        // 3. 中部可滚动内容容器（每次只显示当前 1 步，绝不堆叠杂乱长页！）
+        val bodyFrame = FrameLayout(this)
+        val p0 = buildStep1DevicePane()
+        val p1 = buildStep2ConfigPane()
+        val p2 = buildStep3FlashPane()
+        stepPanes[0] = p0; stepPanes[1] = p1; stepPanes[2] = p2
+        bodyFrame.addView(p0); bodyFrame.addView(p1); bodyFrame.addView(p2)
+        root.addView(bodyFrame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // 4. 固定底部主操作栏（拇指区唯一视觉焦点）
+        val bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor(CyberUi.SURFACE))
+            setPadding(CyberUi.dp(14), CyberUi.dp(10), CyberUi.dp(14), CyberUi.dp(14))
         }
-        tabBar.addView(btnTabCustom, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = CyberUi.dp(4) })
-        tabBar.addView(btnTabFlasher, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        root.addView(tabBar)
-
-        paneCustom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        paneFlasher = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        root.addView(paneCustom)
-        root.addView(paneFlasher)
-
-        // ==================== 工作区 1：01 设备多选 ====================
-        val devCard = makeCard("01 · 设备选择（支持多选批量定制）")
-        val filterScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        filterRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        filterScroll.addView(filterRow)
-        devCard.addView(filterScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = CyberUi.dp(8)
+        bottomBar.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor(CyberUi.BORDER))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, CyberUi.dp(1)).apply { bottomMargin = CyberUi.dp(8) }
         })
-        renderFilterChips()
+        tvBottomHint = TextView(this).apply {
+            textSize = 11.5f
+            setTextColor(Color.parseColor(CyberUi.SUBTEXT))
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, CyberUi.dp(8))
+        }
+        btnBottomPrimary = TextView(this).apply {
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(CyberUi.BG))
+            background = CyberUi.gradientBox(this@FlashStudioActivity, CyberUi.CYAN, CyberUi.ACCENT, 12)
+            setPadding(CyberUi.dp(16), CyberUi.dp(13), CyberUi.dp(16), CyberUi.dp(13))
+            setOnClickListener { onPrimaryCtaClicked() }
+        }
+        bottomBar.addView(tvBottomHint)
+        bottomBar.addView(btnBottomPrimary)
+        root.addView(bottomBar)
 
+        setContentView(root)
+    }
+
+    // =========================================================================
+    // STEP 1: 选设备（直观 2 列卡片网格，点一下即选中）
+    // =========================================================================
+    private fun buildStep1DevicePane(): View {
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(CyberUi.dp(14), CyberUi.dp(2), CyberUi.dp(14), CyberUi.dp(18))
+        }
+
+        // USB 自动识别快捷横幅（仅接入设备时显示）
+        usbAutoBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            background = CyberUi.box(this@FlashStudioActivity, "#0E251F", CyberUi.GREEN, 12)
+            setPadding(CyberUi.dp(12), CyberUi.dp(10), CyberUi.dp(12), CyberUi.dp(10))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = CyberUi.dp(10)
+            }
+        }
+        tvUsbAutoText = TextView(this).apply {
+            textSize = 12.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(CyberUi.GREEN))
+        }
+        val btnQuickJump = makeCompactBtn("去刷机 →", CyberUi.GREEN, CyberUi.BG).apply {
+            textSize = 11.5f
+            setOnClickListener { switchStep(2) }
+        }
+        usbAutoBanner.addView(tvUsbAutoText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = CyberUi.dp(8) })
+        usbAutoBanner.addView(btnQuickJump)
+        col.addView(usbAutoBanner)
+
+        // 搜索框
         etSearch = EditText(this).apply {
-            hint = "搜索型号，如 AD100 / X3Pro / iT30 / V100 / AD600..."
+            hint = "搜索型号：AD100 / X3Pro / V100 / iT30..."
             setHintTextColor(Color.parseColor(CyberUi.MUTED))
             setTextColor(Color.parseColor(CyberUi.TEXT))
-            textSize = 13.5f
-            background = CyberUi.box(this@FlashStudioActivity, CyberUi.BG, CyberUi.BORDER, 10)
-            setPadding(CyberUi.dp(10), CyberUi.dp(8), CyberUi.dp(10), CyberUi.dp(8))
+            textSize = 14f
+            isSingleLine = true
+            background = CyberUi.box(this@FlashStudioActivity, CyberUi.SURFACE, CyberUi.BORDER, 12)
+            setPadding(CyberUi.dp(14), CyberUi.dp(11), CyberUi.dp(14), CyberUi.dp(11))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = CyberUi.dp(8)
+                bottomMargin = CyberUi.dp(10)
             }
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                override fun afterTextChanged(s: Editable?) { updateDeviceSpinner(s?.toString().orEmpty()) }
+                override fun afterTextChanged(s: Editable?) {
+                    searchQuery = s?.toString().orEmpty()
+                    renderDeviceGrid()
+                }
             })
         }
-        devCard.addView(etSearch)
+        col.addView(etSearch)
 
-        val devPickRow = LinearLayout(this).apply {
+        // 精简分类胶囊 + 跳过生成直接刷外部固件入口
+        val catRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = CyberUi.dp(8)
+                bottomMargin = CyberUi.dp(10)
             }
         }
-        spDevice = Spinner(this).apply {
-            background = CyberUi.box(this@FlashStudioActivity, CyberUi.SURFACE_ALT, CyberUi.BORDER, 10)
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    focusedDevice = filteredDevices.getOrNull(position)
-                    refreshStockStatus()
-                }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
-        }
-        val btnAddDev = makePillBtn("+ 选中", CyberUi.SURFACE_ALT, CyberUi.CYAN).apply {
-            setOnClickListener {
-                focusedDevice?.let {
-                    selectDevice(it.id, addToList = true)
-                    renderDeviceOptionsPanel()
-                }
-            }
-        }
-        devPickRow.addView(spDevice, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = CyberUi.dp(6) })
-        devPickRow.addView(btnAddDev)
-        devCard.addView(devPickRow)
+        val fScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        filterRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fScroll.addView(filterRow)
+        catRow.addView(fScroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        col.addView(catRow)
+        renderFilterChips()
 
-        val selScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        selectedChipsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        selScroll.addView(selectedChipsRow)
-        devCard.addView(selScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = CyberUi.dp(6)
+        col.addView(TextView(this).apply {
+            text = "轻点卡片勾选设备（可多选）；长按卡片可导入离线原厂固件"
+            textSize = 11f
+            setTextColor(Color.parseColor(CyberUi.MUTED))
+            setPadding(CyberUi.dp(2), 0, 0, CyberUi.dp(8))
         })
 
-        tvStockStatus = TextView(this).apply {
-            textSize = 11.5f
-            setTextColor(Color.parseColor(CyberUi.SUBTEXT))
-            setPadding(0, 0, 0, CyberUi.dp(6))
-        }
-        devCard.addView(tvStockStatus)
-        val btnImportStock = makePillBtn("导入当前机型原厂固件 (离线备用)", CyberUi.SURFACE_ALT, CyberUi.SUBTEXT).apply {
-            textSize = 12f
-            setOnClickListener { pickStockFwLauncher.launch(arrayOf("*/*")) }
-        }
-        devCard.addView(btnImportStock)
-        paneCustom.addView(devCard)
+        // 2 列可视化设备卡片网格
+        deviceGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(deviceGrid)
 
-        // ==================== 工作区 1：02 私有密钥 & AR 密钥 & 预设 ====================
-        val keyCard = makeCard("02 · 私有密钥 & 128-bit AR 独立加密")
-        val keyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        etKey16 = EditText(this).apply {
-            hint = "4位 HEX (如 25FB)"
-            setHintTextColor(Color.parseColor(CyberUi.MUTED))
-            setTextColor(Color.parseColor(CyberUi.TEXT))
+        scroll.addView(col)
+        return scroll
+    }
+
+    // =========================================================================
+    // STEP 2: 配密钥与功能（大号焦点密钥 + 清晰功率范围 + 精简高级开关）
+    // =========================================================================
+    private fun buildStep2ConfigPane(): View {
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(CyberUi.dp(14), CyberUi.dp(2), CyberUi.dp(14), CyberUi.dp(20))
+        }
+
+        // ---- 焦点卡 A：私有密钥 ----
+        val keyCard = makeSectionCard("私有密钥")
+        val keyHero = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = CyberUi.box(this@FlashStudioActivity, CyberUi.BG, CyberUi.BORDER, 14)
+            setPadding(CyberUi.dp(14), CyberUi.dp(8), CyberUi.dp(10), CyberUi.dp(8))
+        }
+        keyHero.addView(TextView(this).apply {
+            text = "0x"
             textSize = 18f
             typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor(CyberUi.MUTED))
+            setPadding(0, 0, CyberUi.dp(4), 0)
+        })
+        etKey16 = EditText(this).apply {
+            hint = "25FB"
+            setHintTextColor(Color.parseColor(CyberUi.MUTED))
+            setTextColor(Color.parseColor(CyberUi.CYAN))
+            textSize = 26f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            background = null
+            isSingleLine = true
             inputType = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            background = CyberUi.box(this@FlashStudioActivity, CyberUi.BG, CyberUi.BORDER, 10)
-            setPadding(CyberUi.dp(12), CyberUi.dp(9), CyberUi.dp(12), CyberUi.dp(9))
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: Editable?) { validateKeyUi() }
             })
         }
-        val btnRandKey = makePillBtn("随机", CyberUi.SURFACE_ALT, CyberUi.CYAN).apply {
+        val btnRand = makeCompactBtn("随机", CyberUi.SURFACE_ALT, CyberUi.CYAN).apply {
             setOnClickListener {
                 val k = FirmwarePatcher.randomKey16()
                 etKey16.setText(String.format(Locale.US, "%04X", k))
-                if (etArSecret.text.isNullOrBlank()) etArSecret.setText(FirmwarePatcher.generateArSecret())
+                if (currentArSecret.isBlank()) currentArSecret = FirmwarePatcher.generateArSecret()
+                validateKeyUi()
             }
         }
-        val btnPassKey = makePillBtn("口令", CyberUi.SURFACE_ALT, CyberUi.TEXT).apply {
+        val btnPass = makeCompactBtn("口令", CyberUi.SURFACE_ALT, CyberUi.TEXT).apply {
             setOnClickListener { showPassphraseDialog() }
         }
-        keyRow.addView(etKey16, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = CyberUi.dp(6) })
-        keyRow.addView(btnRandKey, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = CyberUi.dp(6) })
-        keyRow.addView(btnPassKey)
-        keyCard.addView(keyRow)
+        keyHero.addView(etKey16, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        keyHero.addView(btnRand, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = CyberUi.dp(6) })
+        keyHero.addView(btnPass)
+        keyCard.addView(keyHero)
 
-        tvKeyStatus = TextView(this).apply { textSize = 12f; typeface = Typeface.MONOSPACE; setPadding(0, CyberUi.dp(5), 0, CyberUi.dp(6)) }
+        tvKeyStatus = TextView(this).apply {
+            textSize = 12f
+            setPadding(CyberUi.dp(2), CyberUi.dp(6), 0, CyberUi.dp(8))
+        }
         keyCard.addView(tvKeyStatus)
 
-        val syncRow = LinearLayout(this).apply {
+        // 紧凑 AR 独立密钥状态行（点击弹窗编辑/随机/清空，绝不占满屏！）
+        val arBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = CyberUi.dp(10)
-            }
-        }
-        fun makeStatCell(label: String): Pair<LinearLayout, TextView> {
-            val box = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = CyberUi.box(this@FlashStudioActivity, CyberUi.BG, CyberUi.BORDER, 8)
-                setPadding(CyberUi.dp(8), CyberUi.dp(6), CyberUi.dp(8), CyberUi.dp(6))
-            }
-            box.addView(TextView(this).apply { text = label; textSize = 9.5f; typeface = Typeface.MONOSPACE; setTextColor(Color.parseColor(CyberUi.MUTED)) })
-            val v = TextView(this).apply { text = "—"; textSize = 13f; typeface = Typeface.MONOSPACE; setTextColor(Color.parseColor(CyberUi.CYAN)) }
-            box.addView(v)
-            return box to v
-        }
-        val (cS1, vS1) = makeStatCell("SYNC1"); val (cS0, vS0) = makeStatCell("SYNC0"); val (cDec, vDec) = makeStatCell("DEC")
-        tvSync1 = vS1; tvSync0 = vS0; tvSyncDec = vDec
-        syncRow.addView(cS1, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = CyberUi.dp(6) })
-        syncRow.addView(cS0, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = CyberUi.dp(6) })
-        syncRow.addView(cDec, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        keyCard.addView(syncRow)
-
-        val arRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        etArSecret = EditText(this).apply {
-            hint = "AR 独立密钥 (32位HEX / 留空兼容)"
-            setHintTextColor(Color.parseColor(CyberUi.MUTED))
-            setTextColor(Color.parseColor(CyberUi.GREEN))
-            textSize = 12.5f
-            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER_VERTICAL
             background = CyberUi.box(this@FlashStudioActivity, CyberUi.BG, CyberUi.BORDER, 10)
             setPadding(CyberUi.dp(10), CyberUi.dp(8), CyberUi.dp(10), CyberUi.dp(8))
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                override fun afterTextChanged(s: Editable?) { validateKeyUi() }
-            })
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = CyberUi.dp(8)
+            }
+            setOnClickListener { showArSecretDialog() }
         }
-        val btnRandAr = makePillBtn("随机128位", CyberUi.SURFACE_ALT, CyberUi.GREEN).apply {
-            setOnClickListener { etArSecret.setText(FirmwarePatcher.generateArSecret()) }
+        tvArSummary = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.parseColor(CyberUi.TEXT))
         }
-        val btnClearAr = makePillBtn("清空", CyberUi.SURFACE_ALT, CyberUi.SUBTEXT).apply {
-            setOnClickListener { etArSecret.setText("") }
-        }
-        arRow.addView(etArSecret, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = CyberUi.dp(6) })
-        arRow.addView(btnRandAr, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = CyberUi.dp(6) })
-        arRow.addView(btnClearAr)
-        keyCard.addView(arRow)
-
-        tvArStatus = TextView(this).apply { textSize = 11.5f; setTextColor(Color.parseColor(CyberUi.SUBTEXT)); setPadding(0, CyberUi.dp(4), 0, CyberUi.dp(8)) }
-        keyCard.addView(tvArStatus)
-
-        val presetBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        presetContainer = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val btnSavePreset = makePillBtn("+ 存预设", CyberUi.SURFACE_ALT, CyberUi.CYAN).apply { setOnClickListener { showSavePresetDialog() } }
-        presetBar.addView(presetContainer, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        presetBar.addView(btnSavePreset)
-        keyCard.addView(presetBar)
-        paneCustom.addView(keyCard)
-
-        // ==================== 工作区 1：03 选项面板（1:1 复刻电脑工作台右侧选项！） ====================
-        btnToggleDetail = makePillBtn("显示详情", CyberUi.SURFACE_ALT, CyberUi.CYAN).apply {
+        val btnEditAr = TextView(this).apply {
+            text = "配置 →"
             textSize = 11.5f
-            setPadding(CyberUi.dp(9), CyberUi.dp(5), CyberUi.dp(9), CyberUi.dp(5))
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(CyberUi.CYAN))
+        }
+        arBar.addView(tvArSummary, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        arBar.addView(btnEditAr)
+        keyCard.addView(arBar)
+
+        // 密钥预设横向胶囊条
+        val pBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val pScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        pScroll.addView(presetRow)
+        val btnSaveP = makeCompactBtn("+ 存预设", CyberUi.SURFACE_ALT, CyberUi.CYAN).apply {
+            textSize = 11.5f
+            setOnClickListener { showSavePresetDialog() }
+        }
+        pBar.addView(pScroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = CyberUi.dp(6) })
+        pBar.addView(btnSaveP)
+        keyCard.addView(pBar)
+        col.addView(keyCard)
+
+        // ---- 焦点卡 B：功率范围设定（美观双胶囊选择器） ----
+        tvPowerRangeBadge = TextView(this).apply {
+            text = "1/1024 ~ 1.1/1"
+            textSize = 11.5f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor(CyberUi.CYAN))
+            background = CyberUi.box(this@FlashStudioActivity, "#0C2135", CyberUi.CYAN, 99)
+            setPadding(CyberUi.dp(9), CyberUi.dp(3), CyberUi.dp(9), CyberUi.dp(3))
+        }
+        val pwrCard = makeSectionCard("功率范围", tvPowerRangeBadge)
+        val pwrRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+        val (minBox, minTv) = makeSelectorTile("最低功率", "1/1024") {
+            val labels = MIN_POWER_CHOICES.map { it.second }.toTypedArray()
+            AlertDialog.Builder(this).setTitle("选择最低功率").setItems(labels) { _, idx ->
+                globalMinPower = MIN_POWER_CHOICES[idx].first
+                applyUnifiedPowerToAllSelected()
+            }.show()
+        }
+        val (maxBox, maxTv) = makeSelectorTile("最高功率", "1.1/1") {
+            val labels = MAX_POWER_CHOICES.map { it.second }.toTypedArray()
+            AlertDialog.Builder(this).setTitle("选择最高功率").setItems(labels) { _, idx ->
+                globalMaxPower = MAX_POWER_CHOICES[idx].first
+                applyUnifiedPowerToAllSelected()
+            }.show()
+        }
+        tvMinPowerVal = minTv; tvMaxPowerVal = maxTv
+        pwrRow.addView(minBox, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = CyberUi.dp(8) })
+        pwrRow.addView(maxBox, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        pwrCard.addView(pwrRow)
+        col.addView(pwrCard)
+
+        // ---- 焦点卡 C：设备专属增强功能（清爽开关 + 详情可切换） ----
+        btnToggleDetail = makeCompactBtn("详情", CyberUi.SURFACE_ALT, CyberUi.SUBTEXT).apply {
+            textSize = 11.5f
             setOnClickListener {
                 showOptionDetails = !showOptionDetails
-                text = if (showOptionDetails) "简洁样式" else "显示详情"
+                text = if (showOptionDetails) "收起详情" else "详情"
                 renderDeviceOptionsPanel()
             }
         }
-        val optsCard = makeCard("03 · 选项 & 设备增强配置（与电脑工作台一致）", btnToggleDetail)
+        val optCard = makeSectionCard("设备功能开关", btnToggleDetail)
+        optionsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        optCard.addView(optionsContainer)
 
         swG3Container = Switch(this).apply {
-            text = "G3 容器备用件（自动打包 G3 V2.0 容器）"
-            isChecked = false
-            setTextColor(Color.parseColor(CyberUi.TEXT))
-            textSize = 13f
-            setPadding(0, 0, 0, CyberUi.dp(8))
+            text = "同时打包 G3 V2.0 容器文件"
+            textSize = 12.5f
+            setTextColor(Color.parseColor(CyberUi.SUBTEXT))
+            setPadding(0, CyberUi.dp(6), 0, 0)
             setOnCheckedChangeListener { _, checked -> makeG3Container = checked }
         }
-        optsCard.addView(swG3Container)
+        optCard.addView(swG3Container)
+        col.addView(optCard)
 
-        // 统一功率范围设定子卡
-        val pwrBox = LinearLayout(this).apply {
+        scroll.addView(col)
+        return scroll
+    }
+
+    // =========================================================================
+    // STEP 3: 生成结果 & USB-C OTG 一键直刷
+    // =========================================================================
+    private fun buildStep3FlashPane(): View {
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = CyberUi.box(this@FlashStudioActivity, CyberUi.BG, CyberUi.BORDER, 12)
-            setPadding(CyberUi.dp(10), CyberUi.dp(10), CyberUi.dp(10), CyberUi.dp(10))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = CyberUi.dp(10)
-            }
+            setPadding(CyberUi.dp(14), CyberUi.dp(2), CyberUi.dp(14), CyberUi.dp(20))
         }
-        val pwrHdr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        pwrHdr.addView(TextView(this).apply {
-            text = "功率范围设定"; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.parseColor(CyberUi.TEXT))
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        tvPowerBadge = TextView(this).apply {
-            text = "1/1024 ~ 1.1/1"; textSize = 11f; typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor(CyberUi.CYAN))
-            background = CyberUi.box(this@FlashStudioActivity, "#0C2135", CyberUi.CYAN, 99)
-            setPadding(CyberUi.dp(8), CyberUi.dp(2), CyberUi.dp(8), CyberUi.dp(2))
-        }
-        pwrHdr.addView(tvPowerBadge)
-        pwrBox.addView(pwrHdr)
 
-        val pwrSpinRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, CyberUi.dp(8), 0, 0)
-        }
-        val colMin = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        colMin.addView(TextView(this).apply { text = "最低功率"; textSize = 11f; setTextColor(Color.parseColor(CyberUi.SUBTEXT)) })
-        spMinPower = Spinner(this).apply {
-            background = CyberUi.box(this@FlashStudioActivity, CyberUi.SURFACE_ALT, CyberUi.BORDER, 8)
-            adapter = ArrayAdapter(this@FlashStudioActivity, android.R.layout.simple_spinner_item, MIN_POWER_CHOICES.map { it.second }).apply {
-                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            }
-            setSelection(3) // 1/1024 (默认)
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    val v = MIN_POWER_CHOICES[position].first
-                    if (globalMinPower != v) {
-                        globalMinPower = v
-                        applyUnifiedPowerToAllSelected()
-                    }
-                }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
-        }
-        colMin.addView(spMinPower)
-
-        val colMax = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        colMax.addView(TextView(this).apply { text = "最高功率"; textSize = 11f; setTextColor(Color.parseColor(CyberUi.SUBTEXT)) })
-        spMaxPower = Spinner(this).apply {
-            background = CyberUi.box(this@FlashStudioActivity, CyberUi.SURFACE_ALT, CyberUi.BORDER, 8)
-            adapter = ArrayAdapter(this@FlashStudioActivity, android.R.layout.simple_spinner_item, MAX_POWER_CHOICES.map { it.second }).apply {
-                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            }
-            setSelection(1) // 1.1/1 (默认)
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    val v = MAX_POWER_CHOICES[position].first
-                    if (globalMaxPower != v) {
-                        globalMaxPower = v
-                        applyUnifiedPowerToAllSelected()
-                    }
-                }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
-        }
-        colMax.addView(spMaxPower)
-
-        pwrSpinRow.addView(colMin, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = CyberUi.dp(8) })
-        pwrSpinRow.addView(colMax, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        pwrBox.addView(pwrSpinRow)
-        pwrBox.addView(TextView(this).apply {
-            text = "即时同步已选设备与「G1-G3 直刷」台；下方单机选项仍可独立微调。"
-            textSize = 10.5f; setTextColor(Color.parseColor(CyberUi.MUTED)); setPadding(0, CyberUi.dp(6), 0, 0)
-        })
-        optsCard.addView(pwrBox)
-
-        // 动态每台已选设备专属增强选项容器
-        optionsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        optsCard.addView(optionsContainer)
-
-        btnGenerate = makePillBtn("一键生成定制固件", CyberUi.ACCENT, CyberUi.BG, CyberUi.ACCENT).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = CyberUi.dp(10)
-            }
-            setOnClickListener { generateAllSelectedFirmwares() }
-        }
-        optsCard.addView(btnGenerate)
-
-        generatedResultsBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, CyberUi.dp(8), 0, 0)
-        }
-        optsCard.addView(generatedResultsBox)
-        paneCustom.addView(optsCard)
-
-        // ==================== 工作区 2：G1-G3 USB 直刷台 ====================
-        tvFwBadge = TextView(this).apply {
-            text = "待载入"
+        // ---- 卡 A：USB OTG 硬件连接状态 ----
+        val btnScan = makeCompactBtn("重新扫描", CyberUi.SURFACE_ALT, CyberUi.CYAN).apply {
             textSize = 11.5f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor(CyberUi.SUBTEXT))
-            background = CyberUi.box(this@FlashStudioActivity, CyberUi.SURFACE_ALT, CyberUi.BORDER, 99)
-            setPadding(CyberUi.dp(9), CyberUi.dp(3), CyberUi.dp(9), CyberUi.dp(3))
-        }
-        val flashCard = makeCard("G1-G3 USB-C OTG 防变砖刷机台", tvFwBadge)
-        tvUsbDetail = TextView(this).apply { textSize = 12.5f; setTextColor(Color.parseColor(CyberUi.SUBTEXT)); setPadding(0, 0, 0, CyberUi.dp(6)) }
-        flashCard.addView(tvUsbDetail)
-        tvFwDetail = TextView(this).apply {
-            text = "支持免导出内存直刷（直接按你在上面调好的开关现场生成并刷入），或导入外部 .bin/.dfu/.fri/.zip。"
-            textSize = 12.5f; setTextColor(Color.parseColor(CyberUi.SUBTEXT)); setPadding(0, 0, 0, CyberUi.dp(8))
-        }
-        flashCard.addView(tvFwDetail)
-
-        val usbBtnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = CyberUi.dp(8)
-            }
-        }
-        val btnScanUsb = makePillBtn("扫描 USB & A0 探测", CyberUi.SURFACE_ALT, CyberUi.CYAN).apply {
             setOnClickListener { scanUsbDevices(requestPermissionIfMissing = true) }
         }
-        val btnPickExt = makePillBtn("导入外部固件", CyberUi.SURFACE_ALT, CyberUi.TEXT).apply {
+        val usbCard = makeSectionCard("USB-C OTG 硬件", btnScan)
+        tvFlashUsbTitle = TextView(this).apply {
+            text = "未连接设备"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(CyberUi.TEXT))
+        }
+        tvFlashUsbSub = TextView(this).apply {
+            text = "请将设备关机（部分灯具需拆电池），用支持数据传输的 OTG 线连接手机。"
+            textSize = 12f
+            setTextColor(Color.parseColor(CyberUi.SUBTEXT))
+            setPadding(0, CyberUi.dp(4), 0, 0)
+        }
+        usbCard.addView(tvFlashUsbTitle)
+        usbCard.addView(tvFlashUsbSub)
+        col.addView(usbCard)
+
+        // ---- 卡 B：固件队列（已生成列表 + 导入外部固件） ----
+        val btnPickExt = makeCompactBtn("导入本地文件", CyberUi.SURFACE_ALT, CyberUi.TEXT).apply {
+            textSize = 11.5f
             setOnClickListener { pickExternalFwLauncher.launch(arrayOf("*/*")) }
         }
-        usbBtnRow.addView(btnScanUsb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = CyberUi.dp(8) })
-        usbBtnRow.addView(btnPickExt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        flashCard.addView(usbBtnRow)
-
-        btnDirectMemFlash = makePillBtn("按上方当前配置 · 现场内存生成并载入", "#0C2135", CyberUi.CYAN, CyberUi.CYAN).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = CyberUi.dp(10)
-            }
-            setOnClickListener { generateDirectForFlasher() }
-        }
-        flashCard.addView(btnDirectMemFlash)
-
-        tvSafetyBanner = TextView(this).apply {
+        val fwCard = makeSectionCard("待刷固件", btnPickExt)
+        tvSelectedFwCard = TextView(this).apply {
+            text = "尚未载入固件，可返回前一步生成，或右上角导入 .bin / .dfu / .fri / .zip"
             textSize = 12.5f
+            setTextColor(Color.parseColor(CyberUi.SUBTEXT))
             background = CyberUi.box(this@FlashStudioActivity, CyberUi.BG, CyberUi.BORDER, 10)
-            setPadding(CyberUi.dp(10), CyberUi.dp(8), CyberUi.dp(10), CyberUi.dp(8))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = CyberUi.dp(8)
-            }
+            setPadding(CyberUi.dp(11), CyberUi.dp(9), CyberUi.dp(11), CyberUi.dp(9))
         }
-        flashCard.addView(tvSafetyBanner)
+        fwCard.addView(tvSelectedFwCard)
+
+        generatedListBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, CyberUi.dp(8), 0, 0)
+        }
+        fwCard.addView(generatedListBox)
+        col.addView(fwCard)
+
+        // ---- 卡 C：防变砖安全核验与刷写控制 ----
+        val safeCard = makeSectionCard("安全核验")
+        tvSafetyBanner = TextView(this).apply {
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            background = CyberUi.box(this@FlashStudioActivity, CyberUi.BG, CyberUi.BORDER, 10)
+            setPadding(CyberUi.dp(11), CyberUi.dp(10), CyberUi.dp(11), CyberUi.dp(10))
+        }
+        safeCard.addView(tvSafetyBanner)
 
         cbManualConfirm = CheckBox(this).apply {
-            text = "我已人工核对机身型号与卡口，确认与待刷固件完全一致"
+            text = "我已人工核对机身型号与卡口完全一致"
             setTextColor(Color.parseColor(CyberUi.AMBER))
             textSize = 12.5f
             visibility = View.GONE
-            setOnCheckedChangeListener { _, _ -> refreshUi() }
+            setPadding(0, CyberUi.dp(6), 0, 0)
+            setOnCheckedChangeListener { _, _ -> refreshAllUi() }
         }
-        flashCard.addView(cbManualConfirm)
+        safeCard.addView(cbManualConfirm)
 
-        val optRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = CyberUi.dp(4); bottomMargin = CyberUi.dp(8)
-            }
+        val swRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, CyberUi.dp(10), 0, 0)
         }
         swVerify = Switch(this).apply { text = "G1/G2 回读校验  "; isChecked = true; setTextColor(Color.parseColor(CyberUi.TEXT)); textSize = 12.5f }
         swDryRun = Switch(this).apply {
-            text = "模拟演练(不写硬件)"; isChecked = false; setTextColor(Color.parseColor(CyberUi.SUBTEXT)); textSize = 12.5f
-            setOnCheckedChangeListener { _, _ -> refreshUi() }
+            text = "模拟演练"; isChecked = false; setTextColor(Color.parseColor(CyberUi.SUBTEXT)); textSize = 12.5f
+            setOnCheckedChangeListener { _, _ -> refreshAllUi() }
         }
-        optRow.addView(swVerify); optRow.addView(swDryRun)
-        flashCard.addView(optRow)
+        swRow.addView(swVerify); swRow.addView(swDryRun)
+        safeCard.addView(swRow)
 
-        tvStage = TextView(this).apply { text = "待命"; textSize = 12f; setTextColor(Color.parseColor(CyberUi.SUBTEXT)); setPadding(0, 0, 0, CyberUi.dp(4)) }
-        flashCard.addView(tvStage)
+        // 刷写实时进度面板（仅刷写中/完成后展示）
+        progressPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = CyberUi.box(this@FlashStudioActivity, CyberUi.BG, CyberUi.CYAN, 10)
+            setPadding(CyberUi.dp(12), CyberUi.dp(10), CyberUi.dp(12), CyberUi.dp(10))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = CyberUi.dp(10)
+            }
+        }
+        val pTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        tvStage = TextView(this).apply { text = "准备中..."; textSize = 12.5f; setTextColor(Color.parseColor(CyberUi.TEXT)) }
+        tvPct = TextView(this).apply { text = "0%"; textSize = 14f; typeface = Typeface.MONOSPACE; setTextColor(Color.parseColor(CyberUi.CYAN)) }
+        pTop.addView(tvStage, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        pTop.addView(tvPct)
+        progressPanel.addView(pTop)
 
         pbProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000; progress = 0
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, CyberUi.dp(9)).apply { bottomMargin = CyberUi.dp(10) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, CyberUi.dp(8)).apply {
+                topMargin = CyberUi.dp(6); bottomMargin = CyberUi.dp(8)
+            }
         }
-        flashCard.addView(pbProgress)
+        progressPanel.addView(pbProgress)
 
-        val actRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        btnFlash = makePillBtn("一键刷入固件", CyberUi.GREEN, CyberUi.BG, CyberUi.GREEN).apply { setOnClickListener { startFlashing() } }
-        btnCancel = makePillBtn("中止", "#3B1B22", CyberUi.RED, CyberUi.RED).apply {
-            isEnabled = false; alpha = 0.45f
-            setOnClickListener { cancelFlag.set(true); appendLog("已请求中止刷写...") }
+        btnCancelFlash = makeCompactBtn("中止刷写", "#3B1B22", CyberUi.RED).apply {
+            setOnClickListener { cancelFlag.set(true); appendLog("已请求中止刷写") }
         }
-        actRow.addView(btnFlash, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.5f).apply { marginEnd = CyberUi.dp(8) })
-        actRow.addView(btnCancel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f))
-        flashCard.addView(actRow)
-        paneFlasher.addView(flashCard)
+        progressPanel.addView(btnCancelFlash)
+        safeCard.addView(progressPanel)
+        col.addView(safeCard)
 
-        // ==================== 日志卡 ====================
-        val logCard = makeCard("运行日志")
-        svLog = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, CyberUi.dp(160))
-            background = CyberUi.box(this@FlashStudioActivity, CyberUi.BG, CyberUi.BORDER, 10)
-            setPadding(CyberUi.dp(8), CyberUi.dp(6), CyberUi.dp(8), CyberUi.dp(6))
+        scroll.addView(col)
+        return scroll
+    }
+
+    // =========================================================================
+    // UI 组件辅助
+    // =========================================================================
+    private fun makeSectionCard(title: String, rightAction: View? = null): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = CyberUi.box(this@FlashStudioActivity, CyberUi.SURFACE, CyberUi.BORDER, 16)
+            setPadding(CyberUi.dp(14), CyberUi.dp(12), CyberUi.dp(14), CyberUi.dp(14))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = CyberUi.dp(12)
+            }
         }
-        tvLog = TextView(this).apply { setTextColor(Color.parseColor(CyberUi.SUBTEXT)); textSize = 11f; typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
-        svLog.addView(tvLog)
-        logCard.addView(svLog)
-        root.addView(logCard)
+        val hdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = CyberUi.dp(10)
+            }
+        }
+        hdr.addView(TextView(this).apply {
+            text = title; textSize = 14.5f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.parseColor(CyberUi.TEXT))
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (rightAction != null) hdr.addView(rightAction)
+        card.addView(hdr)
+        return card
+    }
 
-        setContentView(scroll)
+    private fun makeCompactBtn(label: String, bgHex: String, fgHex: String): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 12.5f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(fgHex))
+            background = CyberUi.box(this@FlashStudioActivity, bgHex, CyberUi.BORDER, 9)
+            setPadding(CyberUi.dp(11), CyberUi.dp(7), CyberUi.dp(11), CyberUi.dp(7))
+        }
+
+    private fun makeSelectorTile(label: String, initialValue: String, onClick: () -> Unit): Pair<LinearLayout, TextView> {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = CyberUi.box(this@FlashStudioActivity, CyberUi.BG, CyberUi.BORDER, 12)
+            setPadding(CyberUi.dp(12), CyberUi.dp(10), CyberUi.dp(12), CyberUi.dp(10))
+            setOnClickListener { onClick() }
+        }
+        box.addView(TextView(this).apply {
+            text = label; textSize = 11f; setTextColor(Color.parseColor(CyberUi.SUBTEXT))
+        })
+        val valRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, CyberUi.dp(4), 0, 0)
+        }
+        val tv = TextView(this).apply {
+            text = initialValue; textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(CyberUi.TEXT))
+        }
+        val arrow = TextView(this).apply {
+            text = "▾"; textSize = 13f; setTextColor(Color.parseColor(CyberUi.CYAN))
+        }
+        valRow.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        valRow.addView(arrow)
+        box.addView(valRow)
+        return box to tv
+    }
+
+    /** 精简桌面版冗长括号文案，让手机端主标题一眼看清重点 */
+    private fun shortOptionTitle(raw: String): String {
+        val idx = raw.indexOfAny(charArrayOf('（', '('))
+        val clean = if (idx > 2) raw.substring(0, idx).trim() else raw.trim()
+        return clean.ifEmpty { raw }
     }
 
     private fun appendLog(msg: String) {
-        val line = "[${timeFmt.format(Date())}] $msg\n"
-        runOnUiThread {
-            tvLog.append(line)
-            svLog.post { svLog.fullScroll(View.FOCUS_DOWN) }
+        val line = "[${timeFmt.format(Date())}] $msg"
+        synchronized(logLines) {
+            logLines.add(line)
+            if (logLines.size > 120) logLines.removeAt(0)
         }
     }
 
-    private fun switchWorkspace(ws: Int) {
-        activeWorkspace = ws
-        paneCustom.visibility = if (ws == 0) View.VISIBLE else View.GONE
-        paneFlasher.visibility = if (ws == 1) View.VISIBLE else View.GONE
-        btnTabCustom.background = CyberUi.box(this, if (ws == 0) CyberUi.ACCENT else CyberUi.SURFACE, if (ws == 0) CyberUi.ACCENT else CyberUi.SURFACE, 10)
-        btnTabCustom.setTextColor(Color.parseColor(if (ws == 0) CyberUi.BG else CyberUi.SUBTEXT))
-        btnTabFlasher.background = CyberUi.box(this, if (ws == 1) CyberUi.GREEN else CyberUi.SURFACE, if (ws == 1) CyberUi.GREEN else CyberUi.SURFACE, 10)
-        btnTabFlasher.setTextColor(Color.parseColor(if (ws == 1) CyberUi.BG else CyberUi.SUBTEXT))
+    private fun showLogDialog() {
+        val text = synchronized(logLines) {
+            if (logLines.isEmpty()) "暂无日志" else logLines.joinToString("\n")
+        }
+        val sv = ScrollView(this).apply { setPadding(CyberUi.dp(16), CyberUi.dp(10), CyberUi.dp(16), CyberUi.dp(10)) }
+        sv.addView(TextView(this).apply {
+            this.text = text; textSize = 11.5f; typeface = Typeface.MONOSPACE; setTextIsSelectable(true)
+        })
+        AlertDialog.Builder(this)
+            .setTitle("运行日志")
+            .setView(sv)
+            .setPositiveButton("关闭", null)
+            .setNeutralButton("清空") { _, _ -> synchronized(logLines) { logLines.clear() } }
+            .show()
     }
 
-    private fun selectDevice(deviceId: String, addToList: Boolean) {
-        val meta = allDevices.firstOrNull { it.id == deviceId } ?: return
-        if (addToList && deviceId !in selectedDeviceIds) {
-            selectedDeviceIds.add(deviceId)
-        }
-        if (deviceId !in perDeviceOptions) {
-            val defaults = LinkedHashMap<String, Any>()
-            for (opt in meta.options) {
-                if (opt.defaultVal != null) defaults[opt.id] = opt.defaultVal
-            }
-            perDeviceOptions[deviceId] = defaults
-            // 同步当前统一功率范围
-            runCatching {
-                val mapped = MobileKeypatchBridge.mapUnifiedPower(this, deviceId, globalMinPower, globalMaxPower)
-                defaults.putAll(mapped)
+    // =========================================================================
+    // 步骤切换与底部主操作栏驱动
+    // =========================================================================
+    private fun switchStep(step: Int) {
+        activeStep = step.coerceIn(0, 2)
+        for (i in 0..2) {
+            stepPanes[i]?.visibility = if (i == activeStep) View.VISIBLE else View.GONE
+            val on = i == activeStep
+            stepPills[i]?.apply {
+                background = if (on) CyberUi.box(this@FlashStudioActivity, CyberUi.ACCENT, CyberUi.ACCENT, 9) else null
+                setTextColor(Color.parseColor(if (on) CyberUi.BG else CyberUi.SUBTEXT))
             }
         }
-        renderSelectedChips()
+        if (activeStep == 1) renderDeviceOptionsPanel()
+        refreshAllUi()
     }
 
-    private fun renderSelectedChips() {
-        selectedChipsRow.removeAllViews()
-        if (selectedDeviceIds.isEmpty()) {
-            selectedChipsRow.addView(TextView(this).apply {
-                text = "未选择设备，请在上方下拉选中后点「+ 选中」"
-                textSize = 11.5f; setTextColor(Color.parseColor(CyberUi.MUTED))
-            })
-        } else {
-            selectedDeviceIds.forEach { did ->
-                val meta = allDevices.firstOrNull { it.id == did }
-                val lbl = "${meta?.model ?: did} ×"
-                selectedChipsRow.addView(
-                    CyberUi.chip(this, lbl, null, "#0C2135", CyberUi.CYAN, CyberUi.CYAN) {
-                        selectedDeviceIds.remove(did)
-                        renderSelectedChips()
-                        renderDeviceOptionsPanel()
-                    }.apply {
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            marginEnd = CyberUi.dp(5)
-                        }
-                    }
-                )
+    private fun onPrimaryCtaClicked() {
+        if (busyFlag.get()) return
+        when (activeStep) {
+            0 -> {
+                if (selectedDeviceIds.isEmpty()) {
+                    Toast.makeText(this, "请先轻点至少 1 台设备卡片", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                switchStep(1)
             }
-        }
-        btnGenerate.text = if (selectedDeviceIds.isEmpty()) "请先选择设备" else "一键生成定制固件 (${selectedDeviceIds.size} 台)"
-    }
-
-    private fun applyUnifiedPowerToAllSelected() {
-        val minLbl = if (globalMinPower == "stock") "原厂" else "1/$globalMinPower"
-        val maxLbl = if (globalMaxPower == "stock") "1/1" else "$globalMaxPower/1"
-        tvPowerBadge.text = "$minLbl ~ $maxLbl"
-        if (allDevices.isEmpty()) return
-        worker.execute {
-            for (did in selectedDeviceIds.toList()) {
-                val mapped = runCatching {
-                    MobileKeypatchBridge.mapUnifiedPower(this, did, globalMinPower, globalMaxPower)
-                }.getOrDefault(emptyMap())
-                val cur = perDeviceOptions.getOrPut(did) { LinkedHashMap() }
-                cur.putAll(mapped)
-            }
-            runOnUiThread { renderDeviceOptionsPanel() }
+            1 -> generateAllSelectedFirmwares()
+            2 -> startFlashing()
         }
     }
 
-    private fun renderDeviceOptionsPanel() {
-        optionsContainer.removeAllViews()
-        if (selectedDeviceIds.isEmpty()) {
-            optionsContainer.addView(TextView(this).apply {
-                text = "请先在步骤 01 选择至少 1 台设备以配置专属增强选项。"
-                textSize = 12f; setTextColor(Color.parseColor(CyberUi.MUTED)); setPadding(0, CyberUi.dp(6), 0, CyberUi.dp(6))
-            })
-            return
-        }
-
-        for (did in selectedDeviceIds) {
-            val meta = allDevices.firstOrNull { it.id == did } ?: continue
-            val curOpts = perDeviceOptions.getOrPut(did) {
-                LinkedHashMap<String, Any>().apply {
-                    meta.options.forEach { o -> if (o.defaultVal != null) put(o.id, o.defaultVal) }
-                }
-            }
-
-            val devBox = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = CyberUi.box(this@FlashStudioActivity, CyberUi.BG, CyberUi.BORDER, 12)
-                setPadding(CyberUi.dp(10), CyberUi.dp(10), CyberUi.dp(10), CyberUi.dp(6))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = CyberUi.dp(8)
-                }
-            }
-            val dh = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, 0, 0, CyberUi.dp(6))
-            }
-            dh.addView(TextView(this).apply {
-                text = meta.model; textSize = 13.5f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.parseColor(CyberUi.CYAN))
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            dh.addView(TextView(this).apply {
-                text = "${meta.protocol} · ${meta.version.ifEmpty { meta.id }}"; textSize = 11f; typeface = Typeface.MONOSPACE
-                setTextColor(Color.parseColor(CyberUi.SUBTEXT))
-            })
-            devBox.addView(dh)
-
-            if (meta.options.isEmpty()) {
-                devBox.addView(TextView(this).apply {
-                    text = "该机型采用标准私有密钥补丁（无额外开关）"; textSize = 11.5f
-                    setTextColor(Color.parseColor(CyberUi.MUTED)); setPadding(0, 0, 0, CyberUi.dp(6))
-                })
-            }
-
-            for (opt in meta.options) {
-                val itemBox = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = CyberUi.box(this@FlashStudioActivity, CyberUi.SURFACE, CyberUi.BORDER, 9)
-                    setPadding(CyberUi.dp(10), CyberUi.dp(8), CyberUi.dp(10), CyberUi.dp(8))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = CyberUi.dp(6)
-                    }
-                }
-                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                val lblCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                val titleLine = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                titleLine.addView(TextView(this).apply {
-                    text = opt.label; textSize = 12.5f; setTextColor(Color.parseColor(CyberUi.TEXT))
-                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                if (opt.risk.equals("high", ignoreCase = true)) {
-                    titleLine.addView(TextView(this).apply {
-                        text = "高风险"; textSize = 9.5f; typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(Color.parseColor(CyberUi.RED))
-                        background = CyberUi.box(this@FlashStudioActivity, "#3B1B22", CyberUi.RED, 6)
-                        setPadding(CyberUi.dp(5), CyberUi.dp(2), CyberUi.dp(5), CyberUi.dp(2))
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            marginStart = CyberUi.dp(5); marginEnd = CyberUi.dp(5)
-                        }
-                    })
-                }
-                lblCol.addView(titleLine)
-                row.addView(lblCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-
-                when (opt.type.lowercase(Locale.US)) {
-                    "bool" -> {
-                        val curBool = (curOpts[opt.id] as? Boolean) ?: (opt.defaultVal as? Boolean) ?: false
-                        val sw = Switch(this).apply {
-                            isChecked = curBool
-                            setOnCheckedChangeListener { _, checked -> curOpts[opt.id] = checked }
-                        }
-                        row.addView(sw)
-                    }
-                    "enum", "select" -> {
-                        val curStr = curOpts[opt.id]?.toString() ?: opt.defaultVal?.toString().orEmpty()
-                        val labels = opt.choices.map { it.label }
-                        val selIdx = opt.choices.indexOfFirst { it.value == curStr }.coerceAtLeast(0)
-                        val sp = Spinner(this).apply {
-                            background = CyberUi.box(this@FlashStudioActivity, CyberUi.SURFACE_ALT, CyberUi.BORDER, 8)
-                            adapter = ArrayAdapter(this@FlashStudioActivity, android.R.layout.simple_spinner_item, labels).apply {
-                                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-                            }
-                            if (labels.isNotEmpty()) setSelection(selIdx)
-                            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                                    opt.choices.getOrNull(position)?.let { curOpts[opt.id] = it.value }
-                                }
-                                override fun onNothingSelected(parent: AdapterView<*>?) {}
-                            }
-                        }
-                        row.addView(sp, LinearLayout.LayoutParams(CyberUi.dp(140), ViewGroup.LayoutParams.WRAP_CONTENT))
-                    }
-                    "int" -> {
-                        val vals = (opt.minVal..opt.maxVal).toList()
-                        val curInt = (curOpts[opt.id] as? Number)?.toInt() ?: (opt.defaultVal as? Number)?.toInt() ?: opt.minVal
-                        val sp = Spinner(this).apply {
-                            background = CyberUi.box(this@FlashStudioActivity, CyberUi.SURFACE_ALT, CyberUi.BORDER, 8)
-                            adapter = ArrayAdapter(this@FlashStudioActivity, android.R.layout.simple_spinner_item, vals.map { it.toString() }).apply {
-                                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-                            }
-                            setSelection(vals.indexOf(curInt).coerceAtLeast(0))
-                            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                                    vals.getOrNull(position)?.let { curOpts[opt.id] = it }
-                                }
-                                override fun onNothingSelected(parent: AdapterView<*>?) {}
-                            }
-                        }
-                        row.addView(sp, LinearLayout.LayoutParams(CyberUi.dp(88), ViewGroup.LayoutParams.WRAP_CONTENT))
-                    }
-                }
-                itemBox.addView(row)
-                if (showOptionDetails && opt.description.isNotEmpty()) {
-                    itemBox.addView(TextView(this).apply {
-                        text = opt.description; textSize = 11f
-                        setTextColor(Color.parseColor(CyberUi.SUBTEXT))
-                        setPadding(0, CyberUi.dp(5), 0, 0)
-                    })
-                }
-                devBox.addView(itemBox)
-            }
-            optionsContainer.addView(devBox)
-        }
-    }
-
+    // =========================================================================
+    // Step 1 逻辑：2 列设备卡片网格
+    // =========================================================================
     private fun renderFilterChips() {
         filterRow.removeAllViews()
-        val tags = listOf("ALL" to "全部", "FLASH" to "闪光灯", "TRIGGER" to "引闪器", "G3" to "G3", "G2" to "G2", "G1" to "G1")
+        val tags = listOf("ALL" to "全部", "FLASH" to "闪光灯", "TRIGGER" to "引闪器", "CACHED" to "已缓存", "G3" to "G3", "G2" to "G2", "G1" to "G1")
         tags.forEach { (code, label) ->
             val on = deviceFilterTag == code
             filterRow.addView(
                 CyberUi.chip(
                     this, label, null,
-                    if (on) "#0C2135" else CyberUi.BG,
+                    if (on) "#0C2135" else CyberUi.SURFACE,
                     if (on) CyberUi.CYAN else CyberUi.BORDER,
                     if (on) CyberUi.CYAN else CyberUi.SUBTEXT
                 ) {
                     deviceFilterTag = code
                     renderFilterChips()
-                    updateDeviceSpinner(etSearch.text?.toString().orEmpty())
+                    renderDeviceGrid()
                 }.apply {
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = CyberUi.dp(5)
+                        marginEnd = CyberUi.dp(6)
                     }
                 }
             )
         }
     }
 
+    private fun ensureDeviceSelected(deviceId: String, select: Boolean) {
+        val meta = allDevices.firstOrNull { it.id == deviceId } ?: return
+        if (select) {
+            if (deviceId !in selectedDeviceIds) selectedDeviceIds.add(deviceId)
+            if (deviceId !in perDeviceOptions) {
+                val defaults = LinkedHashMap<String, Any>()
+                meta.options.forEach { o -> if (o.defaultVal != null) defaults[o.id] = o.defaultVal }
+                perDeviceOptions[deviceId] = defaults
+                runCatching {
+                    defaults.putAll(MobileKeypatchBridge.mapUnifiedPower(this, deviceId, globalMinPower, globalMaxPower))
+                }
+            }
+        } else {
+            selectedDeviceIds.remove(deviceId)
+        }
+    }
+
+    private fun renderDeviceGrid() {
+        deviceGrid.removeAllViews()
+        if (allDevices.isEmpty()) {
+            deviceGrid.addView(TextView(this).apply {
+                text = "正在加载全系 125 款设备库..."
+                textSize = 13f; gravity = Gravity.CENTER; setTextColor(Color.parseColor(CyberUi.SUBTEXT))
+                setPadding(0, CyberUi.dp(32), 0, CyberUi.dp(32))
+            })
+            return
+        }
+        val q = searchQuery.trim().lowercase(Locale.US)
+        val list = allDevices.filter { item ->
+            val tagOk = when (deviceFilterTag) {
+                "FLASH" -> item.role.lowercase(Locale.US) != "trigger"
+                "TRIGGER" -> item.role.lowercase(Locale.US) == "trigger"
+                "CACHED" -> FirmwarePatcher.hasCachedStock(this, item.toCatalogItem())
+                "G1", "G2", "G3" -> item.protocol == deviceFilterTag
+                else -> true
+            }
+            val qOk = q.isEmpty() || item.model.lowercase(Locale.US).contains(q) ||
+                item.id.lowercase(Locale.US).contains(q) || item.protocol.lowercase(Locale.US).contains(q)
+            tagOk && qOk
+        }
+        if (list.isEmpty()) {
+            deviceGrid.addView(TextView(this).apply {
+                text = "未找到匹配机型"; textSize = 13f; gravity = Gravity.CENTER
+                setTextColor(Color.parseColor(CyberUi.MUTED)); setPadding(0, CyberUi.dp(28), 0, CyberUi.dp(28))
+            })
+            return
+        }
+
+        // 已选机型置顶展示，方便核对
+        val ordered = list.sortedByDescending { it.id in selectedDeviceIds }
+        var row: LinearLayout? = null
+        ordered.forEachIndexed { idx, meta ->
+            if (idx % 2 == 0) {
+                row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = CyberUi.dp(8)
+                    }
+                }
+                deviceGrid.addView(row)
+            }
+            val isSel = meta.id in selectedDeviceIds
+            val cached = FirmwarePatcher.hasCachedStock(this, meta.toCatalogItem())
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = CyberUi.box(
+                    this@FlashStudioActivity,
+                    if (isSel) "#102728" else CyberUi.SURFACE,
+                    if (isSel) CyberUi.CYAN else CyberUi.BORDER,
+                    12
+                )
+                setPadding(CyberUi.dp(11), CyberUi.dp(10), CyberUi.dp(11), CyberUi.dp(10))
+                setOnClickListener {
+                    ensureDeviceSelected(meta.id, select = !isSel)
+                    renderDeviceGrid()
+                    refreshAllUi()
+                }
+                setOnLongClickListener {
+                    importStockTarget = meta
+                    Toast.makeText(this@FlashStudioActivity, "选择 ${meta.model} 原厂固件文件", Toast.LENGTH_SHORT).show()
+                    pickStockFwLauncher.launch(arrayOf("*/*"))
+                    true
+                }
+            }
+            val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            top.addView(TextView(this).apply {
+                text = meta.model
+                textSize = 13.5f
+                typeface = Typeface.DEFAULT_BOLD
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(Color.parseColor(if (isSel) CyberUi.CYAN else CyberUi.TEXT))
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (isSel) {
+                top.addView(TextView(this).apply {
+                    text = "✓"; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.parseColor(CyberUi.CYAN))
+                })
+            }
+            card.addView(top)
+
+            val sub = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, CyberUi.dp(5), 0, 0)
+            }
+            sub.addView(TextView(this).apply {
+                text = "${meta.protocol} · ${meta.version.ifEmpty { meta.id }}"
+                textSize = 10.5f; typeface = Typeface.MONOSPACE; setTextColor(Color.parseColor(CyberUi.SUBTEXT))
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (cached) {
+                sub.addView(TextView(this).apply {
+                    text = "● 已缓存"; textSize = 10f; setTextColor(Color.parseColor(CyberUi.GREEN))
+                })
+            }
+            card.addView(sub)
+
+            row?.addView(card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (idx % 2 == 0) marginEnd = CyberUi.dp(8)
+            })
+        }
+        if (ordered.size % 2 == 1) row?.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+    }
+
+    // =========================================================================
+    // Step 2 逻辑：密钥、AR 弹窗、功率范围、清爽选项列表
+    // =========================================================================
     private fun validateKeyUi(): Int? {
         val raw = etKey16.text?.toString().orEmpty().trim()
         val k = FirmwarePatcher.parseKeyText(raw)
-        val ar = etArSecret.text?.toString().orEmpty()
-        tvArStatus.text = "AR 状态: ${FirmwarePatcher.arSecurityLabel(ar)}"
+        val arLabel = FirmwarePatcher.arSecurityLabel(currentArSecret)
+        tvArSummary.text = "AR 抗重放密钥：$arLabel"
+
         if (k == null) {
-            tvKeyStatus.text = "请输入 4 位十六进制密钥 (0-9, A-F)"
+            tvKeyStatus.text = "请输入 4 位十六进制密钥（0-9, A-F）"
             tvKeyStatus.setTextColor(Color.parseColor(CyberUi.AMBER))
-            tvSync1.text = "—"; tvSync0.text = "—"; tvSyncDec.text = "—"
             return null
         }
         val err = FirmwarePatcher.validateKey16(k)
         if (err != null) {
-            tvKeyStatus.text = "冲突: $err"
+            tvKeyStatus.text = "冲突：$err"
             tvKeyStatus.setTextColor(Color.parseColor(CyberUi.RED))
-            tvSync1.text = "—"; tvSync0.text = "—"; tvSyncDec.text = "—"
             return null
         }
         val s1 = (k ushr 8) and 0xFF; val s0 = k and 0xFF
-        tvKeyStatus.text = "密钥有效 · 全 ID 物理隔离通过"
+        tvKeyStatus.text = String.format(Locale.US, "● 有效 · SYNC1=0x%02X · SYNC0=0x%02X · DEC=%d", s1, s0, k)
         tvKeyStatus.setTextColor(Color.parseColor(CyberUi.GREEN))
-        tvSync1.text = String.format(Locale.US, "0x%02X", s1)
-        tvSync0.text = String.format(Locale.US, "0x%02X", s0)
-        tvSyncDec.text = k.toString()
-        FirmwarePatcher.saveLastKeys(this, String.format(Locale.US, "%04X", k), FirmwarePatcher.normalizeArSecret(ar))
+        FirmwarePatcher.saveLastKeys(this, String.format(Locale.US, "%04X", k), FirmwarePatcher.normalizeArSecret(currentArSecret))
         return k
+    }
+
+    private fun showArSecretDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(CyberUi.dp(18), CyberUi.dp(12), CyberUi.dp(18), CyberUi.dp(6))
+        }
+        val inp = EditText(this).apply {
+            hint = "32位 HEX 或自定义口令（留空兼容 16-bit）"
+            setText(currentArSecret)
+            typeface = Typeface.MONOSPACE
+            textSize = 13f
+        }
+        box.addView(inp)
+        AlertDialog.Builder(this)
+            .setTitle("128-bit AR 独立加密密钥")
+            .setMessage("开启抗重放时生效；同一套引闪器与闪光灯需使用相同的 16-bit 密钥与 AR 安全密钥。")
+            .setView(box)
+            .setPositiveButton("确定") { _, _ ->
+                currentArSecret = FirmwarePatcher.normalizeArSecret(inp.text?.toString())
+                validateKeyUi()
+            }
+            .setNeutralButton("随机 128-bit") { _, _ ->
+                currentArSecret = FirmwarePatcher.generateArSecret()
+                validateKeyUi()
+                Toast.makeText(this, "已生成 128-bit 随机 AR 密钥", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("清空兼容") { _, _ ->
+                currentArSecret = ""
+                validateKeyUi()
+            }
+            .show()
     }
 
     private fun showPassphraseDialog() {
@@ -1040,8 +1075,7 @@ class FlashStudioActivity : AppCompatActivity() {
             .setPositiveButton("派生") { _, _ ->
                 val p = inp.text?.toString()?.trim().orEmpty()
                 if (p.isNotEmpty()) {
-                    val k = FirmwarePatcher.deriveKey16FromPassphrase(p)
-                    etKey16.setText(String.format(Locale.US, "%04X", k))
+                    etKey16.setText(String.format(Locale.US, "%04X", FirmwarePatcher.deriveKey16FromPassphrase(p)))
                 }
             }
             .setNegativeButton("取消", null).show()
@@ -1056,8 +1090,7 @@ class FlashStudioActivity : AppCompatActivity() {
             .setPositiveButton("保存") { _, _ ->
                 val name = inp.text?.toString()?.trim().orEmpty().ifEmpty { "预设 ${presets.size + 1}" }
                 val kHex = String.format(Locale.US, "%04X", k)
-                val ar = FirmwarePatcher.normalizeArSecret(etArSecret.text?.toString())
-                presets.add(0, FirmwarePatcher.KeyPreset("kp_${System.currentTimeMillis()}", name, kHex, ar))
+                presets.add(0, FirmwarePatcher.KeyPreset("kp_${System.currentTimeMillis()}", name, kHex, currentArSecret))
                 FirmwarePatcher.savePresets(this, presets)
                 renderPresets()
             }
@@ -1065,61 +1098,179 @@ class FlashStudioActivity : AppCompatActivity() {
     }
 
     private fun renderPresets() {
-        presetContainer.removeAllViews()
+        presetRow.removeAllViews()
         if (presets.isEmpty()) {
-            presetContainer.addView(TextView(this).apply { text = "暂无预设"; textSize = 11.5f; setTextColor(Color.parseColor(CyberUi.MUTED)) })
+            presetRow.addView(TextView(this).apply { text = "暂无预设"; textSize = 11.5f; setTextColor(Color.parseColor(CyberUi.MUTED)) })
             return
         }
-        for (p in presets.take(3)) {
-            val tag = makePillBtn("${p.name} 0x${p.keyHex}", CyberUi.BG, CyberUi.CYAN, CyberUi.BORDER).apply {
-                textSize = 11f; setPadding(CyberUi.dp(8), CyberUi.dp(5), CyberUi.dp(8), CyberUi.dp(5))
-                setOnClickListener { etKey16.setText(p.keyHex); etArSecret.setText(p.arSecret) }
-                setOnLongClickListener {
-                    presets.removeAll { it.id == p.id }; FirmwarePatcher.savePresets(this@FlashStudioActivity, presets); renderPresets(); true
+        presets.forEach { p ->
+            val arTag = if (p.arSecret.isNotBlank()) " · AR" else ""
+            presetRow.addView(
+                CyberUi.chip(this, "${p.name} 0x${p.keyHex}$arTag", null, CyberUi.BG, CyberUi.BORDER, CyberUi.CYAN) {
+                    etKey16.setText(p.keyHex)
+                    currentArSecret = p.arSecret
+                    validateKeyUi()
+                }.apply {
+                    setOnLongClickListener {
+                        presets.removeAll { it.id == p.id }
+                        FirmwarePatcher.savePresets(this@FlashStudioActivity, presets)
+                        renderPresets()
+                        true
+                    }
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = CyberUi.dp(6)
+                    }
+                }
+            )
+        }
+    }
+
+    private fun applyUnifiedPowerToAllSelected() {
+        val minLbl = if (globalMinPower == "stock") "原厂" else "1/$globalMinPower"
+        val maxLbl = if (globalMaxPower == "stock") "1/1" else "$globalMaxPower/1"
+        tvMinPowerVal.text = minLbl
+        tvMaxPowerVal.text = maxLbl
+        tvPowerRangeBadge.text = "$minLbl ~ $maxLbl"
+        if (allDevices.isEmpty()) return
+        worker.execute {
+            for (did in selectedDeviceIds.toList()) {
+                val mapped = runCatching {
+                    MobileKeypatchBridge.mapUnifiedPower(this, did, globalMinPower, globalMaxPower)
+                }.getOrDefault(emptyMap())
+                perDeviceOptions.getOrPut(did) { LinkedHashMap() }.putAll(mapped)
+            }
+            runOnUiThread { renderDeviceOptionsPanel() }
+        }
+    }
+
+    private fun renderDeviceOptionsPanel() {
+        optionsContainer.removeAllViews()
+        if (selectedDeviceIds.isEmpty()) {
+            optionsContainer.addView(TextView(this).apply {
+                text = "请先在步骤 1 选择设备"; textSize = 12f; setTextColor(Color.parseColor(CyberUi.MUTED))
+            })
+            return
+        }
+
+        for (did in selectedDeviceIds) {
+            val meta = allDevices.firstOrNull { it.id == did } ?: continue
+            val curOpts = perDeviceOptions.getOrPut(did) {
+                LinkedHashMap<String, Any>().apply {
+                    meta.options.forEach { o -> if (o.defaultVal != null) put(o.id, o.defaultVal) }
                 }
             }
-            presetContainer.addView(tag, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = CyberUi.dp(6)
-            })
-        }
-    }
 
-    private fun updateDeviceSpinner(query: String) {
-        val q = query.trim().lowercase(Locale.US)
-        filteredDevices = allDevices.filter { item ->
-            val tagOk = when (deviceFilterTag) {
-                "FLASH" -> item.role.lowercase(Locale.US) != "trigger"
-                "TRIGGER" -> item.role.lowercase(Locale.US) == "trigger"
-                "G1", "G2", "G3" -> item.protocol == deviceFilterTag
-                else -> true
+            // 设备标题分组线
+            val devHdr = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(CyberUi.dp(2), CyberUi.dp(6), CyberUi.dp(2), CyberUi.dp(6))
             }
-            val qOk = q.isEmpty() || item.model.lowercase(Locale.US).contains(q) ||
-                item.id.lowercase(Locale.US).contains(q) || item.protocol.lowercase(Locale.US).contains(q)
-            tagOk && qOk
+            devHdr.addView(TextView(this).apply {
+                text = meta.model; textSize = 13.5f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.parseColor(CyberUi.CYAN))
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            devHdr.addView(TextView(this).apply {
+                text = "${meta.protocol} · ${meta.version.ifEmpty { meta.id }}"; textSize = 11f; typeface = Typeface.MONOSPACE
+                setTextColor(Color.parseColor(CyberUi.MUTED))
+            })
+            optionsContainer.addView(devHdr)
+
+            if (meta.options.isEmpty()) {
+                optionsContainer.addView(TextView(this).apply {
+                    text = "标准私有密钥补丁（无额外开关）"; textSize = 11.5f; setTextColor(Color.parseColor(CyberUi.MUTED))
+                    setPadding(CyberUi.dp(4), 0, 0, CyberUi.dp(8))
+                })
+                continue
+            }
+
+            for (opt in meta.options) {
+                val item = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = CyberUi.box(this@FlashStudioActivity, CyberUi.BG, CyberUi.BORDER, 10)
+                    setPadding(CyberUi.dp(11), CyberUi.dp(9), CyberUi.dp(11), CyberUi.dp(9))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = CyberUi.dp(6)
+                    }
+                }
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                titleRow.addView(TextView(this).apply {
+                    text = shortOptionTitle(opt.label)
+                    textSize = 13f
+                    setTextColor(Color.parseColor(CyberUi.TEXT))
+                })
+                if (opt.risk.equals("high", ignoreCase = true)) {
+                    titleRow.addView(TextView(this).apply {
+                        text = "高风险"; textSize = 9.5f; typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(Color.parseColor(CyberUi.RED))
+                        background = CyberUi.box(this@FlashStudioActivity, "#3B1B22", CyberUi.RED, 6)
+                        setPadding(CyberUi.dp(5), CyberUi.dp(1), CyberUi.dp(5), CyberUi.dp(1))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            marginStart = CyberUi.dp(6)
+                        }
+                    })
+                }
+                row.addView(titleRow, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = CyberUi.dp(8) })
+
+                when (opt.type.lowercase(Locale.US)) {
+                    "bool" -> {
+                        val cur = (curOpts[opt.id] as? Boolean) ?: (opt.defaultVal as? Boolean) ?: false
+                        row.addView(Switch(this).apply {
+                            isChecked = cur
+                            setOnCheckedChangeListener { _, checked -> curOpts[opt.id] = checked }
+                        })
+                    }
+                    "enum", "select" -> {
+                        val curStr = curOpts[opt.id]?.toString() ?: opt.defaultVal?.toString().orEmpty()
+                        val curLabel = opt.choices.firstOrNull { it.value == curStr }?.label ?: curStr
+                        val pill = makeCompactBtn("${shortOptionTitle(curLabel)} ▾", CyberUi.SURFACE_ALT, CyberUi.CYAN).apply {
+                            textSize = 12f
+                            setOnClickListener {
+                                val labels = opt.choices.map { it.label }.toTypedArray()
+                                AlertDialog.Builder(this@FlashStudioActivity)
+                                    .setTitle(shortOptionTitle(opt.label))
+                                    .setItems(labels) { _, idx ->
+                                        opt.choices.getOrNull(idx)?.let {
+                                            curOpts[opt.id] = it.value
+                                            renderDeviceOptionsPanel()
+                                        }
+                                    }.show()
+                            }
+                        }
+                        row.addView(pill)
+                    }
+                    "int" -> {
+                        val vals = (opt.minVal..opt.maxVal).toList()
+                        val curInt = (curOpts[opt.id] as? Number)?.toInt() ?: (opt.defaultVal as? Number)?.toInt() ?: opt.minVal
+                        val pill = makeCompactBtn("$curInt ▾", CyberUi.SURFACE_ALT, CyberUi.CYAN).apply {
+                            textSize = 12f
+                            setOnClickListener {
+                                AlertDialog.Builder(this@FlashStudioActivity)
+                                    .setTitle(shortOptionTitle(opt.label))
+                                    .setItems(vals.map { it.toString() }.toTypedArray()) { _, idx ->
+                                        curOpts[opt.id] = vals[idx]
+                                        renderDeviceOptionsPanel()
+                                    }.show()
+                            }
+                        }
+                        row.addView(pill)
+                    }
+                }
+                item.addView(row)
+                if (showOptionDetails && opt.description.isNotEmpty()) {
+                    item.addView(TextView(this).apply {
+                        text = opt.description; textSize = 11f
+                        setTextColor(Color.parseColor(CyberUi.SUBTEXT))
+                        setPadding(0, CyberUi.dp(5), 0, 0)
+                    })
+                }
+                optionsContainer.addView(item)
+            }
         }
-        val labels = filteredDevices.map { item ->
-            val cached = if (FirmwarePatcher.hasCachedStock(this, item.toCatalogItem())) "★" else ""
-            "$cached[${item.protocol}] ${item.model} (${item.id}) ${item.version}"
-        }
-        spDevice.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, labels).apply {
-            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        }
-        focusedDevice = filteredDevices.firstOrNull()
-        refreshStockStatus()
     }
 
-    private fun refreshStockStatus() {
-        val item = focusedDevice ?: run { tvStockStatus.text = "无匹配机型"; return }
-        val cat = item.toCatalogItem()
-        val cached = FirmwarePatcher.hasCachedStock(this, cat)
-        tvStockStatus.text = "原厂: ${item.expectedFilename} · " + when {
-            cached -> "本机已缓存（离线秒生）"
-            item.urls.isNotEmpty() -> "生成时自动从官网下载并缓存"
-            else -> "请手动导入本地原厂文件"
-        }
-        tvStockStatus.setTextColor(Color.parseColor(if (cached) CyberUi.GREEN else CyberUi.SUBTEXT))
-    }
-
+    // =========================================================================
+    // 固件生成 / 导入 / USB OTG 探测与刷写
+    // =========================================================================
     private fun queryDisplayName(uri: Uri): String {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst()) { val n = c.getString(0); if (!TextUtils.isEmpty(n)) return n }
@@ -1128,49 +1279,47 @@ class FlashStudioActivity : AppCompatActivity() {
     }
 
     private fun importStockFirmware(uri: Uri) {
-        val item = focusedDevice ?: return
+        val item = importStockTarget ?: return
         val fname = queryDisplayName(uri)
-        appendLog("正在导入 ${item.model} 原厂固件: $fname ...")
+        appendLog("导入 ${item.model} 原厂固件: $fname")
         worker.execute {
             try {
                 val raw = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("无法读取文件")
                 FirmwarePatcher.saveImportedStock(this, item.toCatalogItem(), raw, fname)
-                appendLog("${item.model} 原厂固件校验通过并已缓存！")
-                runOnUiThread { refreshStockStatus(); Toast.makeText(this, "原厂固件已缓存", Toast.LENGTH_SHORT).show() }
+                appendLog("${item.model} 原厂固件校验通过并已缓存")
+                runOnUiThread { renderDeviceGrid(); Toast.makeText(this, "${item.model} 原厂固件已缓存", Toast.LENGTH_SHORT).show() }
             } catch (e: Throwable) {
-                appendLog("导入原厂固件失败: ${e.message}")
+                appendLog("导入原厂失败: ${e.message}")
+                runOnUiThread { Toast.makeText(this, "校验失败: ${e.message}", Toast.LENGTH_LONG).show() }
             }
         }
     }
 
     private fun generateAllSelectedFirmwares() {
         if (busyFlag.get()) return
-        if (selectedDeviceIds.isEmpty()) {
-            Toast.makeText(this, "请先在步骤 01 选择至少 1 台设备", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val key16 = validateKeyUi() ?: run { Toast.makeText(this, "请先输入合法的 16-bit 私有密钥", Toast.LENGTH_SHORT).show(); return }
-        val arSecret = FirmwarePatcher.normalizeArSecret(etArSecret.text?.toString())
+        if (selectedDeviceIds.isEmpty()) { switchStep(0); return }
+        val key16 = validateKeyUi() ?: run { Toast.makeText(this, "请先输入合法的 4 位 HEX 密钥", Toast.LENGTH_SHORT).show(); return }
+        val arSecret = FirmwarePatcher.normalizeArSecret(currentArSecret)
         val targets = selectedDeviceIds.toList()
         val optsSnapshot = targets.associateWith { perDeviceOptions[it]?.toMap() ?: emptyMap() }
         val wantContainer = makeG3Container
 
         busyFlag.set(true)
-        refreshUi()
-        appendLog("开始调用真 Python keypatch 批量生成 ${targets.size} 台设备定制固件...")
+        refreshAllUi()
+        appendLog("开始生成 ${targets.size} 台设备定制固件 (KEY=0x${String.format(Locale.US, "%04X", key16)})")
 
         worker.execute {
             val out = mutableListOf<FirmwarePatcher.GeneratedFirmware>()
             try {
                 for (did in targets) {
                     val meta = allDevices.firstOrNull { it.id == did } ?: continue
-                    appendLog("-> 处理 ${meta.model} (${meta.id}) ...")
+                    runOnUiThread { tvBottomHint.text = "正在生成 ${meta.model}..." }
                     val stockRaw = FirmwarePatcher.fetchOrLoadStock(this, meta.toCatalogItem()) { appendLog(it) }
                     val gen = MobileKeypatchBridge.generateFirmware(
                         this, did, stockRaw, key16, arSecret, optsSnapshot[did] ?: emptyMap(), wantContainer
                     )
                     out.add(gen)
-                    appendLog("✓ 生成成功: ${gen.filename} (${gen.bytes.size}B, SHA256=${gen.info.sha256.take(12)}...)")
+                    appendLog("✓ 生成成功: ${gen.filename} (${gen.bytes.size}B)")
                 }
                 runOnUiThread {
                     generatedList.clear()
@@ -1179,104 +1328,72 @@ class FlashStudioActivity : AppCompatActivity() {
                         currentFirmware = it.info
                         cbManualConfirm.isChecked = false
                     }
-                    renderGeneratedResults()
-                    refreshStockStatus()
-                    Toast.makeText(this, "已生成 ${out.size} 台定制固件！", Toast.LENGTH_SHORT).show()
+                    renderGeneratedList()
+                    switchStep(2)
+                    Toast.makeText(this, "已生成 ${out.size} 台定制固件", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Throwable) {
                 appendLog("生成失败: ${e.message}")
+                runOnUiThread { Toast.makeText(this, "生成失败: ${e.message}", Toast.LENGTH_LONG).show() }
             } finally {
                 busyFlag.set(false)
-                runOnUiThread { refreshUi() }
+                runOnUiThread { refreshAllUi() }
             }
         }
     }
 
-    private fun renderGeneratedResults() {
-        generatedResultsBox.removeAllViews()
+    private fun renderGeneratedList() {
+        generatedListBox.removeAllViews()
         if (generatedList.isEmpty()) return
         for (gen in generatedList) {
-            val box = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = CyberUi.box(this@FlashStudioActivity, "#0E201B", CyberUi.GREEN, 10)
+            val isCur = currentFirmware?.sha256 == gen.info.sha256
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = CyberUi.box(
+                    this@FlashStudioActivity,
+                    if (isCur) "#0E251F" else CyberUi.BG,
+                    if (isCur) CyberUi.GREEN else CyberUi.BORDER,
+                    10
+                )
                 setPadding(CyberUi.dp(10), CyberUi.dp(8), CyberUi.dp(10), CyberUi.dp(8))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = CyberUi.dp(6)
                 }
+                setOnClickListener {
+                    currentFirmware = gen.info
+                    cbManualConfirm.isChecked = false
+                    renderGeneratedList()
+                    refreshAllUi()
+                }
             }
-            box.addView(TextView(this).apply {
-                text = "${gen.model} · ${gen.filename}"
-                textSize = 12.5f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.parseColor(CyberUi.GREEN))
+            val infoCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            infoCol.addView(TextView(this).apply {
+                text = "${if (isCur) "● " else ""}${gen.model} (${gen.info.protocol})"
+                textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.parseColor(if (isCur) CyberUi.GREEN else CyberUi.TEXT))
             })
-            box.addView(TextView(this).apply {
-                text = "${gen.info.protocol} · ${gen.bytes.size}B · SHA256 ${gen.info.sha256.take(14)}..."
+            infoCol.addView(TextView(this).apply {
+                text = "${gen.filename} · ${gen.bytes.size / 1024}KB"
                 textSize = 10.5f; typeface = Typeface.MONOSPACE; setTextColor(Color.parseColor(CyberUi.SUBTEXT))
-                setPadding(0, CyberUi.dp(2), 0, CyberUi.dp(6))
+                isSingleLine = true; ellipsize = TextUtils.TruncateAt.MIDDLE
             })
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val btnSave = makePillBtn("导出保存", CyberUi.SURFACE_ALT, CyberUi.CYAN).apply {
-                textSize = 12f
+            val btnSave = makeCompactBtn("导出", CyberUi.SURFACE_ALT, CyberUi.CYAN).apply {
+                textSize = 11.5f
                 setOnClickListener {
                     pendingExportTarget = gen
                     exportFwLauncher.launch(gen.filename)
                 }
             }
-            val btnToFlash = makePillBtn("直达 OTG 刷机台 →", CyberUi.GREEN, CyberUi.BG, CyberUi.GREEN).apply {
-                textSize = 12f
-                setOnClickListener {
-                    currentFirmware = gen.info
-                    cbManualConfirm.isChecked = false
-                    switchWorkspace(1)
-                    refreshUi()
-                }
-            }
-            row.addView(btnSave, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = CyberUi.dp(6) })
-            row.addView(btnToFlash, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f))
-            box.addView(row)
-            generatedResultsBox.addView(box)
-        }
-    }
-
-    private fun generateDirectForFlasher() {
-        if (busyFlag.get()) return
-        val key16 = validateKeyUi() ?: run { Toast.makeText(this, "请先在「01 固件定制」设置合法密钥", Toast.LENGTH_SHORT).show(); return }
-        val arSecret = FirmwarePatcher.normalizeArSecret(etArSecret.text?.toString())
-        val dev = currentDevice
-        // 优先使用 G3 V2.0 硬件直报匹配的机型，否则用步骤 01 已选第一台设备
-        val targetMeta = (if (dev != null && dev.g3V2 && dev.g3DeviceId.isNotEmpty()) {
-            allDevices.firstOrNull { FirmwareProbe.g3DeviceIdMatchesText(dev.g3DeviceId, it.expectedFilename.ifEmpty { it.id }) }
-        } else null) ?: selectedDeviceIds.firstOrNull()?.let { id -> allDevices.firstOrNull { it.id == id } } ?: focusedDevice
-
-        if (targetMeta == null) {
-            Toast.makeText(this, "请先在步骤 01 选择目标机型", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val opts = perDeviceOptions[targetMeta.id]?.toMap() ?: emptyMap()
-        busyFlag.set(true); refreshUi()
-        appendLog("免导出直刷生成：${targetMeta.model} (${targetMeta.id})，已应用全部自定义选项...")
-        worker.execute {
-            try {
-                val stockRaw = FirmwarePatcher.fetchOrLoadStock(this, targetMeta.toCatalogItem()) { appendLog(it) }
-                val gen = MobileKeypatchBridge.generateFirmware(
-                    this, targetMeta.id, stockRaw, key16, arSecret, opts, makeG3Container
-                )
-                runOnUiThread {
-                    currentFirmware = gen.info
-                    cbManualConfirm.isChecked = false
-                    appendLog("内存固件已就绪: ${gen.filename} (${gen.bytes.size}B)，核对防变砖状态后即可点击刷入！")
-                }
-            } catch (e: Throwable) {
-                appendLog("内存生成失败: ${e.message}")
-            } finally {
-                busyFlag.set(false)
-                runOnUiThread { refreshUi() }
-            }
+            row.addView(infoCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = CyberUi.dp(8) })
+            row.addView(btnSave)
+            generatedListBox.addView(row)
         }
     }
 
     private fun loadExternalFirmware(uri: Uri) {
         val fname = queryDisplayName(uri)
-        appendLog("正在解析外部固件: $fname ...")
+        appendLog("解析外部固件: $fname")
         worker.execute {
             try {
                 val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("无法读取文件")
@@ -1284,11 +1401,13 @@ class FlashStudioActivity : AppCompatActivity() {
                 runOnUiThread {
                     currentFirmware = info
                     cbManualConfirm.isChecked = false
-                    appendLog("已载入外部固件: ${info.filename} (${info.protocol} · ${info.payloadSize}B · valid=${info.valid})")
-                    refreshUi()
+                    renderGeneratedList()
+                    refreshAllUi()
+                    Toast.makeText(this, "已载入 ${info.filename}", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Throwable) {
-                appendLog("解析外部固件失败: ${e.message}")
+                appendLog("解析失败: ${e.message}")
+                runOnUiThread { Toast.makeText(this, "解析失败: ${e.message}", Toast.LENGTH_LONG).show() }
             }
         }
     }
@@ -1306,21 +1425,18 @@ class FlashStudioActivity : AppCompatActivity() {
         val list = usbManager.deviceList.values.mapNotNull { GodoxUsbCatalog.classify(it) }
         if (list.isEmpty()) {
             currentDevice = null
-            appendLog("未检测到神牛 G1/G2/G3 USB OTG 设备")
-            refreshUi()
+            refreshAllUi()
             return
         }
         val first = list.first()
         val usbDev = first.usbDevice!!
         if (!usbManager.hasPermission(usbDev)) {
             currentDevice = first
-            appendLog("发现 ${first.displayTitle()}，正在申请 USB OTG 权限...")
-            refreshUi()
+            refreshAllUi()
             if (requestPermissionIfMissing) requestUsbPermission(usbDev)
             return
         }
         if (first.protocol == "G3") {
-            appendLog("发现 G3 HID (${first.vidPidHex})，执行 A0 握手探测硬件 ID...")
             worker.execute {
                 val probed = try {
                     AndroidFlashHidTransport(usbManager, usbDev).use { hid ->
@@ -1334,28 +1450,23 @@ class FlashStudioActivity : AppCompatActivity() {
                 runOnUiThread {
                     currentDevice = probed
                     cbManualConfirm.isChecked = false
-                    appendLog(
-                        if (probed.g3V2) "探测结果: G3 V2.0 直报 ID = '${probed.g3DeviceId}'"
-                        else "探测结果: G3 Legacy（不上报型号，开刷前需勾选人工确认）"
-                    )
                     if (probed.g3V2 && probed.g3DeviceId.isNotEmpty()) {
                         val hit = allDevices.firstOrNull {
                             FirmwareProbe.g3DeviceIdMatchesText(probed.g3DeviceId, it.expectedFilename.ifEmpty { it.id })
                         }
                         if (hit != null) {
-                            selectDevice(hit.id, addToList = true)
-                            renderDeviceOptionsPanel()
-                            appendLog("已自动选中匹配机型: ${hit.model} (${hit.id})")
+                            ensureDeviceSelected(hit.id, select = true)
+                            renderDeviceGrid()
+                            appendLog("USB 自动匹配机型: ${hit.model} (${probed.g3DeviceId})")
                         }
                     }
-                    refreshUi()
+                    refreshAllUi()
                 }
             }
         } else {
             currentDevice = first
             cbManualConfirm.isChecked = false
-            appendLog("已连接 ${first.displayTitle()}")
-            refreshUi()
+            refreshAllUi()
         }
     }
 
@@ -1365,67 +1476,100 @@ class FlashStudioActivity : AppCompatActivity() {
         val fw = currentFirmware
         val dry = swDryRun.isChecked
         val dev = currentDevice
-        if (fw == null) return SafetyCheck(false, false, "请点上方「按当前配置现场内存生成」或「导入外部固件」。", CyberUi.SUBTEXT)
-        if (!fw.valid) return SafetyCheck(false, false, "固件校验未通过：${fw.errors.joinToString("；")}", CyberUi.RED)
-        if (dry) return SafetyCheck(true, false, "模拟演练模式：演练 ${fw.protocol} 协议流程，不写真实硬件。", CyberUi.CYAN)
-        if (dev == null) return SafetyCheck(false, false, "未连接 ${fw.protocol} USB OTG 设备（可开启模拟演练或接入设备）。", CyberUi.AMBER)
+        if (fw == null) return SafetyCheck(false, false, "尚未载入待刷固件", CyberUi.SUBTEXT)
+        if (!fw.valid) return SafetyCheck(false, false, "固件校验失败：${fw.errors.joinToString("；")}", CyberUi.RED)
+        if (dry) return SafetyCheck(true, false, "模拟演练已开启 · 不向硬件写入真实数据", CyberUi.CYAN)
+        if (dev == null) return SafetyCheck(false, false, "等待接入 ${fw.protocol} USB-C OTG 设备", CyberUi.AMBER)
         if (dev.usbDevice != null && !usbManager.hasPermission(dev.usbDevice)) {
-            return SafetyCheck(false, false, "已检测到 ${dev.displayTitle()}，请点「扫描 USB」授权 OTG 访问。", CyberUi.AMBER)
+            return SafetyCheck(false, false, "请点击「重新扫描」授予 USB OTG 访问权限", CyberUi.AMBER)
         }
-        if (dev.protocol != fw.protocol) return SafetyCheck(false, false, "跨代协议冲突（严禁刷写）：硬件 ${dev.protocol} ≠ 固件 ${fw.protocol}！", CyberUi.RED)
+        if (dev.protocol != fw.protocol) return SafetyCheck(false, false, "跨代协议冲突（严禁刷写）：硬件 ${dev.protocol} ≠ 固件 ${fw.protocol}", CyberUi.RED)
         if (dev.protocol == "G1" && fw.expectedPid != null && dev.pid != fw.expectedPid) {
-            return SafetyCheck(false, false, "G1 芯片架构不匹配，已阻止刷写防变砖！", CyberUi.RED)
+            return SafetyCheck(false, false, "G1 芯片架构不匹配，已阻止刷写防变砖", CyberUi.RED)
         }
         if (dev.protocol == "G3") {
             if (dev.g3V2) {
                 if (dev.g3DeviceId.isNotEmpty() && FirmwareProbe.g3DeviceIdMatchesFirmware(dev.g3DeviceId, fw)) {
-                    return SafetyCheck(true, false, "防变砖校验通过：G3 V2.0 直报 '${dev.g3DeviceId}' 与固件精确匹配！", CyberUi.GREEN)
+                    return SafetyCheck(true, false, "✓ 防变砖校验通过：硬件 '${dev.g3DeviceId}' 精确匹配", CyberUi.GREEN)
                 }
-                return SafetyCheck(false, false, "型号冲突（已防砖拦截）：硬件 '${dev.g3DeviceId}' ≠ 固件 '${fw.g3ContainerName.ifEmpty { fw.filename }}'！", CyberUi.RED)
+                return SafetyCheck(false, false, "型号冲突拦截：硬件 '${dev.g3DeviceId}' ≠ 固件 '${fw.g3ContainerName.ifEmpty { fw.filename }}'", CyberUi.RED)
             } else if (fw.g3IsV2Container) {
-                return SafetyCheck(false, false, "降级拦截：固件为 G3 V2.0 容器，但硬件表现为 Legacy，已阻止写入！", CyberUi.RED)
+                return SafetyCheck(false, false, "降级拦截：固件为 G3 V2.0 容器，硬件表现为 Legacy", CyberUi.RED)
             }
         }
         val ok = cbManualConfirm.isChecked
         return SafetyCheck(
             ok, true,
-            if (ok) "已人工确认型号与卡口一致，可以开始刷入 ${fw.protocol} 固件。"
-            else "${dev.protocol} 底层不上报机型/卡口，请确认「${fw.filename}」与机身完全一致后勾选下方确认框。",
+            if (ok) "✓ 已人工确认型号与卡口一致，可以开始刷入" else "${dev.protocol} 不上报机身型号，请核对后勾选下方确认框",
             if (ok) CyberUi.GREEN else CyberUi.AMBER
         )
     }
 
-    private fun refreshUi() {
+    private fun refreshAllUi() {
         val dev = currentDevice
+        val hasPerm = dev?.usbDevice?.let { usbManager.hasPermission(it) } ?: true
         if (dev == null) {
-            tvUsbPill.text = "USB 未连接"; tvUsbPill.setTextColor(Color.parseColor(CyberUi.SUBTEXT))
-            tvUsbDetail.text = "USB 设备：未连接（关机/拆电池后用 OTG 线接手机）"
+            tvUsbPill.text = "USB 未连"
+            tvUsbPill.setTextColor(Color.parseColor(CyberUi.SUBTEXT))
+            usbAutoBanner.visibility = View.GONE
+            tvFlashUsbTitle.text = "未连接 USB OTG 设备"
+            tvFlashUsbTitle.setTextColor(Color.parseColor(CyberUi.SUBTEXT))
+            tvFlashUsbSub.text = "将设备关机（部分灯具需拆电池），用支持数据传输的 USB-C OTG 线连接手机。"
         } else {
-            val perm = dev.usbDevice?.let { usbManager.hasPermission(it) } ?: true
-            tvUsbPill.text = if (perm) dev.protocol else "待授权"
-            tvUsbPill.setTextColor(Color.parseColor(if (perm) CyberUi.GREEN else CyberUi.AMBER))
-            tvUsbDetail.text = "USB 设备：${dev.displayTitle()}"
+            tvUsbPill.text = if (hasPerm) dev.protocol else "待授权"
+            tvUsbPill.setTextColor(Color.parseColor(if (hasPerm) CyberUi.GREEN else CyberUi.AMBER))
+            usbAutoBanner.visibility = View.VISIBLE
+            tvUsbAutoText.text = "已接入 ${dev.displayTitle()}"
+            tvFlashUsbTitle.text = dev.displayTitle()
+            tvFlashUsbTitle.setTextColor(Color.parseColor(if (hasPerm) CyberUi.GREEN else CyberUi.AMBER))
+            tvFlashUsbSub.text = if (hasPerm) "USB 链路就绪 · ${dev.vidPidHex}" else "点击右上角「重新扫描」授予 USB 权限"
         }
+
         val fw = currentFirmware
-        if (fw == null) {
-            tvFwBadge.text = "待载入"
-            tvFwDetail.text = "支持按上方全部自定义开关现场内存生成，或导入外部固件。"
+        tvSelectedFwCard.text = if (fw == null) {
+            "尚未载入固件（可在步骤 2 生成，或点右上角导入本地文件）"
         } else {
-            tvFwBadge.text = if (fw.valid) "${fw.protocol} 就绪" else "无效"
-            tvFwBadge.setTextColor(Color.parseColor(if (fw.valid) CyberUi.GREEN else CyberUi.RED))
-            tvFwDetail.text = "待刷固件：${fw.filename} · ${fw.protocol} (${fw.formatId}) · ${fw.payloadSize}B"
+            "当前待刷：${fw.filename}\n${fw.protocol} (${fw.formatId}) · ${fw.payloadSize} 字节 · SHA256 ${fw.sha256.take(12)}..."
         }
+        tvSelectedFwCard.setTextColor(Color.parseColor(if (fw != null && fw.valid) CyberUi.TEXT else CyberUi.SUBTEXT))
+
         val safety = evaluateSafety()
         tvSafetyBanner.text = safety.text
         tvSafetyBanner.setTextColor(Color.parseColor(safety.colorHex))
         cbManualConfirm.visibility = if (safety.needManual) View.VISIBLE else View.GONE
 
         val busy = busyFlag.get()
-        btnGenerate.isEnabled = !busy; btnGenerate.alpha = if (busy) 0.45f else 1f
-        btnDirectMemFlash.isEnabled = !busy; btnDirectMemFlash.alpha = if (busy) 0.45f else 1f
-        val canFlash = !busy && safety.canFlash
-        btnFlash.isEnabled = canFlash; btnFlash.alpha = if (canFlash) 1f else 0.45f
-        btnCancel.isEnabled = busy; btnCancel.alpha = if (busy) 1f else 0.45f
+        // 根据当前步骤更新底部唯一主操作栏
+        when (activeStep) {
+            0 -> {
+                val names = selectedDeviceIds.mapNotNull { id -> allDevices.firstOrNull { it.id == id }?.model }
+                tvBottomHint.text = if (names.isEmpty()) "请轻点上方卡片选择至少 1 台设备"
+                else "已选 ${names.size} 台：${names.joinToString("、")}"
+                btnBottomPrimary.text = "下一步：配置密钥与功能 (${names.size} 台) →"
+                val en = !busy && names.isNotEmpty()
+                btnBottomPrimary.isEnabled = en
+                btnBottomPrimary.alpha = if (en) 1f else 0.45f
+                btnBottomPrimary.background = CyberUi.gradientBox(this, CyberUi.CYAN, CyberUi.ACCENT, 12)
+            }
+            1 -> {
+                val minLbl = if (globalMinPower == "stock") "原厂" else "1/$globalMinPower"
+                val maxLbl = if (globalMaxPower == "stock") "1/1" else "$globalMaxPower/1"
+                tvBottomHint.text = "将用真 Python keypatch 为 ${selectedDeviceIds.size} 台设备生成固件 · 功率 $minLbl~$maxLbl"
+                btnBottomPrimary.text = if (busy) "正在生成定制固件..." else "生成定制固件 (${selectedDeviceIds.size} 台) →"
+                val en = !busy && selectedDeviceIds.isNotEmpty()
+                btnBottomPrimary.isEnabled = en
+                btnBottomPrimary.alpha = if (en) 1f else 0.45f
+                btnBottomPrimary.background = CyberUi.gradientBox(this, CyberUi.CYAN, CyberUi.ACCENT, 12)
+            }
+            2 -> {
+                tvBottomHint.text = fw?.let { "待刷：${it.filename} (${it.protocol})" } ?: "请先生成或导入待刷固件"
+                btnBottomPrimary.text = if (busy) "正在刷写，请勿拔线..." else if (swDryRun.isChecked) "开始模拟演练刷写" else "一键 USB-C OTG 刷入固件"
+                val en = !busy && safety.canFlash
+                btnBottomPrimary.isEnabled = en
+                btnBottomPrimary.alpha = if (en) 1f else 0.45f
+                btnBottomPrimary.background = CyberUi.gradientBox(this, CyberUi.GREEN, CyberUi.CYAN, 12)
+            }
+        }
     }
 
     private fun startFlashing() {
@@ -1435,9 +1579,11 @@ class FlashStudioActivity : AppCompatActivity() {
         val verify = swVerify.isChecked
         if (!evaluateSafety().canFlash) return
 
-        busyFlag.set(true); cancelFlag.set(false); pbProgress.progress = 0
+        busyFlag.set(true); cancelFlag.set(false)
+        progressPanel.visibility = View.VISIBLE
+        pbProgress.progress = 0; tvPct.text = "0%"; tvStage.text = "准备刷写..."
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        refreshUi()
+        refreshAllUi()
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = runCatching { pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OpenFlashStudio:UsbFlashLock").apply { acquire(5 * 60 * 1000L) } }.getOrNull()
@@ -1452,21 +1598,25 @@ class FlashStudioActivity : AppCompatActivity() {
                 "done" -> 1000
                 else -> 0
             }.coerceIn(0, 1000)
-            runOnUiThread { pbProgress.progress = pct; tvStage.text = "$msg (${pct / 10}%)" }
+            runOnUiThread {
+                pbProgress.progress = pct
+                tvPct.text = "${pct / 10}%"
+                tvStage.text = msg
+            }
             if (stage != "write" && stage != "verify") appendLog(msg)
         }
 
         worker.execute {
             try {
                 if (dry) {
-                    onProgress("init", 0, fw.payloadSize, "[演练] 预检通过"); Thread.sleep(200)
+                    onProgress("init", 0, fw.payloadSize, "[演练] 防变砖校验通过"); Thread.sleep(200)
                     onProgress("erase", 1, 1, "[演练] 模拟擦除 Flash..."); Thread.sleep(300)
                     for (s in 1..20) {
                         if (cancelFlag.get()) throw RuntimeException("用户中止了演练")
                         Thread.sleep(50)
                         onProgress("write", fw.payloadSize * s / 20, fw.payloadSize, "[演练] 模拟写入 ($s/20)")
                     }
-                    onProgress("done", fw.payloadSize, fw.payloadSize, "[演练] 完成（未触碰真实硬件）")
+                    onProgress("done", fw.payloadSize, fw.payloadSize, "[演练] 全部完成（未写硬件）")
                 } else {
                     val usbDev = dev?.usbDevice ?: throw FlashTransportError("未找到 USB 设备句柄")
                     when (fw.protocol) {
@@ -1483,13 +1633,20 @@ class FlashStudioActivity : AppCompatActivity() {
                     }
                 }
                 appendLog("刷写全部完成！可安全拔线并开机。")
+                runOnUiThread { Toast.makeText(this, "固件刷写成功！", Toast.LENGTH_LONG).show() }
             } catch (e: Throwable) {
                 appendLog("刷写失败: ${e.message}")
-                runOnUiThread { tvStage.text = "失败: ${e.message}" }
+                runOnUiThread {
+                    tvStage.text = "失败：${e.message}"
+                    Toast.makeText(this, "刷写失败: ${e.message}", Toast.LENGTH_LONG).show()
+                }
             } finally {
                 runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
                 busyFlag.set(false)
-                runOnUiThread { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); refreshUi() }
+                runOnUiThread {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    refreshAllUi()
+                }
             }
         }
     }
