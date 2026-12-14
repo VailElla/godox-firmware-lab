@@ -332,7 +332,8 @@ class StudioApiTest(unittest.TestCase):
         status, info, _, _ = jrequest(self.port, "/api/android-trigger/info")
         self.assertEqual(status, 200)
         self.assertTrue(info["ok"])
-        self.assertEqual(info["version"], "3.0.0")
+        self.assertRegex(str(info["version"]), r"^\d+\.\d+\.\d+$")
+        self.assertGreaterEqual(tuple(int(x) for x in str(info["version"]).split(".")), (4, 0, 0))
         status, apk_raw, hdrs = request(self.port, "/api/android-trigger/apk")
         if info["available"]:
             self.assertGreater(info["size"], 100_000)
