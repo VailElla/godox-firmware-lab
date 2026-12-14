@@ -22,6 +22,9 @@ builds/
 out_8192/
 android_trigger/.gradle/
 android_trigger/app/build/
+android_flasher/.gradle/
+android_flasher/app/build/
+android_flasher/out/
 ble_bridge/core_esp32c3_dongle/build_out/
 ble_bridge/core_esp32c3_dongle/managed_components/
 ble_bridge/core_esp32c3_dongle/sdkconfig

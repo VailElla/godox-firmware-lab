@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Godox G3 STM32 / AT32 USB HID IAP (0x0483:0x572B) -->
+    <usb-device vendor-id="1155" product-id="22315" />
+    <!-- Godox G3 Silicon Labs HID variant (0x10C4:0x82CD) -->
+    <usb-device vendor-id="4292" product-id="33485" />
+    <!-- Godox G2 STM32 ST DfuSe (0x0483:0xDF11) -->
+    <usb-device vendor-id="1155" product-id="57105" />
+    <!-- Godox G1 Atmel ATxmega128B1 DFU (0x03EB:0x2FEA) -->
+    <usb-device vendor-id="1003" product-id="12266" />
+    <!-- Godox G1 Atmel ATxmega128A1U DFU (0x03EB:0x2FED) -->
+    <usb-device vendor-id="1003" product-id="12269" />
+</resources>
