@@ -6543,6 +6543,12 @@ def _verify_speedlight_ext(
     check(not miss_menu and not miss_ui and not miss_mf and not miss_dn,
           "LVGL 字库零豆腐块校验: menu=%r ui=%r main_frac=%r denom=%r (全空)"
           % (miss_menu, miss_ui, miss_mf, miss_dn))
+    rad_bytes = payload[_off(ext.lv_radius):_off(ext.lv_radius) + 6]
+    bw_bytes = payload[_off(ext.lv_border_w_va):_off(ext.lv_border_w_va) + 6]
+    check(rad_bytes == bytes.fromhex("13460a460b21") and bw_bytes == bytes.fromhex("13460a463221"),
+          "LVGL 样式函数机器码守卫: lv_radius(0x%08X)=prop#0x0B(%s), lv_border_w(0x%08X)=prop#0x32(%s)"
+          % (ext.lv_radius, rad_bytes == bytes.fromhex("13460a460b21"),
+             ext.lv_border_w_va, bw_bytes == bytes.fromhex("13460a463221")))
 
     # 5) 顶栏 UI 重构 + 触屏直点回调 Unicorn 验证
     if ui or touch or led_fl:
@@ -7589,6 +7595,10 @@ def _verify_luxmaster_ext(
     check(not miss_ui and not miss_mf and not miss_gp and not miss_vr,
           "LM LVGL 字库零豆腐块校验: ui=%r main_frac=%r grp=%r ver=%r"
           % (miss_ui, miss_mf, miss_gp, miss_vr))
+    rad_lm = payload[_off(ext.lv_radius):_off(ext.lv_radius) + 6]
+    check(rad_lm == bytes.fromhex("13460a460b21"),
+          "LM LVGL 样式函数机器码守卫: lv_radius(0x%08X)=prop#0x0B(%s)"
+          % (ext.lv_radius, rad_lm == bytes.fromhex("13460a460b21")))
 
     # 4) LM 顶栏 KEY 徽章验证
     if ui:

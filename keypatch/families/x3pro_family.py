@@ -1864,11 +1864,40 @@ def build_extras_blob(ex: X3ProExtras, orig_image: bytes, base: int,
             a.label("gl_fe")
             a.cmp_imm(1, 0)
             a.bne("gl_fe_dec")
-            _emit_addr(2, str_od_gl)
-            a.b_w("gl_fe_fmt")
+            if overdrive_en:
+                # 1.1/1 | 1.3/1：主缓冲写 "1.1"/"1.3"（无 '/' 防 '?'），启用原厂 '/' 控件 + 小数缓冲 "1"
+                _emit_addr(2, str_od_main)
+                a.movs(1, 10)
+                a.bl(ex.snprintf_fn)
+                a.add_w_imm12(0, 4, 0x674)
+                a.movs(1, 10)
+                _emit_addr(2, str_div1 + 1)       # "1\0"
+                a.bl(ex.snprintf_fn)
+                a.movs(3, 0)
+                a.strb_w_imm12(3, 4, 0x1B1)       # '1' prefix visible = 0
+                a.strb_w_imm12(3, 4, 0x28D)       # '+' visible = 0
+                a.movs(3, 1)
+                a.strb_w_imm12(3, 4, 0x1F9)       # '/' widget visible = 1 (原厂原生 '/' 字形!)
+                a.strb_w_imm12(3, 4, 0x2D5)       # '1' suffix visible = 1
+                _emit_addr(3, 0x000C00AE)         # main "1.1"/"1.3" xy=(174, 12)
+                a.str_w_imm12(3, 4, 0x220)
+                _emit_addr(3, 0x001E00FA)         # '/' xy=(250, 30)
+                a.str_w_imm12(3, 4, 0x1D8)
+                _emit_addr(3, 0x0021010C)         # '1' xy=(268, 33)
+                a.str_w_imm12(3, 4, 0x2B4)
+                a.emit(struct.pack("<H", 0xB002)) # add sp, #8
+                a.pop(0x70, pc=True)              # pop {r4, r5, r6, pc}
+            else:
+                _emit_addr(2, str_div1 + 1)       # "1\0" -> 原生 "1" + "/" + "1"
+                a.movs(1, 10)
+                a.bl(ex.snprintf_fn)
+                a.movs(3, 1)
+                a.strb_w_imm12(3, 4, 0x1B1)       # '1' visible = 1
+                a.strb_w_imm12(3, 4, 0x1F9)       # '/' visible = 1
+                a.movs(6, 0)                      # no +0.x
+                a.b_w(ex.gl_pwr_fn + 0x10E)
             a.label("gl_fe_dec")
             _emit_addr(2, str_od_dec)
-            a.label("gl_fe_fmt")
             a.movs(1, 10)
             a.bl(ex.snprintf_fn)
             a.movs(5, 0)
@@ -6541,23 +6570,33 @@ def check_power_ext_common(patched: bytes, base: int, ex: X3ProExtras,
             (0x82, 0, "8192", "0.10"),  # stock writes "0.%d", 10 while hiding +0.x
             (0x7F, 0, "8192", "0.3"),
             (0x82, 1, "-3.0", ""),
-            (0xFE, 0, od_gl,  ""),
+            (0xFE, 0, od_main, "1" if overdrive_en else "0.10"),
             (0xFE, 1, od_dec, ""),
         ):
             uc.mem_write(gl_obj, b"\x00" * 0x700)
             _call(ex.gl_pwr_fn, gl_obj, dec_mode, pwr)
             got_s1 = _read_u16(gl_obj + 0x660)
             got_s2 = _read_u16(gl_obj + 0x674)
+            vis_1 = uc.mem_read(gl_obj + 0x1B1, 1)[0]
+            vis_sl = uc.mem_read(gl_obj + 0x1F9, 1)[0]
             vis_p = uc.mem_read(gl_obj + 0x28D, 1)[0]
+            vis_f = uc.mem_read(gl_obj + 0x2D5, 1)[0]
             if pwr == 0x82 and dec_mode == 0:
                 ok_g = (got_s1 == exp_s1 and vis_p == 0)
             elif pwr == 0x7F and dec_mode == 0:
                 ok_g = (got_s1 == exp_s1 and got_s2 == exp_s2 and vis_p == 1)
+            elif pwr == 0xFE and dec_mode == 0:
+                if overdrive_en:
+                    ok_g = (got_s1 == exp_s1 and "/" not in got_s1 and got_s2 == "1"
+                            and vis_1 == 0 and vis_sl == 1 and vis_p == 0 and vis_f == 1)
+                else:
+                    ok_g = (got_s1 == "1" and "/" not in got_s1 and vis_1 == 1 and vis_sl == 1 and vis_p == 0 and vis_f == 0)
             else:
                 ok_g = (got_s1 == exp_s1 and vis_p == 0)
             gl_ok = gl_ok and ok_g
-            gl_desc.append("0x%02X/d%d=%r%s" % (pwr, dec_mode, got_s1, ("+" + got_s2) if vis_p else ""))
-        out.append((gl_ok, "GroupListItem 主屏4行列表实证: " + ", ".join(gl_desc)))
+            suf = ("/" + got_s2) if (pwr == 0xFE and dec_mode == 0 and overdrive_en) else (("+" + got_s2) if vis_p else "")
+            gl_desc.append("0x%02X/d%d=%r%s" % (pwr, dec_mode, got_s1, suf))
+        out.append((gl_ok, "GroupListItem 主屏4行列表实证(原生'/'零'?'): " + ", ".join(gl_desc)))
     return out
 
 
