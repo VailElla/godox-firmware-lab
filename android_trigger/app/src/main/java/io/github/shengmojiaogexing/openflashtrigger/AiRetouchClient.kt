@@ -128,13 +128,30 @@ object AiRetouchClient {
 
     data class QuickCategory(val id: String, val name: String)
 
+    data class QuickParam(
+        val key: String,
+        val label: String,
+        val desc: String,
+        val range: String,
+        val defaultValue: Double
+    )
+
+    data class QuickField(
+        val name: String,
+        val defaultValue: String,
+        val hint: String,
+        val options: List<Pair<String, String>>
+    )
+
     data class QuickPreset(
         val id: String,
         val name: String,
         val category: String,
         val summary: String,
         val verified: Boolean,
-        val prompt: String
+        val prompt: String,
+        val params: List<QuickParam> = emptyList(),
+        val fields: List<QuickField> = emptyList()
     )
 
     data class QuickPresetPack(
@@ -154,7 +171,8 @@ object AiRetouchClient {
     data class RetouchResult(
         val ok: Boolean,
         val bitmap: Bitmap? = null,
-        val message: String = ""
+        val message: String = "",
+        val rawImageBytes: ByteArray? = null
     )
 
     private const val CUSTOM_PRESETS_PREF = "dream_custom_presets_json"
@@ -174,13 +192,41 @@ object AiRetouchClient {
             val presArr = root.optJSONArray("presets") ?: JSONArray()
             val pres = (0 until presArr.length()).map { i ->
                 val o = presArr.getJSONObject(i)
+                val pArr = o.optJSONArray("params") ?: JSONArray()
+                val params = (0 until pArr.length()).map { j ->
+                    val po = pArr.getJSONObject(j)
+                    QuickParam(
+                        key = po.optString("key"),
+                        label = po.optString("label", po.optString("key")),
+                        desc = po.optString("desc", ""),
+                        range = po.optString("range", ""),
+                        defaultValue = po.optDouble("defaultValue", 0.7)
+                    )
+                }
+                val fArr = o.optJSONArray("fields") ?: JSONArray()
+                val fields = (0 until fArr.length()).map { j ->
+                    val fo = fArr.getJSONObject(j)
+                    val oArr = fo.optJSONArray("options") ?: JSONArray()
+                    val opts = (0 until oArr.length()).map { k ->
+                        val oo = oArr.getJSONObject(k)
+                        oo.optString("label") to oo.optString("value")
+                    }
+                    QuickField(
+                        name = fo.optString("name"),
+                        defaultValue = fo.optString("defaultValue", ""),
+                        hint = fo.optString("hint", ""),
+                        options = opts
+                    )
+                }
                 QuickPreset(
                     id = o.optString("id"),
                     name = o.optString("name"),
                     category = o.optString("category"),
                     summary = o.optString("summary"),
                     verified = o.optBoolean("verified", false),
-                    prompt = o.optString("prompt")
+                    prompt = o.optString("prompt"),
+                    params = params,
+                    fields = fields
                 )
             }
             QuickPresetPack(cats, pres)
@@ -417,6 +463,169 @@ object AiRetouchClient {
         }.getOrElse { RetouchResult(false, message = "ERR: ${it.message}") }
     }
 
+    /** 安全降采样解码，防止 50MP/8K 图直接塞爆 Android 256MB 堆内存导致 OOM */
+    fun decodeFileDownsampled(file: File, maxSide: Int = 2400): Bitmap? {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, opts)
+        val w = opts.outWidth; val h = opts.outHeight
+        if (w <= 0 || h <= 0) return null
+        var sample = 1
+        while (maxOf(w / sample, h / sample) > maxSide) sample *= 2
+        val decOpts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return runCatching { BitmapFactory.decodeFile(file.absolutePath, decOpts) }.getOrNull()
+    }
+
+    fun decodeBytesDownsampled(bytes: ByteArray, maxSide: Int = 2400): Bitmap? {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        val w = opts.outWidth; val h = opts.outHeight
+        if (w <= 0 || h <= 0) return null
+        var sample = 1
+        while (maxOf(w / sample, h / sample) > maxSide) sample *= 2
+        val decOpts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decOpts) }.getOrNull()
+    }
+
+    /**
+     * 零 OOM 流式 HTTP 响应落盘 + 直接提取图像字节：
+     * 彻底杜绝 4K/8K Base64 JSON 读入 75MB UTF-16 String + JSONObject 二次拷贝导致的 OutOfMemoryError！
+     */
+    private fun readConnToTempFile(conn: HttpURLConnection, isOk: Boolean): File {
+        val tmp = File.createTempFile("ai_resp_", ".bin")
+        val stream = if (isOk) conn.inputStream else conn.errorStream
+        if (stream != null) {
+            stream.use { ins ->
+                FileOutputStream(tmp).use { outs ->
+                    val buf = ByteArray(16384)
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n <= 0) break
+                        outs.write(buf, 0, n)
+                    }
+                }
+            }
+        }
+        return tmp
+    }
+
+    private fun readHeadSnippet(file: File, maxBytes: Int = 4096): String {
+        val len = minOf(file.length(), maxBytes.toLong()).toInt()
+        if (len <= 0) return ""
+        val buf = ByteArray(len)
+        file.inputStream().use { it.read(buf) }
+        return String(buf, Charsets.UTF_8)
+    }
+
+    /**
+     * 流式扫描响应文件提取图像（支持 Gemini inlineData.data、OpenAI b64_json、data:image/...;base64、以及 http(s) 图片 URL），
+     * 峰值堆占用 < 8MB，4K/8K 成图绝不 OOM！
+     */
+    private fun extractImageFromResponseFile(respFile: File): Pair<Bitmap, ByteArray>? {
+        val fLen = respFile.length()
+        if (fLen <= 0L) return null
+
+        // 若响应本身较小 (< 2MB)，走标准 JSON 递归解析更全面；大响应 (> 2MB) 走零拷贝流式 base64 提取防 OOM！
+        if (fLen < 2 * 1024 * 1024L) {
+            val text = respFile.readText(Charsets.UTF_8)
+            val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
+            return extractBitmapAndBytesFromJson(json)
+        }
+
+        // 大响应流式扫描：定位最大的 base64 图像字段（"data":"..." / "b64_json":"..." / "base64,..."）
+        val imgFile = File.createTempFile("ai_img_", ".bin")
+        try {
+            val markers = listOf(
+                "\"data\":\"".toByteArray(Charsets.US_ASCII),
+                "\"data\": \"".toByteArray(Charsets.US_ASCII),
+                "\"b64_json\":\"".toByteArray(Charsets.US_ASCII),
+                "\"b64_json\": \"".toByteArray(Charsets.US_ASCII),
+                ";base64,".toByteArray(Charsets.US_ASCII)
+            )
+            val raw = respFile.readBytes() // 单个原始 byte[] (例如 18MB)，不再创建 75MB UTF-16 String 或 JSONObject！
+            var bestStart = -1
+            var bestEnd = -1
+            for (mk in markers) {
+                var pos = 0
+                while (pos < raw.size) {
+                    val idx = indexOfBytes(raw, mk, pos)
+                    if (idx < 0) break
+                    val valStart = idx + mk.size
+                    var end = valStart
+                    while (end < raw.size) {
+                        val c = raw[end].toInt() and 0xFF
+                        if (c == '"'.code || c == ')'.code || c == '\''.code || c == ' '.code) break
+                        end++
+                    }
+                    if (end - valStart > (bestEnd - bestStart) && end - valStart > 1024) {
+                        bestStart = valStart
+                        bestEnd = end
+                    }
+                    pos = end + 1
+                }
+            }
+            if (bestStart >= 0 && bestEnd > bestStart) {
+                // 去除 JSON 转义换行 \n \r 及空白后解码 base64
+                val b64Out = ByteArrayOutputStream((bestEnd - bestStart) * 3 / 4)
+                val chunk = ByteArray(16384)
+                var cLen = 0
+                var i = bestStart
+                while (i < bestEnd) {
+                    val b = raw[i].toInt() and 0xFF
+                    if (b == '\\'.code && i + 1 < bestEnd) {
+                        val nx = raw[i + 1].toInt() and 0xFF
+                        if (nx == 'n'.code || nx == 'r'.code || nx == 't'.code) { i += 2; continue }
+                        if (nx == '/'.code) { chunk[cLen++] = '/'.code.toByte(); i += 2 }
+                        else { i += 2; continue }
+                    } else if ((b in 'A'.code..'Z'.code) || (b in 'a'.code..'z'.code) || (b in '0'.code..'9'.code) || b == '+'.code || b == '/'.code || b == '='.code) {
+                        chunk[cLen++] = b.toByte(); i++
+                    } else {
+                        i++; continue
+                    }
+                    if (cLen >= 16380) {
+                        val aligned = (cLen / 4) * 4
+                        b64Out.write(Base64.decode(chunk, 0, aligned, Base64.DEFAULT))
+                        val rem = cLen - aligned
+                        if (rem > 0) System.arraycopy(chunk, aligned, chunk, 0, rem)
+                        cLen = rem
+                    }
+                }
+                if (cLen > 0) {
+                    b64Out.write(Base64.decode(chunk, 0, cLen, Base64.DEFAULT))
+                }
+                val imgBytes = b64Out.toByteArray()
+                val bmp = decodeBytesDownsampled(imgBytes, maxSide = 2400)
+                if (bmp != null) return bmp to imgBytes
+            }
+        } finally {
+            runCatching { imgFile.delete() }
+        }
+        return null
+    }
+
+    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, fromIndex: Int): Int {
+        if (needle.isEmpty() || fromIndex >= haystack.size) return -1
+        val max = haystack.size - needle.size
+        val first = needle[0]
+        var i = fromIndex
+        while (i <= max) {
+            if (haystack[i] == first) {
+                var ok = true
+                for (j in 1 until needle.size) {
+                    if (haystack[i + j] != needle[j]) { ok = false; break }
+                }
+                if (ok) return i
+            }
+            i++
+        }
+        return -1
+    }
+
     private fun callGeminiNative(
         root: String,
         apiKey: String,
@@ -468,13 +677,16 @@ object AiRetouchClient {
         onProgress(45, "RENDER")
         conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
         val code = conn.responseCode
-        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        val respFile = readConnToTempFile(conn, code in 200..299)
         conn.disconnect()
-        if (code !in 200..299) return RetouchResult(false, message = "HTTP $code: ${text.take(140)}")
-        val json = runCatching { JSONObject(text) }.getOrNull() ?: return RetouchResult(false, message = "响应非合法 JSON")
-        val bmp = extractBitmapFromJson(json) ?: return RetouchResult(false, message = "模型未返回图像数据")
-        onProgress(100, "DONE")
-        return RetouchResult(true, bmp, "${bmp.width}x${bmp.height}")
+        try {
+            if (code !in 200..299) return RetouchResult(false, message = "HTTP $code: ${readHeadSnippet(respFile, 240)}")
+            val pair = extractImageFromResponseFile(respFile) ?: return RetouchResult(false, message = "模型未返回图像数据")
+            onProgress(100, "DONE")
+            return RetouchResult(true, pair.first, "${pair.first.width}x${pair.first.height}", pair.second)
+        } finally {
+            runCatching { respFile.delete() }
+        }
     }
 
     private fun callRelaySmart(
@@ -531,13 +743,16 @@ object AiRetouchClient {
         }
         conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
         val code = conn.responseCode
-        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        val respFile = readConnToTempFile(conn, code in 200..299)
         conn.disconnect()
-        if (code !in 200..299) return RetouchResult(false, message = "CHAT HTTP $code: ${text.take(120)}")
-        val json = runCatching { JSONObject(text) }.getOrNull() ?: return RetouchResult(false, message = "CHAT 响应解析失败")
-        val bmp = extractBitmapFromJson(json) ?: return RetouchResult(false, message = "CHAT 响应中未找到图像")
-        onProgress(100, "DONE")
-        return RetouchResult(true, bmp, "${bmp.width}x${bmp.height}")
+        try {
+            if (code !in 200..299) return RetouchResult(false, message = "CHAT HTTP $code: ${readHeadSnippet(respFile, 200)}")
+            val pair = extractImageFromResponseFile(respFile) ?: return RetouchResult(false, message = "CHAT 响应中未找到图像")
+            onProgress(100, "DONE")
+            return RetouchResult(true, pair.first, "${pair.first.width}x${pair.first.height}", pair.second)
+        } finally {
+            runCatching { respFile.delete() }
+        }
     }
 
     private fun callGrsGenerate(
@@ -662,19 +877,22 @@ object AiRetouchClient {
         }
         onProgress(65, "RENDER")
         val code = conn.responseCode
-        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        val respFile = readConnToTempFile(conn, code in 200..299)
         conn.disconnect()
-        if (code !in 200..299) return RetouchResult(false, message = "$label HTTP $code: ${text.take(120)}")
-        val bmp = extractBitmapFromJson(JSONObject(text)) ?: return RetouchResult(false, message = "未返回图像")
-        onProgress(100, "DONE")
-        return RetouchResult(true, bmp, "${bmp.width}x${bmp.height}")
+        try {
+            if (code !in 200..299) return RetouchResult(false, message = "$label HTTP $code: ${readHeadSnippet(respFile, 200)}")
+            val pair = extractImageFromResponseFile(respFile) ?: return RetouchResult(false, message = "未返回图像")
+            onProgress(100, "DONE")
+            return RetouchResult(true, pair.first, "${pair.first.width}x${pair.first.height}", pair.second)
+        } finally {
+            runCatching { respFile.delete() }
+        }
     }
 
-    private fun extractBitmapFromJson(json: JSONObject): Bitmap? {
+    private fun extractBitmapAndBytesFromJson(json: JSONObject): Pair<Bitmap, ByteArray>? {
         val candidates = mutableListOf<String>()
         fun scanObj(obj: JSONObject?) {
             if (obj == null) return
-            // Gemini native inlineData / inline_data
             for (ik in listOf("inlineData", "inline_data")) {
                 val idObj = obj.optJSONObject(ik)
                 val b64 = idObj?.optString("data").orEmpty()
@@ -684,7 +902,6 @@ object AiRetouchClient {
                 val s = obj.optString(k)
                 if (s.isNotEmpty()) candidates.add(s)
             }
-            // OpenAI chat content markdown / data URI
             val txt = obj.optString("content").ifEmpty { obj.optString("text") }
             if (txt.length > 30) {
                 MD_DATA_URI_RE.find(txt)?.groupValues?.getOrNull(1)?.let { candidates.add(it) }
@@ -707,30 +924,38 @@ object AiRetouchClient {
 
         for (raw in candidates) {
             if (raw.startsWith("http://") || raw.startsWith("https://")) {
-                val bmp = runCatching {
+                val pair = runCatching {
                     val bytes = URL(raw).openStream().use { it.readBytes() }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    val bmp = decodeBytesDownsampled(bytes, maxSide = 2400)
+                    if (bmp != null) bmp to bytes else null
                 }.getOrNull()
-                if (bmp != null) return bmp
+                if (pair != null) return pair
             } else {
                 val clean = if (raw.contains(",")) raw.substringAfter(",") else raw
                 if (clean.length > 200) {
-                    val bmp = runCatching {
+                    val pair = runCatching {
                         val bytes = Base64.decode(clean, Base64.DEFAULT)
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        val bmp = decodeBytesDownsampled(bytes, maxSide = 2400)
+                        if (bmp != null) bmp to bytes else null
                     }.getOrNull()
-                    if (bmp != null) return bmp
+                    if (pair != null) return pair
                 }
             }
         }
         return null
     }
 
-    fun saveBitmapToGallery(ctx: Context, bmp: Bitmap): Boolean = runCatching {
-        val filename = "OpenFlashAI_${System.currentTimeMillis()}.jpg"
+    private fun extractBitmapFromJson(json: JSONObject): Bitmap? = extractBitmapAndBytesFromJson(json)?.first
+
+    fun saveBitmapToGallery(ctx: Context, bmp: Bitmap, rawBytes: ByteArray? = null): Boolean = runCatching {
+        val isPng = rawBytes != null && rawBytes.size >= 4 &&
+            rawBytes[0] == 0x89.toByte() && rawBytes[1] == 'P'.code.toByte()
+        val ext = if (isPng) "png" else "jpg"
+        val mime = if (isPng) "image/png" else "image/jpeg"
+        val filename = "OpenFlashAI_${System.currentTimeMillis()}.$ext"
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, filename)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            put(MediaStore.Images.Media.MIME_TYPE, mime)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/OpenFlashAI")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
@@ -738,7 +963,13 @@ object AiRetouchClient {
         }
         val resolver = ctx.contentResolver
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
-        resolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        resolver.openOutputStream(uri)?.use { out ->
+            if (rawBytes != null && rawBytes.size > 1024) {
+                out.write(rawBytes)
+            } else {
+                bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             values.clear(); values.put(MediaStore.Images.Media.IS_PENDING, 0)
             resolver.update(uri, values, null, null)

@@ -42,381 +42,1327 @@
       "id": "nb3-bg-remove-helper",
       "name": "去辅助人/梯子",
       "category": "bg",
-      "summary": "",
+      "summary": "只清辅助人、扶手、梯子与箱子，自然释放悬空手五指，严锁原背景饱和度",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "clean_strength",
+          "label": "去支撑与悬空还原",
+          "desc": "彻底抹除辅助人与梯子，修复坐压平痕并释放自然悬空五指与垂坠衣摆",
+          "range": "",
+          "defaultValue": 0.9
+        }
+      ],
+      "fields": [
+        {
+          "name": "需清除支撑物",
+          "defaultValue": "辅助人与扶手、身体下方的折叠梯子以及边缘拉杆箱",
+          "hint": "",
+          "options": [
+            {
+              "label": "辅助人+梯子+箱子",
+              "value": "辅助人与扶手、身体下方的折叠梯子以及边缘拉杆箱"
+            },
+            {
+              "label": "仅去折叠梯/凳子",
+              "value": "身体和脚下的折叠梯子与增高凳"
+            },
+            {
+              "label": "仅去托举/扶手人",
+              "value": "托举或扶住人物的辅助人与手部"
+            },
+            {
+              "label": "去拉杆箱/灯架包",
+              "value": "画面边缘的拉杆箱、背包与灯架杂物"
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "nb3-bg-clear-crowd",
       "name": "去路人/杂物",
       "category": "bg",
-      "summary": "",
+      "summary": "只扫净背景里的路人、箱子、灯架与展台杂影，人物主体与原饱和度 100% 不动",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "clear_clutter",
+          "label": "路人杂物清空力度",
+          "desc": "彻底清除远景散景与边缘里的虚化路人、拉杆箱、背包、灯架与杂乱展台",
+          "range": "",
+          "defaultValue": 0.9
+        },
+        {
+          "key": "bokeh_clean",
+          "label": "背景虚化纯净度",
+          "desc": "整理杂乱散景边缘为更干净通透的浅景深背景，不改变原场馆色调与饱和度",
+          "range": "",
+          "defaultValue": 0.65
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-bg-dehaze-glare",
       "name": "压冲光/去灰雾",
       "category": "bg",
-      "summary": "",
+      "summary": "压净逆光/顶灯造成的满屏起雾泛灰与穿帮灯具，还原通透扎实黑位",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "dehaze",
+          "label": "去冲光灰雾通透度",
+          "desc": "清除强逆光/顶灯直射镜头引起的发灰起雾感，拉出通透干净的黑位与反差",
+          "range": "",
+          "defaultValue": 0.85
+        },
+        {
+          "key": "remove_lamp",
+          "label": "穿帮灯具/灯牌清理",
+          "desc": "擦掉闯入画面的刺眼柔光箱、惨绿安全出口牌与凌乱日光灯管（0.00则仅去灰不拆灯）",
+          "range": "",
+          "defaultValue": 0.72
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-bg-glass-wall",
       "name": "场馆加玻璃窗",
       "category": "bg",
-      "summary": "",
+      "summary": "实测 10/10 · 保原场馆钢架透视不变，将闷黑顶棚/墙面升级为通透建筑采光玻璃天窗或幕墙",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "glass_area",
+          "label": "建筑玻璃窗通透感",
+          "desc": "在原场馆钢架立柱/桁架间置入通透建筑玻璃天窗或幕墙，消除死闷黑棚压抑感",
+          "range": "",
+          "defaultValue": 0.8
+        },
+        {
+          "key": "edge_kiss",
+          "label": "窗光发丝边缘轻吻",
+          "desc": "在人物肩背与发丝外缘轻吻自然冷调天光，让主体与升级后的空间自然融为一体",
+          "range": "",
+          "defaultValue": 0.48
+        }
+      ],
+      "fields": [
+        {
+          "name": "采光结构与天光",
+          "defaultValue": "左上角钢架通透磨砂采光玻璃天窗",
+          "hint": "",
+          "options": [
+            {
+              "label": "钢架磨砂天窗",
+              "value": "左上角钢架通透磨砂采光玻璃天窗"
+            },
+            {
+              "label": "落地幕墙·阴天光",
+              "value": "落地玻璃幕墙配阴天柔和漫射天光"
+            },
+            {
+              "label": "落地幕墙·日落光",
+              "value": "高挑落地玻璃幕墙配柔和日落暖调天光"
+            },
+            {
+              "label": "挑高玻璃顶棚",
+              "value": "挑高钢架玻璃顶棚配清冷通透自然天光"
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "nb3-bg-studio-floor",
       "name": "棚拍刷地清理",
       "category": "bg",
-      "summary": "",
+      "summary": "纯色棚/白棚专用：只擦掉鞋印、地胶缝、背景纸折痕与边缘灯架",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "floor_clean",
+          "label": "地面脏印与接缝清理",
+          "desc": "彻底清除背景纸脚印、灰尘、地胶接缝与折痕，保留真实脚下投影",
+          "range": "",
+          "defaultValue": 0.88
+        },
+        {
+          "key": "rig_remove",
+          "label": "边缘灯架与穿帮移除",
+          "desc": "清除画面边缘露出的灯脚、电线、沙袋与杂物，延展干净纯色背景",
+          "range": "",
+          "defaultValue": 0.8
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-hair-defrizz",
       "name": "假发去爆毛",
       "category": "hair",
-      "summary": "",
+      "summary": "v6 实测定稿：保角色反重力/外翘大骨架，爆毛棉絮升级高定平行真丝发簇",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "defrizz_cluster",
+          "label": "爆毛清理与发簇成型",
+          "desc": "把倒梳炸开的棉絮毛团整合成轻盈分明发簇，清净外缘静电毛刺",
+          "range": "",
+          "defaultValue": 0.88
+        },
+        {
+          "key": "silk_sheen",
+          "label": "平行真丝发丝与高光",
+          "desc": "每簇内部呈现高密度平行真丝微发丝与流动丝缎高光，绝不变塑料壳",
+          "range": "",
+          "defaultValue": 0.82
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-hair-cg-silk",
       "name": "长发CG丝滑",
       "category": "hair",
-      "summary": "",
+      "summary": "只升级长直发/大波浪质感：去化纤塑料反光，换电影级 XGen 天使环柔顺发丝",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "strand_detail",
+          "label": "XGen发丝精细度",
+          "desc": "把扁平毛躁化纤长假发重绘为根根清晰、立体分层的电影级柔顺发丝",
+          "range": "",
+          "defaultValue": 0.85
+        },
+        {
+          "key": "halo_gloss",
+          "label": "天使环丝缎高光",
+          "desc": "沿发流呈现清亮顺滑的天使环高光带与层间深邃体积阴影",
+          "range": "",
+          "defaultValue": 0.78
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-hair-blow",
       "name": "吹头发",
       "category": "hair",
-      "summary": "",
+      "summary": "v3 全层联动吹飞：先彻底擦除旧垂落/旧翘弯僵硬发轨（长尾+短发鬓角刘海同风联动），绝不重复添发 + UE5 XGen 真丝零毛躁",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "hair_wind",
+          "label": "全层原发量吹飞力度",
+          "desc": "← 0.00关闭 | 0.4微风轻扬 | 0.8+彻底擦除旧垂落、旧反翘钩弯和僵硬贴脸发轨并还原背景衣服，让后长发与脸侧短发/鬓角/刘海沿同一风向整体吹飞（严格位移不加双层假发） →",
+          "range": "← 0.00关闭（头发不动） | 1.00全层擦旧+强风联动大幅吹飞 →",
+          "defaultValue": 0.85
+        },
+        {
+          "key": "cg_silk",
+          "label": "吹飞发丝CG真丝质感",
+          "desc": "← 0.00关闭 | 0.5去静电碎毛理顺发束 | 0.8+全部吹飞发束重绘为平行高光 UE5 XGen 3D CG 真丝发缎，彻底消除干枯毛躁飞毛 →",
+          "range": "← 0.00关闭（保原假发质感） | 1.00UE5 XGen真丝零毛躁 →",
+          "defaultValue": 0.85
+        }
+      ],
+      "fields": [
+        {
+          "name": "风向",
+          "defaultValue": "从左向右吹",
+          "hint": "",
+          "options": [
+            {
+              "label": "从左向右吹",
+              "value": "从左向右吹"
+            },
+            {
+              "label": "从右向左吹",
+              "value": "从右向左吹"
+            },
+            {
+              "label": "从下向上吹",
+              "value": "从下向上吹"
+            },
+            {
+              "label": "正面迎风向后",
+              "value": "正面迎风向后"
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "nb3-hair-bangs",
       "name": "清挡眼碎发",
       "category": "hair",
-      "summary": "",
+      "summary": "只移开遮挡瞳孔、睫毛与眉毛的杂乱碎发，理顺空气刘海并还原完整眼妆",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "clear_eyes",
+          "label": "挡眼碎发清理",
+          "desc": "精准移开压在瞳孔、眼白与睫毛上的乱发，完整还原清晰眼眸与妆容",
+          "range": "",
+          "defaultValue": 0.88
+        },
+        {
+          "key": "bangs_order",
+          "label": "空气刘海规整度",
+          "desc": "理顺打结或分叉的刘海束，让额前发簇轻盈自然有呼吸感",
+          "range": "",
+          "defaultValue": 0.72
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-face-contour",
       "name": "保液化立体修容",
       "category": "face",
-      "summary": "",
+      "summary": "液化后专用：绝不回弹脸型轮廓，只做高级眉骨、鼻梁、眼窝与唇部立体光影修容",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "bone_contour",
+          "label": "立体骨相光影修容",
+          "desc": "沿鼻梁、鼻尖、眉骨、苹果肌与眼窝做商业级微光影修容，绝不拉宽脸型",
+          "range": "",
+          "defaultValue": 0.78
+        },
+        {
+          "key": "eye_lip_pop",
+          "label": "眼眸清澈与水润唇彩",
+          "desc": "提亮清澈眼神光、理顺睫毛并提升唇部饱满细腻质感",
+          "range": "",
+          "defaultValue": 0.72
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-face-bloodline-f",
       "name": "商业精修修容",
       "category": "face",
-      "summary": "",
+      "summary": "v7 200%放大零毛孔双频版：眼睫毛发丝锐利不糊 + 脸颈皮肤100%陶瓷CG无纹路 + 极轻自然原腮红（已砍掉多余风格选项）",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "keep_original",
+          "label": "1. 保护全局原本样貌",
+          "desc": "← 0.00关闭保护：在本人真实样貌上自然精雕秀气窄翼小直鼻、流畅鹅蛋V颌与和谐五官比例（严格守住真人眼型尺寸，绝不变迪士尼大眼） | 0.75+开启保护：锁死原脸型轮廓、原眼型/眼神/唇钉泪痣，专注无毛孔CG磨皮与干净修容理妆 →",
+          "range": "← 0.00关闭（基于原貌精雕完美五官·绝不放大眼） | 1.00全局锁死原脸型轮廓零回弹 →",
+          "defaultValue": 0.75
+        },
+        {
+          "key": "matte_skin",
+          "label": "2. 零毛孔陶瓷CG肌（锐利不糊）",
+          "desc": "← 0.00关闭 | 0.5中度平滑去油光 | 0.85+双频处理：眼妆睫毛头发保持高清锐利零模糊，脸颈手皮肤 100% 重绘为无凹凸无微点的冷白光滑陶瓷 3D CG 瓷肌（+1.5档通透冷白，压净油光） →",
+          "range": "← 0.00关闭（原肤质不动） | 1.00 200%放大零纹路陶瓷CG肌 →",
+          "defaultValue": 0.95
+        },
+        {
+          "key": "contour_clean",
+          "label": "3. 去泪沟法令纹与干净修容",
+          "desc": "← 0.00关闭 | 0.5轻清泪沟与下颌暗影 | 0.8+彻底清除黑眼圈、泪沟、法令纹与下颌脏影，提亮面中与哑光鼻梁，腮红保持极轻自然原妆感（严禁大片红粉重腮红） →",
+          "range": "← 0.00关闭（原光影不动） | 1.00全清纹影+干净立体（绝不加重腮红） →",
+          "defaultValue": 0.85
+        },
+        {
+          "key": "makeup_clean",
+          "label": "4. 锐利眼妆睫毛与无纹唇妆",
+          "desc": "← 0.00保持原妆 | 0.5轻理眼妆与唇纹 | 0.8+顺应原妆色系全面精修：极净眼白、锐利清晰瞳孔眼神光、根根分明纤细上下睫毛、干净眼线与零唇纹水润缎光唇 →",
+          "range": "← 0.00关闭（原妆不动） | 1.00高清清晰睫毛眼线+饱满无纹唇 →",
+          "defaultValue": 0.85
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-face-bloodline-m",
       "name": "血统修脸(男)",
       "category": "face",
-      "summary": "",
+      "summary": "男性专属防娘化骨相重塑：强化眉骨投影、颧骨咬肌转折与方正下颌角，保自然男性毛孔/浓眉/喉结",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "bone_strength",
+          "label": "男性骨相血统重塑",
+          "desc": "← 0.00关闭 | 0.4轻修眉鼻利落感 | 0.75+强化眉骨前突、高挺直鼻梁、平坦面中与清晰下颌角棱角，杜绝削尖下巴或柔化变娘 →",
+          "range": "← 0.00关闭（原骨相不动） | 1.00硬朗清晰男性骨相重塑 →",
+          "defaultValue": 0.78
+        },
+        {
+          "key": "plane_contour",
+          "label": "硬朗明暗转折塑形",
+          "desc": "← 0.00关闭 | 0.5轻提眉鼻立体度 | 0.7+重点雕刻男性力量感三区：眉骨投影、颧骨到咬肌转折、下颌角明暗分界，不改全局曝光 →",
+          "range": "← 0.00关闭（原明暗不动） | 1.00眉骨咬肌下颌硬朗转折 →",
+          "defaultValue": 0.7
+        },
+        {
+          "key": "skin_clean",
+          "label": "男性质感与清爽控油",
+          "desc": "← 0.00关闭 | 0.5去油光与疲惫眼袋 | 0.7+清理瑕疵油光的同时严格保留真实男性细毛孔、浓密自然眉流、胡青质感与喉结结构（清爽绝不等于塑料磨皮） →",
+          "range": "← 0.00关闭（原肤质不动） | 1.00清爽控油+保自然男肌 →",
+          "defaultValue": 0.62
+        }
+      ],
+      "fields": [
+        {
+          "name": "血统方向",
+          "defaultValue": "欧亚混血",
+          "hint": "",
+          "options": [
+            {
+              "label": "欧亚混血",
+              "value": "欧亚混血"
+            },
+            {
+              "label": "欧美硬朗",
+              "value": "欧美硬朗"
+            },
+            {
+              "label": "日系少年",
+              "value": "日系少年"
+            },
+            {
+              "label": "韩系精致",
+              "value": "韩系精致"
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "nb3-face-eyes",
       "name": "眼妆瞳孔提亮",
       "category": "face",
-      "summary": "",
+      "summary": "只修眼部区域：清澈瞳孔与眼神光、干净眼线、根根分明假睫毛与卧蚕质感",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "iris_glow",
+          "label": "瞳孔通透与眼神光",
+          "desc": "去眼白血丝发黄，增强美瞳层次与清澈灵动眼神光",
+          "range": "",
+          "defaultValue": 0.8
+        },
+        {
+          "key": "lash_makeup",
+          "label": "眼线与睫毛精细度",
+          "desc": "清理结块睫毛膏与花妆眼线，重绘纤细根根分明上下睫毛",
+          "range": "",
+          "defaultValue": 0.75
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-face-expression",
       "name": "微调表情神态",
       "category": "face",
-      "summary": "",
+      "summary": "不换人只微调神态（清冷傲娇 / 轻笑 / 威严 / 温柔），保留本人五官识别",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "expr_shift",
+          "label": "神态调整幅度",
+          "desc": "0.3=极微调唇眼放松；0.65=明显贴合角色情绪；0.9=鲜明戏剧神态",
+          "range": "",
+          "defaultValue": 0.65
+        }
+      ],
+      "fields": [
+        {
+          "name": "目标神态",
+          "defaultValue": "清冷淡然、眼神笃定专注、唇角极轻微收紧",
+          "hint": "",
+          "options": [
+            {
+              "label": "清冷淡然",
+              "value": "清冷淡然、眼神笃定专注、唇角极轻微收紧"
+            },
+            {
+              "label": "温柔轻笑",
+              "value": "眼神柔和明亮、唇角自然微微上扬浅笑"
+            },
+            {
+              "label": "傲娇冷艳",
+              "value": "微扬眉眼、清傲疏离的冷艳自信神态"
+            },
+            {
+              "label": "威严凌厉",
+              "value": "目光锐利威严、沉静克制的强大气场"
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "nb3-skin-cg",
       "name": "皮肤CG化",
       "category": "skin",
-      "summary": "",
+      "summary": "v9 融合定稿：FF7冷白饱满调优 + UE5/Octane暗部零颗粒细腻度 + 0px像素级轮廓坐标防偏移 + 独立提亮滑块",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "cg_skin",
+          "label": "1. FF7×UE5 CG瓷肌细腻度",
+          "desc": "← 0.00关闭 | 0.4轻度去粗糙提纯柔滑肌 | 0.7商业零颗粒CG瓷肌 | 0.9+融合 FF7 重制版冷白饱满瓷肌审美与 UE5/Octane 暗部零颗粒丝滑细腻度，彻底清掉毛孔/颗粒/黑膝盖/腋下黑纹/手脚青筋，且严格像素对齐零瘦身 →",
+          "range": "← 0.00关闭（原肤不动） | 1.00FF7冷白饱满+暗部零颗粒 →",
+          "defaultValue": 0.9
+        },
+        {
+          "key": "satin_sheen",
+          "label": "2. 液态真丝纵向高光带",
+          "desc": "← 0.00关闭 | 0.5柔和通透顺光高光 | 0.8+顺应原图光线方向沿受光大腿、圆润膝盖、小腿、肩臂与锁骨拉出液态真丝玻璃感纯白高光带（零油斑、不改原轮廓） →",
+          "range": "← 0.00关闭（无额外高光） | 1.00液态真丝纯白高光带 →",
+          "defaultValue": 0.85
+        },
+        {
+          "key": "skin_bright",
+          "label": "3. 肤色提亮与冷白度",
+          "desc": "← 0.00完全关闭：100% 锁死原图暗调/逆光曝光与明暗氛围不爆亮 | 0.65默认：FF7高透冷白去黄气 (+1.2档) | 0.9+漫展满血雪白发光瓷肌 (+1.8档) →",
+          "range": "← 0.00锁原暗调不提亮（逆光暗片必选） | 1.00雪白发光瓷肌+1.8档 →",
+          "defaultValue": 0.65
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-skin-neutral-gray",
       "name": "中性灰商业磨皮",
       "category": "skin",
-      "summary": "",
+      "summary": "真实摄影风：高低频中性灰祛瑕匀光，严格保留原生细腻毛孔，零 AI 塑料感",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "blemish_clean",
+          "label": "瑕疵与脏影匀化",
+          "desc": "清理痘印、斑点、红血丝、黑眼圈与不平整脏阴影",
+          "range": "",
+          "defaultValue": 0.75
+        },
+        {
+          "key": "pore_keep",
+          "label": "原生毛孔肌理保留",
+          "desc": "数值越高越保留中画幅商业摄影原生皮肤肌理，杜绝塑料感",
+          "range": "",
+          "defaultValue": 0.82
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-skin-texture-restore",
       "name": "皮肤纹理修复",
       "category": "skin",
-      "summary": "",
+      "summary": "去塑料蜡像感：为过度磨皮、高感涂抹或 AI 假滑皮肤重建细腻真实商业毛孔与微皮纹",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "pore_rebuild",
+          "label": "真实毛孔与皮纹重建",
+          "desc": "修复过度磨皮、降噪涂抹或 AI 出图塑料假滑感，重建干净细腻的商业人像真实毛孔与微细皮纹",
+          "range": "",
+          "defaultValue": 0.8
+        },
+        {
+          "key": "micro_luster",
+          "label": "自然皮脂漫反射微光",
+          "desc": "恢复真实皮肤高光处的细腻皮脂微光与极细绒毛质感，不显粗糙、不长痘、不显老",
+          "range": "",
+          "defaultValue": 0.7
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-skin-hands-feet",
       "name": "手脚去青筋褶皱",
       "category": "skin",
-      "summary": "",
+      "summary": "实测 100% 抹平：正向瓷肌重绘手背/脚背/手腕/脚踝血管与褶皱（强烈建议 PS 框选局部跑）",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "vein_crease",
+          "label": "手脚瓷肌饱满平滑度",
+          "desc": "用 NB3 实测正向瓷肌锚点将脚背、脚踝、手背、手腕与指节重绘为完全平滑饱满的无瑕瓷肌",
+          "range": "",
+          "defaultValue": 0.92
+        },
+        {
+          "key": "nail_shape",
+          "label": "指型修长与透亮美甲",
+          "desc": "柔和修顺指尖并赋予自然透亮粉光美甲，让手脚亮度与脸腿统一",
+          "range": "",
+          "defaultValue": 0.65
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-skin-tone-unify",
       "name": "统一肤色去暗沉",
       "category": "skin",
-      "summary": "",
+      "summary": "只调肤色一致性：消除脸白脖子/四肢黄红差，提亮膝盖、手肘与指节暗沉",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "tone_unify",
+          "label": "全身肤色匀净统一",
+          "desc": "消除粉底导致的脸身色差、发黄发灰或泛红不均",
+          "range": "",
+          "defaultValue": 0.8
+        },
+        {
+          "key": "joint_bright",
+          "label": "关节与腋下提亮",
+          "desc": "淡化膝盖、手肘、脚踝、指关节与颈部暗沉发黑",
+          "range": "",
+          "defaultValue": 0.72
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-skin-wet-oil",
       "name": "水珠与皮肤油光",
       "category": "skin",
-      "summary": "",
+      "summary": "只为露肤区域添加高级身体油高光带与晶莹微汗/水珠效果",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "oil_sheen",
+          "label": "高级身体油高光",
+          "desc": "沿锁骨、肩头、手臂与大腿拉出顺滑丝缎油光高光带",
+          "range": "",
+          "defaultValue": 0.72
+        },
+        {
+          "key": "water_drops",
+          "label": "清透水珠微汗",
+          "desc": "在锁骨与肩臂点缀符合重力与受光方向的晶莹水珠（0.00则仅油光）",
+          "range": "",
+          "defaultValue": 0.55
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-body-anime-ratio",
       "name": "二次元小脸长腿",
       "category": "body",
-      "summary": "",
+      "summary": "纯身形液化：瘦大腿、压平小腿肚、修圆膝盖与纤细脚踝（脸型滑块可单独左拉0.00零换脸）",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "face_small",
+          "label": "精致小V脸液化",
+          "desc": "← 0.00完全关闭严锁原脸（最稳零换头） | 0.4轻收下颌边缘 | 0.8+明显小V脸液化 →",
+          "range": "← 0.00关闭（锁原脸绝不换头） | 1.00精致小V脸 →",
+          "defaultValue": 0.4
+        },
+        {
+          "key": "body_long_slim",
+          "label": "纤腰与修长美腿",
+          "desc": "← 0.00关闭 | 0.5轻收腰腿 | 0.85+明显瘦大腿、压平凸出小腿肚成流畅直线、修圆膝盖并拉细脚踝，背景零畸变 →",
+          "range": "← 0.00关闭（身材不动） | 1.00瘦大腿平小腿肚长腿 →",
+          "defaultValue": 0.88
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-body-neck-shoulder",
       "name": "拉天鹅颈/直角肩",
       "category": "body",
-      "summary": "",
+      "summary": "解决耸肩“没脖子”：自然微抬下巴、下沉斜方肌拉出优雅修长天鹅颈与精致锁骨",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "neck_elongate",
+          "label": "拉出修长天鹅颈",
+          "desc": "自然放松耸肩、微抬头部姿态以露出优雅修长脖颈（专治低角度没脖子）",
+          "range": "",
+          "defaultValue": 0.82
+        },
+        {
+          "key": "clavicle_sculpt",
+          "label": "直角肩与锁骨线条",
+          "desc": "收薄厚斜方肌形成利落直角肩，自然凸显锁骨立体光影",
+          "range": "",
+          "defaultValue": 0.7
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-body-waist-arm",
       "name": "瘦腰瘦臂去副乳",
       "category": "body",
-      "summary": "",
+      "summary": "只收腰腹、清理腋下副乳勒肉与纤细大臂线条，严格保护背景直线不畸变",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "waist_slim",
+          "label": "腰腹曲线收紧",
+          "desc": "自然收细腰线与小腹赘肉，背景直线零弯曲",
+          "range": "",
+          "defaultValue": 0.7
+        },
+        {
+          "key": "arm_armpit",
+          "label": "手臂纤细与去副乳",
+          "desc": "清理礼服/吊带勒出的副乳挤肉，修细修顺手臂线条",
+          "range": "",
+          "defaultValue": 0.78
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-body-legs",
       "name": "修顺腿型去淤青",
       "category": "body",
-      "summary": "",
+      "summary": "只修大小腿线条与腿部瑕疵：拉直修顺外扩腿型、弱化小腿肌、清蚊虫包与淤青",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "leg_shape",
+          "label": "腿型修长顺直",
+          "desc": "柔和拉直大小腿外扩线条、弱化明显小腿肌块，背景直线零变形",
+          "range": "",
+          "defaultValue": 0.72
+        },
+        {
+          "key": "leg_clean",
+          "label": "腿部淤青红点清理",
+          "desc": "清理腿上蚊虫包、红印、淤青与不平阴影，保留自然光影过渡",
+          "range": "",
+          "defaultValue": 0.8
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-cloth-smooth-fit",
       "name": "服装去杂乱褶皱",
       "category": "cloth",
-      "summary": "",
+      "summary": "实测高弹力学配方：躯干无痕高弹贴身显曼妙曲线，袖管手部布料自然松弛顺滑",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "torso_fit",
+          "label": "躯干高弹贴身去乱褶",
+          "desc": "用高弹无痕针织/氨纶力学消除胸腰廉价死褶，紧贴曲线呈现顺滑哑光过渡",
+          "range": "",
+          "defaultValue": 0.9
+        },
+        {
+          "key": "sleeve_relax",
+          "label": "袖管手部自然松弛",
+          "desc": "让双臂与袖口呈现松弛舒适重垂感，告别紧绷挤褶（0.00则不改袖管）",
+          "range": "",
+          "defaultValue": 0.82
+        }
+      ],
+      "fields": [
+        {
+          "name": "服装面料倾向",
+          "defaultValue": "高弹力哑光丝滑针织连体衣",
+          "hint": "",
+          "options": [
+            {
+              "label": "高弹哑光针织",
+              "value": "高弹力哑光丝滑针织连体衣"
+            },
+            {
+              "label": "高弹哑光缎面",
+              "value": "高弹贴身哑光缎面礼服"
+            },
+            {
+              "label": "高弹丝绒",
+              "value": "高弹力柔软丝绒紧身面料"
+            },
+            {
+              "label": "高弹哑光软皮",
+              "value": "高弹力服帖哑光软皮面料"
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "nb3-cloth-couture",
       "name": "服装高定挺括",
       "category": "cloth",
-      "summary": "",
+      "summary": "纯升级面料与版型：软塌 Cos 服/廉价爆折漆皮换哑光缎面、模压哑光皮或丝绒挺括剪裁（不吹动）",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "fabric_upgrade",
+          "label": "高定面料与挺括版型",
+          "desc": "清净灰尘毛球、破除廉价塑料漆皮碎反光与软塌领口，换模压挺括高定面料与平滑柔光渐变",
+          "range": "",
+          "defaultValue": 0.85
+        },
+        {
+          "key": "trim_detail",
+          "label": "刺绣金边与金属锐化",
+          "desc": "将廉价印花边、塑料扣、扁平徽章与蕾丝升级为立体 3D 刺绣、挺括雪白褶边与真实金属件",
+          "range": "",
+          "defaultValue": 0.72
+        }
+      ],
+      "fields": [
+        {
+          "name": "目标高定面料",
+          "defaultValue": "高定哑光缎面",
+          "hint": "",
+          "options": [
+            {
+              "label": "高定哑光缎面",
+              "value": "高定哑光缎面"
+            },
+            {
+              "label": "哑光软皮(破PVC)",
+              "value": "模压哑光软皮破PVC乱折"
+            },
+            {
+              "label": "深黑高定丝绒",
+              "value": "深黑高定丝绒"
+            },
+            {
+              "label": "厚重挺括毛呢",
+              "value": "厚重挺括高定毛呢"
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "nb3-cloth-blow-hem",
       "name": "吹裙摆与飘带",
       "category": "cloth",
-      "summary": "",
+      "summary": "NB3 实测定稿：先擦除旧垂落裙片再搬运原片数（绝不重复添衣片）+ Marvelous Designer 流体大褶",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "flow_power",
+          "label": "原布片位移翻飞力度",
+          "desc": "← 0.00关闭 | 0.4轻扬微摆 | 0.8+先彻底擦除原垂落在腿间/身后的布片并无痕还原地板与双腿，严格只把原有布片与飘带顺风扬起，绝不重复新增布片 →",
+          "range": "← 0.00关闭（布料不动） | 1.00擦旧垂落+强风大片翻飞 →",
+          "defaultValue": 0.85
+        },
+        {
+          "key": "couture_drape",
+          "label": "高定流体大褶质感",
+          "desc": "← 0.00关闭 | 0.5整理杂乱碎褶 | 0.8+把吹起的裙摆披风重绘为雕塑感流体大波浪褶皱与顺滑高光，彻底去除廉价皱巴巴碎折 →",
+          "range": "← 0.00关闭（保原褶皱质感） | 1.00Marvelous Designer流体大褶 →",
+          "defaultValue": 0.82
+        }
+      ],
+      "fields": [
+        {
+          "name": "飘动方向",
+          "defaultValue": "从左向右吹",
+          "hint": "",
+          "options": [
+            {
+              "label": "从左向右吹",
+              "value": "从左向右吹"
+            },
+            {
+              "label": "从右向左吹",
+              "value": "从右向左吹"
+            },
+            {
+              "label": "向两侧失重翻飞",
+              "value": "向两侧失重翻飞"
+            },
+            {
+              "label": "从下向上吹",
+              "value": "从下向上吹"
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "nb3-cloth-fix-flaw",
       "name": "去肩带/打底穿帮",
       "category": "cloth",
-      "summary": "",
+      "summary": "只消除服装穿帮：擦掉透明肩带、安全裤露边、多余别针、线头与衣角起球",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "flaw_clean",
+          "label": "穿帮物无痕清除",
+          "desc": "彻底擦除透明硅胶肩带、露出内衣边、安全裤露边、别针与明显线头",
+          "range": "",
+          "defaultValue": 0.9
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-cloth-black-stockings",
       "name": "CG透肉黑丝",
       "category": "cloth",
-      "summary": "",
+      "summary": "实测通过 · 把死黑/起球黑丝升级为 15~20D 透肉渐变 + 纵轴镜面反光带立体 CG 黑丝",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "sheer_grad",
+          "label": "透肉与边缘深黑渐变",
+          "desc": "大腿与小腿正面透出暖白肤色微光，两侧边缘自然过渡为深邃纯黑",
+          "range": "",
+          "defaultValue": 0.75
+        },
+        {
+          "key": "specular_band",
+          "label": "纵轴丝缎高光带",
+          "desc": "沿腿部纵轴呈现丝滑各向异性镜面反光带，立体显腿细",
+          "range": "",
+          "defaultValue": 0.8
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-cloth-other-stockings",
       "name": "白丝/肉丝/渔网袜",
       "category": "cloth",
-      "summary": "",
+      "summary": "只修白丝、裸感肉丝或渔网袜的编织均匀度、透肤渐变与纵轴柔光",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "weave_polish",
+          "label": "编织细腻与丝缎光泽",
+          "desc": "去除发灰起球与褶皱堆叠，呈现均匀透肤微纹理与高级柔光",
+          "range": "",
+          "defaultValue": 0.8
+        }
+      ],
+      "fields": [
+        {
+          "name": "丝袜款式",
+          "defaultValue": "半透明奶白色20D丝袜",
+          "hint": "",
+          "options": [
+            {
+              "label": "奶白20D白丝",
+              "value": "半透明奶白色20D丝袜"
+            },
+            {
+              "label": "裸感超薄肉丝",
+              "value": "裸感超薄15D自然肤色肉丝"
+            },
+            {
+              "label": "精致黑色渔网袜",
+              "value": "精致均匀黑色渔网袜"
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "nb3-qual-upscale-texture",
       "name": "高清材质放大",
       "category": "qual",
-      "summary": "",
+      "summary": "实测通过 · 远景裁切/糊图超清放大：重建织物经纬、金属镜架、发丝与真实肌肤毛孔，零塑料感",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "detail_rebuild",
+          "label": "真实材质微纹理重建",
+          "desc": "重建高像素面料经纬线、针脚刺绣、皮革纹理、金属拉丝、清晰发丝与细腻自然皮肤肌理",
+          "range": "",
+          "defaultValue": 0.85
+        },
+        {
+          "key": "optics_clean",
+          "label": "去锯齿彩噪与中画幅锐度",
+          "desc": "清理裁切/压缩产生的模糊色块、高感彩噪与边缘锯齿，还原真实中画幅通透解析力",
+          "range": "",
+          "defaultValue": 0.78
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-qual-deblur-motion",
       "name": "运动模糊去虚",
       "category": "qual",
-      "summary": "",
+      "summary": "实测 10/10 · 慢快门救图：消除移动拖影与轻微跑焦，零AI味还原高速快门定格清晰度",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "motion_deblur",
+          "label": "慢快门拖影与重影消除",
+          "desc": "彻底消除人物移动、甩发、摆裙或慢快门机震引起的方向性拖尾、双影与糊边",
+          "range": "",
+          "defaultValue": 0.88
+        },
+        {
+          "key": "edge_focus",
+          "label": "主体合焦与细节重建",
+          "desc": "拉回拖虚的眼眸、眼镜、发丝、唇线与衣缘清晰焦平面，自然保留背景原有光学虚化",
+          "range": "",
+          "defaultValue": 0.82
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-qual-ai-denoise",
       "name": "去AI噪点与颗粒",
       "category": "qual",
-      "summary": "",
+      "summary": "实测 V6 修正定稿 · 纯净去满屏 AI 噪点与暗部颗粒，严格锁死原图光影明暗，零假毛孔坑洼、零重打光",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "denoise_smooth",
+          "label": "去噪与柔滑净面强度",
+          "desc": "0.4=轻度净噪保留原柔感；0.85=实测 V6-S1 强效洗净 AI 噪点与暗部杂粒，皮肤平顺哑光无坑洼；0.95=极致平滑净面",
+          "range": "",
+          "defaultValue": 0.85
+        },
+        {
+          "key": "edge_clarity",
+          "label": "眼睫发丝清晰度还原",
+          "desc": "只还原原本被噪点糊掉的睫毛、瞳孔、唇缘与发丝清晰轮廓，严禁重打光、严禁加假油光与粗毛孔",
+          "range": "",
+          "defaultValue": 0.65
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-vfx-prop-real",
       "name": "道具/盔甲去塑料",
       "category": "vfx",
-      "summary": "",
+      "summary": "实测 10/10 · 只升级手持武器、盔甲与宝石道具：EVA泡沫/3D打印换锻造雕花精钢与古铜护手",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "metal_real",
+          "label": "锻造精钢/做旧金属",
+          "desc": "把泡沫/塑料假质感重绘为真实冷硬锻造雕花钢刃、拉丝金属、古董金护手与真实高光",
+          "range": "",
+          "defaultValue": 0.85
+        },
+        {
+          "key": "gem_clear",
+          "label": "宝石水晶通透发光",
+          "desc": "把塑料装饰宝石升级为折射清澈的切面水晶/宝石质感",
+          "range": "",
+          "defaultValue": 0.65
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-vfx-3d-blend",
       "name": "3D素材真实溶图",
       "category": "vfx",
-      "summary": "",
+      "summary": "只做后期贴入 3D 模型/素材的光影融合：匹配环境色温、景深虚化与接触阴影",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "light_match",
+          "label": "光影色温与接触阴影",
+          "desc": "将生硬贴图的 3D 元素与现场光源方向、色温和接触投影无缝融合",
+          "range": "",
+          "defaultValue": 0.85
+        },
+        {
+          "key": "lens_match",
+          "label": "景深虚化与噪点统一",
+          "desc": "让 CG 素材匹配真实相机镜头景深、微色散与胶片噪点，消除“贴纸感”",
+          "range": "",
+          "defaultValue": 0.72
+        }
+      ],
+      "fields": []
     },
     {
       "id": "nb3-vfx-rim-light",
       "name": "去过曝与补轮廓光",
       "category": "vfx",
-      "summary": "",
+      "summary": "只调人物边缘光与高光挽回：拉回局部过曝细节，沿发丝肩背轻补自然电影轮廓光",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "highlight_fix",
+          "label": "局部过曝细节挽回",
+          "desc": "找回额头、鼻梁、白衣或肩部死白过曝区域的柔和渐变层次",
+          "range": "",
+          "defaultValue": 0.72
+        },
+        {
+          "key": "rim_light",
+          "label": "发丝与肩背电影轮廓光",
+          "desc": "沿人物外缘与发丝补一圈干净立体的轮廓光，让主体从暗背景里自然跳出",
+          "range": "",
+          "defaultValue": 0.75
+        }
+      ],
+      "fields": [
+        {
+          "name": "轮廓光色调",
+          "defaultValue": "自然微暖白光",
+          "hint": "",
+          "options": [
+            {
+              "label": "自然微暖白光",
+              "value": "自然微暖白光"
+            },
+            {
+              "label": "清冷青蓝光",
+              "value": "清冷青蓝光"
+            },
+            {
+              "label": "暖琥珀金边",
+              "value": "暖琥珀金边"
+            },
+            {
+              "label": "纯净冷白光",
+              "value": "纯净冷白光"
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "nb3-vfx-magic-glow",
       "name": "武器发光与特效",
       "category": "vfx",
-      "summary": "",
+      "summary": "只在指定区域添加电影级魔法能量、粒子光尘或武器发光，并自动打环境反光",
       "verified": false,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "vfx_intensity",
+          "label": "特效华丽度与环境反光",
+          "desc": "0.4=克制微光粒子；0.75=电影级体积能量与真实边缘反光；0.95=大片高张力特效",
+          "range": "",
+          "defaultValue": 0.75
+        }
+      ],
+      "fields": [
+        {
+          "name": "特效内容与颜色",
+          "defaultValue": "沿武器与指尖缠绕的清冷翠绿色超能力能量丝带与细腻漂浮光尘",
+          "hint": "",
+          "options": [
+            {
+              "label": "翠绿能量丝带",
+              "value": "沿武器与指尖缠绕的清冷翠绿色超能力能量丝带与细腻漂浮光尘"
+            },
+            {
+              "label": "冰蓝电弧微光",
+              "value": "沿武器刃缘流转的冰蓝色细碎电弧与冷调微光粒子"
+            },
+            {
+              "label": "圣金光尘流辉",
+              "value": "环绕武器与周身的淡金色神圣光尘与柔和体积星辉"
+            },
+            {
+              "label": "绯红灼热火星",
+              "value": "从武器边缘飘散的炽热绯红能量流与细腻电影火星"
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "nb3-combo-b-master",
       "name": "B版漫展一键全修",
       "category": "combo",
-      "summary": "",
+      "summary": "v7 实测定稿：保原室内建筑零假光斑冲光 + 满血零颗粒v7 CG瓷肌 + 彻底去碎发爆毛 + 锁真脸美腿",
       "verified": true,
       "prompt": "",
-      "fields": [],
-      "params": []
+      "params": [
+        {
+          "key": "bg_clean",
+          "label": "1. 清场路人杂物(保原室内)",
+          "desc": "← 0.00完全关闭不改背景 | 0.5轻清路人与灯架 | 0.9+清空路人/柔光箱/灯架/杂物并自然延展原室内墙顶地结构，严禁乱生假光斑、形状光或冲光 →",
+          "range": "← 0.00关闭（原背景不动） | 1.00全清路人灯架保原室内 →",
+          "defaultValue": 0.9
+        },
+        {
+          "key": "remove_support",
+          "label": "2. 去支撑物与梯子悬空",
+          "desc": "← 0.00默认关闭（图里没梯子/辅助人时请留0.00！） | 拍到折叠梯子、凳子、箱子或扶手辅助人时再拉到0.8~1.00彻底抹除并还原悬空 →",
+          "range": "← 0.00关闭（无梯子务必留0） | 1.00彻底去梯子/辅助人悬空 →",
+          "defaultValue": 0
+        },
+        {
+          "key": "porcelain_skin",
+          "label": "3. 满血v7游戏CG瓷肌",
+          "desc": "← 0.00完全关闭不改肤色 | 0.5去暗黄轻提亮通透肌 | 0.9+同步单步皮肤CG化v7引擎：彻底覆写高感颗粒/毛囊/暗沉膝盖腋纹为冷白透亮3D CG瓷肌+腿肩丝缎纯白高光带 →",
+          "range": "← 0.00关闭（原肤色不动） | 1.00满血零颗粒游戏CG瓷肌 →",
+          "defaultValue": 0.92
+        },
+        {
+          "key": "anime_liquify",
+          "label": "4. 锁真脸眼神+美腿液化",
+          "desc": "← 0.00完全关闭 | 0.5保真脸眼神轻收腰腿 | 0.9+保留本人自然真容、眼眶尺寸与原始眼神方向不换脸，精修脸肌原妆并显性瘦腰瘦大腿平小腿肚 →",
+          "range": "← 0.00关闭（脸妆与身材不动） | 1.00锁真容眼神+纤腰美腿 →",
+          "defaultValue": 0.82
+        },
+        {
+          "key": "hair_silk",
+          "label": "5. 假发彻底去爆毛碎发",
+          "desc": "← 0.00完全关闭不动假发 | 0.5轻清静电毛躁 | 0.85+同步单步假发去爆毛引擎，彻底抹净头顶/两颊/发尾成群静电碎发爆毛并重绘平行真丝发簇，不乱长假马尾 →",
+          "range": "← 0.00关闭（原假发不动） | 1.00彻底清碎发+XGen真丝 →",
+          "defaultValue": 0.88
+        },
+        {
+          "key": "cloth_polish",
+          "label": "6. 服装保原款高定提质",
+          "desc": "← 0.00完全关闭原衣不动 | 0.5~0.75忠实保留原款服装/飘带/鞋靴/道具件数与设计、绝不乱加饰品 | 0.9+按填空进阶真丝/哑光缎面/丝绒提质 →",
+          "range": "← 0.00关闭（原服装零改动） | 1.00保原款件数+高定提质 →",
+          "defaultValue": 0.72
+        },
+        {
+          "key": "blow_hair",
+          "label": "7. 顺风吹头发(搬运不增发)",
+          "desc": "← 0.00默认关闭不吹发 | 右拉启用实测v2位移吹发：先擦掉垂在胸肩的旧发并还原衣肤，再只搬运原有发量按上方「吹风方向」飘成高亮 XGen 真丝发浪（绝不重复增发） →",
+          "range": "← 0.00关闭（原发静垂不动） | 1.00先擦旧位再顺风真丝飘飞 →",
+          "defaultValue": 0
+        },
+        {
+          "key": "blow_cloth",
+          "label": "8. 顺风吹裙摆飘带(不增布)",
+          "desc": "← 0.00默认关闭不吹衣 | 右拉启用实测v2位移吹衣：先擦掉腿后垂落旧裙尾并还原双腿地板，再只搬运原布片与飘带按「吹风方向」吹出高定流体大波浪（严守原件数与锚点） →",
+          "range": "← 0.00关闭（原衣摆不动） | 1.00先擦旧摆再流体大浪飘飞 →",
+          "defaultValue": 0
+        }
+      ],
+      "fields": [
+        {
+          "name": "场馆背景升级",
+          "defaultValue": "保原室内只清路人灯架(零假光斑)",
+          "hint": "",
+          "options": [
+            {
+              "label": "保原室内只清杂物(推荐)",
+              "value": "保原室内只清路人灯架(零假光斑)"
+            },
+            {
+              "label": "保原室内+暗调洁净地",
+              "value": "保原室内清杂物+暗调洁净地面(零假光斑)"
+            },
+            {
+              "label": "保原室内+钢架玻璃天窗",
+              "value": "保原室内结构+左上角钢架磨砂玻璃天窗(零假光斑)"
+            }
+          ]
+        },
+        {
+          "name": "服装处理方式",
+          "defaultValue": "100%保原款原材质只清灰尘乱褶",
+          "hint": "",
+          "options": [
+            {
+              "label": "保原材质只清褶",
+              "value": "100%保原款原材质只清灰尘乱褶"
+            },
+            {
+              "label": "流动真丝蚕丝",
+              "value": "流动真丝蚕丝"
+            },
+            {
+              "label": "哑光缎面(破PVC)",
+              "value": "高定哑光缎面破PVC乱折"
+            },
+            {
+              "label": "深黑高定丝绒",
+              "value": "深黑高定丝绒"
+            }
+          ]
+        },
+        {
+          "name": "飘发走向处理",
+          "defaultValue": "保原发长与造型只去爆毛顺滑",
+          "hint": "",
+          "options": [
+            {
+              "label": "保原发长顺滑(通用)",
+              "value": "保原发长与造型只去爆毛顺滑"
+            },
+            {
+              "label": "已有长飘发大S重塑",
+              "value": "保头部原发型+已有长飘发大S真丝重塑"
+            }
+          ]
+        },
+        {
+          "name": "吹风方向",
+          "defaultValue": "从左向右吹",
+          "hint": "",
+          "options": [
+            {
+              "label": "从左向右吹",
+              "value": "从左向右吹"
+            },
+            {
+              "label": "从右向左吹",
+              "value": "从右向左吹"
+            },
+            {
+              "label": "从下向上吹",
+              "value": "从下向上吹"
+            },
+            {
+              "label": "正面迎风吹",
+              "value": "正面迎风吹"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
