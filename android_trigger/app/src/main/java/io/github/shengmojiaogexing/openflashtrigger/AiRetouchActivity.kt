@@ -21,6 +21,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -42,20 +43,23 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class AiRetouchActivity : AppCompatActivity() {
 
-    private enum class Tab { IMG2IMG, GALLERY, LOGS, SETTINGS }
+    private enum class Tab { QUICK, IMG2IMG, GALLERY, LOGS, SETTINGS }
 
     private val worker = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean(false)
 
-    private var activeTab = Tab.IMG2IMG
+    private var activeTab = Tab.QUICK
     private var provider = AiRetouchClient.Provider.GRS
-    private var selectedModel = "nano-banana-2"
+    private var selectedModel = "nano-banana-3"
     private var selectedRes = "auto"
     private var selectedRatio = "auto"
     private var batchCount = 1
-    private var newApiModels = listOf("nano-banana-2", "gpt-image-1")
+    private val fetchedModelsByProvider = mutableMapOf<AiRetouchClient.Provider, List<String>>()
 
     private var presets: List<AiRetouchClient.Preset> = emptyList()
+    private var quickPack: AiRetouchClient.QuickPresetPack = AiRetouchClient.QuickPresetPack(emptyList(), emptyList())
+    private var quickCatId: String = "bg"
+    private var selectedQuickPreset: AiRetouchClient.QuickPreset? = null
     private var selectedCategory = ""
     private var selectedPresetName = ""
 
@@ -67,6 +71,21 @@ class AiRetouchActivity : AppCompatActivity() {
     // 侧边栏 Tab 视图
     private val sidebarTabs = mutableMapOf<Tab, LinearLayout>()
     private val tabContainers = mutableMapOf<Tab, View>()
+
+    // 快速工作台（ZHUANG-AI Lumina 三段式）控件
+    private lateinit var ivQuickStage: ImageView
+    private lateinit var tvQuickEmpty: TextView
+    private lateinit var tvQuickInfo: TextView
+    private lateinit var quickCatRow: LinearLayout
+    private lateinit var quickPresetGrid: LinearLayout
+    private lateinit var tvQuickPresetSummary: TextView
+    private lateinit var etQuickExtra: EditText
+    private lateinit var quickChannelRow: LinearLayout
+    private lateinit var tvQuickModelChip: TextView
+    private lateinit var tvQuickResChip: TextView
+    private lateinit var tvQuickRatioChip: TextView
+    private lateinit var pbQuick: ProgressBar
+    private lateinit var tvQuickRunLabel: TextView
 
     // 生成页核心控件
     private lateinit var ivStage: ImageView
@@ -100,13 +119,10 @@ class AiRetouchActivity : AppCompatActivity() {
     private lateinit var etLogSearch: EditText
     private lateinit var logContainer: LinearLayout
 
-    // 设置页控件
-    private lateinit var etGrsUrl: EditText
-    private lateinit var etGrsKey: EditText
-    private lateinit var tvGrsStatus: TextView
-    private lateinit var etNewApiUrl: EditText
-    private lateinit var etNewApiKey: EditText
-    private lateinit var tvNewApiStatus: TextView
+    // 设置页控件（五渠道独立配置）
+    private val settingsUrlInputs = mutableMapOf<AiRetouchClient.Provider, EditText>()
+    private val settingsKeyInputs = mutableMapOf<AiRetouchClient.Provider, EditText>()
+    private val settingsStatusTvs = mutableMapOf<AiRetouchClient.Provider, TextView>()
 
     private val pickPrimaryLauncher =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -127,9 +143,12 @@ class AiRetouchActivity : AppCompatActivity() {
         provider = Prefs.getAiProvider(this)
         selectedModel = Prefs.getAiModel(this, provider)
         presets = AiRetouchClient.loadPresets(this)
+        quickPack = AiRetouchClient.loadQuickPresets(this)
+        quickCatId = quickPack.categories.firstOrNull()?.id ?: "bg"
+        selectedQuickPreset = quickPack.presets.firstOrNull { it.category == quickCatId } ?: quickPack.presets.firstOrNull()
 
         buildRootUi()
-        switchTab(Tab.IMG2IMG)
+        switchTab(Tab.QUICK)
         refreshPlatformGrid()
         autoLoadLatestPhoto()
     }
@@ -170,7 +189,8 @@ class AiRetouchActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
-        navCol.addView(makeSidebarTab(Tab.IMG2IMG, R.drawable.ic_cyber_spark, "生成"))
+        navCol.addView(makeSidebarTab(Tab.QUICK, R.drawable.ic_cyber_bolt, "快速"))
+        navCol.addView(makeSidebarTab(Tab.IMG2IMG, R.drawable.ic_cyber_spark, "生图"))
         navCol.addView(makeSidebarTab(Tab.GALLERY, R.drawable.ic_cyber_image, "画廊"))
         navCol.addView(makeSidebarTab(Tab.LOGS, R.drawable.ic_cyber_radar, "记录"))
         navCol.addView(makeSidebarTab(Tab.SETTINGS, R.drawable.ic_cyber_settings, "设置"))
@@ -199,14 +219,17 @@ class AiRetouchActivity : AppCompatActivity() {
         val mainFrame = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor(CyberUi.BG))
         }
+        val vQuick = buildQuickTab()
         val vImg = buildImg2ImgTab()
         val vGal = buildGalleryTab()
         val vLog = buildLogsTab()
         val vSet = buildSettingsTab()
+        tabContainers[Tab.QUICK] = vQuick
         tabContainers[Tab.IMG2IMG] = vImg
         tabContainers[Tab.GALLERY] = vGal
         tabContainers[Tab.LOGS] = vLog
         tabContainers[Tab.SETTINGS] = vSet
+        mainFrame.addView(vQuick)
         mainFrame.addView(vImg)
         mainFrame.addView(vGal)
         mainFrame.addView(vLog)
@@ -266,6 +289,332 @@ class AiRetouchActivity : AppCompatActivity() {
         }
         if (tab == Tab.GALLERY) refreshGallery()
         if (tab == Tab.LOGS) refreshLogs()
+        if (tab == Tab.QUICK) refreshQuickUi()
+    }
+
+    // =========================================================================
+    // TAB 0: 快速（ZHUANG-AI Lumina 三段式工作台：画面 → 意图 → 生成）
+    // =========================================================================
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildQuickTab(): View {
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(CyberUi.dp(10), CyberUi.dp(10), CyberUi.dp(10), CyberUi.dp(24))
+        }
+
+        // ---- 1. 画面 ----
+        val stageCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = CyberUi.box(this@AiRetouchActivity, CyberUi.SURFACE, CyberUi.BORDER, 12)
+            setPadding(CyberUi.dp(8), CyberUi.dp(8), CyberUi.dp(8), CyberUi.dp(8))
+        }
+        val stageFrame = FrameLayout(this).apply {
+            background = CyberUi.box(this@AiRetouchActivity, CyberUi.BG, CyberUi.BORDER, 9)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, CyberUi.dp(220))
+            setOnTouchListener { _, ev ->
+                when (ev.action) {
+                    MotionEvent.ACTION_DOWN -> if (resultBitmap != null && sourceBitmap != null) {
+                        ivQuickStage.setImageBitmap(sourceBitmap); true
+                    } else false
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (resultBitmap != null) {
+                        ivQuickStage.setImageBitmap(resultBitmap); true
+                    } else false
+                    else -> false
+                }
+            }
+            setOnClickListener { if (sourceBitmap == null) pickPrimaryLauncher.launch("image/*") }
+        }
+        ivQuickStage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        tvQuickEmpty = TextView(this).apply {
+            text = "点击选图 / 自动载入最新拍摄照片"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(CyberUi.MUTED))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        stageFrame.addView(ivQuickStage)
+        stageFrame.addView(tvQuickEmpty)
+        stageCard.addView(stageFrame)
+
+        val stageBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, CyberUi.dp(7), 0, 0)
+        }
+        tvQuickInfo = TextView(this).apply {
+            text = "LUMINA QUICK · 38 原子精修"
+            textSize = 10.5f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor(CyberUi.SUBTEXT))
+            isSingleLine = true
+        }
+        stageBar.addView(tvQuickInfo, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        stageBar.addView(CyberUi.chip(this, "选图", null, CyberUi.SURFACE_ALT, CyberUi.BORDER, CyberUi.CYAN) {
+            pickPrimaryLauncher.launch("image/*")
+        }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = CyberUi.dp(5) } })
+        stageBar.addView(CyberUi.chip(this, "最新", null, CyberUi.SURFACE_ALT, CyberUi.BORDER, CyberUi.TEXT) {
+            autoLoadLatestPhoto(forceToast = true)
+        }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = CyberUi.dp(5) } })
+        stageBar.addView(CyberUi.chip(this, "保存", null, CyberUi.SURFACE_ALT, CyberUi.BORDER, CyberUi.GREEN) {
+            saveCurrentResult()
+        })
+        stageCard.addView(stageBar)
+        col.addView(stageCard)
+
+        // ---- 2. 意图（9 大 PS 实修分类 + 38 条 NB3 原子预设 + 7 个专业短语 + 补充要求） ----
+        val intentCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = CyberUi.box(this@AiRetouchActivity, CyberUi.SURFACE, CyberUi.BORDER, 12)
+            setPadding(CyberUi.dp(10), CyberUi.dp(10), CyberUi.dp(10), CyberUi.dp(10))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = CyberUi.dp(10)
+            }
+        }
+        val intentHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, CyberUi.dp(8))
+        }
+        intentHead.addView(TextView(this).apply {
+            text = "意图 · NB3 原子精修"
+            textSize = 12.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(CyberUi.TEXT))
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        intentHead.addView(CyberUi.chip(this, "转到专业生图", null, CyberUi.SURFACE_ALT, CyberUi.BORDER, CyberUi.CYAN) {
+            val composed = buildQuickComposedPrompt()
+            if (composed.isNotEmpty()) etPrompt.setText(composed)
+            switchTab(Tab.IMG2IMG)
+        })
+        intentCard.addView(intentHead)
+
+        // 9 分类横向滚动条
+        val catScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        quickCatRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        catScroll.addView(quickCatRow)
+        intentCard.addView(catScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = CyberUi.dp(8)
+        })
+
+        // 原子预设 2 列网格
+        quickPresetGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        intentCard.addView(quickPresetGrid)
+
+        tvQuickPresetSummary = TextView(this).apply {
+            textSize = 11f
+            setTextColor(Color.parseColor(CyberUi.CYAN))
+            setPadding(0, CyberUi.dp(6), 0, CyberUi.dp(6))
+        }
+        intentCard.addView(tvQuickPresetSummary)
+
+        // 7 个专业快捷短语 Chips 横向条
+        val chipScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        AiRetouchClient.QUICK_CHIPS.forEach { (label, phrase) ->
+            chipRow.addView(CyberUi.chip(this, "+ $label", null, CyberUi.BG, CyberUi.BORDER, CyberUi.SUBTEXT) {
+                val cur = etQuickExtra.text.toString().trim()
+                val next = if (cur.isEmpty()) phrase else "$cur；$phrase"
+                etQuickExtra.setText(next)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = CyberUi.dp(5)
+                }
+            })
+        }
+        chipScroll.addView(chipRow)
+        intentCard.addView(chipScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = CyberUi.dp(6)
+        })
+
+        etQuickExtra = EditText(this).apply {
+            hint = "补充要求 / 自由修图指令（留空直接执行上方选中的原子精修）..."
+            textSize = 12f
+            minLines = 2
+            maxLines = 4
+            gravity = Gravity.TOP or Gravity.START
+            setTextColor(Color.parseColor(CyberUi.TEXT))
+            setHintTextColor(Color.parseColor(CyberUi.MUTED))
+            background = CyberUi.box(this@AiRetouchActivity, CyberUi.BG, CyberUi.BORDER, 8)
+            setPadding(CyberUi.dp(9), CyberUi.dp(7), CyberUi.dp(9), CyberUi.dp(7))
+        }
+        intentCard.addView(etQuickExtra)
+        col.addView(intentCard)
+
+        // ---- 3. 生成（5 渠道快切 + 模型/画质/比例 + 立即出图） ----
+        val genCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = CyberUi.box(this@AiRetouchActivity, CyberUi.SURFACE, CyberUi.BORDER, 12)
+            setPadding(CyberUi.dp(10), CyberUi.dp(10), CyberUi.dp(10), CyberUi.dp(10))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = CyberUi.dp(10)
+            }
+        }
+        val chScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        quickChannelRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        chScroll.addView(quickChannelRow)
+        genCard.addView(chScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = CyberUi.dp(8)
+        })
+
+        val paramRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = CyberUi.dp(8)
+            }
+        }
+        tvQuickModelChip = makeSelectPill(selectedModel) { showModelPicker() }.apply { maxWidth = CyberUi.dp(170) }
+        tvQuickResChip = makeSelectPill(selectedRes) { showResPicker() }
+        tvQuickRatioChip = makeSelectPill(selectedRatio) { showRatioPicker() }
+        paramRow.addView(tvQuickModelChip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.5f).apply { marginEnd = CyberUi.dp(5) })
+        paramRow.addView(tvQuickResChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = CyberUi.dp(5) })
+        paramRow.addView(tvQuickRatioChip)
+        genCard.addView(paramRow)
+
+        pbQuick = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, CyberUi.dp(6)).apply {
+                bottomMargin = CyberUi.dp(8)
+            }
+        }
+        genCard.addView(pbQuick)
+
+        val btnQuickGo = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = CyberUi.gradientBox(this@AiRetouchActivity, CyberUi.CYAN, CyberUi.BLUE, 10)
+            setPadding(CyberUi.dp(14), CyberUi.dp(12), CyberUi.dp(14), CyberUi.dp(12))
+            setOnClickListener { runRenderBatch(fromQuick = true) }
+        }
+        btnQuickGo.addView(CyberUi.icon(this, R.drawable.ic_cyber_bolt, 16, CyberUi.BG).apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = CyberUi.dp(6)
+        })
+        tvQuickRunLabel = TextView(this).apply {
+            text = "立即快速出图"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(CyberUi.BG))
+        }
+        btnQuickGo.addView(tvQuickRunLabel)
+        genCard.addView(btnQuickGo)
+        col.addView(genCard)
+
+        scroll.addView(col)
+        refreshQuickUi()
+        return scroll
+    }
+
+    private fun buildQuickComposedPrompt(): String {
+        val base = selectedQuickPreset?.prompt?.trim().orEmpty()
+        val extra = etQuickExtra.text?.toString()?.trim().orEmpty()
+        return when {
+            base.isNotEmpty() && extra.isNotEmpty() -> "$base\n\nAdditional instructions: $extra"
+            extra.isNotEmpty() -> extra
+            else -> base
+        }
+    }
+
+    private fun refreshQuickUi() {
+        if (!::quickCatRow.isInitialized) return
+        // 1. 9 大分类胶囊
+        quickCatRow.removeAllViews()
+        quickPack.categories.forEach { cat ->
+            val on = cat.id == quickCatId
+            quickCatRow.addView(
+                CyberUi.chip(
+                    this, cat.name, null,
+                    if (on) "#0C2135" else CyberUi.BG,
+                    if (on) CyberUi.CYAN else CyberUi.BORDER,
+                    if (on) CyberUi.CYAN else CyberUi.SUBTEXT
+                ) {
+                    quickCatId = cat.id
+                    selectedQuickPreset = quickPack.presets.firstOrNull { it.category == cat.id }
+                    refreshQuickUi()
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = CyberUi.dp(5)
+                    }
+                }
+            )
+        }
+
+        // 2. 当前分类下的原子预设 2 列网格
+        quickPresetGrid.removeAllViews()
+        val items = quickPack.presets.filter { it.category == quickCatId }
+        var row: LinearLayout? = null
+        items.forEachIndexed { idx, p ->
+            if (idx % 2 == 0) {
+                row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = CyberUi.dp(6)
+                    }
+                }
+                quickPresetGrid.addView(row)
+            }
+            val active = selectedQuickPreset?.id == p.id
+            val star = if (p.verified) "★ " else ""
+            val btn = TextView(this).apply {
+                text = "$star${p.name}"
+                textSize = 11.5f
+                typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                isSingleLine = true
+                setTextColor(Color.parseColor(if (active) CyberUi.CYAN else CyberUi.TEXT))
+                background = CyberUi.box(
+                    this@AiRetouchActivity,
+                    if (active) "#0C2135" else CyberUi.BG,
+                    if (active) CyberUi.CYAN else CyberUi.BORDER,
+                    8
+                )
+                setPadding(CyberUi.dp(9), CyberUi.dp(8), CyberUi.dp(9), CyberUi.dp(8))
+                setOnClickListener {
+                    selectedQuickPreset = p
+                    refreshQuickUi()
+                }
+            }
+            row?.addView(btn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (idx % 2 == 0) marginEnd = CyberUi.dp(6)
+            })
+        }
+        if (items.size % 2 == 1) row?.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+
+        tvQuickPresetSummary.text = selectedQuickPreset?.let {
+            "已选：${it.name} · ${it.summary.ifEmpty { "NB3 原子精修" }}"
+        } ?: "未选预设（自由输入模式）"
+
+        // 3. 5 大渠道快切条
+        quickChannelRow.removeAllViews()
+        AiRetouchClient.Provider.values().forEach { prov ->
+            val on = prov == provider
+            val hasKey = Prefs.getAiApiKey(this, prov).isNotBlank()
+            val dot = if (hasKey) "● " else ""
+            quickChannelRow.addView(
+                CyberUi.chip(
+                    this, "$dot${prov.shortTitle}", null,
+                    if (on) "#0C2135" else CyberUi.BG,
+                    if (on) CyberUi.GREEN else CyberUi.BORDER,
+                    if (on) CyberUi.GREEN else CyberUi.SUBTEXT
+                ) {
+                    provider = prov
+                    Prefs.setAiProvider(this, prov)
+                    selectedModel = Prefs.getAiModel(this, prov)
+                    refreshPlatformGrid()
+                    refreshQuickUi()
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = CyberUi.dp(5)
+                    }
+                }
+            )
+        }
+        tvQuickModelChip.text = selectedModel
+        tvQuickResChip.text = if (selectedRes == "auto") "画质:自适应" else selectedRes
+        tvQuickRatioChip.text = if (selectedRatio == "auto") "比例:自适应" else selectedRatio
     }
 
     // =========================================================================
@@ -943,7 +1292,7 @@ class AiRetouchActivity : AppCompatActivity() {
     }
 
     // =========================================================================
-    // TAB 4: 设置（#settings — 仅 GRS 云端 + New API）
+    // TAB 4: 设置（#settings — ZHUANG-AI 全五渠道独立配置）
     // =========================================================================
     private fun buildSettingsTab(): View {
         val scroll = ScrollView(this).apply { isFillViewport = true }
@@ -952,122 +1301,106 @@ class AiRetouchActivity : AppCompatActivity() {
             setPadding(CyberUi.dp(10), CyberUi.dp(10), CyberUi.dp(10), CyberUi.dp(24))
         }
 
-        // GRS 卡片
-        val grsCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = CyberUi.box(this@AiRetouchActivity, CyberUi.SURFACE, CyberUi.CYAN, 12)
-            setPadding(CyberUi.dp(12), CyberUi.dp(12), CyberUi.dp(12), CyberUi.dp(12))
-        }
-        val grsHead = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        grsHead.addView(TextView(this).apply {
-            text = "GRS 云端"
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor(CyberUi.CYAN))
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        grsHead.addView(CyberUi.chip(this, "国内", null, CyberUi.SURFACE_ALT, CyberUi.BORDER, CyberUi.TEXT) {
-            etGrsUrl.setText("https://grsai.dakka.com.cn")
-        }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = CyberUi.dp(6) } })
-        grsHead.addView(CyberUi.chip(this, "海外", null, CyberUi.SURFACE_ALT, CyberUi.BORDER, CyberUi.TEXT) {
-            etGrsUrl.setText("https://grsaiapi.com")
-        })
-        grsCard.addView(grsHead)
+        val accentFor = mapOf(
+            AiRetouchClient.Provider.GRS to CyberUi.CYAN,
+            AiRetouchClient.Provider.MOMO to CyberUi.GREEN,
+            AiRetouchClient.Provider.GOOGLE to CyberUi.BLUE,
+            AiRetouchClient.Provider.VERTEX to CyberUi.VIOLET,
+            AiRetouchClient.Provider.NEWAPI to CyberUi.MAGENTA
+        )
 
-        etGrsUrl = makeSettingsInput("Base URL", Prefs.getAiBaseUrl(this, AiRetouchClient.Provider.GRS), false)
-        etGrsKey = makeSettingsInput("GRS API Key", Prefs.getAiApiKey(this, AiRetouchClient.Provider.GRS), true)
-        grsCard.addView(etGrsUrl)
-        grsCard.addView(etGrsKey)
-
-        val grsAct = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, CyberUi.dp(8), 0, 0)
-        }
-        tvGrsStatus = TextView(this).apply {
-            text = "READY"
-            textSize = 10.5f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor(CyberUi.SUBTEXT))
-        }
-        grsAct.addView(tvGrsStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        grsAct.addView(CyberUi.chip(this, "查积分", null, "#0C2135", CyberUi.CYAN, CyberUi.CYAN) {
-            saveSettings()
-            tvGrsStatus.text = "CHECKING..."
-            worker.execute {
-                val (ok, msg) = AiRetouchClient.testConnection(
-                    AiRetouchClient.Provider.GRS,
-                    etGrsUrl.text.toString(),
-                    etGrsKey.text.toString()
-                )
-                runOnUiThread {
-                    tvGrsStatus.text = msg
-                    tvGrsStatus.setTextColor(Color.parseColor(if (ok) CyberUi.GREEN else CyberUi.RED))
+        AiRetouchClient.Provider.values().forEachIndexed { idx, prov ->
+            val accent = accentFor[prov] ?: CyberUi.CYAN
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = CyberUi.box(this@AiRetouchActivity, CyberUi.SURFACE, accent, 12)
+                setPadding(CyberUi.dp(12), CyberUi.dp(12), CyberUi.dp(12), CyberUi.dp(12))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    if (idx > 0) topMargin = CyberUi.dp(10)
                 }
             }
-        })
-        grsCard.addView(grsAct)
-        col.addView(grsCard)
-
-        // New API 卡片
-        val newCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = CyberUi.box(this@AiRetouchActivity, CyberUi.SURFACE, CyberUi.MAGENTA, 12)
-            setPadding(CyberUi.dp(12), CyberUi.dp(12), CyberUi.dp(12), CyberUi.dp(12))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = CyberUi.dp(12)
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
             }
-        }
-        newCard.addView(TextView(this).apply {
-            text = "New API"
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor(CyberUi.MAGENTA))
-        })
-        etNewApiUrl = makeSettingsInput("Base URL", Prefs.getAiBaseUrl(this, AiRetouchClient.Provider.NEWAPI), false)
-        etNewApiKey = makeSettingsInput("New API Key", Prefs.getAiApiKey(this, AiRetouchClient.Provider.NEWAPI), true)
-        newCard.addView(etNewApiUrl)
-        newCard.addView(etNewApiKey)
+            head.addView(TextView(this).apply {
+                text = prov.title
+                textSize = 13.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.parseColor(accent))
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        val newAct = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, CyberUi.dp(8), 0, 0)
-        }
-        tvNewApiStatus = TextView(this).apply {
-            text = "READY"
-            textSize = 10.5f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor(CyberUi.SUBTEXT))
-        }
-        newAct.addView(tvNewApiStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        newAct.addView(CyberUi.chip(this, "拉取模型", null, "#240C1E", CyberUi.MAGENTA, CyberUi.MAGENTA) {
-            saveSettings()
-            tvNewApiStatus.text = "FETCHING..."
-            worker.execute {
-                val list = AiRetouchClient.fetchNewApiModels(etNewApiUrl.text.toString(), etNewApiKey.text.toString())
-                runOnUiThread {
-                    if (list.isNotEmpty()) {
-                        newApiModels = list
-                        tvNewApiStatus.text = "MODELS: ${list.size}"
-                        tvNewApiStatus.setTextColor(Color.parseColor(CyberUi.GREEN))
-                    } else {
-                        tvNewApiStatus.text = "FETCH FAILED"
-                        tvNewApiStatus.setTextColor(Color.parseColor(CyberUi.RED))
+            if (prov == AiRetouchClient.Provider.GRS) {
+                head.addView(CyberUi.chip(this, "国内", null, CyberUi.SURFACE_ALT, CyberUi.BORDER, CyberUi.TEXT) {
+                    settingsUrlInputs[prov]?.setText("https://grsai.dakka.com.cn")
+                }.apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = CyberUi.dp(5) } })
+                head.addView(CyberUi.chip(this, "海外", null, CyberUi.SURFACE_ALT, CyberUi.BORDER, CyberUi.TEXT) {
+                    settingsUrlInputs[prov]?.setText("https://grsaiapi.com")
+                })
+            }
+            card.addView(head)
+
+            val etUrl = makeSettingsInput("Base URL (${prov.defaultUrl})", Prefs.getAiBaseUrl(this, prov), false)
+            val etKey = makeSettingsInput("${prov.shortTitle} API Key", Prefs.getAiApiKey(this, prov), true)
+            settingsUrlInputs[prov] = etUrl
+            settingsKeyInputs[prov] = etKey
+            card.addView(etUrl)
+            card.addView(etKey)
+
+            val act = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, CyberUi.dp(8), 0, 0)
+            }
+            val tvSt = TextView(this).apply {
+                text = if (Prefs.getAiApiKey(this@AiRetouchActivity, prov).isNotBlank()) "KEY SAVED" else "READY"
+                textSize = 10.5f
+                typeface = Typeface.MONOSPACE
+                setTextColor(Color.parseColor(CyberUi.SUBTEXT))
+            }
+            settingsStatusTvs[prov] = tvSt
+            act.addView(tvSt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+            act.addView(CyberUi.chip(this, if (prov == AiRetouchClient.Provider.GRS) "查积分" else "测连通", null, "#0C2135", accent, accent) {
+                saveSettings()
+                tvSt.text = "CHECKING..."
+                worker.execute {
+                    val (ok, msg) = AiRetouchClient.testConnection(prov, etUrl.text.toString(), etKey.text.toString())
+                    runOnUiThread {
+                        tvSt.text = msg
+                        tvSt.setTextColor(Color.parseColor(if (ok) CyberUi.GREEN else CyberUi.RED))
                     }
                 }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = CyberUi.dp(5)
+                }
+            })
+
+            if (prov == AiRetouchClient.Provider.MOMO || prov == AiRetouchClient.Provider.NEWAPI) {
+                act.addView(CyberUi.chip(this, "拉模型", null, "#240C1E", accent, accent) {
+                    saveSettings()
+                    tvSt.text = "FETCHING..."
+                    worker.execute {
+                        val list = AiRetouchClient.fetchModels(prov, etUrl.text.toString(), etKey.text.toString())
+                        runOnUiThread {
+                            fetchedModelsByProvider[prov] = list
+                            tvSt.text = "MODELS: ${list.size}"
+                            tvSt.setTextColor(Color.parseColor(CyberUi.GREEN))
+                        }
+                    }
+                })
             }
-        })
-        newCard.addView(newAct)
-        col.addView(newCard)
+            card.addView(act)
+            col.addView(card)
+        }
 
         col.addView(
-            CyberUi.neonButton(this, "保存全部设置", R.drawable.ic_cyber_check, CyberUi.CYAN, CyberUi.BLUE, CyberUi.BG) {
+            CyberUi.neonButton(this, "保存全部五渠道设置", R.drawable.ic_cyber_check, CyberUi.CYAN, CyberUi.BLUE, CyberUi.BG) {
                 saveSettings()
                 refreshPlatformGrid()
-                Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show()
+                refreshQuickUi()
+                Toast.makeText(this, "已保存全部渠道配置", Toast.LENGTH_SHORT).show()
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = CyberUi.dp(14)
@@ -1103,10 +1436,10 @@ class AiRetouchActivity : AppCompatActivity() {
     private fun saveSettings() {
         Prefs.setAiProvider(this, provider)
         Prefs.setAiModel(this, provider, selectedModel)
-        Prefs.setAiBaseUrl(this, AiRetouchClient.Provider.GRS, etGrsUrl.text.toString().trim())
-        Prefs.setAiApiKey(this, AiRetouchClient.Provider.GRS, etGrsKey.text.toString().trim())
-        Prefs.setAiBaseUrl(this, AiRetouchClient.Provider.NEWAPI, etNewApiUrl.text.toString().trim())
-        Prefs.setAiApiKey(this, AiRetouchClient.Provider.NEWAPI, etNewApiKey.text.toString().trim())
+        AiRetouchClient.Provider.values().forEach { prov ->
+            settingsUrlInputs[prov]?.let { Prefs.setAiBaseUrl(this, prov, it.text.toString().trim()) }
+            settingsKeyInputs[prov]?.let { Prefs.setAiApiKey(this, prov, it.text.toString().trim()) }
+        }
     }
 
     // =========================================================================
@@ -1141,26 +1474,30 @@ class AiRetouchActivity : AppCompatActivity() {
     }
 
     private fun showProviderPicker() {
-        val items = arrayOf("GRS 云端", "New API")
+        val providers = AiRetouchClient.Provider.values()
+        val items = providers.map { it.title }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("平台 / 渠道")
             .setItems(items) { _, idx ->
-                provider = if (idx == 0) AiRetouchClient.Provider.GRS else AiRetouchClient.Provider.NEWAPI
+                provider = providers[idx]
                 Prefs.setAiProvider(this, provider)
                 selectedModel = Prefs.getAiModel(this, provider)
                 refreshPlatformGrid()
+                refreshQuickUi()
             }
             .show()
     }
 
     private fun showModelPicker() {
-        val models = if (provider == AiRetouchClient.Provider.GRS) AiRetouchClient.GRS_MODELS else newApiModels
+        val models = fetchedModelsByProvider[provider]?.takeIf { it.isNotEmpty() }
+            ?: AiRetouchClient.defaultModelsFor(provider)
         AlertDialog.Builder(this)
-            .setTitle("选择模型")
+            .setTitle("选择模型（${provider.shortTitle}）")
             .setItems(models.toTypedArray()) { _, idx ->
                 selectedModel = models[idx]
                 Prefs.setAiModel(this, provider, selectedModel)
                 refreshPlatformGrid()
+                refreshQuickUi()
             }
             .show()
     }
@@ -1172,6 +1509,7 @@ class AiRetouchActivity : AppCompatActivity() {
             .setItems(items.toTypedArray()) { _, idx ->
                 selectedRes = items[idx]
                 refreshPlatformGrid()
+                refreshQuickUi()
             }
             .show()
     }
@@ -1183,6 +1521,7 @@ class AiRetouchActivity : AppCompatActivity() {
             .setItems(items.toTypedArray()) { _, idx ->
                 selectedRatio = items[idx]
                 refreshPlatformGrid()
+                refreshQuickUi()
             }
             .show()
     }
@@ -1276,34 +1615,44 @@ class AiRetouchActivity : AppCompatActivity() {
         tvStageEmpty.visibility = View.GONE
         tvCompareBadge.visibility = View.GONE
         tvStageInfo.text = info
+        if (::ivQuickStage.isInitialized) {
+            ivQuickStage.setImageBitmap(bmp)
+            tvQuickEmpty.visibility = View.GONE
+            tvQuickInfo.text = info
+        }
     }
 
-    private fun runRenderBatch() {
+    private fun runRenderBatch(fromQuick: Boolean = false) {
         if (busy.get()) return
         val src = sourceBitmap
         if (src == null) {
             Toast.makeText(this, "请先选择主图", Toast.LENGTH_SHORT).show()
             return
         }
-        val prompt = etPrompt.text.toString().trim()
+        val prompt = if (fromQuick) buildQuickComposedPrompt() else etPrompt.text.toString().trim()
         if (prompt.isEmpty()) {
             Toast.makeText(this, "请输入提示词或选预设", Toast.LENGTH_SHORT).show()
             return
         }
         val apiKey = Prefs.getAiApiKey(this, provider)
         if (apiKey.isBlank()) {
-            Toast.makeText(this, "请先在设置页填写 API Key", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "请先在设置页填写 ${provider.title} 的 API Key", Toast.LENGTH_SHORT).show()
             switchTab(Tab.SETTINGS)
             return
         }
         val baseUrl = Prefs.getAiBaseUrl(this, provider)
-        val count = batchCount
+        val count = if (fromQuick) 1 else batchCount
         val refsCopy = refBitmaps.toList()
 
         busy.set(true)
         progressBar.visibility = View.VISIBLE
         progressBar.progress = 5
         tvRenderLabel.text = "渲染中..."
+        if (::pbQuick.isInitialized) {
+            pbQuick.visibility = View.VISIBLE
+            pbQuick.progress = 5
+            tvQuickRunLabel.text = "出图中..."
+        }
 
         worker.execute {
             try {
@@ -1321,7 +1670,12 @@ class AiRetouchActivity : AppCompatActivity() {
                     ) { pct, stage ->
                         runOnUiThread {
                             progressBar.progress = pct
-                            tvRenderLabel.text = if (count > 1) "[$i/$count] $stage $pct%" else "$stage $pct%"
+                            val lbl = if (count > 1) "[$i/$count] $stage $pct%" else "$stage $pct%"
+                            tvRenderLabel.text = lbl
+                            if (::pbQuick.isInitialized) {
+                                pbQuick.progress = pct
+                                tvQuickRunLabel.text = lbl
+                            }
                         }
                     }
                     AiRetouchClient.appendLog(this, provider.title, selectedModel, res.ok, res.message, prompt)
@@ -1335,10 +1689,16 @@ class AiRetouchActivity : AppCompatActivity() {
                             tvCompareBadge.text = "AFTER"
                             tvCompareBadge.background = CyberUi.box(this, CyberUi.CYAN, CyberUi.CYAN, 6)
                             tvStageInfo.text = "DONE ${res.bitmap.width}x${res.bitmap.height} · 长按对比"
+                            if (::ivQuickStage.isInitialized) {
+                                ivQuickStage.setImageBitmap(res.bitmap)
+                                tvQuickEmpty.visibility = View.GONE
+                                tvQuickInfo.text = "DONE ${res.bitmap.width}x${res.bitmap.height} · 长按对比原图"
+                            }
                         }
                     } else {
                         runOnUiThread {
                             tvStageInfo.text = res.message
+                            if (::tvQuickInfo.isInitialized) tvQuickInfo.text = res.message
                             Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
                         }
                         break
@@ -1349,6 +1709,10 @@ class AiRetouchActivity : AppCompatActivity() {
                 runOnUiThread {
                     progressBar.visibility = View.GONE
                     tvRenderLabel.text = "渲染"
+                    if (::pbQuick.isInitialized) {
+                        pbQuick.visibility = View.GONE
+                        tvQuickRunLabel.text = "立即快速出图"
+                    }
                 }
             }
         }

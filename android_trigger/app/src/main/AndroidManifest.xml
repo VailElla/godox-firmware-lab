@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 网络权限（用于幻梦 AI 修图网关请求） -->
+    <!-- 网络权限（用于幻梦 AI 修图网关请求与官网原厂固件自动拉取） -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- 悬浮窗与前台服务 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -66,6 +67,11 @@
 
         <activity
             android:name=".AiRetouchActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+
+        <activity
+            android:name=".FlashStudioActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
 

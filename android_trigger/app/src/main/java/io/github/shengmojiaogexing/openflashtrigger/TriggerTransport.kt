@@ -66,6 +66,13 @@ object TriggerHub {
         listeners.forEach { it(text, isConn) }
     }
 
+    fun disconnect() {
+        activeTransport?.disconnect()
+        activeTransport = null
+        mirrorActive = false
+        notifyStatus("已断开引闪器（刷机模式）", false)
+    }
+
     fun switchTo(transport: TriggerTransport) {
         activeTransport?.disconnect()
         mirrorActive = false

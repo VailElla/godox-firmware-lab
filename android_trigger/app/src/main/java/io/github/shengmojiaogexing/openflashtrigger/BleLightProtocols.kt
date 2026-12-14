@@ -1252,4 +1252,67 @@ object BleLightProtocols {
                 (data[14].toInt() and 0xFF)
         }
     }
+
+    // =========================================================================
+    // 8. 影器 INKEE Gold Crow 金乌系列无连接 BLE 广播 (AD 0xFF, Company ID 0x004E)
+    // =========================================================================
+    object InkeeGc {
+        const val COMPANY_ID = 0x004E
+        const val DEV_TYPE_MFR = 0x05
+        const val PAIR_GROUP = 0xFE
+        const val CCT_MIN = 2700
+        const val CCT_MAX = 6500
+
+        const val CMD_PAIR = 0x10
+        const val CMD_UNPAIR = 0x11
+        const val CMD_LIGHT_ON = 0x41
+        const val CMD_LIGHT_OFF = 0x42
+        const val CMD_BRIGHTNESS = 0x43
+        const val CMD_CCT = 0x46
+        const val CMD_HSI = 0x4A
+        const val CMD_FX_LOW = 0xA0
+        const val CMD_FX_HIGH = 0xB0
+        const val CMD_TURBO = 0xA1
+
+        val DEFAULT_UUID = byteArrayOf(0x12, 0x34, 0x56)
+        val PAIR_UUID = byteArrayOf(0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte())
+
+        fun buildManufacturerData(
+            cmd: Int,
+            data5: ByteArray,
+            seq: Int = 0,
+            uuid3: ByteArray = DEFAULT_UUID,
+            groupId: Int = 1
+        ): ByteArray {
+            require(data5.size == 5 && uuid3.size == 3)
+            return byteArrayOf(
+                0x7F, 0x6D, 0x3F, 0x65,
+                (seq and 0xFF).toByte(),
+                DEV_TYPE_MFR.toByte(),
+                uuid3[0], uuid3[1], uuid3[2],
+                (groupId and 0xFF).toByte(),
+                (cmd and 0xFF).toByte(),
+                data5[0], data5[1], data5[2], data5[3], data5[4]
+            )
+        }
+
+        fun encodePair(myUuid3: ByteArray = DEFAULT_UUID, groupId: Int = 1, seq: Int = 0): ByteArray =
+            buildManufacturerData(CMD_PAIR, byteArrayOf(myUuid3[0], myUuid3[1], myUuid3[2], (groupId and 0xFF).toByte(), 0x00), seq, PAIR_UUID, PAIR_GROUP)
+
+        fun encodePower(on: Boolean, uuid3: ByteArray = DEFAULT_UUID, groupId: Int = 1, seq: Int = 0): ByteArray =
+            buildManufacturerData(if (on) CMD_LIGHT_ON else CMD_LIGHT_OFF, byteArrayOf(0x00, 0x01, 0x01, 0x00, 0x00), seq, uuid3, groupId)
+
+        fun encodeBrightness(pct: Int, uuid3: ByteArray = DEFAULT_UUID, groupId: Int = 1, seq: Int = 0): ByteArray =
+            buildManufacturerData(CMD_BRIGHTNESS, byteArrayOf(0x00, 0x01, 0x00, pct.coerceIn(0, 150).toByte(), 0x00), seq, uuid3, groupId)
+
+        fun encodeCct(kelvin: Int, uuid3: ByteArray = DEFAULT_UUID, groupId: Int = 1, seq: Int = 0): ByteArray {
+            val step = ((kelvin.coerceIn(CCT_MIN, CCT_MAX) - CCT_MIN) / 38).coerceIn(0, 100)
+            return buildManufacturerData(CMD_CCT, byteArrayOf(0x00, 0x01, step.toByte(), 0x00, 0x00), seq, uuid3, groupId)
+        }
+
+        fun encodeHsi(hue: Int, sat: Int, intensity: Int, uuid3: ByteArray = DEFAULT_UUID, groupId: Int = 1, seq: Int = 0): ByteArray {
+            val h = hue.coerceIn(0, 360)
+            return buildManufacturerData(CMD_HSI, byteArrayOf(((h ushr 8) and 0xFF).toByte(), 0x01, (h and 0xFF).toByte(), sat.coerceIn(0, 100).toByte(), intensity.coerceIn(0, 100).toByte()), seq, uuid3, groupId)
+        }
+    }
 }

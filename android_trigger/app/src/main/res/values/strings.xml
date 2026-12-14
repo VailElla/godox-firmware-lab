@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">OpenFlash 悬浮引闪器</string>
+    <string name="app_name">OpenFlash 全能工作站</string>
     <string name="accessibility_service_label">OpenFlash 悬浮引闪快门联动</string>
     <string name="accessibility_service_desc">用于在点击悬浮窗闪光快门时，自动触发系统原厂相机专业模式的快门按钮，实现相机与外置闪光灯同步。</string>
 </resources>

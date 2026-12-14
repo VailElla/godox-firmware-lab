@@ -89,6 +89,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleUsbIntent(intent: Intent?) {
         if (intent?.action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            @Suppress("DEPRECATION")
+            val dev = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE, android.hardware.usb.UsbDevice::class.java)
+            } else {
+                intent.getParcelableExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE)
+            }
+            val info = dev?.let { GodoxUsbCatalog.classify(it) }
+            if (info != null && (info.protocol == "G1" || info.protocol == "G2")) {
+                startActivity(Intent(this, FlashStudioActivity::class.java))
+                return
+            }
             Prefs.setMode(this, DeviceMode.X3_USB)
             TriggerHub.switchTo(X3UsbTransport(applicationContext))
         }
@@ -112,15 +123,15 @@ class MainActivity : AppCompatActivity() {
         }
         val brandCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         brandCol.addView(TextView(this).apply {
-            text = "AURORA // STUDIO"
+            text = "OPENFLASH // STUDIO"
             textSize = 10.5f
             letterSpacing = 0.22f
             typeface = Typeface.MONOSPACE
             setTextColor(Color.parseColor(CyberUi.CYAN))
         })
         brandCol.addView(TextView(this).apply {
-            text = "GODOX X3"
-            textSize = 23f
+            text = "神牛全能工作站"
+            textSize = 22f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor(CyberUi.TEXT))
         })
@@ -148,10 +159,26 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(connPill)
         root.addView(topBar)
 
-        // ==================== 主卡 1：SHOOT / 去拍摄 ====================
+        // ==================== 主卡 1：FIRMWARE STUDIO / 刷固件与定制 ====================
+        val flashCard = buildHeroCard(
+            eyebrow = "FIRMWARE STUDIO",
+            title = "固件定制与刷机",
+            iconRes = R.drawable.ic_cyber_usb,
+            cardStart = "#122620",
+            cardEnd = CyberUi.SURFACE,
+            strokeHex = CyberUi.GREEN,
+            iconStart = CyberUi.GREEN,
+            iconEnd = CyberUi.CYAN,
+            iconTint = CyberUi.BG,
+            eyebrowColor = CyberUi.GREEN
+        ) { startActivity(Intent(this@MainActivity, FlashStudioActivity::class.java)) }
+        flashCard.second.text = "124 机型 · G1/G2/G3 OTG"
+        root.addView(flashCard.first)
+
+        // ==================== 主卡 2：SHOOT / 引闪拍摄 ====================
         val shootCard = buildHeroCard(
-            eyebrow = "SHOOT",
-            title = "去拍摄",
+            eyebrow = "SHOOT & TRIGGER",
+            title = "引闪拍摄",
             iconRes = R.drawable.ic_cyber_camera,
             cardStart = "#13262A",
             cardEnd = CyberUi.SURFACE,
@@ -165,10 +192,26 @@ class MainActivity : AppCompatActivity() {
         tvDelayReadout.text = "SYNC 120ms"
         root.addView(shootCard.first)
 
-        // ==================== 主卡 2：AURORA LIGHT / 灯光协同 ====================
+        // ==================== 主卡 3：ZHUANG AI / AI 修图 ====================
+        val aiCard = buildHeroCard(
+            eyebrow = "ZHUANG AI · QUICK",
+            title = "AI 快速修图",
+            iconRes = R.drawable.ic_cyber_spark,
+            cardStart = "#241925",
+            cardEnd = CyberUi.SURFACE,
+            strokeHex = CyberUi.MAGENTA,
+            iconStart = CyberUi.MAGENTA,
+            iconEnd = CyberUi.VIOLET,
+            iconTint = CyberUi.BG,
+            eyebrowColor = CyberUi.MAGENTA
+        ) { startActivity(Intent(this@MainActivity, AiRetouchActivity::class.java)) }
+        aiCard.second.text = "5 渠道 · 38 快修 · 69 预设"
+        root.addView(aiCard.first)
+
+        // ==================== 主卡 4：AURORA LIGHT / 灯光协同 ====================
         val lightCard = buildHeroCard(
             eyebrow = "LIGHT SYNERGY",
-            title = "灯光协同",
+            title = "五品牌灯光协同",
             iconRes = R.drawable.ic_aurora_layers,
             cardStart = "#14222B",
             cardEnd = CyberUi.SURFACE,
@@ -180,22 +223,6 @@ class MainActivity : AppCompatActivity() {
         ) { startActivity(Intent(this@MainActivity, LightStudioActivity::class.java)) }
         tvLightReadout = lightCard.second
         root.addView(lightCard.first)
-
-        // ==================== 主卡 3：DREAM AI / 去修图 ====================
-        val aiCard = buildHeroCard(
-            eyebrow = "DREAM AI",
-            title = "去修图",
-            iconRes = R.drawable.ic_cyber_spark,
-            cardStart = "#241925",
-            cardEnd = CyberUi.SURFACE,
-            strokeHex = CyberUi.MAGENTA,
-            iconStart = CyberUi.MAGENTA,
-            iconEnd = CyberUi.VIOLET,
-            iconTint = CyberUi.BG,
-            eyebrowColor = CyberUi.MAGENTA
-        ) { startActivity(Intent(this@MainActivity, AiRetouchActivity::class.java)) }
-        aiCard.second.text = "GRS · NEWAPI"
-        root.addView(aiCard.first)
 
         // ==================== 底卡 4：TRIGGER / 引闪器管理 ====================
         val trigCard = LinearLayout(this).apply {

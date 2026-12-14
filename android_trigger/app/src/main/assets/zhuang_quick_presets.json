@@ -1,0 +1,422 @@
+{
+  "categories": [
+    {
+      "id": "bg",
+      "name": "背景"
+    },
+    {
+      "id": "hair",
+      "name": "毛发"
+    },
+    {
+      "id": "face",
+      "name": "面部"
+    },
+    {
+      "id": "skin",
+      "name": "皮肤"
+    },
+    {
+      "id": "body",
+      "name": "体态"
+    },
+    {
+      "id": "cloth",
+      "name": "服装"
+    },
+    {
+      "id": "qual",
+      "name": "画质"
+    },
+    {
+      "id": "vfx",
+      "name": "光影"
+    },
+    {
+      "id": "combo",
+      "name": "组合"
+    }
+  ],
+  "presets": [
+    {
+      "id": "nb3-bg-remove-helper",
+      "name": "去辅助人/梯子",
+      "category": "bg",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-bg-clear-crowd",
+      "name": "去路人/杂物",
+      "category": "bg",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-bg-dehaze-glare",
+      "name": "压冲光/去灰雾",
+      "category": "bg",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-bg-glass-wall",
+      "name": "场馆加玻璃窗",
+      "category": "bg",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-bg-studio-floor",
+      "name": "棚拍刷地清理",
+      "category": "bg",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-hair-defrizz",
+      "name": "假发去爆毛",
+      "category": "hair",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-hair-cg-silk",
+      "name": "长发CG丝滑",
+      "category": "hair",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-hair-blow",
+      "name": "吹头发",
+      "category": "hair",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-hair-bangs",
+      "name": "清挡眼碎发",
+      "category": "hair",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-face-contour",
+      "name": "保液化立体修容",
+      "category": "face",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-face-bloodline-f",
+      "name": "商业精修修容",
+      "category": "face",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-face-bloodline-m",
+      "name": "血统修脸(男)",
+      "category": "face",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-face-eyes",
+      "name": "眼妆瞳孔提亮",
+      "category": "face",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-face-expression",
+      "name": "微调表情神态",
+      "category": "face",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-skin-cg",
+      "name": "皮肤CG化",
+      "category": "skin",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-skin-neutral-gray",
+      "name": "中性灰商业磨皮",
+      "category": "skin",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-skin-texture-restore",
+      "name": "皮肤纹理修复",
+      "category": "skin",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-skin-hands-feet",
+      "name": "手脚去青筋褶皱",
+      "category": "skin",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-skin-tone-unify",
+      "name": "统一肤色去暗沉",
+      "category": "skin",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-skin-wet-oil",
+      "name": "水珠与皮肤油光",
+      "category": "skin",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-body-anime-ratio",
+      "name": "二次元小脸长腿",
+      "category": "body",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-body-neck-shoulder",
+      "name": "拉天鹅颈/直角肩",
+      "category": "body",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-body-waist-arm",
+      "name": "瘦腰瘦臂去副乳",
+      "category": "body",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-body-legs",
+      "name": "修顺腿型去淤青",
+      "category": "body",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-cloth-smooth-fit",
+      "name": "服装去杂乱褶皱",
+      "category": "cloth",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-cloth-couture",
+      "name": "服装高定挺括",
+      "category": "cloth",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-cloth-blow-hem",
+      "name": "吹裙摆与飘带",
+      "category": "cloth",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-cloth-fix-flaw",
+      "name": "去肩带/打底穿帮",
+      "category": "cloth",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-cloth-black-stockings",
+      "name": "CG透肉黑丝",
+      "category": "cloth",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-cloth-other-stockings",
+      "name": "白丝/肉丝/渔网袜",
+      "category": "cloth",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-qual-upscale-texture",
+      "name": "高清材质放大",
+      "category": "qual",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-qual-deblur-motion",
+      "name": "运动模糊去虚",
+      "category": "qual",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-qual-ai-denoise",
+      "name": "去AI噪点与颗粒",
+      "category": "qual",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-vfx-prop-real",
+      "name": "道具/盔甲去塑料",
+      "category": "vfx",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-vfx-3d-blend",
+      "name": "3D素材真实溶图",
+      "category": "vfx",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-vfx-rim-light",
+      "name": "去过曝与补轮廓光",
+      "category": "vfx",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-vfx-magic-glow",
+      "name": "武器发光与特效",
+      "category": "vfx",
+      "summary": "",
+      "verified": false,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    },
+    {
+      "id": "nb3-combo-b-master",
+      "name": "B版漫展一键全修",
+      "category": "combo",
+      "summary": "",
+      "verified": true,
+      "prompt": "",
+      "fields": [],
+      "params": []
+    }
+  ]
+}

@@ -1028,6 +1028,7 @@ class LightStudioActivity : AppCompatActivity() {
                     "SIDANDE" -> LightBrand.SIDANDE_SIS
                     "NOR" -> LightBrand.SIDANDE_NOR
                     "AMARAN", "PANO", "PANO60C", "APUTURE" -> LightBrand.AMARAN_MESH
+                    "INKEE", "GC60", "GC150", "GOLDCROW", "影器" -> LightBrand.INKEE_GC
                     else -> LightBrand.GODOX_MESH
                 }
                 val nm = etName.text.toString().trim().ifBlank { "${b.label}-${mac.takeLast(5)}" }

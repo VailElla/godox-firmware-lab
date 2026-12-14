@@ -9,6 +9,9 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.AdvertiseCallback
+import android.bluetooth.le.AdvertiseData
+import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
@@ -31,7 +34,8 @@ enum class LightBrand(val code: String, val label: String) {
     ZHIYUN_ZYBL("ZHIYUN", "智云"),
     SIDANDE_SIS("SIDANDE", "斯丹德"),
     SIDANDE_NOR("NOR", "斯丹德旧"),
-    AMARAN_MESH("AMARAN", "爱图仕")
+    AMARAN_MESH("AMARAN", "爱图仕"),
+    INKEE_GC("INKEE", "影器")
 }
 
 data class ScannedLight(
@@ -62,6 +66,8 @@ object BleLightManager {
 
     private val scannedMap = ConcurrentHashMap<String, ScannedLight>()
     private val sessions = ConcurrentHashMap<String, LightSession>()
+    private val inkeeSeq = AtomicInteger(1)
+    private var activeAdvCb: AdvertiseCallback? = null
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val scanning = AtomicBoolean(false)
     private val zySeq = AtomicInteger(1)
@@ -160,6 +166,13 @@ object BleLightManager {
         if (BleLightProtocols.AmaranMesh.isAmaranName(name)) {
             return LightBrand.AMARAN_MESH
         }
+        val lowName = name.trim().lowercase()
+        if (lowName.startsWith("inkee") || lowName.startsWith("gold crow") || lowName.startsWith("goldcrow") ||
+            lowName.startsWith("gc30") || lowName.startsWith("gc60") || lowName.startsWith("gc150") ||
+            lowName.startsWith("gca") || lowName.startsWith("cc700")
+        ) {
+            return LightBrand.INKEE_GC
+        }
         if (BleLightProtocols.GodoxMesh.UUID_PROXY_SERVICE in uuidSet ||
             BleLightProtocols.GodoxMesh.UUID_PROV_SERVICE in uuidSet
         ) {
@@ -225,6 +238,12 @@ object BleLightManager {
         val dev: BluetoothDevice = runCatching { adp.getRemoteDevice(key) }.getOrNull() ?: return
         val session = LightSession(key, name, brand, isLcp)
         sessions[key] = session
+        if (brand == LightBrand.INKEE_GC) {
+            // 影器 INKEE 为无连接 BLE 广播协议 (0x004E)，无需 GATT 建连，立即可控！
+            session.state = LightConnState.CONNECTED
+            notifyChanged()
+            return
+        }
         session.state = LightConnState.CONNECTING
         notifyChanged()
         session.gatt = dev.connectGatt(ctx.applicationContext, false, session.callback, BluetoothDevice.TRANSPORT_LE)
@@ -256,6 +275,43 @@ object BleLightManager {
             LightBrand.SIDANDE_SIS -> sendSidandeSisState(session, light, dim)
             LightBrand.SIDANDE_NOR -> sendSidandeNorState(session, light, dim)
             LightBrand.AMARAN_MESH -> sendAmaranState(session, light, dim)
+            LightBrand.INKEE_GC -> sendInkeeState(light, dim)
+        }
+    }
+
+    private fun broadcastInkeeAdv(mfr16: ByteArray, durationMs: Long = 120L) {
+        val adv = adapter()?.bluetoothLeAdvertiser ?: return
+        activeAdvCb?.let { runCatching { adv.stopAdvertising(it) } }
+        val settings = AdvertiseSettings.Builder()
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
+            .setConnectable(false)
+            .setTimeout(durationMs.toInt().coerceIn(50, 500))
+            .build()
+        val data = AdvertiseData.Builder()
+            .setIncludeDeviceName(false)
+            .addManufacturerData(BleLightProtocols.InkeeGc.COMPANY_ID, mfr16)
+            .build()
+        val cb = object : AdvertiseCallback() {}
+        activeAdvCb = cb
+        runCatching { adv.startAdvertising(settings, data, cb) }
+    }
+
+    private fun sendInkeeState(light: BoundLight, dim: Int) {
+        if (!light.powerOn) {
+            broadcastInkeeAdv(BleLightProtocols.InkeeGc.encodePower(false, seq = inkeeSeq.incrementAndGet() and 0xFF))
+            return
+        }
+        when (light.mode) {
+            LightWorkMode.HSI -> broadcastInkeeAdv(
+                BleLightProtocols.InkeeGc.encodeHsi(light.hue, light.sat, dim, seq = inkeeSeq.incrementAndGet() and 0xFF)
+            )
+            else -> {
+                broadcastInkeeAdv(BleLightProtocols.InkeeGc.encodeCct(light.cctKelvin, seq = inkeeSeq.incrementAndGet() and 0xFF), 80L)
+                pulseScheduler.schedule({
+                    broadcastInkeeAdv(BleLightProtocols.InkeeGc.encodeBrightness(dim, seq = inkeeSeq.incrementAndGet() and 0xFF), 100L)
+                }, 90L, TimeUnit.MILLISECONDS)
+            }
         }
     }
 
@@ -297,6 +353,9 @@ object BleLightManager {
                     light,
                     BleLightProtocols.AmaranMesh.cmdCct(baseDim.toDouble(), light.cctKelvin.coerceIn(2300, 10000), gmAmaran)
                 )
+            }
+            LightBrand.INKEE_GC -> {
+                broadcastInkeeAdv(BleLightProtocols.InkeeGc.encodeBrightness(baseDim, seq = inkeeSeq.incrementAndGet() and 0xFF))
             }
         }
     }
@@ -361,6 +420,12 @@ object BleLightManager {
                 sendAmaranAccess(session, light, BleLightProtocols.AmaranMesh.cmdBrightness(peak.toDouble()))
                 pulseScheduler.schedule({
                     sendAmaranAccess(session, light, BleLightProtocols.AmaranMesh.cmdBrightness(restoreDim.toDouble()))
+                }, pulseMs, TimeUnit.MILLISECONDS)
+            }
+            LightBrand.INKEE_GC -> {
+                broadcastInkeeAdv(BleLightProtocols.InkeeGc.encodeBrightness(peak, seq = inkeeSeq.incrementAndGet() and 0xFF), pulseMs)
+                pulseScheduler.schedule({
+                    broadcastInkeeAdv(BleLightProtocols.InkeeGc.encodeBrightness(restoreDim, seq = inkeeSeq.incrementAndGet() and 0xFF), 100L)
                 }, pulseMs, TimeUnit.MILLISECONDS)
             }
         }
@@ -622,6 +687,7 @@ object BleLightManager {
                         BleLightProtocols.AmaranMesh.UUID_PROXY_DATA_IN,
                         BleLightProtocols.AmaranMesh.UUID_PROXY_DATA_OUT
                     )
+                    LightBrand.INKEE_GC -> return
                 }
 
                 val svc = g.getService(svcUuid)

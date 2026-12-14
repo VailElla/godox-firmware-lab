@@ -1,17 +1,14 @@
-# OpenFlash 悬浮引闪（适配 X3 / X2T / XProII / X3 Pro） & Aurora 常亮灯协同（Android · v3.0.0）
+# OpenFlash 全能工作站（Android · v4.0.0）
 
-纯原生 Kotlin Android 应用（无 WebView / H5 依赖），直接融合 **引闪器控制 + 四品牌 BLE 常亮灯协同 + 16 步灯光编程 + 相机悬浮窗 + 幻梦 AI 修图**：
+纯原生 Kotlin Android 旗舰一体化应用（无 WebView / H5 依赖），完整整合 **124 款神牛设备定制固件生成 + G1/G2/G3 USB-C OTG 防变砖直刷 + 手机引闪拍摄悬浮窗 + 五品牌 BLE 常亮灯协同 + 16 步灯光编程 + AI 修图**：
 
-- **X3 / X2T / XProII 全系（共 22 款，Type-C USB OTG 直连）**：统一 Type-C USB 2.0 FS HID 协议（`VID 0x0483 / PID 0x572B`，配合 `keypatch/x3_usb_trigger.py`、`keypatch/trigger_usb_trigger` / `keypatch/trigger_usb_hid.py` 或 `studio` 生成的一体化固件）：
-  - **手机 → 引闪器（X3 × 6 / X2T × 10 / XProII × 6）**：亚毫秒级触发引闪、调 A–F / 0–9 组功率与色温、开关造型灯、切 CH/ID、0x05 → 0x85 v2 握手；
-  - **X3 → 手机（反向协同）**：X3 物理机身屏幕/拨轮调参及相机热靴快门经 EP1 IN 毫秒级反推手机，实时联动对应组别的蓝牙常亮灯同步调参或爆闪；全部型号关机 G3 刷机 100% 保留。
-- **X3 Pro 全系（C/S/N/F/O）**：原生 BLE 双向直连（`0xFFF1` 触发硬件 `PA1` 极速引闪、`0xFEC7` 下发 `0xF0 A0/A1` 参数、`0xFEC8` 订阅 `0xF0 0xBB / 0xB8 / 0xA1` 机身状态回传），同时 BLE 扫描支持 `X2T / XProII` 广播名识别。
-- **四品牌原生 BLE 常亮灯中控（Aurora Studio 极简无 Emoji SVG 界面）**：
-  - **神牛 Godox BLE Mesh**：完整 SIG Mesh AES-CCM 加密 Proxy `0x1828`（支持 V3 `0xF7` 硬件单次触发闪光）；
-  - **智云 Zhiyun ZYBL**：`0xFEE9` 免配对明文直连（PL103 G60 / X100 / M20C 自动识别 Profile）；
-  - **斯丹德 Sidande**：SIS `0xA002`（5B/LCP 13B，已修复 `hue=256` 边界 Bug）与旧协议 Nor_Photo `6E400001`；
-  - **爱图仕 / Amaran Telink BLE SIG Mesh（含 Pano 60c 等全系）**：`0x1828/0x2ADD/0x2ADE` 加密 Proxy + Telink 4-byte MIC Whitelist 握手 + Beacon IV Index 自动同步，支持 `2300–10000K` CCT/G-M、HSI 全彩与 `0x8F` 单包爆闪脉冲（在灯具设置中填入所属 Mesh 网络的 NetKey / AppKey / 节点地址或群组 `C000` 即可直连控制）；
-  - 支持将多盏灯**固定绑定至引闪器 Group A–F**，独立切换 **常亮 / 闪光 / 协同** 策略，内置 **16 步灯光编程时间轴**（含 4 套影棚预设与快门步进触发）。
+- **全系 124 款神牛设备手机端离线固件生成 + USB-C OTG 一键直刷（`FlashStudioActivity`）**：
+  - 内置全系 124 款开源补丁蓝图（零原厂版权字节），自动从神牛官网拉取对应原厂固件并 SHA-256 校验本地缓存（也支持手动导入本地原厂固件）；
+  - 支持 16-bit 私有密钥（冲突校验 / 随机生成 / 口令派生）、128-bit AR 独立加密密钥（SPECK-64/128 滚动码 + CC2500 频偏）、多组密钥预设持久化；
+  - 毫秒级生成与 PC 端 `OpenFlashStudio.exe` 100% 逐字节一致的定制固件，支持直接导出保存或内存中一键直刷；
+  - 完整原生 USB-C OTG 刷机台，覆盖 **G1 (`.fri` Atmel XMEGA DFU)**、**G2 (`.dfu` STM32 ST DfuSe + Bootloader 保护)**、**G3 V2.0 & Legacy (`.bin`/`.zip` USB HID IAP + 实时 `0xA0->0xA1` 握手防降级与严格主干防碰撞)**。
+- **X3 / X2T / XProII 全系（共 22 款，Type-C USB OTG 直连引闪）** 与 **X3 Pro 全系 BLE 双向直连**。
+- **五品牌原生 BLE 常亮灯中控**：神牛 Godox BLE Mesh、智云 Zhiyun ZYBL、斯丹德 Sidande SIS / Nor_Photo、爱图仕 Amaran Telink BLE SIG Mesh、**影器 INKEE 金乌无连接 BLE 广播 (`0x004E`)**，支持 Group A–F 绑定、HYBRID 快门爆闪同步与 16 步时间轴编程。
 
 > [!TIP]
 > **从神牛密钥工坊（`studio`）一站式下载**：启动 `启动神牛密钥工坊.bat` 后，点击页面右上角 **「手机协同 App · X3 固件」** 即可一键下载最新版 APK（[`out/GodoxX3FloatingTrigger-debug.apk`](out/GodoxX3FloatingTrigger-debug.apk)）以及 X3 全系双向固件。
