@@ -1845,7 +1845,7 @@ def build_extras_blob(ex: X3ProExtras, orig_image: bytes, base: int,
             a.add_reg(2, 2, 3)
             a.movs(1, 10)
             a.bl(ex.snprintf_fn)
-            a.b_w(ex.gl_pwr_fn + 0x3C)            # 原厂宽字坐标 + 处理 +0.x 并返回
+            a.b_w("gl_den4_layout")               # 跳至 4 位分母专属坐标布局（防盖住 '+' 撞上 '0.x'）
             a.label("gl_ext_dec")
             a.cmp_imm(5, 0x64)
             a.bls("gl_orig")
@@ -1904,6 +1904,26 @@ def build_extras_blob(ex: X3ProExtras, orig_image: bytes, base: int,
             a.b_w(ex.gl_pwr_fn + 0xE6)
             a.label("gl_orig")
             a.b_w(ex.gl_pwr_fn + 0x0C)
+            a.label("gl_den4_layout")
+            # 恢复 '1' 与 '/' 可见性（防从 1.1/1 或小数模式切回后隐藏）
+            a.movs(3, 1)
+            a.strb_w_imm12(3, 4, 0x1B1)
+            a.strb_w_imm12(3, 4, 0x1F9)
+            a.cmp_imm(6, 0)
+            a.bne("gl_den4_plus")
+            a.movs(5, 0x8E)                       # '1'   x=142
+            a.movs(0, 0xA4)                       # '/'   x=164
+            a.movs(1, 0xB3)                       # 'den' x=179
+            a.movw(2, 0x13E)                      # '+'   x=318 (hidden)
+            a.movw(3, 0x152)                      # '0.x' x=338 (hidden)
+            a.b_w(ex.gl_pwr_fn + 0x70)
+            a.label("gl_den4_plus")
+            a.movs(5, 0x76)                       # '1'   x=118
+            a.movs(0, 0x8C)                       # '/'   x=140
+            a.movs(1, 0x9B)                       # 'den' x=155 (4位宽 ~132px -> 287)
+            a.movw(2, 0x12D)                      # '+'   x=301 (留足 ~14px 间距，彻底告别 1/10240.7 叠字)
+            a.movw(3, 0x141)                      # '0.x' x=321 (止于 ~367，远离右侧 '+' 按钮)
+            a.b_w(ex.gl_pwr_fn + 0x70)
 
     # ---- 模块 A3：Font[4] 零拷贝字形扩展（补充 'E'/'K'/'Y' 3 字形，零豆腐块）----
     if touch_ui:
