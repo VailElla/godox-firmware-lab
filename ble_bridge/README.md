@@ -1,6 +1,6 @@
-# 神牛 X3 Pro 四品牌蓝牙常亮灯控制 + 灯光编程 + 双轨桥接与 ESP32 协处理器工程 (`ble_bridge`)
+# 神牛 X3 Pro 五品牌蓝牙常亮灯控制 + 灯光编程 + 双轨桥接与 ESP32 协处理器工程 (`ble_bridge`)
 
-本工程将逆向与实机验证的四品牌蓝牙常亮灯协议（**神牛 Godox BLE Mesh**、**智云 Zhiyun ZYBL**、**斯丹德 Sidande SIS / Nor_Photo**、**爱图仕 / Amaran Sidus Link Telink BLE SIG Mesh，覆盖 Pano 60c / 120c / 150c / T2c / Ace 等**）与 **神牛 X3 Pro STM32U5 扩展串口协议 (`0xF0 0xB0..0xBC`)** 整合为一套模块化、零幻觉、可直接落地的双轨工程体系。
+本工程将逆向与实机验证的五品牌蓝牙常亮灯协议（**神牛 Godox BLE Mesh**、**智云 Zhiyun ZYBL**、**斯丹德 Sidande SIS / Nor_Photo**、**爱图仕 / Amaran Sidus Link Telink BLE SIG Mesh**、**影器 / INKEE Gold Crow 金乌系列无连接 BLE 广播 `0x004E`**）与 **神牛 X3 Pro STM32U5 扩展串口协议 (`0xF0 0xB0..0xBC`)** 整合为一套模块化、零幻觉、可直接落地的双轨工程体系。
 
 ---
 
@@ -18,6 +18,7 @@ ble_bridge/
 │   ├── x3pro_uart.py                      # X3 Pro USART2 原厂 (0xA0/A1/C1/E1/E0) + 扩展 (0xB0..0xBA) 编解码与流式解析
 │   ├── godox_mesh.py                      # 神牛 BLE Mesh (AES-128/CMAC/CCM, k1-k4, Proxy 0x1828, ADV 0x2A, V2/V3, F7单次闪光, 0x0E/0F/10编程) + 引闪器 0xFFF0/0xFEC0
 │   ├── amaran_mesh.py                     # 爱图仕 / Amaran Telink BLE SIG Mesh (Pano 60c 等：0x1828/2ADD/2ADE + Telink 0x26 单包 CCT/G-M/HSI/OnOff/Brightness + 4B-MIC Proxy Config + amaran.db 一键密钥读取)
+│   └── inkee_gc.py                        # 影器 / INKEE Gold Crow 金乌系列无连接 BLE 广播 (AD 0xFF, CompanyID 0x004E, 16B 载荷：配对 0x10/0x11、开关 0x41/0x42、0–150% 亮度 0x43、2700–6500K 色温 0x46、HSI 0x4A、FX 0xA0/0xB0、Turbo 0xA1)
 │   ├── zhiyun_zybl.py                     # 智云 ZYBL (0xFEE9, 3套Profile, 0x1001..0x100B, 0x0A01/02, 19B脉冲闪光, 流式解析)
 │   └── sidande_sis.py                     # 斯丹德 SIS (0xA002/C304/C305, 55 AA + Modbus-CRC16, 5B/13B, 修复 hue=256, 全9组FX, 1~24Hz频闪, MY/MIC/STA, 心跳0x30) + Nor_Photo (6B XOR)
 ├── esp32_coprocessor/                     # 轨道 B：ESP32-C3 / ESP32-S3 蓝牙协处理器工程 (ESP-IDF v5.x + NimBLE)
@@ -57,7 +58,7 @@ ble_bridge/
 | `0xB9` | U5 → Host | `12` | `[ver_code:1][enable:1][brand_mask:1][sync_mode:1][tl_state:1][preset_id:1][cur_step:1][total_steps:1][fl_mode:1][focus_grp:1][fire_count:1][tx_seq:1]` | STM32U5 扩展引擎遥测状态回复 |
 | `0xBA` | U5 → Host | `12` | `[step_idx:1][brand_mask:1][gid:1][mode:1][dim:1][cct:1][hue:u16le][sat:1][fx_grp:1][fx_sub:1][flags:1]` | 时间轴步进 (`step_idx=0..15`) 或实时控灯 (`step_idx=0xFF`) 三品牌广播帧 |
 
-### 2.2 四品牌常亮灯与快门闪光同步机制一览
+### 2.2 五品牌常亮灯与快门闪光同步机制一览
 
 | 品牌协议 | 传输通道 | 校验与加密 | 快门同步脉冲 (`0xF0 0xB8`) 策略 | 灯光编程 (`0xF0 0xBA`) 特色能力 |
 |---|---|---|---|---|
@@ -65,6 +66,7 @@ ble_bridge/
 | **智云 Zhiyun** | ZYBL 明文 GATT (`0xFEE9`, `d44bc439-...00/01`) | 无加密 + `CRC-16/XMODEM` (小端，仅算 Body) | 暗态预置 CCT (`0x1002`) + 触发瞬间单发 **19B `0x1001` 亮度脉冲** | 完整覆盖 3 套 Profile (`PL103`/`X100&M20C`/`Mesh SDK`) + `0x1001..0x100B` + `0x0A01/02` |
 | **斯丹德 Sidande** | 新协议 SIS (`0xA002/C304/C305`)；旧协议 Nor_Photo (`6E400001/02`) | SIS: `CRC-16/MODBUS` (LE, 不含 `55 AA`)；Nor: 6B XOR | `55 AA` `Cmd 0x01` 5B/13B 瞬态亮度脉冲与基线恢复 | 修复官方 JS **`hue=256` 编码 Bug** (`01 00`)；全 9 组 FX；`FS/LCP` 彩虹/流光自定义 **1~24Hz 高频频闪**；MY/MIC/STA |
 | **爱图仕 / Amaran** (`BrandMask=0x20`) | SIG Mesh Proxy (`0x1828/2ADD/2ADE`) + **ADV Bearer (`0x2A`)** | AES-128 CCM/CMAC + Telink 4B-MIC Proxy Config + 10B Sum8 | 暗态预置 CCT (`0x82`) + 触发瞬间单发 11B 非分片 **`0x8F` 纯亮度脉冲** (0.1% 精度) | 原生支持 **Pano 60c** 等 RGBWW 全彩 (`2300–10000K` + G/M `-10..+10` + HSI `0..360°`)，Beacon 自动同步 IV Index，支持从 Amaran Desktop `amaran.db` 只读一键导入 NetKey/AppKey |
+| **影器 / INKEE 金乌** (`BrandMask=0x40`) | **无连接 BLE 广播 (`AD 0xFF`, CompanyID `0x004E`)** | 固定头 `7F 6D 3F 65` + `seq` + `05` + `uuid[3]` + `grp` + `cmd` + `data[5]` (20B AD PDU) | 零 GATT 建连开销：上升沿直发 **`0x46` CCT + `0x43` 亮度峰值**，下降沿单包 **`0x43=0`** 极速回暗 | 原生覆盖 **GC30 / GC60 / GC150 / GCA12 / GCA20U / GCA30C / CC700**，开机 10 秒内 `0x10` 配对绑定，支持 `0–150%` 超频亮度、`2700–6500K` (`(K-2700)//38`)、HSI `0..360°`、FX 与 Turbo 模式 |
 
 ---
 

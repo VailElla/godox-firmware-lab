@@ -40,7 +40,7 @@ _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
-from protocols import amaran_mesh, godox_mesh, sidande_sis, x3pro_uart, zhiyun_zybl
+from protocols import amaran_mesh, godox_mesh, inkee_gc, sidande_sis, x3pro_uart, zhiyun_zybl
 from protocols.x3pro_uart import (
     B0GlobalConfig,
     B1RealtimeLightCtrl,
@@ -115,6 +115,12 @@ _BRAND_NAME_TO_MASK: Dict[str, BrandMask] = {
     "amaran": BrandMask.AMARAN_MESH,
     "pano60c": BrandMask.AMARAN_MESH,
     "aputure": BrandMask.AMARAN_MESH,
+    "inkee_gc": BrandMask.INKEE_GC,
+    "inkee": BrandMask.INKEE_GC,
+    "goldcrow": BrandMask.INKEE_GC,
+    "gc60": BrandMask.INKEE_GC,
+    "gc150": BrandMask.INKEE_GC,
+    "影器": BrandMask.INKEE_GC,
     "all_ble": BrandMask.ALL_BLE,
     "all": BrandMask.ALL,
 }
@@ -344,17 +350,40 @@ class TriBrandConfig:
     amaran_dst_addr: int = amaran_mesh.AMARAN_GROUP_ALL
     amaran_ttl: int = amaran_mesh.AMARAN_DEFAULT_TTL
     amaran_gm: int = 0
+    # 影器 INKEE Gold Crow (GC30/GC60/GC150/GCA12/GCA20U/GCA30C) BLE 广播参数 (AD 0xFF, 0x004E)
+    inkee_uuid: bytes = inkee_gc.INKEE_DEFAULT_UUID
+    inkee_group_id: int = inkee_gc.INKEE_DEFAULT_GROUP
 
 
 class TriBrandTranslator:
-    """将 STM32U5 实机发出的 0xF0 0xB8 / 0xBA 帧实时翻译为四品牌原生 BLE 报文并反向核验。"""
+    """将 STM32U5 实机发出的 0xF0 0xB8 / 0xBA 帧实时翻译为五品牌原生 BLE 报文并反向核验。"""
 
-    def __init__(self, config: Optional[TriBrandConfig] = None, *, godox_seq_start: int = 0x0100, zhiyun_seq_start: int = 1, amaran_seq_start: int = 0x00C00000) -> None:
+    def __init__(self, config: Optional[TriBrandConfig] = None, *, godox_seq_start: int = 0x0100, zhiyun_seq_start: int = 1, amaran_seq_start: int = 0x00C00000, inkee_seq_start: int = 1) -> None:
         self.cfg = config or TriBrandConfig()
         self.godox_seq: int = godox_seq_start
         self.zhiyun_seq: int = zhiyun_seq_start
         self.amaran_seq: int = amaran_seq_start
+        self.inkee_seq: int = inkee_seq_start & 0xFF
         self._last_zhiyun_cct: Optional[int] = None
+
+    def _next_inkee_seq(self) -> int:
+        s = self.inkee_seq
+        self.inkee_seq = (self.inkee_seq + 1) & 0xFF
+        return s
+
+    def _pack_inkee(self, mfr_frames: List[bytes], desc: str) -> List[DispatchedPacket]:
+        ad_pdus = [inkee_gc.pack_ble_adv_pdu(f) for f in mfr_frames]
+        checks = [inkee_gc.decode_frame(p) for p in ad_pdus]
+        chk_s = ", ".join(f"{c.cmd_name}(seq={c.seq},grp={c.group_id})" for c in checks)
+        return [
+            DispatchedPacket(
+                brand="inkee_gc",
+                transport="BLE_ADV_0xFF_004E",
+                description=f"{desc} (INKEE BLE 广播 {len(ad_pdus)}包, 0x004E)",
+                raw_frames=ad_pdus,
+                decoded_check=f"ADV 0x004E OK | {chk_s}",
+            )
+        ]
 
     def _next_amaran_seq(self, count: int = 1) -> int:
         s = self.amaran_seq
@@ -564,6 +593,17 @@ class TriBrandTranslator:
                 t10 = amaran_mesh.amaran_cmd_brightness(float(evt.dim))
                 packets.extend(self._pack_amaran(t10, f"Amaran Mesh (Pano 60c) 脉宽到期回暗 -> {evt.dim}%"))
 
+        # 6) 影器 INKEE Gold Crow (GC30/GC60/GC150/GCA 等, 无连接 BLE 广播 0x004E 单包极速脉冲)
+        if mask & BrandMask.INKEE_GC:
+            ik = inkee_gc.clamp_kelvin(kelvin)
+            if rising:
+                fr_b = inkee_gc.encode_brightness(evt.dim, uuid=self.cfg.inkee_uuid, group_id=self.cfg.inkee_group_id, seq=self._next_inkee_seq())
+                fr_c = inkee_gc.encode_cct(ik, uuid=self.cfg.inkee_uuid, group_id=self.cfg.inkee_group_id, seq=self._next_inkee_seq())
+                packets.extend(self._pack_inkee([fr_c, fr_b], f"影器 INKEE 闪光峰值 -> {evt.dim}% / {ik}K"))
+            else:
+                fr_b = inkee_gc.encode_brightness(evt.dim, uuid=self.cfg.inkee_uuid, group_id=self.cfg.inkee_group_id, seq=self._next_inkee_seq())
+                packets.extend(self._pack_inkee([fr_b], f"影器 INKEE 脉宽到期回暗 -> {evt.dim}%"))
+
         return packets
 
     def translate_drive_event(self, evt: BAEventTimelineDrive) -> List[DispatchedPacket]:
@@ -723,6 +763,38 @@ class TriBrandTranslator:
                 t10 = amaran_mesh.amaran_cmd_cct(float(evt.dim), ak, gm=self.cfg.amaran_gm)
                 desc = f"Amaran Mesh CCT ({evt.dim}%, {ak}K, GM={self.cfg.amaran_gm:+d})"
             packets.extend(self._pack_amaran(t10, desc))
+
+        # 6) 影器 INKEE Gold Crow (GC30/GC60/GC150/GCA 系列无连接 BLE 广播 0x004E)
+        if mask & BrandMask.INKEE_GC:
+            ik = inkee_gc.clamp_kelvin(kelvin)
+            u3, gid = self.cfg.inkee_uuid, self.cfg.inkee_group_id
+            if mode == LightMode.OFF:
+                frames = [inkee_gc.encode_power(False, uuid=u3, group_id=gid, seq=self._next_inkee_seq())]
+                desc = "影器 INKEE 关灯 (0x42)"
+            elif evt.dim == 0:
+                frames = [inkee_gc.encode_brightness(0, uuid=u3, group_id=gid, seq=self._next_inkee_seq())]
+                desc = "影器 INKEE 压暗至 0% (0x43)"
+            elif mode == LightMode.HSI:
+                frames = [
+                    inkee_gc.encode_power(True, uuid=u3, group_id=gid, seq=self._next_inkee_seq()),
+                    inkee_gc.encode_hsi(evt.hue, evt.sat, evt.dim, uuid=u3, group_id=gid, seq=self._next_inkee_seq()),
+                ]
+                desc = f"影器 INKEE HSI ({evt.dim}%, H={evt.hue}°, S={evt.sat}%)"
+            elif mode == LightMode.FX:
+                fx_id = max(1, int(evt.fx_grp))
+                frames = [
+                    inkee_gc.encode_power(True, uuid=u3, group_id=gid, seq=self._next_inkee_seq()),
+                    inkee_gc.encode_fx(fx_id, max(1, evt.fx_sub * 10), evt.dim, uuid=u3, group_id=gid, seq=self._next_inkee_seq()),
+                ]
+                desc = f"影器 INKEE FX (id={fx_id}, dim={evt.dim}%)"
+            else:
+                frames = [
+                    inkee_gc.encode_power(True, uuid=u3, group_id=gid, seq=self._next_inkee_seq()),
+                    inkee_gc.encode_cct(ik, uuid=u3, group_id=gid, seq=self._next_inkee_seq()),
+                    inkee_gc.encode_brightness(evt.dim, uuid=u3, group_id=gid, seq=self._next_inkee_seq()),
+                ]
+                desc = f"影器 INKEE CCT ({evt.dim}%, {ik}K)"
+            packets.extend(self._pack_inkee(frames, desc))
 
         return packets
 

@@ -435,6 +435,83 @@ class StudioApiTest(unittest.TestCase):
         finally:
             jrequest(self.port, f"/api/ble/lights/{light_id}", "DELETE")
 
+    def test_ble_bridge_inkee_gc_control_pair_and_flash_pulse(self):
+        status, info, _, _ = jrequest(self.port, "/api/ble/status")
+        self.assertEqual(status, 200, info)
+        brands = info.get("brands") or {}
+        self.assertIn("inkee_gc", brands)
+        self.assertEqual(brands["inkee_gc"]["cct_min"], 2700)
+        self.assertEqual(brands["inkee_gc"]["cct_max"], 6500)
+        self.assertEqual(brands["inkee_gc"]["manufacturer_id"], 0x004E)
+
+        status, added, _, _ = jrequest(
+            self.port,
+            "/api/ble/lights",
+            "POST",
+            {
+                "brand": "inkee_gc",
+                "name": "INKEE Gold Crow GC60",
+                "group": "B",
+                "mode": "CCT",
+                "dim": 75,
+                "cct": 5600,
+                "inkee_uuid": "123456",
+                "inkee_group_id": 2,
+            },
+        )
+        self.assertEqual(status, 200, added)
+        self.assertTrue(added["ok"])
+        light_id = added["light"]["id"]
+        self.assertEqual(added["light"]["brand"], "inkee_gc")
+        self.assertEqual(added["light"]["inkee_uuid"], "123456")
+        self.assertEqual(added["light"]["inkee_group_id"], 2)
+        self.assertEqual(len(bytes.fromhex(added["encoded_frames"][0]["frames_hex"][0])), 20)
+
+        try:
+            # 配对广播 (0x10)
+            status, pair_r, _, _ = jrequest(
+                self.port,
+                f"/api/ble/lights/{light_id}/config",
+                "POST",
+                {"action": "pair"},
+            )
+            self.assertEqual(status, 200, pair_r)
+            pair_pdu = bytes.fromhex(pair_r["encoded_frames"][0]["frames_hex"][0])
+            self.assertEqual(pair_pdu[:4], b"\x13\xFF\x4E\x00")
+            self.assertEqual(pair_pdu[14], 0x10)
+
+            # HSI 全彩控制 (0x4A, hue=300 > 255)
+            status, hsi_r, _, _ = jrequest(
+                self.port,
+                f"/api/ble/lights/{light_id}/config",
+                "POST",
+                {"mode": "HSI", "dim": 85, "hue": 300, "sat": 90, "on": True},
+            )
+            self.assertEqual(status, 200, hsi_r)
+            hsi_pdu = bytes.fromhex(hsi_r["encoded_frames"][0]["frames_hex"][-1])
+            self.assertEqual(hsi_pdu[14], 0x4A)
+            self.assertEqual(hsi_pdu[15:20], bytes([0x01, 0x01, 0x2C, 90, 85]))
+
+            # 闪光同步脉冲触发
+            status, fm, _, _ = jrequest(
+                self.port,
+                f"/api/ble/lights/{light_id}/config",
+                "POST",
+                {"flash_mode": True, "saved_dim": 100},
+            )
+            self.assertEqual(status, 200, fm)
+            status, pulse, _, _ = jrequest(
+                self.port,
+                "/api/ble/flash_pulse",
+                "POST",
+                {"group": "B", "fire_cmd": "shutter_fire"},
+            )
+            self.assertEqual(status, 200, pulse)
+            self.assertTrue(pulse["ok"])
+            self.assertTrue(any(p.get("light_id") == light_id for p in pulse.get("pulses", [])))
+        finally:
+            jrequest(self.port, f"/api/ble/lights/{light_id}", "DELETE")
+
     def test_key_presets_crud(self):
         # 初始为空列表
         status, data, _, _ = jrequest(self.port, "/api/key/presets")

@@ -1078,3 +1078,154 @@ X3P_API size_t amaran_mesh_pack_proxy_config_pdu(
     memcpy(&out_pdu[1], raw, net_len);
     return total_len;
 }
+
+/* ========================================================================= */
+/* 5. 影器 INKEE Gold Crow (GC30/GC60/GC150/GCA 无连接 BLE 广播 0x004E)      */
+/* ========================================================================= */
+
+static const uint8_t INKEE_DEFAULT_UUID3[3] = { 0x12U, 0x34U, 0x56U };
+static const uint8_t INKEE_PAIR_UUID3[3]    = { 0xFFU, 0xFFU, 0xFFU };
+
+X3P_API size_t inkee_encode_ad_pdu(
+    uint8_t cmd,
+    const uint8_t data5[5],
+    uint8_t seq,
+    const uint8_t uuid3[3],
+    uint8_t group_id,
+    uint8_t *out_ad,
+    size_t cap
+) {
+    if (!data5 || !out_ad || cap < INKEE_AD_PDU_LEN) {
+        return 0;
+    }
+    const uint8_t *u = uuid3 ? uuid3 : INKEE_DEFAULT_UUID3;
+    out_ad[0]  = 0x13U;                          /* AD Len = 19 */
+    out_ad[1]  = 0xFFU;                          /* AD Type = Manufacturer Specific */
+    out_ad[2]  = (uint8_t)(INKEE_COMPANY_ID & 0xFFU);
+    out_ad[3]  = (uint8_t)((INKEE_COMPANY_ID >> 8) & 0xFFU);
+    out_ad[4]  = 0x7FU;
+    out_ad[5]  = 0x6DU;
+    out_ad[6]  = 0x3FU;
+    out_ad[7]  = 0x65U;
+    out_ad[8]  = seq;
+    out_ad[9]  = INKEE_DEV_TYPE_MFR;
+    out_ad[10] = u[0];
+    out_ad[11] = u[1];
+    out_ad[12] = u[2];
+    out_ad[13] = group_id;
+    out_ad[14] = cmd;
+    memcpy(&out_ad[15], data5, 5U);
+    return INKEE_AD_PDU_LEN;
+}
+
+X3P_API size_t inkee_encode_pair(
+    const uint8_t my_uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+) {
+    const uint8_t *u = my_uuid3 ? my_uuid3 : INKEE_DEFAULT_UUID3;
+    uint8_t d[5] = { u[0], u[1], u[2], group_id, 0x00U };
+    return inkee_encode_ad_pdu(INKEE_CMD_PAIR, d, seq, INKEE_PAIR_UUID3, INKEE_PAIR_GROUP, out_ad, cap);
+}
+
+X3P_API size_t inkee_encode_unpair(
+    const uint8_t my_uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+) {
+    const uint8_t *u = my_uuid3 ? my_uuid3 : INKEE_DEFAULT_UUID3;
+    uint8_t d[5] = { u[0], u[1], u[2], group_id, 0x00U };
+    return inkee_encode_ad_pdu(INKEE_CMD_UNPAIR, d, seq, INKEE_PAIR_UUID3, INKEE_PAIR_GROUP, out_ad, cap);
+}
+
+X3P_API size_t inkee_encode_power(
+    bool on,
+    const uint8_t uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+) {
+    uint8_t d[5] = { 0x00U, 0x01U, 0x01U, 0x00U, 0x00U };
+    return inkee_encode_ad_pdu(on ? INKEE_CMD_LIGHT_ON : INKEE_CMD_LIGHT_OFF, d, seq, uuid3, group_id, out_ad, cap);
+}
+
+X3P_API size_t inkee_encode_brightness(
+    uint8_t brightness_0_150,
+    const uint8_t uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+) {
+    uint8_t b = (brightness_0_150 > 150U) ? 150U : brightness_0_150;
+    uint8_t d[5] = { 0x00U, 0x01U, 0x00U, b, 0x00U };
+    return inkee_encode_ad_pdu(INKEE_CMD_BRIGHTNESS, d, seq, uuid3, group_id, out_ad, cap);
+}
+
+X3P_API size_t inkee_encode_cct(
+    uint16_t kelvin,
+    const uint8_t uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+) {
+    uint16_t k = kelvin;
+    if (k < INKEE_CCT_MIN) k = INKEE_CCT_MIN;
+    if (k > INKEE_CCT_MAX) k = INKEE_CCT_MAX;
+    uint8_t step = (uint8_t)((k - INKEE_CCT_MIN) / 38U);
+    if (step > 100U) step = 100U;
+    uint8_t d[5] = { 0x00U, 0x01U, step, 0x00U, 0x00U };
+    return inkee_encode_ad_pdu(INKEE_CMD_CCT, d, seq, uuid3, group_id, out_ad, cap);
+}
+
+X3P_API size_t inkee_encode_hsi(
+    uint16_t hue,
+    uint8_t sat,
+    uint8_t intensity,
+    const uint8_t uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+) {
+    uint16_t h = (hue > 360U) ? 360U : hue;
+    uint8_t s = (sat > 100U) ? 100U : sat;
+    uint8_t v = (intensity > 100U) ? 100U : intensity;
+    uint8_t d[5] = { (uint8_t)((h >> 8) & 0xFFU), 0x01U, (uint8_t)(h & 0xFFU), s, v };
+    return inkee_encode_ad_pdu(INKEE_CMD_HSI, d, seq, uuid3, group_id, out_ad, cap);
+}
+
+X3P_API size_t inkee_encode_fx(
+    uint8_t fx_id,
+    uint8_t speed,
+    uint8_t brightness,
+    const uint8_t uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+) {
+    uint8_t spd = (speed > 100U) ? 100U : speed;
+    uint8_t bri = (brightness > 100U) ? 100U : brightness;
+    uint8_t cmd = (fx_id <= 12U) ? INKEE_CMD_FX_LOW : INKEE_CMD_FX_HIGH;
+    uint8_t d[5] = { 0x00U, 0x03U, fx_id, spd, bri };
+    return inkee_encode_ad_pdu(cmd, d, seq, uuid3, group_id, out_ad, cap);
+}
+
+X3P_API size_t inkee_encode_turbo(
+    bool on,
+    const uint8_t uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+) {
+    uint8_t d[5] = { 0x00U, 0x01U, on ? 0x01U : 0x00U, 0x00U, 0x00U };
+    return inkee_encode_ad_pdu(INKEE_CMD_TURBO, d, seq, uuid3, group_id, out_ad, cap);
+}

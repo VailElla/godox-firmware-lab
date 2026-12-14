@@ -340,6 +340,116 @@ X3P_API size_t amaran_mesh_pack_proxy_config_pdu(
     size_t cap
 );
 
+/* ========================================================================= */
+/* 5. 影器 INKEE Gold Crow (GC30/GC60/GC150/GCA 无连接 BLE 广播 0x004E)      */
+/* ========================================================================= */
+
+#define INKEE_COMPANY_ID              0x004EU
+#define INKEE_DEV_TYPE_MFR            0x05U
+#define INKEE_PAIR_GROUP              0xFEU
+#define INKEE_CCT_MIN                 2700U
+#define INKEE_CCT_MAX                 6500U
+#define INKEE_AD_PDU_LEN              20U
+
+#define INKEE_CMD_PAIR                0x10U
+#define INKEE_CMD_UNPAIR              0x11U
+#define INKEE_CMD_LIGHT_ON            0x41U
+#define INKEE_CMD_LIGHT_OFF           0x42U
+#define INKEE_CMD_BRIGHTNESS          0x43U
+#define INKEE_CMD_CCT                 0x46U
+#define INKEE_CMD_HSI                 0x4AU
+#define INKEE_CMD_FX_LOW              0xA0U
+#define INKEE_CMD_FX_HIGH             0xB0U
+#define INKEE_CMD_TURBO               0xA1U
+
+/**
+ * @brief 封装 20 字节影器 INKEE 裸 BLE Legacy Advertising AD PDU (AD Type 0xFF + Company ID 0x004E)
+ * @return 生成字节数 (20)，失败返回 0
+ */
+X3P_API size_t inkee_encode_ad_pdu(
+    uint8_t cmd,
+    const uint8_t data5[5],
+    uint8_t seq,
+    const uint8_t uuid3[3],
+    uint8_t group_id,
+    uint8_t *out_ad,
+    size_t cap
+);
+
+X3P_API size_t inkee_encode_pair(
+    const uint8_t my_uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+);
+
+X3P_API size_t inkee_encode_unpair(
+    const uint8_t my_uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+);
+
+X3P_API size_t inkee_encode_power(
+    bool on,
+    const uint8_t uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+);
+
+X3P_API size_t inkee_encode_brightness(
+    uint8_t brightness_0_150,
+    const uint8_t uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+);
+
+X3P_API size_t inkee_encode_cct(
+    uint16_t kelvin,
+    const uint8_t uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+);
+
+X3P_API size_t inkee_encode_hsi(
+    uint16_t hue,
+    uint8_t sat,
+    uint8_t intensity,
+    const uint8_t uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+);
+
+X3P_API size_t inkee_encode_fx(
+    uint8_t fx_id,
+    uint8_t speed,
+    uint8_t brightness,
+    const uint8_t uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+);
+
+X3P_API size_t inkee_encode_turbo(
+    bool on,
+    const uint8_t uuid3[3],
+    uint8_t group_id,
+    uint8_t seq,
+    uint8_t *out_ad,
+    size_t cap
+);
+
 #ifdef __cplusplus
 }
 #endif

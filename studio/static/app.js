@@ -3270,7 +3270,8 @@
                 { name: 'Godox UL60Bi (Mesh)', address: 'FA:11:22:33:44:01', brand: 'godox_mesh', rssi: -46, recommended_group: 'A' },
                 { name: 'Zhiyun MOLUS G60', address: 'FA:11:22:33:44:02', brand: 'zhiyun_zybl', rssi: -51, recommended_group: 'B' },
                 { name: 'Sidande RGB-Pro (SIS)', address: 'FA:11:22:33:44:03', brand: 'sidande_sis', rssi: -56, recommended_group: 'C' },
-                { name: 'amaran Pano 60c', address: 'A4:C1:38:60:C0:01', brand: 'amaran_mesh', rssi: -49, recommended_group: 'E' }
+                { name: 'amaran Pano 60c', address: 'A4:C1:38:60:C0:01', brand: 'amaran_mesh', rssi: -49, recommended_group: 'E' },
+                { name: 'INKEE Gold Crow GC60', address: '4E:00:12:34:56:01', brand: 'inkee_gc', rssi: -50, recommended_group: 'F' }
               ]
             });
           } else if (p === '/api/ble/lights') {
@@ -3280,7 +3281,8 @@
               zhiyun_zybl: 'Zhiyun MOLUS G60',
               sidande_sis: 'Sidande RGB-Pro (SIS)',
               sidande_nor: 'Nor_Photo RGB',
-              amaran_mesh: 'amaran Pano 60c'
+              amaran_mesh: 'amaran Pano 60c',
+              inkee_gc: 'INKEE Gold Crow GC60'
             };
             var lid = (body.brand || 'godox_mesh') + '-' + (state.mockLights.length + 1);
             var item = {
@@ -3351,7 +3353,8 @@
     zhiyun_zybl: 'Zhiyun ZYBL',
     sidande_sis: 'Sidande SIS',
     sidande_nor: 'Sidande Nor',
-    amaran_mesh: 'Amaran Mesh'
+    amaran_mesh: 'Amaran Mesh',
+    inkee_gc: 'INKEE 影器'
   };
   var synSliderTimers = {};
 

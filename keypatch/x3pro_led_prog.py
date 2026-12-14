@@ -62,7 +62,7 @@ GPIOC_IDR = 0x42020810          # PC15=0x8000
 # EXT_RAM 字段偏移表（供固件汇编与 Unicorn 测试共享，零魔数！）
 OFF_MAGIC              = 0x00   # u32: 0x58334C50 ('X3LP')
 OFF_ENGINE_ENABLE      = 0x04   # u8 : bit0=LED编程使能, bit1=闪光同步使能, bit2=UART推送使能, bit3=LED_ONLY静音氙气
-OFF_BRAND_MASK         = 0x05   # u8 : bit0=Godox2.4G, bit1=GodoxMesh, bit2=Zhiyun, bit3=Sidande_SIS, bit4=Sidande_Nor
+OFF_BRAND_MASK         = 0x05   # u8 : bit0=Godox2.4G, bit1=GodoxMesh, bit2=Zhiyun, bit3=Sidande_SIS, bit4=Sidande_Nor, bit5=AmaranMesh, bit6=InkeeGC
 OFF_TRIGGER_PENDING    = 0x06   # u8 : ISR 置 1 / Main 清 0
 OFF_LAST_FIRE_CMD      = 0x07   # u8 : 0x09 / 0x0A / 0x21
 OFF_DEBOUNCE_TICKS     = 0x08   # u8 : 20ms (4 ticks) 消抖计数

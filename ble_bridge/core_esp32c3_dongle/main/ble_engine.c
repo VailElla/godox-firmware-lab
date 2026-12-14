@@ -136,6 +136,7 @@ static godox_mesh_cfg_t  s_mesh_cfg;
 static godox_mesh_ctx_t  s_godox_ctx;
 static uint32_t          s_mesh_seq_dirty_cnt = 0;
 static uint16_t          s_zhiyun_seq = 1U;
+static uint8_t           s_inkee_seq  = 1U;
 static uint16_t          s_zhiyun_last_cct = 0U;
 
 static flash_sync_cfg_t   s_flash_cfg;
@@ -1015,6 +1016,16 @@ static void dispatch_flash_pulse_internal(const x3p_evt_flash_pulse_t *evt) {
         size_t n1 = nor_encode_frame(0x05U, evt->dim, buf, sizeof(buf));
         fanout_write_brand(BRAND_SIDANDE_NOR, buf, n1, false);
     }
+
+    if (evt->brand_mask & X3P_BRAND_MASK_INKEE_GC) {
+        uint8_t ad[INKEE_AD_PDU_LEN];
+        if (rising) {
+            size_t nc = inkee_encode_cct(kelvin, NULL, 1U, s_inkee_seq++, ad, sizeof(ad));
+            if (nc > 0U) { godox_adv_bearer_burst(ad, nc); }
+        }
+        size_t nb = inkee_encode_brightness(evt->dim, NULL, 1U, s_inkee_seq++, ad, sizeof(ad));
+        if (nb > 0U) { godox_adv_bearer_burst(ad, nb); }
+    }
 }
 
 static void dispatch_timeline_drive_internal(const x3p_evt_timeline_drive_t *evt) {
@@ -1151,6 +1162,31 @@ static void dispatch_timeline_drive_internal(const x3p_evt_timeline_drive_t *evt
     if (evt->brand_mask & X3P_BRAND_MASK_SIDANDE_NOR) {
         size_t n = nor_encode_frame(0x05U, (evt->mode == X3P_MODE_OFF) ? 0U : evt->dim, buf, sizeof(buf));
         fanout_write_brand(BRAND_SIDANDE_NOR, buf, n, false);
+    }
+
+    if (evt->brand_mask & X3P_BRAND_MASK_INKEE_GC) {
+        uint8_t ad[INKEE_AD_PDU_LEN];
+        size_t n = 0;
+        if (evt->mode == X3P_MODE_OFF) {
+            n = inkee_encode_power(false, NULL, 1U, s_inkee_seq++, ad, sizeof(ad));
+            if (n > 0U) { godox_adv_bearer_burst(ad, n); }
+        } else if (evt->dim == 0U) {
+            n = inkee_encode_brightness(0U, NULL, 1U, s_inkee_seq++, ad, sizeof(ad));
+            if (n > 0U) { godox_adv_bearer_burst(ad, n); }
+        } else if (evt->mode == X3P_MODE_HSI) {
+            n = inkee_encode_hsi(evt->hue, evt->sat, evt->dim, NULL, 1U, s_inkee_seq++, ad, sizeof(ad));
+            if (n > 0U) { godox_adv_bearer_burst(ad, n); }
+        } else if (evt->mode == X3P_MODE_FX) {
+            uint8_t fid = evt->fx_grp ? evt->fx_grp : 1U;
+            uint8_t spd = evt->fx_sub ? (uint8_t)((evt->fx_sub * 10U <= 100U) ? evt->fx_sub * 10U : 100U) : 50U;
+            n = inkee_encode_fx(fid, spd, evt->dim, NULL, 1U, s_inkee_seq++, ad, sizeof(ad));
+            if (n > 0U) { godox_adv_bearer_burst(ad, n); }
+        } else {
+            n = inkee_encode_cct(kelvin, NULL, 1U, s_inkee_seq++, ad, sizeof(ad));
+            if (n > 0U) { godox_adv_bearer_burst(ad, n); }
+            n = inkee_encode_brightness(evt->dim, NULL, 1U, s_inkee_seq++, ad, sizeof(ad));
+            if (n > 0U) { godox_adv_bearer_burst(ad, n); }
+        }
     }
 }
 

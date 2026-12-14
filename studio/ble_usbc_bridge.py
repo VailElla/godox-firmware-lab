@@ -37,7 +37,7 @@ for _p in (BLE_BRIDGE_DIR, KEYPATCH_DIR):
     if _p.is_dir() and str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from protocols import amaran_mesh, godox_mesh, sidande_sis, x3pro_uart, zhiyun_zybl  # noqa: E402
+from protocols import amaran_mesh, godox_mesh, inkee_gc, sidande_sis, x3pro_uart, zhiyun_zybl  # noqa: E402
 from protocols.x3pro_uart import (  # noqa: E402
     B0GlobalConfig,
     B2RealtimeHsiFxFlash,
@@ -230,6 +230,29 @@ BRAND_CATALOG: dict[str, dict[str, Any]] = {
         "default_name": "amaran Pano 60c",
         "description": "爱图仕 / Amaran Sidus Link Telink BLE SIG Mesh 协议（GATT Proxy 0x1828/0x2ADD，Telink Opcode 0x26 单包控 CCT 2300–10000K / G-M / HSI 全彩 / 闪光同步脉冲；支持从本机 Amaran Desktop amaran.db 一键读取 Mesh 密钥与节点地址）。",
     },
+    "inkee_gc": {
+        "id": "inkee_gc",
+        "label": "影器 / INKEE 金乌系列 (BLE 广播)",
+        "short_label": "INKEE 影器",
+        "vendor": "INKEE",
+        "protocol": "INKEE_GC_BLE_ADV_004E",
+        "transport": "BLE_ADV_0xFF_004E",
+        "default_transport": "x3pro_bridge",
+        "brand_mask": int(BrandMask.INKEE_GC),
+        "frame_format": "BLE ADV AD=0xFF CompanyID=0x004E + [7F 6D 3F 65][seq][05][uuid:3B][grp][cmd][d0..d4] (20B 无连接广播)",
+        "gatt_service": None,
+        "gatt_write": None,
+        "gatt_notify": None,
+        "manufacturer_id": inkee_gc.INKEE_MANUFACTURER_ID,
+        "cct_min": inkee_gc.INKEE_CCT_MIN,
+        "cct_max": inkee_gc.INKEE_CCT_MAX,
+        "supports_hsi": True,
+        "supports_fx": True,
+        "supports_flash_pulse": True,
+        "models": ["GC60", "GC60 Bi", "GC150", "GC30", "GCA30C", "GCA20U", "GCA12", "CC700"],
+        "default_name": "INKEE Gold Crow GC60",
+        "description": "影器 INKEE Gold Crow 金乌/充气棒灯无连接 BLE 广播协议（AD 0xFF, Company ID 0x004E, 16B 载荷：开机 10s 内 0x10 配对，支持开关 0x41/0x42、0–150% 超频亮度 0x43、2700–6500K 色温 0x46、HSI 0x4A、FX 0xA0/0xB0、Turbo 0xA1 与 HYBRID 闪光同步脉冲）。",
+    },
 }
 
 _BRAND_ALIASES: dict[str, str] = {
@@ -248,6 +271,14 @@ _BRAND_ALIASES: dict[str, str] = {
     "pano 60c": "amaran_mesh",
     "aputure": "amaran_mesh",
     "sidus": "amaran_mesh",
+    "inkee_gc": "inkee_gc",
+    "inkee": "inkee_gc",
+    "goldcrow": "inkee_gc",
+    "gold crow": "inkee_gc",
+    "gc60": "inkee_gc",
+    "gc150": "inkee_gc",
+    "gcsync": "inkee_gc",
+    "影器": "inkee_gc",
 }
 
 # 标准神牛 16 分组识别色表（A..F / 0..9 / ALL）
@@ -450,6 +481,11 @@ class BleLightNode:
     godox_seq: int = 0x0100
     zhiyun_seq: int = 1
     amaran_seq: int = 0x00C00000
+    inkee_seq: int = 1
+    inkee_uuid: str = "123456"
+    inkee_group_id: int = 1
+    fx_id: int = 1
+    fx_speed: int = 50
     gm: int = 0
     mesh_net_key: str = ""
     mesh_app_key: str = ""
@@ -476,6 +512,17 @@ class BleLightNode:
         s = self.amaran_seq
         self.amaran_seq = (self.amaran_seq + max(1, count)) & 0xFFFFFF
         return s
+
+    def next_inkee_seq(self) -> int:
+        s = self.inkee_seq
+        self.inkee_seq = (self.inkee_seq + 1) & 0xFF
+        return s
+
+    def resolve_inkee_uuid(self) -> bytes:
+        try:
+            return inkee_gc.normalize_uuid(self.inkee_uuid)
+        except ValueError:
+            return inkee_gc.INKEE_DEFAULT_UUID
 
     def resolve_amaran_keys(self) -> tuple[bytes, bytes, bool]:
         """返回 (net_key_16b, app_key_16b, is_custom_keys)。"""
@@ -518,6 +565,10 @@ class BleLightNode:
                 "mesh_dst": f"0x{self.mesh_dst:04X}",
                 "mesh_iv_index": self.mesh_iv_index,
                 "mesh_keys_configured": self.resolve_amaran_keys()[2],
+                "inkee_uuid": self.resolve_inkee_uuid().hex().upper(),
+                "inkee_group_id": self.inkee_group_id,
+                "fx_id": self.fx_id,
+                "fx_speed": self.fx_speed,
                 "profile": self.profile,
                 "is_lcp": self.is_lcp,
                 "pulse_count": self.pulse_count,
@@ -620,6 +671,25 @@ def _pack_amaran_mesh_packets(light: BleLightNode, telink_frames: list[bytes], d
             "raw_hex": "".join(f.hex().upper() for f in adv_all),
             "decoded_check": f"ADV 0x2A AES-CCM OK | dst=0x{dst:04X}",
         },
+    ]
+
+
+def _pack_inkee_gc_packets(light: BleLightNode, mfr_frames: list[bytes], desc: str) -> list[dict[str, Any]]:
+    ad_pdus = [inkee_gc.pack_ble_adv_pdu(fr) for fr in mfr_frames]
+    checks = [inkee_gc.decode_frame(p) for p in ad_pdus]
+    chk_txt = ", ".join(f"{c.cmd_name}(seq={c.seq},grp={c.group_id})" for c in checks)
+    return [
+        {
+            "brand": "inkee_gc",
+            "transport": "BLE_ADV_0xFF_004E",
+            "gatt_service": None,
+            "gatt_write": None,
+            "manufacturer_id": inkee_gc.INKEE_MANUFACTURER_ID,
+            "description": f"{desc} (BLE ADV 0x004E {len(ad_pdus)}包)",
+            "frames_hex": [p.hex(" ").upper() for p in ad_pdus],
+            "raw_hex": " | ".join(p.hex(" ").upper() for p in ad_pdus),
+            "decoded_check": f"ADV 0x004E OK | {chk_txt}",
+        }
     ]
 
 
@@ -829,6 +899,51 @@ def _encode_light_state(light: BleLightNode, *, reason: str = "state") -> list[d
             p["phase"] = reason
         packets.extend(pkts)
 
+    elif brand == "inkee_gc":
+        ik = inkee_gc.clamp_kelvin(cct)
+        u3 = light.resolve_inkee_uuid()
+        gid = max(0, min(255, int(light.inkee_group_id)))
+        if reason == "pair":
+            m_frames = [inkee_gc.encode_pair(u3, gid, seq=light.next_inkee_seq())]
+            desc = f"影器 INKEE 配对广播 (0x10, uuid={u3.hex().upper()}, grp={gid})"
+        elif reason == "unpair":
+            m_frames = [inkee_gc.encode_unpair(u3, gid, seq=light.next_inkee_seq())]
+            desc = f"影器 INKEE 清除配对 (0x11, uuid={u3.hex().upper()}, grp={gid})"
+        elif not light.on:
+            m_frames = [inkee_gc.encode_power(False, uuid=u3, group_id=gid, seq=light.next_inkee_seq())]
+            desc = "影器 INKEE 关灯 (0x42)"
+        elif light.flash_mode:
+            m_frames = [
+                inkee_gc.encode_power(True, uuid=u3, group_id=gid, seq=light.next_inkee_seq()),
+                inkee_gc.encode_cct(ik, uuid=u3, group_id=gid, seq=light.next_inkee_seq()),
+                inkee_gc.encode_brightness(0, uuid=u3, group_id=gid, seq=light.next_inkee_seq()),
+            ]
+            desc = f"影器 INKEE 闪光模式待命压暗至 0% ({ik}K)"
+        elif light.mode.upper() == "HSI":
+            m_frames = [
+                inkee_gc.encode_power(True, uuid=u3, group_id=gid, seq=light.next_inkee_seq()),
+                inkee_gc.encode_hsi(light.hue, light.sat, eff_dim, uuid=u3, group_id=gid, seq=light.next_inkee_seq()),
+            ]
+            desc = f"影器 INKEE HSI ({eff_dim}%, H={light.hue}°, S={light.sat}%)"
+        elif light.mode.upper() == "FX":
+            fx_id = max(1, int(light.fx_id))
+            m_frames = [
+                inkee_gc.encode_power(True, uuid=u3, group_id=gid, seq=light.next_inkee_seq()),
+                inkee_gc.encode_fx(fx_id, max(0, min(100, int(light.fx_speed))), eff_dim, uuid=u3, group_id=gid, seq=light.next_inkee_seq()),
+            ]
+            desc = f"影器 INKEE FX (id={fx_id}, spd={light.fx_speed}, dim={eff_dim}%)"
+        else:
+            m_frames = [
+                inkee_gc.encode_power(True, uuid=u3, group_id=gid, seq=light.next_inkee_seq()),
+                inkee_gc.encode_cct(ik, uuid=u3, group_id=gid, seq=light.next_inkee_seq()),
+                inkee_gc.encode_brightness(eff_dim, uuid=u3, group_id=gid, seq=light.next_inkee_seq()),
+            ]
+            desc = f"影器 INKEE CCT ({eff_dim}%, {ik}K)"
+        pkts = _pack_inkee_gc_packets(light, m_frames, desc)
+        for p in pkts:
+            p["phase"] = reason
+        packets.extend(pkts)
+
     if packets:
         last_list = packets[0]["frames_hex"]
         light.last_frame_hex = last_list[-1] if last_list else packets[0]["raw_hex"]
@@ -985,6 +1100,25 @@ def _encode_light_flash_pulse(light: BleLightNode) -> tuple[list[dict[str, Any]]
         for p in falling:
             p["phase"] = "falling"
 
+    elif brand == "inkee_gc":
+        ik = inkee_gc.clamp_kelvin(cct)
+        u3 = light.resolve_inkee_uuid()
+        gid = max(0, min(255, int(light.inkee_group_id)))
+        if light.mode.upper() == "HSI":
+            r_frames = [inkee_gc.encode_hsi(light.hue, light.sat, peak, uuid=u3, group_id=gid, seq=light.next_inkee_seq())]
+        else:
+            r_frames = [
+                inkee_gc.encode_cct(ik, uuid=u3, group_id=gid, seq=light.next_inkee_seq()),
+                inkee_gc.encode_brightness(peak, uuid=u3, group_id=gid, seq=light.next_inkee_seq()),
+            ]
+        f_frames = [inkee_gc.encode_brightness(0, uuid=u3, group_id=gid, seq=light.next_inkee_seq())]
+        rising = _pack_inkee_gc_packets(light, r_frames, f"影器 INKEE 上升沿峰值 -> {peak}% ({ik}K)")
+        falling = _pack_inkee_gc_packets(light, f_frames, "影器 INKEE 下降沿极速回 0% (0x43)")
+        for p in rising:
+            p["phase"] = "rising"
+        for p in falling:
+            p["phase"] = "falling"
+
     if rising and rising[0]["frames_hex"]:
         light.last_frame_hex = rising[0]["frames_hex"][-1]
     return rising, falling
@@ -1054,6 +1188,18 @@ _SIMULATED_SCAN_DEVICES: list[dict[str, Any]] = [
         "transport": "gateway_ble",
         "simulated": True,
     },
+    {
+        "name": "INKEE Gold Crow GC60",
+        "address": "4E:00:12:34:56:01",
+        "brand": "inkee_gc",
+        "brand_label": BRAND_CATALOG["inkee_gc"]["label"],
+        "rssi": -50,
+        "service_uuids": [],
+        "recommended_group": "F",
+        "recommended_position": "rim",
+        "transport": "x3pro_bridge",
+        "simulated": True,
+    },
 ]
 
 _SIMULATED_NOR_DEVICE: dict[str, Any] = {
@@ -1088,6 +1234,8 @@ def _classify_ble_advertisement(name: str, adv: Any) -> tuple[str | None, dict[s
         return "sidande_sis", {"service_uuids": uuids}
     if name.startswith("Nor_Photo") or sidande_sis.NOR_SERVICE_UUID.lower() in uuids:
         return "sidande_nor", {"service_uuids": uuids}
+    if inkee_gc.is_inkee_adv_name(name) or inkee_gc.INKEE_MANUFACTURER_ID in mdata:
+        return "inkee_gc", {"service_uuids": uuids, "manufacturer_id": inkee_gc.INKEE_MANUFACTURER_ID}
     return None, {}
 
 
@@ -1262,6 +1410,14 @@ class BleLightManager:
                         existing.mesh_dst = int(str(cfg["mesh_dst"]), 0) & 0xFFFF
                     if cfg.get("mesh_iv_index") is not None:
                         existing.mesh_iv_index = int(cfg["mesh_iv_index"]) & 0xFFFFFFFF
+                    if cfg.get("inkee_uuid"):
+                        existing.inkee_uuid = inkee_gc.normalize_uuid(str(cfg["inkee_uuid"])).hex().upper()
+                    if cfg.get("inkee_group_id") is not None:
+                        existing.inkee_group_id = _clamp_int(cfg["inkee_group_id"], 0, 255, "inkee_group_id")
+                    if cfg.get("fx_id") is not None:
+                        existing.fx_id = _clamp_int(cfg["fx_id"], 1, 255, "fx_id")
+                    if cfg.get("fx_speed") is not None:
+                        existing.fx_speed = _clamp_int(cfg["fx_speed"], 0, 100, "fx_speed")
                     light = existing
             else:
                 default_addr = (
@@ -1272,6 +1428,9 @@ class BleLightManager:
                 mesh_dst_val = amaran_mesh.AMARAN_GROUP_ALL
                 if cfg.get("mesh_dst") is not None:
                     mesh_dst_val = int(str(cfg["mesh_dst"]), 0) & 0xFFFF
+                inkee_uuid_val = inkee_gc.INKEE_DEFAULT_UUID.hex().upper()
+                if cfg.get("inkee_uuid"):
+                    inkee_uuid_val = inkee_gc.normalize_uuid(str(cfg["inkee_uuid"])).hex().upper()
                 light = BleLightNode(
                     id=light_id,
                     name=str(cfg.get("name") or BRAND_CATALOG[brand]["default_name"]),
@@ -1295,6 +1454,10 @@ class BleLightManager:
                     mesh_app_key=str(cfg.get("mesh_app_key") or "").strip().upper(),
                     mesh_dst=mesh_dst_val,
                     mesh_iv_index=int(cfg.get("mesh_iv_index") or 0) & 0xFFFFFFFF,
+                    inkee_uuid=inkee_uuid_val,
+                    inkee_group_id=_clamp_int(cfg.get("inkee_group_id", 1), 0, 255, "inkee_group_id"),
+                    fx_id=_clamp_int(cfg.get("fx_id", 1), 1, 255, "fx_id"),
+                    fx_speed=_clamp_int(cfg.get("fx_speed", 50), 0, 100, "fx_speed"),
                     profile=cfg.get("profile"),
                     is_lcp=bool(cfg.get("is_lcp", False)),
                 )
@@ -1365,6 +1528,14 @@ class BleLightManager:
                 light.mesh_dst = int(str(patch["mesh_dst"]), 0) & 0xFFFF
             if "mesh_iv_index" in patch and patch["mesh_iv_index"] is not None:
                 light.mesh_iv_index = int(patch["mesh_iv_index"]) & 0xFFFFFFFF
+            if "inkee_uuid" in patch and patch["inkee_uuid"]:
+                light.inkee_uuid = inkee_gc.normalize_uuid(str(patch["inkee_uuid"])).hex().upper()
+            if "inkee_group_id" in patch and patch["inkee_group_id"] is not None:
+                light.inkee_group_id = _clamp_int(patch["inkee_group_id"], 0, 255, "inkee_group_id")
+            if "fx_id" in patch and patch["fx_id"] is not None:
+                light.fx_id = _clamp_int(patch["fx_id"], 1, 255, "fx_id")
+            if "fx_speed" in patch and patch["fx_speed"] is not None:
+                light.fx_speed = _clamp_int(patch["fx_speed"], 0, 100, "fx_speed")
             if "saved_dim" in patch and patch["saved_dim"] is not None:
                 light.saved_dim = _clamp_int(patch["saved_dim"], 1, 100, "saved_dim")
 
@@ -1394,6 +1565,8 @@ class BleLightManager:
                         light.dim = 0
 
             reason = "standby_dim_zero" if (entering_flash_mode or light.flash_mode) else "config"
+            if patch.get("action") in ("pair", "unpair"):
+                reason = str(patch["action"])
             encoded_frames = _encode_light_state(light, reason=reason)
             snap = light.snapshot()
 

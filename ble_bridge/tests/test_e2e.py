@@ -26,7 +26,7 @@ PROJECT_ROOT = BRIDGE_ROOT.parent
 if str(BRIDGE_ROOT) not in sys.path:
     sys.path.insert(0, str(BRIDGE_ROOT))
 
-from protocols import amaran_mesh, crc_utils, godox_mesh, sidande_sis, x3pro_uart, zhiyun_zybl
+from protocols import amaran_mesh, crc_utils, godox_mesh, inkee_gc, sidande_sis, x3pro_uart, zhiyun_zybl
 import gateway
 
 
@@ -218,13 +218,16 @@ def _compile_and_load_c99_dll(td_path: Path) -> Tuple[ctypes.CDLL, Callable[[], 
 
     dll_path = td_path / "x3pro_bridge_test.dll"
     if vcvars is not None:
+        # 复制源码到 ASCII 临时目录，避免中文仓库路径下 cmd.exe / MSVC C1083 编码冲突
+        for fn in ("x3pro_bridge_proto.h", "x3pro_bridge_proto.c", "brand_ble_encoders.h", "brand_ble_encoders.c"):
+            shutil.copy2(c_dir / fn, td_path / fn)
         bat_path = td_path / "build_dll.bat"
         bat_path.write_text(
             "@echo off\r\n"
             f'call "{vcvars}" >nul\r\n'
             f'cd /d "{td_path}"\r\n'
-            f'cl /nologo /W4 /DX3P_BUILD_DLL /LD "{proto_c}" "{enc_c}" '
-            f'/I"{c_dir}" /Fe:"{dll_path}"\r\n',
+            f'cl /nologo /W4 /DX3P_BUILD_DLL /LD x3pro_bridge_proto.c brand_ble_encoders.c '
+            f'/I. /Fe:"{dll_path}"\r\n',
             encoding="utf-8",
         )
         proc = subprocess.run(
@@ -355,6 +358,24 @@ def _compile_and_load_c99_dll(td_path: Path) -> Tuple[ctypes.CDLL, Callable[[], 
         ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t,
     ]
     lib.amaran_mesh_pack_proxy_config_pdu.restype = ctypes.c_size_t
+
+    # 影器 / INKEE Gold Crow 无连接 BLE 广播 (AD 0xFF, 0x004E)
+    lib.inkee_encode_pair.argtypes = [ctypes.c_char_p, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_char_p, ctypes.c_size_t]
+    lib.inkee_encode_pair.restype = ctypes.c_size_t
+    lib.inkee_encode_unpair.argtypes = [ctypes.c_char_p, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_char_p, ctypes.c_size_t]
+    lib.inkee_encode_unpair.restype = ctypes.c_size_t
+    lib.inkee_encode_power.argtypes = [ctypes.c_bool, ctypes.c_char_p, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_char_p, ctypes.c_size_t]
+    lib.inkee_encode_power.restype = ctypes.c_size_t
+    lib.inkee_encode_brightness.argtypes = [ctypes.c_uint8, ctypes.c_char_p, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_char_p, ctypes.c_size_t]
+    lib.inkee_encode_brightness.restype = ctypes.c_size_t
+    lib.inkee_encode_cct.argtypes = [ctypes.c_uint16, ctypes.c_char_p, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_char_p, ctypes.c_size_t]
+    lib.inkee_encode_cct.restype = ctypes.c_size_t
+    lib.inkee_encode_hsi.argtypes = [ctypes.c_uint16, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_char_p, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_char_p, ctypes.c_size_t]
+    lib.inkee_encode_hsi.restype = ctypes.c_size_t
+    lib.inkee_encode_fx.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_char_p, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_char_p, ctypes.c_size_t]
+    lib.inkee_encode_fx.restype = ctypes.c_size_t
+    lib.inkee_encode_turbo.argtypes = [ctypes.c_bool, ctypes.c_char_p, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_char_p, ctypes.c_size_t]
+    lib.inkee_encode_turbo.restype = ctypes.c_size_t
 
     def cleanup() -> None:
         if os.name == "nt":
@@ -1847,6 +1868,132 @@ class Test09AmaranMeshPano60cAndC99CrossCheck(unittest.TestCase):
                 self.assertEqual(buf.raw[:n1], py_hs[0])
                 n2 = lib.amaran_mesh_pack_proxy_config_pdu(ctypes.byref(c_mesh), 0x01, b"\x00\x01", 2, 11, buf, 64)
                 self.assertEqual(buf.raw[:n2], py_hs[1])
+            finally:
+                cleanup()
+
+
+# =============================================================================
+# 10. 影器 INKEE Gold Crow (GC30/GC60/GC150/GCA) BLE 广播协议与 C99 逐字节对拍
+# =============================================================================
+
+class TestInkeeGoldCrowProtocol(unittest.TestCase):
+    def test_inkee_commands_roundtrip_and_gcsync_byte_vectors(self) -> None:
+        u3 = b"\x12\x34\x56"
+        # Pair 0x10 (uuid=FF FF FF, group=0xFE, data=[u0,u1,u2,gid,0])
+        pair_mfr = inkee_gc.encode_pair(u3, group_id=3, seq=7)
+        self.assertEqual(pair_mfr, bytes.fromhex("7F6D3F65 07 05 FFFFFF FE 10 123456 03 00"))
+        pair_ad = inkee_gc.pack_ble_adv_pdu(pair_mfr)
+        self.assertEqual(len(pair_ad), 20)
+        self.assertEqual(pair_ad[:4], b"\x13\xFF\x4E\x00")
+        dec_p = inkee_gc.decode_frame(pair_ad)
+        self.assertEqual(dec_p.cmd, inkee_gc.CMD_PAIR)
+        self.assertEqual(dec_p.group_id, 0xFE)
+        self.assertEqual(dec_p.data, b"\x12\x34\x56\x03\x00")
+
+        # Unpair 0x11
+        unpair_ad = inkee_gc.pack_ble_adv_pdu(inkee_gc.encode_unpair(u3, group_id=3, seq=8))
+        self.assertEqual(inkee_gc.decode_frame(unpair_ad).cmd, inkee_gc.CMD_UNPAIR)
+
+        # Power ON 0x41 / OFF 0x42
+        on_ad = inkee_gc.pack_ble_adv_pdu(inkee_gc.encode_power(True, uuid=u3, group_id=1, seq=1))
+        off_ad = inkee_gc.pack_ble_adv_pdu(inkee_gc.encode_power(False, uuid=u3, group_id=1, seq=2))
+        self.assertEqual(on_ad, bytes.fromhex("13FF4E00 7F6D3F65 01 05 123456 01 41 0001010000"))
+        self.assertEqual(off_ad, bytes.fromhex("13FF4E00 7F6D3F65 02 05 123456 01 42 0001010000"))
+
+        # Brightness 0x43 (0..100 & 150% turbo)
+        for bri in (0, 50, 100, 150):
+            ad = inkee_gc.pack_ble_adv_pdu(inkee_gc.encode_brightness(bri, uuid=u3, group_id=2, seq=10))
+            d = inkee_gc.decode_frame(ad)
+            self.assertEqual(d.cmd, inkee_gc.CMD_BRIGHTNESS)
+            self.assertEqual(d.brightness, bri)
+            self.assertEqual(d.data, bytes([0x00, 0x01, 0x00, bri, 0x00]))
+
+        # CCT 0x46: exact GCSync ARM64 formula (kelvin - 2700) // 38
+        for k, exp_step in [(2700, 0), (4600, 50), (5600, 76), (6500, 100)]:
+            ad = inkee_gc.pack_ble_adv_pdu(inkee_gc.encode_cct(k, uuid=u3, group_id=1, seq=11))
+            d = inkee_gc.decode_frame(ad)
+            self.assertEqual(d.cmd, inkee_gc.CMD_CCT)
+            self.assertEqual(d.cct_step, exp_step)
+            self.assertEqual(d.data, bytes([0x00, 0x01, exp_step, 0x00, 0x00]))
+
+        # HSI 0x4A: hue > 255 split into d0=(hue>>8), d1=0x01, d2=(hue&0xFF)
+        hsi_ad = inkee_gc.pack_ble_adv_pdu(inkee_gc.encode_hsi(300, 85, 90, uuid=u3, group_id=1, seq=12))
+        d_hsi = inkee_gc.decode_frame(hsi_ad)
+        self.assertEqual(d_hsi.cmd, inkee_gc.CMD_HSI)
+        self.assertEqual(d_hsi.hsi, (300, 85, 90))
+        self.assertEqual(d_hsi.data, bytes([0x01, 0x01, 0x2C, 85, 90]))
+
+        # FX 0xA0 (id<=12) / 0xB0 (id>12)
+        fx_lo = inkee_gc.decode_frame(inkee_gc.encode_fx(5, 60, 80, seq=13))
+        fx_hi = inkee_gc.decode_frame(inkee_gc.encode_fx(15, 40, 70, param=0x234, seq=14))
+        self.assertEqual(fx_lo.cmd, inkee_gc.CMD_FX_LOW)
+        self.assertEqual(fx_lo.data, bytes([0x00, 0x03, 5, 60, 80]))
+        self.assertEqual(fx_hi.cmd, inkee_gc.CMD_FX_HIGH)
+        self.assertEqual(fx_hi.data, bytes([0x34, 0x24, 15, 40, 70]))
+
+        # Turbo 0xA1 & Adv name recognition
+        self.assertEqual(inkee_gc.decode_frame(inkee_gc.encode_turbo(True, seq=15)).data[2], 1)
+        for yes_n in ("INKEE GC60", "Gold Crow GC150", "GCA30C", "CC700"):
+            self.assertTrue(inkee_gc.is_inkee_adv_name(yes_n))
+        self.assertFalse(inkee_gc.is_inkee_adv_name("Godox UL60Bi"))
+
+    def test_gateway_translator_inkee_gc_fanout(self) -> None:
+        tr = gateway.TriBrandTranslator(gateway.TriBrandConfig())
+        ev_fire = x3pro_uart.B8EventFlashPulse(
+            0x52, 1, int(x3pro_uart.BrandMask.INKEE_GC),
+            0x0A, 100, 56, 20, 1,
+        )
+        pkts = tr.translate_flash_pulse(ev_fire)
+        self.assertEqual(len(pkts), 1)
+        self.assertEqual(pkts[0].brand, "inkee_gc")
+        self.assertEqual(pkts[0].transport, "BLE_ADV_0xFF_004E")
+        self.assertEqual(len(pkts[0].raw_frames), 2)
+        self.assertEqual(inkee_gc.decode_frame(pkts[0].raw_frames[0]).cmd, inkee_gc.CMD_CCT)
+        self.assertEqual(inkee_gc.decode_frame(pkts[0].raw_frames[1]).brightness, 100)
+
+        ev_ba = x3pro_uart.BAEventTimelineDrive(
+            0, int(x3pro_uart.BrandMask.INKEE_GC), 0x0A, int(x3pro_uart.LightMode.HSI),
+            80, 56, 300, 90, 0, 0, 1,
+        )
+        pkts_ba = tr.translate_drive_event(ev_ba)
+        self.assertEqual(len(pkts_ba), 1)
+        self.assertEqual(inkee_gc.decode_frame(pkts_ba[0].raw_frames[-1]).hsi, (300, 90, 80))
+
+    def test_python_vs_c99_inkee_byte_exact_match(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            lib, cleanup = _compile_and_load_c99_dll(Path(td))
+            try:
+                buf = ctypes.create_string_buffer(64)
+                u3 = b"\xAB\xCD\xEF"
+
+                n = lib.inkee_encode_pair(u3, 2, 5, buf, 64)
+                self.assertEqual(buf.raw[:n], inkee_gc.pack_ble_adv_pdu(inkee_gc.encode_pair(u3, 2, seq=5)))
+
+                n = lib.inkee_encode_unpair(u3, 2, 6, buf, 64)
+                self.assertEqual(buf.raw[:n], inkee_gc.pack_ble_adv_pdu(inkee_gc.encode_unpair(u3, 2, seq=6)))
+
+                for on in (True, False):
+                    n = lib.inkee_encode_power(on, u3, 1, 7, buf, 64)
+                    self.assertEqual(buf.raw[:n], inkee_gc.pack_ble_adv_pdu(inkee_gc.encode_power(on, uuid=u3, group_id=1, seq=7)))
+
+                for bri in (0, 50, 100, 150, 200):
+                    n = lib.inkee_encode_brightness(bri, u3, 1, 8, buf, 64)
+                    self.assertEqual(buf.raw[:n], inkee_gc.pack_ble_adv_pdu(inkee_gc.encode_brightness(bri, uuid=u3, group_id=1, seq=8)))
+
+                for kelvin in (2000, 2700, 4600, 5600, 6500, 8000):
+                    n = lib.inkee_encode_cct(kelvin, u3, 1, 9, buf, 64)
+                    self.assertEqual(buf.raw[:n], inkee_gc.pack_ble_adv_pdu(inkee_gc.encode_cct(kelvin, uuid=u3, group_id=1, seq=9)))
+
+                for hue, sat, val in [(0, 0, 0), (240, 100, 80), (300, 85, 90), (360, 100, 100)]:
+                    n = lib.inkee_encode_hsi(hue, sat, val, u3, 1, 10, buf, 64)
+                    self.assertEqual(buf.raw[:n], inkee_gc.pack_ble_adv_pdu(inkee_gc.encode_hsi(hue, sat, val, uuid=u3, group_id=1, seq=10)))
+
+                for fid in (1, 12, 13, 20):
+                    n = lib.inkee_encode_fx(fid, 60, 80, u3, 1, 11, buf, 64)
+                    self.assertEqual(buf.raw[:n], inkee_gc.pack_ble_adv_pdu(inkee_gc.encode_fx(fid, 60, 80, uuid=u3, group_id=1, seq=11)))
+
+                n = lib.inkee_encode_turbo(True, u3, 1, 12, buf, 64)
+                self.assertEqual(buf.raw[:n], inkee_gc.pack_ble_adv_pdu(inkee_gc.encode_turbo(True, uuid=u3, group_id=1, seq=12)))
             finally:
                 cleanup()
 
