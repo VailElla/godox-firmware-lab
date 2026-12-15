@@ -1716,6 +1716,16 @@ def build_ui_injection(spec: X3Spec, key: int,
         a.movs(1, 1)
         a.strb_imm(1, 0, 0)
         a.label("bar_done")
+    # 开机清零高区扩展工作 SRAM (0x2005FC00..0x2005FDFF, 512 B)：
+    # 彻底消除电池冷启动未清零随机脏值导致的 X3 进入主屏后卡死自动关机 Bug（仅使用 r0..r2）
+    _emit_addr(a, 0, 0x2005FC00)
+    _emit_addr(a, 2, 0x2005FE00)
+    a.movs(1, 0)
+    a.label("b_clr_hi_sram")
+    a.str(1, 0, 0)
+    a.adds_imm(0, 0, 4)
+    a.cmp_reg(0, 2)
+    a.blo("b_clr_hi_sram")
     a.emit(spec.boot_clamp_pop_orig)  # pop.w {r4, r5, r6, r7, r8, pc}
 
     # 辅助子程序：hlp_k_style(r0=obj, r1=bg_col, r2=bdr_col, r3=bdr_w)

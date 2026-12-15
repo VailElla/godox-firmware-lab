@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.ContentUris
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -84,6 +85,7 @@ class AiRetouchActivity : AppCompatActivity() {
     private lateinit var tvQuickEmpty: TextView
     private lateinit var tvQuickCompareBadge: TextView
     private lateinit var tvQuickInfo: TextView
+    private lateinit var quickRootCol: LinearLayout
     private lateinit var quickCatRow: LinearLayout
     private lateinit var quickPresetGrid: LinearLayout
     private lateinit var tvQuickPresetSummary: TextView
@@ -101,6 +103,7 @@ class AiRetouchActivity : AppCompatActivity() {
     private val quickFieldValues = mutableMapOf<String, MutableMap<String, String>>()
     private var nb3CompilerWebView: WebView? = null
     private var nb3JsReady: Boolean = false
+    private lateinit var mainWorkspaceFrame: FrameLayout
 
     // 生成页核心控件
     private lateinit var ivStage: ImageView
@@ -174,6 +177,9 @@ class AiRetouchActivity : AppCompatActivity() {
         runCatching {
             val jsCode = assets.open("nb3-presets-data.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
             val wv = WebView(this).apply {
+                visibility = View.INVISIBLE
+                isFocusable = false
+                isFocusableInTouchMode = false
                 settings.javaScriptEnabled = true
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, url: String?) {
@@ -187,6 +193,9 @@ class AiRetouchActivity : AppCompatActivity() {
                     "UTF-8",
                     null
                 )
+            }
+            if (::mainWorkspaceFrame.isInitialized) {
+                mainWorkspaceFrame.addView(wv, FrameLayout.LayoutParams(1, 1))
             }
             nb3CompilerWebView = wv
         }
@@ -260,6 +269,7 @@ class AiRetouchActivity : AppCompatActivity() {
         val mainFrame = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor(CyberUi.BG))
         }
+        mainWorkspaceFrame = mainFrame
         val vQuick = buildQuickTab()
         val vImg = buildImg2ImgTab()
         val vGal = buildGalleryTab()
@@ -341,8 +351,14 @@ class AiRetouchActivity : AppCompatActivity() {
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            // 阻止进入快速页或刷新控件时自动把焦点落到下方 EditText，
+            // 避免拖动上方滑块触发 relayout 时 ScrollView 自动滚回下方输入框。
+            isFocusable = true
+            isFocusableInTouchMode = true
+            descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
             setPadding(CyberUi.dp(10), CyberUi.dp(10), CyberUi.dp(10), CyberUi.dp(24))
         }
+        quickRootCol = col
 
         // ---- 1. 画面（双击全屏缩放 · 长按切换原图/生成图） ----
         val stageCard = LinearLayout(this).apply {
@@ -495,6 +511,10 @@ class AiRetouchActivity : AppCompatActivity() {
             setHintTextColor(Color.parseColor(CyberUi.MUTED))
             background = CyberUi.box(this@AiRetouchActivity, CyberUi.BG, CyberUi.BORDER, 8)
             setPadding(CyberUi.dp(9), CyberUi.dp(7), CyberUi.dp(9), CyberUi.dp(7))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
         intentCard.addView(etQuickExtra)
         col.addView(intentCard)
@@ -624,12 +644,22 @@ class AiRetouchActivity : AppCompatActivity() {
         }
     }
 
-    private fun compileQuickPromptAsync(onCompiled: (String) -> Unit) {
+    private fun compileQuickPromptAsync(attempt: Int = 0, onCompiled: (String) -> Unit) {
         val preset = selectedQuickPreset
         val extra = etQuickExtra.text?.toString()?.trim().orEmpty()
         val wv = nb3CompilerWebView
-        if (preset == null || wv == null || !nb3JsReady) {
+        if (preset == null || wv == null) {
             onCompiled(buildQuickComposedPrompt())
+            return
+        }
+        // WebView 首次 loadDataWithBaseURL 可能尚未触发 onPageFinished；短暂等待重试，
+        // 避免在 JS 未就绪时静默回退为空提示词导致「选完预设调完滑块却不出图」。
+        if (!nb3JsReady) {
+            if (attempt < 30) {
+                wv.postDelayed({ compileQuickPromptAsync(attempt + 1, onCompiled) }, 80L)
+            } else {
+                onCompiled(buildQuickComposedPrompt())
+            }
             return
         }
         val pMap = quickParamValues.getOrPut(preset.id) {
@@ -641,12 +671,37 @@ class AiRetouchActivity : AppCompatActivity() {
         val pJson = JSONObject().apply { pMap.forEach { (k, v) -> put(k, v) } }.toString()
         val fJson = JSONObject().apply { fMap.forEach { (k, v) -> put(k, v) } }.toString()
         val idJson = JSONObject.quote(preset.id)
-        val js = "(function(){try{return window.LuminaNb3PresetsData.compileNb3Prompt($idJson,$pJson,$fJson)||'';}catch(e){return '';}})()"
+        // 正确桥接 LuminaNb3PresetsData：按 id 找到真实 preset 对象，再用官方
+        // compileNb3Prompt(preset, NB3_MARKER, parseParams, parseFields) 编译。
+        // 旧实现把 id/参数/填空直接当成它的 4 个入参，签名不符导致恒返回 null。
+        val js = """
+            (function(){
+              try{
+                var D=window.LuminaNb3PresetsData;
+                if(!D||typeof D.compileNb3Prompt!=='function') return '__NB3_NOT_READY__';
+                var id=$idJson, P=$pJson, F=$fJson, arr=D.PRESETS||[], preset=null;
+                for(var i=0;i<arr.length;i++){ if(arr[i]&&arr[i].id===id){ preset=arr[i]; break; } }
+                if(!preset) return '';
+                var pp=[],ff=[],k;
+                for(k in P){ if(Object.prototype.hasOwnProperty.call(P,k)) pp.push({name:k,value:Number(P[k])||0}); }
+                for(k in F){ if(Object.prototype.hasOwnProperty.call(F,k)) ff.push({name:k,value:(F[k]==null?'':String(F[k]))}); }
+                var out=D.compileNb3Prompt(preset, D.NB3_MARKER,
+                  function(){ return {params: pp}; },
+                  function(){ return ff; });
+                return out||'';
+              }catch(e){ return ''; }
+            })()
+        """.trimIndent()
         wv.evaluateJavascript(js) { rawResult ->
             val decoded = runCatching {
                 if (rawResult == null || rawResult == "null") "" else JSONObject("{\"v\":$rawResult}").optString("v", "")
             }.getOrDefault("").trim()
-            val core = decoded.ifEmpty { preset.prompt.trim() }
+            if (decoded == "__NB3_NOT_READY__" && attempt < 30) {
+                wv.postDelayed({ compileQuickPromptAsync(attempt + 1, onCompiled) }, 80L)
+                return@evaluateJavascript
+            }
+            val cleanDecoded = if (decoded == "__NB3_NOT_READY__") "" else decoded
+            val core = cleanDecoded.ifEmpty { preset.prompt.trim() }
             val full = when {
                 core.isNotEmpty() && extra.isNotEmpty() -> "$core\n\nAdditional instructions: $extra"
                 extra.isNotEmpty() -> extra
@@ -705,6 +760,10 @@ class AiRetouchActivity : AppCompatActivity() {
                 setHintTextColor(Color.parseColor(CyberUi.MUTED))
                 background = CyberUi.box(this@AiRetouchActivity, CyberUi.SURFACE, CyberUi.BORDER, 8)
                 setPadding(CyberUi.dp(9), CyberUi.dp(6), CyberUi.dp(9), CyberUi.dp(6))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
                 addTextChangedListener(object : TextWatcher {
                     override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                     override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -752,22 +811,70 @@ class AiRetouchActivity : AppCompatActivity() {
             val tvVal = TextView(this).apply {
                 text = if (pctInit == 0) "关闭" else "$pctInit%"
                 textSize = 11.5f; typeface = Typeface.MONOSPACE
+                gravity = Gravity.END
+                isSingleLine = true
                 setTextColor(Color.parseColor(if (pctInit == 0) CyberUi.MUTED else CyberUi.CYAN))
+                // 固定宽度：拖动时「关闭」↔「100%」宽度不变，彻底杜绝触发 ScrollView relayout 跳动
+                layoutParams = LinearLayout.LayoutParams(CyberUi.dp(50), ViewGroup.LayoutParams.WRAP_CONTENT)
             }
             pRow.addView(tvVal)
             card.addView(pRow)
 
+            val cyanTint = ColorStateList.valueOf(Color.parseColor(CyberUi.CYAN))
+            val trackBgTint = ColorStateList.valueOf(Color.parseColor(CyberUi.BORDER))
             val sb = SeekBar(this).apply {
                 max = 100
                 progress = pctInit
+                // 关键修复 1：必须显式 MATCH_PARENT 宽度（垂直 LinearLayout 默认 WRAP_CONTENT 会导致
+                // SeekBar 轨道缩窄、滑块与手指严重错位），且关闭 splitTrack 防止圆点与轨道错层。
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+                splitTrack = false
+                minimumHeight = CyberUi.dp(40)
+                setPadding(CyberUi.dp(12), CyberUi.dp(10), CyberUi.dp(12), CyberUi.dp(10))
+                thumbTintList = cyanTint
+                progressTintList = cyanTint
+                progressBackgroundTintList = trackBgTint
+                // 关键修复 2：按下/拖动时清除下方 EditText 焦点并禁止 ScrollView 拦截手势，
+                // 彻底消除「划上来的滑块条一拖动就自己滚回下面」的聚焦回弹与手势抢占问题。
+                isFocusable = false
+                isFocusableInTouchMode = false
+                setOnTouchListener { v, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            val focused = currentFocus
+                            if (focused is EditText) {
+                                focused.clearFocus()
+                                if (::quickRootCol.isInitialized) quickRootCol.requestFocus()
+                            }
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                        MotionEvent.ACTION_MOVE ->
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                            v.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
+                    false
+                }
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                         pMap[param.key] = progress / 100.0
                         tvVal.text = if (progress == 0) "关闭" else "$progress%"
                         tvVal.setTextColor(Color.parseColor(if (progress == 0) CyberUi.MUTED else CyberUi.CYAN))
                     }
-                    override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                    override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                        val focused = currentFocus
+                        if (focused is EditText) {
+                            focused.clearFocus()
+                            if (::quickRootCol.isInitialized) quickRootCol.requestFocus()
+                        }
+                        seekBar?.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                        seekBar?.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
                 })
             }
             card.addView(sb)
@@ -1886,8 +1993,9 @@ class AiRetouchActivity : AppCompatActivity() {
         }
         if (fromQuick) {
             compileQuickPromptAsync { compiled ->
+                if (busy.get()) return@compileQuickPromptAsync
                 if (compiled.isBlank()) {
-                    Toast.makeText(this, "请输入提示词或选预设", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "当前参数滑块均为关闭，请调高至少一项滑块或填写补充要求", Toast.LENGTH_SHORT).show()
                 } else {
                     executeRenderWithPrompt(src, compiled, count = 1)
                 }

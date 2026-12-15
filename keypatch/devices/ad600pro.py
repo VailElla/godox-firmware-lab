@@ -191,8 +191,17 @@ def _effective_power_mode(norm_opts: dict) -> str | None:
     return None
 
 
-def _ad600_orig_bytes(va: int, length: int, *, allow_missing: bool = False) -> bytes:
+_AD600_ORIG_PAY_CACHE: bytes | None = None
+
+
+def _ad600_orig_bytes(va: int, length: int, *, allow_missing: bool = False, orig_dfu: bytes | None = None) -> bytes:
+    global _AD600_ORIG_PAY_CACHE
     import dfuse
+    if orig_dfu is not None:
+        _AD600_ORIG_PAY_CACHE = dfuse.unpack_dfu(orig_dfu)["targets"][0]["elements"][0]["data"]
+    if _AD600_ORIG_PAY_CACHE is not None:
+        off = va - fam.BASE
+        return _AD600_ORIG_PAY_CACHE[off:off + length]
     root = os.environ.get("GODOX_DATA_DIR") or os.path.dirname(_KEYPATCH_DIR)
     fw_path = os.path.join(root, DEVICE["image"])
     if not os.path.isfile(fw_path):
@@ -200,9 +209,9 @@ def _ad600_orig_bytes(va: int, length: int, *, allow_missing: bool = False) -> b
             return b""
         raise FileNotFoundError(f"缺少 AD600Pro 原厂固件: {fw_path}")
     with open(fw_path, "rb") as f:
-        pay = dfuse.unpack_dfu(f.read())["targets"][0]["elements"][0]["data"]
+        _AD600_ORIG_PAY_CACHE = dfuse.unpack_dfu(f.read())["targets"][0]["elements"][0]["data"]
     off = va - fam.BASE
-    return pay[off:off + length]
+    return _AD600_ORIG_PAY_CACHE[off:off + length]
 
 
 # ---------------------------------------------------------------------------
@@ -2187,20 +2196,20 @@ def _ad600pro_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: by
     return results
 
 
-def _build_ar_spec(*, allow_missing: bool = False) -> fam.Cc2500ArSpec:
+def _build_ar_spec(*, allow_missing: bool = False, orig_dfu: bytes | None = None) -> fam.Cc2500ArSpec:
     return fam.Cc2500ArSpec(
         role="rx",
         ar_ram=0x20001840,
         cc_init_va=0x0800DED6,
-        orig_cc_init=_ad600_orig_bytes(0x0800DED6, 376, allow_missing=allow_missing),
+        orig_cc_init=_ad600_orig_bytes(0x0800DED6, 376, allow_missing=allow_missing, orig_dfu=orig_dfu),
         set_ch_va=0x0800CA88,
-        orig_set_ch=_ad600_orig_bytes(0x0800CA88, 60, allow_missing=allow_missing),
+        orig_set_ch=_ad600_orig_bytes(0x0800CA88, 60, allow_missing=allow_missing, orig_dfu=orig_dfu),
         freq_tbl_va=0x08013922,
         spi_wr_va=0x0800E1E8,
         spi_rd_va=0x0800E1A4,
-        orig_write_reg=_ad600_orig_bytes(0x0800E10E, 12, allow_missing=allow_missing),
+        orig_write_reg=_ad600_orig_bytes(0x0800E10E, 12, allow_missing=allow_missing, orig_dfu=orig_dfu),
         cave2_va=_ERR_CAVE2_VA,
-        orig_cave2=_ad600_orig_bytes(_ERR_CAVE2_VA, _ERR_DISP_END - _ERR_CAVE2_VA, allow_missing=allow_missing),
+        orig_cave2=_ad600_orig_bytes(_ERR_CAVE2_VA, _ERR_DISP_END - _ERR_CAVE2_VA, allow_missing=allow_missing, orig_dfu=orig_dfu),
         rx_fifo_va=0x0800E07C,
         arm_1a_va=0x0800C29E,
         arm_1a_mode="r4_r3_mov1",
@@ -2251,16 +2260,16 @@ SPEC = fam.ModelSpec(
 )
 
 
-def _ensure_ar_spec() -> None:
+def _ensure_ar_spec(orig_dfu: bytes | None = None) -> None:
     global AR_SPEC, SPEC
     if not AR_SPEC.orig_cc_init:
         from dataclasses import replace
-        AR_SPEC = _build_ar_spec(allow_missing=False)
+        AR_SPEC = _build_ar_spec(allow_missing=False, orig_dfu=orig_dfu)
         SPEC = replace(SPEC, ar_spec=AR_SPEC)
 
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    _ensure_ar_spec()
+    _ensure_ar_spec(orig_dfu=data)
     return fam.apply_model(SPEC, data, key, options=options)
 
 

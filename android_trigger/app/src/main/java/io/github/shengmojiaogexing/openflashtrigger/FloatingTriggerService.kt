@@ -53,6 +53,9 @@ class FloatingTriggerService : Service() {
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private val worker = Executors.newSingleThreadExecutor()
     private val sweeping = AtomicBoolean(false)
+    private val shotLock = AtomicBoolean(false)
+    @Volatile
+    private var lastShotElapsedMs: Long = 0L
 
     @Volatile
     private var cachedBaseline: SyncAnalyzer.ZoneMetrics? = null
@@ -667,13 +670,83 @@ class FloatingTriggerService : Service() {
         }
     }
 
+    private fun setOverlaysTouchable(touchable: Boolean) {
+        fun applyFlag(v: View?, lp: WindowManager.LayoutParams?) {
+            if (v == null || lp == null || !v.isAttachedToWindow) return
+            val newFlags = if (touchable) {
+                lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            } else {
+                lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }
+            if (newFlags != lp.flags) {
+                lp.flags = newFlags
+                runCatching { wm.updateViewLayout(v, lp) }
+            }
+        }
+        applyFlag(bigShutterView, if (::bigShutterParams.isInitialized) bigShutterParams else null)
+        applyFlag(panelView, if (::panelParams.isInitialized) panelParams else null)
+    }
+
+    /**
+     * 穿透式无障碍快门点击（修复 Issue #27）：
+     * 注入点击前临时给悬浮快门球与悬浮面板加上 FLAG_NOT_TOUCHABLE，确保即使用户把悬浮球直接
+     * 叠在系统相机快门正上方，无障碍手势也能 100% 穿透命中下层真实相机快门，绝不会误点自身导致
+     * 递归自激连闪或 FIRED (NO MEDIA)。手势完成/取消或 450ms 超时兜底后自动恢复可触控。
+     */
+    private fun tapShutterPassthrough(
+        acc: ShutterAccessibilityService,
+        sx: Float,
+        sy: Float,
+        onCompleted: (() -> Unit)? = null,
+        onCancelled: (() -> Unit)? = null
+    ): Boolean {
+        val restored = AtomicBoolean(false)
+        val restore = {
+            if (restored.compareAndSet(false, true)) {
+                val host = panelView ?: bigShutterView
+                if (host != null) {
+                    host.post { setOverlaysTouchable(true) }
+                } else {
+                    setOverlaysTouchable(true)
+                }
+            }
+        }
+        setOverlaysTouchable(false)
+        val dispatched = acc.tapShutter(
+            sx,
+            sy,
+            onCompleted = {
+                restore()
+                onCompleted?.invoke()
+            },
+            onCancelled = {
+                restore()
+                onCancelled?.invoke()
+            }
+        )
+        if (!dispatched) {
+            restore()
+        } else {
+            scheduler.schedule({ restore() }, 450L, TimeUnit.MILLISECONDS)
+        }
+        return dispatched
+    }
+
     private fun triggerSyncedShot() {
         if (sweeping.get()) {
             setDiag("SWEEPING...", CyberUi.AMBER)
             return
         }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastShotElapsedMs < 350L || !shotLock.compareAndSet(false, true)) {
+            return
+        }
+        lastShotElapsedMs = now
+        val releaseLock = { shotLock.set(false) }
+
         val acc = ShutterAccessibilityService.instance
         if (acc == null) {
+            releaseLock()
             setDiag("NEED ACCESSIBILITY", CyberUi.RED)
             return
         }
@@ -683,11 +756,23 @@ class FloatingTriggerService : Service() {
         val curDelay = delayMs.toLong()
         setDiag("${if (land) "H" else "V"}(${sx.toInt()},${sy.toInt()}) Δt=${curDelay}ms", CyberUi.AMBER)
 
-        val dispatched = acc.tapShutter(sx, sy, onCancelled = { setDiag("GESTURE CANCELLED", CyberUi.RED) })
+        val dispatched = tapShutterPassthrough(
+            acc,
+            sx,
+            sy,
+            onCancelled = {
+                releaseLock()
+                setDiag("GESTURE CANCELLED", CyberUi.RED)
+            }
+        )
         if (!dispatched) {
+            releaseLock()
             setDiag("TAP FAILED", CyberUi.RED)
             return
         }
+
+        // 兜底释放防重入锁，避免用户短时间内重复误触或异常自激连闪
+        scheduler.schedule({ releaseLock() }, (curDelay + 350L).coerceAtLeast(400L), TimeUnit.MILLISECONDS)
 
         scheduler.schedule({
             val ok = TriggerHub.fire(1)
@@ -752,7 +837,7 @@ class FloatingTriggerService : Service() {
             val latch = CountDownLatch(1)
             var dispatched = false
             panelView?.post {
-                dispatched = acc.tapShutter(sx, sy)
+                dispatched = tapShutterPassthrough(acc, sx, sy)
                 if (dispatched && fireTimesMs.isNotEmpty()) {
                     val lastIdx = fireTimesMs.lastIndex
                     fireTimesMs.forEachIndexed { idx, tMs ->
