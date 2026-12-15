@@ -16,6 +16,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,7 @@ import unittest
 import urllib.error
 import urllib.request
 import zipfile
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUDIO = os.path.dirname(HERE)
@@ -311,6 +313,58 @@ class StudioApiTest(unittest.TestCase):
             self.assertEqual(status, 400)
             self.assertIn("sha256", parsed_bad["error"])
             self.assertIn("expected", parsed_bad)
+
+    def test_upload_readonly_firmware_posix(self):
+        """POSIX：目标固件为只读（0o444）时上传成功且仍可读、可立即构建；替换失败也不得损坏读位。
+
+        回归点：旧实现直接 ``os.chmod(dst, stat.S_IWRITE)``（POSIX 上 = 0o200），把原厂
+        固件改成「只写不可读」。若随后的 ``os.replace`` 失败（磁盘/权限/占用等），
+        固件读位已永久丢失，该设备再也无法构建。
+        """
+        if os.name == "nt":
+            self.skipTest("POSIX 权限位语义测试（Windows 只读属性行为不同）")
+        self._require_ready()
+        device_id = self.ready_ids[0]
+        info = self.devices[device_id]
+        dst = os.path.join(REPO, info["firmware"]["path"].replace("/", os.sep))
+        with open(dst, "rb") as fh:
+            original = fh.read()
+        orig_mode = stat.S_IMODE(os.stat(dst).st_mode)
+        headers = {"Content-Type": "application/octet-stream",
+                   "X-Filename": os.path.basename(dst)}
+        try:
+            # 1) 正常路径：只读固件上传成功，上传后仍可读、带写位，设备立即可用
+            os.chmod(dst, 0o444)
+            status, parsed, _, _ = jrequest(
+                self.port, "/api/firmware/upload?device=" + device_id, "POST",
+                data=original, headers=headers, timeout=60)
+            self.assertEqual(status, 200, parsed)
+            self.assertEqual(parsed["sha256"], info["firmware"]["sha256"])
+            mode = stat.S_IMODE(os.stat(dst).st_mode)
+            self.assertEqual(mode & 0o400, 0o400, "上传后固件丢失属主读位: %o" % mode)
+            self.assertEqual(mode & 0o200, 0o200, "上传后固件缺属主写位: %o" % mode)
+            with open(dst, "rb") as fh:
+                self.assertEqual(fh.read(), original)
+            status, parsed_dev, _, _ = jrequest(self.port, "/api/devices")
+            self.assertEqual(status, 200, parsed_dev)
+            row = next(d for d in parsed_dev["devices"] if d["id"] == device_id)
+            self.assertTrue(row["firmware"]["matches"],
+                            "上传只读固件后设备应仍可读且匹配原厂 sha256")
+            # 2) 替换失败路径：返回 500，但只读固件的读位不得被破坏（旧实现会变 0o200）
+            os.chmod(dst, 0o444)
+            with mock.patch.object(studio_server.os, "replace",
+                                   side_effect=OSError("simulated replace failure")):
+                status, parsed_fail, _, _ = jrequest(
+                    self.port, "/api/firmware/upload?device=" + device_id, "POST",
+                    data=original, headers=headers, timeout=60)
+            self.assertEqual(status, 500, parsed_fail)
+            mode = stat.S_IMODE(os.stat(dst).st_mode)
+            self.assertEqual(mode & 0o400, 0o400,
+                             "替换失败后只读固件丢失读位（被改成只写不可读）: %o" % mode)
+            with open(dst, "rb") as fh:
+                self.assertEqual(fh.read(), original)
+        finally:
+            os.chmod(dst, orig_mode)
 
     # --------------------------------------------------------------- static
     def test_static_index(self):
