@@ -24,6 +24,7 @@ import unittest
 import urllib.error
 import urllib.request
 import zipfile
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUDIO = os.path.dirname(HERE)
@@ -353,13 +354,44 @@ class StudioApiTest(unittest.TestCase):
 
         x3c_item = next((it for it in x3u["items"] if it.get("model") == "x3c"), None)
         self.assertIsNotNone(x3c_item)
-        status, bin_raw, _ = request(self.port, "/api/x3-usb/download/x3c")
-        if x3c_item.get("available"):
+        status, bin_raw, _ = request(self.port, x3c_item["download"])
+        # available 只表示已有成品。原厂固件就绪时，首次下载会即时生成。
+        if x3c_item["available"] or "x3c" in self.ready_ids:
             self.assertEqual(status, 200)
             self.assertEqual(len(bin_raw), 1021468)
         else:
-            # CI 仓库不含原厂固件，无本地预生成固件时接口应明确返回 404
             self.assertEqual(status, 404)
+
+    def test_x3_usb_download_on_demand(self):
+        import x3_usb_trigger
+
+        def x3c_item():
+            status, data, _, _ = jrequest(self.port, "/api/x3-usb/list")
+            self.assertEqual(status, 200)
+            return next(it for it in data["items"] if it["model"] == "x3c")
+
+        # 隔离原厂文件和生成目录，让无固件的 CI 也能覆盖首次下载与缓存命中。
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(studio_server, "REPO", tmp),
+            patch.object(studio_server, "KEYPATCH_DIR", tmp),
+            patch.object(x3_usb_trigger, "apply_patch", return_value=(b"usb", {})) as generate,
+        ):
+            item = x3c_item()
+            self.assertFalse(item["available"])
+            url = item["download"]
+            self.assertEqual(request(self.port, url)[0], 404)
+
+            src = studio_server._resolve(x3_usb_trigger.SPECS["x3c"].fw_relpath)
+            studio_server.common.write_file(src, b"stock")
+            self.assertFalse(x3c_item()["available"])
+            self.assertEqual(request(self.port, url)[:2], (200, b"usb"))
+
+            cached = x3c_item()
+            self.assertTrue(cached["available"])
+            self.assertEqual(cached["sha256"], studio_server._sha256(b"usb"))
+            self.assertEqual(request(self.port, url)[:2], (200, b"usb"))
+            generate.assert_called_once_with(b"stock", "x3c")
 
     def test_ble_bridge_amaran_pano60c_control_and_import_db(self):
         status, info, _, _ = jrequest(self.port, "/api/ble/status")
