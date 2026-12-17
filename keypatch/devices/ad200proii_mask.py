@@ -3540,8 +3540,10 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
     def check(ok, msg):
         res.append((bool(ok), msg))
 
+    check(len(patched) == ORIGINAL_SIZE, f"固件长度 {len(patched)} 字节（应为 {ORIGINAL_SIZE}）")
+    if len(patched) != ORIGINAL_SIZE:
+        return res
     patches, _ = _build_all_patches(key, opts)
-    check(len(patched) == ORIGINAL_SIZE, "长度 %d 字节，与原厂一致" % len(patched))
     check(patched[_off(HEAD_ADDR):_off(HEAD_ADDR) + HEAD_SIZE] == build_head(),
           "0x%08X 处 10 B 跳转正确" % HEAD_ADDR)
     check(patched[_off(CAVE_ADDR):_off(CAVE_ADDR) + SYNC_CAVE_SIZE] == build_sync_cave(key),
@@ -3559,6 +3561,8 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
     except FileNotFoundError:
         check(True, "提示: 本地未放置原厂镜像 %s，跳过与原厂逐字节比对" % DEVICE["image"])
     if orig is not None:
+        if hashlib.sha256(orig).hexdigest() != IMAGE_SHA256:
+            return res + [(False, "原厂固件 SHA-256 不匹配")]
         check(patched[_off(TAIL_ADDR):_off(TAIL_ADDR) + TAIL_SIZE]
               == orig[_off(TAIL_ADDR):_off(TAIL_ADDR) + TAIL_SIZE],
               "同步函数体 0x%08X 起 %d B 与原厂一致" % (TAIL_ADDR, TAIL_SIZE))
@@ -3578,6 +3582,9 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
         for va, b, _ in patches:
             allowed.update(range(_off(va), _off(va) + len(b)))
         check(diff <= allowed, "全镜像差异 %d 字节，全部落在已登记补丁区" % len(diff))
+
+    if not all(ok for ok, _ in res):
+        return res
 
     # 真实 LVGL 子集字库缺字审计（含 fallback 链，零豆腐块）
     req_menu = "KEY模式开关OnfV9.12Flash闪光/0123456789" + ("抗重放AR-ONATK" if anti_replay else "")

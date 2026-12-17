@@ -649,17 +649,24 @@ def build_sync_function(key: int, anti_replay: bool = False,
     return blob
 
 
+def _power_limit(use_512: bool, use_1024: bool, use_8192: bool) -> int:
+    if use_8192:
+        return ext_8192.PWR_MIN_8192
+    return 0x64 if use_1024 else (0x5A if use_512 else 0x50)
+
+
 def _build_cave(unlock_512: bool, ui_redesign: bool,
                 unlock_1024: bool = False,
                 overdrive_11: bool = False,
-                ar_atk_ui_addr: int | None = None) -> tuple[bytes, dict[str, int]]:
-    """在无损等价表代码洞 0x0800D18C (<=646B) 汇编 4 灯头统一查表(含原厂 F8 色温)+F9 KEY+Flash+1/1024+1.1/1+UI。"""
-    use_1024 = bool(unlock_1024)
+                ar_atk_ui_addr: int | None = None,
+                unlock_8192: bool = False) -> tuple[bytes, dict[str, int]]:
+    """在同一段 646 B 空间内生成四灯头查表、功率、F9 和显示逻辑。"""
+    use_1024 = unlock_8192 or bool(unlock_1024)
     use_512 = use_1024 or bool(unlock_512)
     use_od11 = bool(overdrive_11)
-    max_pwr = 0x64 if use_1024 else (0x5A if use_512 else 0x50)
+    max_pwr = _power_limit(use_512, use_1024, unlock_8192)
     min_us = 42 if use_1024 else (52 if use_512 else 65)
-    max_q = 10 if use_1024 else (9 if use_512 else 8)
+    max_q = max_pwr // 10
     ttl_addr = 0x0800D922 if use_1024 else (0x0800D936 if use_512 else 0x0800D94A)
 
     a = _Asm(CAVE_BASE)
@@ -750,6 +757,19 @@ def _build_cave(unlock_512: bool, ui_redesign: bool,
     a.muls(3, 2)                         # r3 = head * 202
     a.ldr_lbl(1, "lit_ttl_tbl")          # 0x0800D922 / 0x0800D936 / 0x0800D94A
     a.adds_r(1, 1, 3)
+    if unlock_8192:
+        # 最高索引从 100 移到 130。原表仍有 101 项，前三档沿用扩展版插值。
+        a.cmp_imm(0, 30)
+        a.branch("bhs", "lp_table")
+        a.ldrh_i(2, 1, 0)
+        a.lsls_i(0, 0, 1)
+        a.adds_i8(0, 68)
+        a.muls(0, 2)
+        a.lsrs_i(0, 0, 7)
+        a.pop([4], pc=False)
+        a.bx_lr()
+        a.label("lp_table")
+        a.subs_i8(0, 30)
     a.lsls_i(0, 0, 1)
     a.ldrh_r(0, 1, 0)
     a.cmp_imm(0, min_us)                 # IGBT 最短脉宽下限保护 (42/52/65µs)
@@ -840,9 +860,10 @@ def _build_cave(unlock_512: bool, ui_redesign: bool,
             a.label("md_slash")
             if not use_1024:
                 a.adds_i(0, 0, 1 if use_512 else 2)  # 512 基数->1..10; 256 基数->2..10
-            a.cmp_imm(0, 10)
+            last_digit = 13 if unlock_8192 else 10
+            a.cmp_imm(0, last_digit)
             a.branch("bls", "md_ok")
-            a.movs(0, 10)
+            a.movs(0, last_digit)
             a.label("md_ok")
             a.mov(4, 0)
             a.movs(0, 3)
@@ -1025,6 +1046,8 @@ def _build_cave(unlock_512: bool, ui_redesign: bool,
             for v in (8500, 8200, 8700, 8700):
                 a.emit(struct.pack("<H", v))
         a.label("tbl_denom")
+        if unlock_8192:
+            a.raw(bytes([1, 9, 2,  0, 9, 6,  0, 4, 8]))  # 三位段码：192、096、048
         a.raw(bytes([
             0, 2, 4,  5, 1, 2,  2, 5, 6,  1, 2, 8,  6, 4, 0,  3, 2, 0,
             1, 6, 0,  8, 0, 0,  4, 0, 0,  2, 0, 0,  1, 0, 0,
@@ -1572,34 +1595,37 @@ def _build_cave2() -> tuple[bytes, dict[str, int]]:
     return blob, dict(a.labels)
 
 
-def _resolve_flags(full: bool, options: dict | None) -> tuple[bool, bool, bool, bool, bool]:
-    """解析 (unlock_512, unlock_1024, ui_redesign, overdrive_11, anti_replay)；full=False 时均关闭。"""
+def _resolve_flags(full: bool, options: dict | None) -> tuple[bool, bool, bool, bool, bool, bool]:
+    """1/8192 包含 1/512 与 1/1024，最高功率、界面和抗重放仍分别由用户选择。"""
     if not full:
-        return False, False, False, False, False
+        return False, False, False, False, False, False
     opts = common.normalize_options(DEVICE, options)
+    low = opts["unlock_8192"]
     return (
-        bool(opts["unlock_512"]),
-        bool(opts["unlock_1024"]),
+        low or opts["unlock_512"],
+        low or opts["unlock_1024"],
         bool(opts["ui_redesign"]),
         bool(opts["overdrive_11"]) and opts.get("overdrive_level") != "off",
         bool(opts["anti_replay"]),
+        low,
     )
 
 
 def _extra_patch_list(key: int, full: bool, unlock_512: bool, ui_redesign: bool,
                       unlock_1024: bool = False,
                       overdrive_11: bool = False,
-                      anti_replay: bool = False) -> tuple[list[tuple[int, bytes, bytes, str]], int | None]:
+                      anti_replay: bool = False,
+                      unlock_8192: bool = False) -> tuple[list[tuple[int, bytes, bytes, str]], int | None]:
     """构造除 SYNC_FUNC 与即时生效 hook 之外的全部补丁项，返回 (patches, sync0_mode_addr)。"""
     if not full:
         return [], None
-    use_1024 = bool(unlock_1024)
+    use_1024 = unlock_8192 or bool(unlock_1024)
     use_512 = use_1024 or bool(unlock_512)
     use_od11 = bool(overdrive_11)
     use_ar = bool(anti_replay)
-    max_pwr = 0x64 if use_1024 else (0x5A if use_512 else 0x50)
+    max_pwr = _power_limit(use_512, use_1024, unlock_8192)
     ttl_addr = 0x0800D922 if use_1024 else (0x0800D936 if use_512 else 0x0800D94A)
-    tag = "1/1024" if use_1024 else ("1/512" if use_512 else "1/256")
+    tag = "1/%d" % (1 << (max_pwr // 10))
 
     ar_cc_blob = b""
     ar_cc_lbl: dict[str, int] = {}
@@ -1622,7 +1648,7 @@ def _extra_patch_list(key: int, full: bool, unlock_512: bool, ui_redesign: bool,
 
     cave_blob, lbl = _build_cave(
         unlock_512, ui_redesign, unlock_1024=unlock_1024, overdrive_11=use_od11,
-        ar_atk_ui_addr=ar_atk_ui_addr,
+        ar_atk_ui_addr=ar_atk_ui_addr, unlock_8192=unlock_8192,
     )
     cave2_blob, lbl2 = _build_cave2()
     cave3_blob, lbl3 = _build_cave3(f9_ar_draw_addr=f9_ar_draw_addr)
@@ -1773,7 +1799,7 @@ def _extra_patch_list(key: int, full: bool, unlock_512: bool, ui_redesign: bool,
         patches.append((
             0x080050DC, bytes.fromhex("10d0012812d0022814d0"), mdisp_hook,
             "M 功率段码分母解码钩子（支持 %s%s）"
-            % ("0.0~0.9 + 1/512..1/2" if use_1024 else ("1/512..1/2" if use_512 else "1/256..1/2"),
+            % (f"{tag}..1/2",
                " + 1.1 满放" if use_od11 else ""),
         ))
         rf_hook = (
@@ -1834,7 +1860,7 @@ def _extra_patch_list(key: int, full: bool, unlock_512: bool, ui_redesign: bool,
             (0x08008224, bytes.fromhex("185c085c"), _t_bl(0x08008224, lbl["thermal_clamp"]),
              "热累计查表越界防护：val>0x50 钳位至 0x50（防越出 81 字节表 0x0800E1FA）"),
             (0x08005C7E, bytes.fromhex("5021081a"), _t_bl(0x08005C7E, lbl3["ct_idx_clamp"]),
-             "F8 稳定色温 HV 电压查表防下溢：1/512..1/1024(pwr>0x50) 钳位至 CT[0] 原厂安全电压"),
+             "F8 稳定色温 HV 电压查表防下溢：pwr>0x50 钳位至 CT[0] 原厂安全电压"),
         ])
 
     if ui_redesign:
@@ -1849,13 +1875,9 @@ def _extra_patch_list(key: int, full: bool, unlock_512: bool, ui_redesign: bool,
 # ---------------------------------------------------------------- apply
 def apply(data: bytes, key: int, full: bool = True,
           options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """把原厂镜像打上 AD200 Pro 私有密钥 + 三层抗重放 + 16 组 + U-9.1 + 1/1024(1/512) + 1.1/1 + 段码屏 UI 补丁。"""
+    """按所选的密钥、抗重放、功率范围和段码屏选项生成 AD200 Pro 补丁。"""
     key = common.validate_key(key)
-    unlock_8192 = bool(full and common.normalize_options(DEVICE, options).get("unlock_8192", False))
-    if unlock_8192:
-        unlock_512, unlock_1024, ui_redesign, overdrive_11, anti_replay = True, True, True, True, True
-    else:
-        unlock_512, unlock_1024, ui_redesign, overdrive_11, anti_replay = _resolve_flags(full, options)
+    unlock_512, unlock_1024, ui_redesign, overdrive_11, anti_replay, unlock_8192 = _resolve_flags(full, options)
 
     if len(data) != ORIGINAL_SIZE:
         raise ValueError("原厂固件长度应为 %d 字节，实际 %d（固件版本不对？）"
@@ -1868,6 +1890,7 @@ def apply(data: bytes, key: int, full: bool = True,
     extra_patches, sync0_mode_addr = _extra_patch_list(
         key, full, unlock_512, ui_redesign,
         unlock_1024=unlock_1024, overdrive_11=overdrive_11, anti_replay=anti_replay,
+        unlock_8192=unlock_8192,
     )
 
     off = _off(SYNC_FUNC)
@@ -1940,11 +1963,8 @@ def apply(data: bytes, key: int, full: bool = True,
             "desc": desc,
         })
     patched = bytes(out)
-    if unlock_8192:
-        patched, log8 = ext_8192.apply_ad200_8192(patched, key)
-        log.extend(log8)
     norm_od = common.normalize_options(DEVICE, options) if full else {}
-    if full and (overdrive_11 or unlock_8192) and norm_od.get("overdrive_level") == "1.3":
+    if full and overdrive_11 and norm_od.get("overdrive_level") == "1.3":
         buf_od = bytearray(patched)
         for desc in ext_8192.apply_ad200_od13(buf_od):
             log.append({"addr": 0x0800B16C, "offset": _off(0x0800B16C),
@@ -2187,7 +2207,7 @@ def _check_cfn_toggle(image: bytes, key: int, handler: int, item: int, value: in
 def _unpatch_all(patched: bytes, key: int = 0x6B21, full: bool = True,
                  options: dict | None = None) -> bytes:
     """把补丁镜像逐字节还原成原厂镜像（用于静态差异及原厂 harness 自证）。"""
-    unlock_512, unlock_1024, ui_redesign, overdrive_11, anti_replay = _resolve_flags(full, options)
+    unlock_512, unlock_1024, ui_redesign, overdrive_11, anti_replay, unlock_8192 = _resolve_flags(full, options)
     buf = bytearray(patched)
     buf[_off(SYNC_FUNC):_off(SYNC_FUNC) + SYNC_FUNC_SIZE] = ORIGINAL_FUNC
     buf[_off(HOOK_ITEM_GATE):_off(HOOK_ITEM_GATE) + len(HOOK_ORIG)] = HOOK_ORIG
@@ -2195,6 +2215,7 @@ def _unpatch_all(patched: bytes, key: int = 0x6B21, full: bool = True,
     extra_patches, _s0 = _extra_patch_list(
         key, full, unlock_512, ui_redesign,
         unlock_1024=unlock_1024, overdrive_11=overdrive_11, anti_replay=anti_replay,
+        unlock_8192=unlock_8192,
     )
     for addr, want, _pat, _desc in extra_patches:
         buf[_off(addr):_off(addr) + len(want)] = want
@@ -2307,13 +2328,14 @@ def verify(patched: bytes, key: int, full: bool = True,
            options: dict | None = None) -> list[tuple[bool, str]]:
     """离线验证 AD200 Pro 补丁：静态字节 + 色温表/.data保护 + Unicorn 全量功能/F8恢复/F9(OFF/On/Ar)/抗重放/16组/版本/越界/段码测试。"""
     key = common.validate_key(key)
+    if len(patched) != ORIGINAL_SIZE:
+        return [(False, "固件长度 %d 字节（应为 %d，原位补丁）" % (len(patched), ORIGINAL_SIZE))]
     if not full:
         eff_full = False
         unlock_512, unlock_1024, ui_redesign, overdrive_11, anti_replay, unlock_8192 = False, False, False, False, False, False
     elif options is not None:
         eff_full = True
-        unlock_512, unlock_1024, ui_redesign, overdrive_11, anti_replay = _resolve_flags(True, options)
-        unlock_8192 = bool(common.normalize_options(DEVICE, options).get("unlock_8192", False))
+        unlock_512, unlock_1024, ui_redesign, overdrive_11, anti_replay, unlock_8192 = _resolve_flags(True, options)
     else:
         eff_full = (bytes(patched[_off(0x08004604):_off(0x08004604) + 2]) == bytes.fromhex("0820"))
         if eff_full:
@@ -2326,29 +2348,37 @@ def verify(patched: bytes, key: int, full: bool = True,
             anti_replay = (patched[_off(CFN_MAX_TABLE_ADDR + FLAG_IDX)] == KEY_FLAG_AR_VALUE)
         else:
             unlock_512, unlock_1024, ui_redesign, overdrive_11, anti_replay, unlock_8192 = False, False, False, False, False, False
-    if unlock_8192:
-        res8 = [(len(patched) == ORIGINAL_SIZE,
-                 "固件长度 %d 字节（应为 %d，原位补丁）" % (len(patched), ORIGINAL_SIZE))]
-        res8.extend(ext_8192.verify_ad200_8192(patched))
-        return res8
     if eff_full:
         is_od13, patched_chk, od13_res = ext_8192.check_and_revert_ad200_od13(patched)
+        if options is not None:
+            want_od13 = overdrive_11 and common.normalize_options(DEVICE, options)["overdrive_level"] == "1.3"
+            if is_od13 != want_od13:
+                return [(False, "最高功率档与选项不一致")]
         if is_od13:
+            if not all(ok for ok, _ in od13_res):
+                return od13_res
             base_opts = {
                 "unlock_512": unlock_512,
                 "unlock_1024": unlock_1024,
+                "unlock_8192": unlock_8192,
                 "ui_redesign": ui_redesign,
                 "overdrive_11": True,
                 "anti_replay": anti_replay,
                 "overdrive_level": "1.1",
             }
-            return verify(patched_chk, key, full=True, options=base_opts) + od13_res
+            results = verify(patched_chk, key, full=True, options=base_opts) + od13_res
+            if unlock_8192 and all(ok for ok, _ in results):
+                results.extend(ext_8192.verify_ad200_8192(patched, overdrive_11=True))
+            return results
     use_1024 = unlock_1024
     use_512 = use_1024 or unlock_512
     use_od11 = overdrive_11
+    max_pwr = _power_limit(use_512, use_1024, unlock_8192)
+    min_us = {0x50: 65, 0x5A: 52, 0x64: 42, 0x82: 22}[max_pwr]
     eff_opts = {
         "unlock_512": unlock_512,
         "unlock_1024": unlock_1024,
+        "unlock_8192": unlock_8192,
         "ui_redesign": ui_redesign,
         "overdrive_11": overdrive_11,
         "anti_replay": anti_replay,
@@ -2358,8 +2388,6 @@ def verify(patched: bytes, key: int, full: bool = True,
     # 1) 长度不变
     results.append((len(patched) == ORIGINAL_SIZE,
                     "固件长度 %d 字节（应为 %d，原位补丁）" % (len(patched), ORIGINAL_SIZE)))
-    if len(patched) != ORIGINAL_SIZE:
-        return results
 
     off = _off(SYNC_FUNC)
 
@@ -2367,6 +2395,7 @@ def verify(patched: bytes, key: int, full: bool = True,
     extra_patches, sync0_mode_addr = _extra_patch_list(
         key, eff_full, unlock_512, ui_redesign,
         unlock_1024=unlock_1024, overdrive_11=overdrive_11, anti_replay=anti_replay,
+        unlock_8192=unlock_8192,
     )
     blob = build_sync_function(key, anti_replay=anti_replay, sync0_mode_addr=sync0_mode_addr)
     got = patched[off:off + SYNC_FUNC_SIZE]
@@ -2424,11 +2453,16 @@ def verify(patched: bytes, key: int, full: bool = True,
 
     # 6) 与原厂差异只落在补丁区
     orig = _unpatch_all(patched, key=key, full=eff_full, options=eff_opts)
+    results.append((hashlib.sha256(orig).hexdigest() == DEVICE["sha256"], "还原全部补丁后匹配原厂 SHA-256"))
     diffs = [i for i in range(len(patched)) if patched[i] != orig[i]]
     outside = [i for i in diffs if i not in allowed]
     results.append((not outside,
                     "与原厂差异 %d 字节，全部落在补丁区（区外 %d 处）"
                     % (len(diffs), len(outside))))
+    if not all(ok for ok, _ in results):
+        return results
+    if unlock_8192:
+        results.extend(ext_8192.verify_ad200_8192(patched, overdrive_11=overdrive_11))
 
     # 7) Unicorn 调用级功能测试
     try:
@@ -2519,9 +2553,9 @@ def verify(patched: bytes, key: int, full: bool = True,
         v_ct_on = _uc_level_lookup(patched, color_flag=1, pwr=0x28, key_flag=1)
         v_ct_off = _uc_level_lookup(patched, color_flag=0, pwr=0x28, key_flag=1)
         v_orig_ct = _uc_level_lookup(orig, color_flag=1, pwr=0x28, key_flag=0)
-        # F8 COLOR=ON 下 1/1024(0x64) 必须安全回落 TTL(42µs) 不下溢，1.1/1(OD=1) 仍返回 8500µs
-        v_ct_min = _uc_level_lookup(patched, color_flag=1, pwr=(0x64 if use_1024 else (0x5A if use_512 else 0x50)), key_flag=1)
-        want_ct_min = 42 if use_1024 else (52 if use_512 else _uc_level_lookup(orig, color_flag=1, pwr=0x50, key_flag=0))
+        # F8 COLOR=ON 下，超出原厂色温表的档位走 TTL 或扩展插值。
+        v_ct_min = _uc_level_lookup(patched, color_flag=1, pwr=max_pwr, key_flag=1)
+        want_ct_min = min_us if use_512 else _uc_level_lookup(orig, color_flag=1, pwr=0x50, key_flag=0)
         v_ct_od = _uc_level_lookup(patched, color_flag=1, pwr=0x00, od11=(1 if use_od11 else 0), key_flag=1)
         want_ct_od = 8500 if use_od11 else _uc_level_lookup(orig, color_flag=1, pwr=0x00, key_flag=0)
         # ui_key_80 模式切换保留原厂清 F8 COLOR，但绝不误清独立 F9 KEY(settings[8])
@@ -2531,7 +2565,7 @@ def verify(patched: bytes, key: int, full: bool = True,
             _c3b, lbl3_v = _build_cave3(f9_ar_draw_addr=ar_dig_lbl.get("ar_f9_draw_ar"))
             o_c0, e_c0 = _uc_call_ex(patched, lbl3_v["ct_idx_clamp"], {}, {0: 0x00})
             o_c5, e_c5 = _uc_call_ex(patched, lbl3_v["ct_idx_clamp"], {}, {0: 0x50})
-            o_c6, e_c6 = _uc_call_ex(patched, lbl3_v["ct_idx_clamp"], {}, {0: 0x64})
+            o_c6, e_c6 = _uc_call_ex(patched, lbl3_v["ct_idx_clamp"], {}, {0: max_pwr})
             ct_hv_ok = (e_c0 is None and o_c0["r0"] == 0x50
                         and e_c5 is None and o_c5["r0"] == 0x00
                         and e_c6 is None and o_c6["r0"] == 0x00)
@@ -2683,7 +2717,6 @@ def verify(patched: bytes, key: int, full: bool = True,
         gdisp_ok = gdisp_ok and len(set(g_bufs.values())) == 6
 
         # 2.4G RX 0xA9 (0x0800B170) 全 16 组匹配/拒收 + 本机(grp=0)/RX(grp=5) 1/1024 & 1.1/1(0xFE)
-        max_pwr_t = 0x64 if use_1024 else (0x5A if use_512 else 0x50)
         def _rx_a9(ext_v: int, leg_v: int, wire_g: int, val: int, init_p: int = 0x20, init_od: int = 0) -> tuple[int, int]:
             o_rx, e_rx = _uc_call_ex(patched, 0x0800B170, {
                 0x20000166: bytes([leg_v]),
@@ -2698,20 +2731,19 @@ def verify(patched: bytes, key: int, full: bool = True,
                 return -1, -1
             return o_rx["uc"].mem_read(0x20000184 + leg_v, 1)[0], o_rx["uc"].mem_read(OD11_FLAG_ADDR, 1)[0]
 
-        rx_A = _rx_a9(1, 1, 0x0A, max_pwr_t)
-        rx_F = _rx_a9(6, 5, 0x0F, max_pwr_t)
-        rx_0 = _rx_a9(7, 5, 0x00, 0x00, init_p=max_pwr_t, init_od=(1 if use_od11 else 0))
+        rx_A = _rx_a9(1, 1, 0x0A, max_pwr)
+        rx_F = _rx_a9(6, 5, 0x0F, max_pwr)
+        rx_0 = _rx_a9(7, 5, 0x00, 0x00, init_p=max_pwr, init_od=(1 if use_od11 else 0))
         rx_9 = _rx_a9(16, 5, 0x09, RF_OD11_CODE if use_od11 else 0x00)
         rx_ALL = _rx_a9(6, 5, 0x50, RF_OD11_CODE if use_od11 else 0x00)
         rx_rej = _rx_a9(6, 5, 0x0E, 0x00, init_p=0x33, init_od=0)
         want_top_rx = (0x00, 1) if use_od11 else (0x00, 0)
-        rx16_ok = (rx_A == (max_pwr_t, 0) and rx_F == (max_pwr_t, 0) and rx_0 == (0x00, 0)
+        rx16_ok = (rx_A == (max_pwr, 0) and rx_F == (max_pwr, 0) and rx_0 == (0x00, 0)
                    and rx_9 == want_top_rx and rx_ALL == want_top_rx and rx_rej == (0x33, 0))
         # 本机 (grp=0) 与 2.4G RX 组 F/9 (grp=5) 均精确输出最低档与顶档脉宽
-        min_us_t = 42 if use_1024 else (52 if use_512 else 65)
         top_us_t = 8500 if use_od11 else 5300
         lrx_ok = all(
-            _uc_level_lookup(patched, color_flag=0, pwr=max_pwr_t, od11=0, grp=g) == min_us_t
+            _uc_level_lookup(patched, color_flag=0, pwr=max_pwr, od11=0, grp=g) == min_us
             and _uc_level_lookup(patched, color_flag=0, pwr=0x00, od11=(1 if use_od11 else 0), grp=g) == top_us_t
             for g in (0, 5)
         )
@@ -2780,9 +2812,8 @@ def verify(patched: bytes, key: int, full: bool = True,
     # 8e) 1/1024(1/512) + 1.1/1 4 灯头查表 + t0.1 + 段码渲染 + HSS/热累计/RF 防越界
     _cave_blob, lbl = _build_cave(
         unlock_512, ui_redesign, unlock_1024=unlock_1024, overdrive_11=use_od11,
-        ar_atk_ui_addr=ar_dig_lbl.get("ar_main_atk_ui"),
+        ar_atk_ui_addr=ar_dig_lbl.get("ar_main_atk_ui"), unlock_8192=unlock_8192,
     )
-    max_pwr = 0x64 if use_1024 else (0x5A if use_512 else 0x50)
     if eff_full and (use_512 or use_od11):
         # 4 灯头 1/1024(如有) + 1/512(如有) + 1/256 + 1/2 + 标准 1/1(OD=0) + 1.1/1(OD=1) 脉宽精准查表 (F8 COLOR=0, F9 KEY=1)
         head_cases = [
@@ -2797,7 +2828,7 @@ def verify(patched: bytes, key: int, full: bool = True,
             g2 = _uc_level_lookup(patched, 0, p2, h1, h2, od11=0)
             g256 = _uc_level_lookup(patched, 0, p256, h1, h2, od11=0)
             g1 = _uc_level_lookup(patched, 0, 0x00, h1, h2, od11=0)
-            g_oob = _uc_level_lookup(patched, 0, 0x7F, h1, h2, od11=0)
+            g_oob = _uc_level_lookup(patched, 0, max_pwr + 1, h1, h2, od11=0)
             if use_od11:
                 g11 = _uc_level_lookup(patched, 0, 0x00, h1, h2, od11=1)
                 g_half_od = _uc_level_lookup(patched, 0, 0x01, h1, h2, od11=1)
@@ -2838,7 +2869,7 @@ def verify(patched: bytes, key: int, full: bool = True,
         want_md = (8500 * 495 * 495) // (485 * 485) if use_od11 else 5500
         md_ok = (e_md is None and o_md["r0"] == want_md)
         hd_ok = hd_ok and md_ok
-        pwr_hdr = "1/1024" if use_1024 else ("1/512" if use_512 else "1/256")
+        pwr_hdr = "1/%d" % (1 << (max_pwr // 10))
         if use_od11:
             pwr_hdr += "+1.1/1"
         results.append((hd_ok,
@@ -2901,6 +2932,16 @@ def verify(patched: bytes, key: int, full: bool = True,
             disp_ok = disp_ok and m00_ok and m05_ok and m09_ok
             disp_msgs.append("1/024(1/=%s,b10=0x%02X,b9=0x%02X,b8=0x%02X)/+0.5(b6=0x%02X)"
                              % (_seg_is_lit(mb00, 22, 3), mb00[10], mb00[9], mb00[8], mb05[6]))
+        if unlock_8192:
+            for power, digits, expected in (
+                (0x6E, "048", (0x5F, 0x72, 0x77)),
+                (0x78, "096", (0x5F, 0x7B, 0x67)),
+                (0x82, "192", (0x50, 0x7B, 0x35)),
+            ):
+                buf, err = _m_disp(power)
+                actual = (buf[10] & 0x7F, buf[9] & 0x7F, buf[8] & 0x77)
+                disp_ok = disp_ok and err is None and _seg_is_lit(buf, 22, 3) and actual == expected
+                disp_msgs.append("1/%s=%s" % (digits, bytes(actual).hex(" ")))
         results.append((disp_ok, "M 功率段码验证: " + ", ".join(disp_msgs)))
 
     if eff_full and use_od11:

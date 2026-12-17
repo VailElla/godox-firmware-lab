@@ -145,6 +145,12 @@ def _option_variants(info: dict) -> list[dict]:
             cand[bid] = True
         _try_add(cand)
 
+    # 最低档不能隐式打开抗重放、UI 或最高档，且需要覆盖 1.3/1 的叠加补丁。
+    if info.get("id") in ("ad200", "ad200a"):
+        _try_add({"unlock_8192": True, "overdrive_level": "off",
+                  "anti_replay": False, "ui_redesign": False})
+        _try_add({"unlock_8192": True, "overdrive_level": "1.3"})
+
     return variants
 
 
@@ -155,6 +161,8 @@ def main(argv=None) -> int:
                     help="输出目录（默认临时目录，避免覆盖 keypatch/out 里的正式成品）")
     ap.add_argument("--strict", action="store_true",
                     help="严格模式：缺少原厂固件时记为 FAIL（默认 [SKIP] 不中断）")
+    ap.add_argument("--device", action="append", choices=devs.DEVICE_IDS, metavar="ID",
+                    help="只自检指定的机型，可重复传入。默认测试完整注册表")
     ap.add_argument("--test-options", action="store_true",
                     help="额外测试每个声明了 DEVICE['options'] 设备的非默认变体组合")
     args = ap.parse_args(argv)
@@ -174,7 +182,7 @@ def main(argv=None) -> int:
     fail = 0
     passed_devs = 0
     skipped_devs = 0
-    for device_id in devs.DEVICE_IDS:
+    for device_id in dict.fromkeys(args.device or devs.DEVICE_IDS):
         try:
             mod = devs.load(device_id)
         except Exception as e:  # noqa: BLE001
@@ -183,8 +191,12 @@ def main(argv=None) -> int:
             err = None
         print("\n### %s" % device_id)
         if mod is None:
-            print("  [SKIP] 模块未实现 %s" % (err or ""))
-            skipped_devs += 1
+            if args.strict:
+                print("  [FAIL] 模块加载失败 %s" % (err or ""))
+                fail += 1
+            else:
+                print("  [SKIP] 模块未实现 %s" % (err or ""))
+                skipped_devs += 1
             continue
 
         info = mod.DEVICE

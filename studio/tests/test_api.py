@@ -91,6 +91,38 @@ class StudioApiTest(unittest.TestCase):
         self.assertGreaterEqual(parsed["devices"], 1)
         self.assertTrue(parsed.get("version"))
 
+    def test_ad200_verify_rejects_short_images(self):
+        for device_id in ("ad200", "ad200a", "ad200proii_mask"):
+            with self.subTest(device=device_id):
+                mod = studio_server._load_device(device_id)
+                checks = mod.verify(b"\x00" * 8, 0x6B21)
+                self.assertTrue(any(not ok for ok, _ in checks))
+
+    def test_ad200_extended_power_verification(self):
+        """两种硬件版均需按原厂镜像校验选项、配对密钥及补丁范围。"""
+        target_ids = [i for i in ("ad200", "ad200a") if i in self.ready_ids]
+        if not target_ids:
+            self.skipTest("未放置 AD200 Pro 原厂固件")
+        for device_id in target_ids:
+            with self.subTest(device=device_id):
+                mod = studio_server._load_device(device_id)
+                with open(studio_server._resolve(mod.DEVICE["image"]), "rb") as f:
+                    original = f.read()
+                opts = dict(unlock_8192=True, overdrive_level="off", ui_redesign=False,
+                            anti_replay=False)
+                patched, _ = mod.apply(original, 0x6B21, options=opts)
+                default_high, _ = mod.apply(original, 0x6B21, options={"unlock_8192": True})
+                self.assertNotEqual(patched, default_high)
+                for selected in (opts, None):
+                    checks = mod.verify(patched, 0x6B21, options=selected)
+                    self.assertTrue(checks)
+                    self.assertEqual([msg for ok, msg in checks if not ok], [])
+                changed = patched[:4095] + bytes([patched[4095] ^ 1]) + patched[4096:]
+                for image, key in ((patched, 0xD798), (changed, 0x6B21),
+                                   (default_high, 0x6B21), (patched[:-1], 0x6B21)):
+                    checks = mod.verify(image, key, options=opts)
+                    self.assertTrue(any(not ok for ok, _ in checks))
+
     # --------------------------------------------------------------- devices
     def test_devices_registry(self):
         status, parsed, _, _ = jrequest(self.port, "/api/devices")
