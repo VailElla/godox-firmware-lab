@@ -19,7 +19,9 @@ import unittest
 import urllib.error
 import urllib.request
 import zipfile
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parent.parent.parent
 if str(REPO) not in sys.path:
@@ -456,6 +458,55 @@ class TestFirmwareProbeAndSafety(unittest.TestCase):
         self.assertTrue(fw_from_zip.from_zip)
         self.assertEqual(fw_from_zip.format_id, "G3_CONTAINER")
         self.assertEqual(fw_from_zip.payload, raw_fw.payload)
+
+    def test_sony_model_hints_and_it30pro_s_dry_run(self) -> None:
+        payload = b"\x00\x00\x02\x20\x01\x01\x00\x08" + bytes(56)
+        for filename, expected in (
+            ("V100S_V1.06.bin", "V100S"),
+            ("V860IIIS_V1.1_key6B21.bin", "V860IIIS"),
+            ("X3pro_S_v1.11_app.bin", "X3pro_S"),
+            ("X2T-S_Z01_V1.4_key6B21.bin", "X2T-S_Z01"),
+        ):
+            with self.subTest(filename=filename):
+                self.assertEqual(inspect_firmware(payload, filename=filename).model_hint, expected)
+
+        embedded = "iT30ProSiT30SV480S_V1.07.bin"
+        packed = pack_g3_v2_container(payload, embedded)
+        fw = inspect_firmware(packed, filename="iT30ProS_V9.1.2_key6B21.bin")
+        self.assertEqual(fw.g3_container_name, embedded)
+        self.assertEqual(fw.model_hint, "iT30ProS")
+        for device_id in ("iT30ProS", "iT30ProC", "V480S"):
+            dev = DeviceInfo("mock", "G3", 0x0483, 0x572B, "mock", "mock://g3", "G3 V2",
+                             g3_v2=True, g3_device_id=device_id)
+            self.assertEqual(check_compatibility(fw, dev)["compatible"], device_id == "iT30ProS")
+        with tempfile.TemporaryDirectory() as tmp, patch("flasher.godox_flash.scan_devices", return_value=[]):
+            path = Path(tmp) / fw.filename
+            path.write_bytes(packed)
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(cli_main(["flash", str(path), "--dry-run"]), 0)
+            self.assertNotIn("已刷入", output.getvalue())
+
+    def test_zip_requires_one_unambiguous_firmware(self) -> None:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            for name in ("__MACOSX/._X2T-S_V1.4.bin", "sub/._X2T-S_V1.4.bin"):
+                zf.writestr(name, bytes(256))
+            zf.writestr("Z01/X2T-S_V1.4.bin", bytes(64))
+        fw = inspect_firmware(buf.getvalue(), filename="single.zip")
+        self.assertEqual(fw.zip_member, "Z01/X2T-S_V1.4.bin")
+        with zipfile.ZipFile(buf, "a") as zf:
+            zf.writestr("standard/X2T-S_V1.4.bin", bytes(128))
+        with self.assertRaisesRegex(ValueError, "2 .*固件"):
+            inspect_firmware(buf.getvalue(), filename="all.zip")
+        with self.assertRaises(ValueError):
+            inspect_firmware(b"invalid archive", filename="broken.zip")
+        with tempfile.TemporaryDirectory() as tmp, patch("flasher.godox_flash.scan_devices") as scan:
+            path = Path(tmp) / "all.zip"
+            path.write_bytes(buf.getvalue())
+            with redirect_stderr(io.StringIO()) as error:
+                self.assertNotEqual(cli_main(["flash", str(path), "--dry-run"]), 0)
+            self.assertIn("解压", error.getvalue())
+            scan.assert_not_called()
 
     def test_corrupted_containers_rejected(self) -> None:
         # 破坏 G3 V2.0 容器 MD5

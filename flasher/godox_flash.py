@@ -173,7 +173,8 @@ def _cmd_flash(args: argparse.Namespace) -> int:
         print(f"\n[失败] {exc}")
         return 1
 
-    print(f"[完成] 已刷入 {res['bytes_written']:,} 字节，耗时 {res['elapsed_sec']:.2f}s")
+    verb = "演练完成，模拟写入" if res["dry_run"] else "已刷入"
+    print(f"[完成] {verb} {res['bytes_written']:,} 字节，耗时 {res['elapsed_sec']:.2f}s")
     return 0
 
 
@@ -227,7 +228,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except (OSError, ValueError) as exc:
+        print(f"[错误] {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

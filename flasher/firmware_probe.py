@@ -207,25 +207,36 @@ def _check_arm_cortex_m_vectors(payload: bytes) -> tuple[bool, int | None, int |
 def _guess_model_from_filename(filename: str) -> str:
     """从文件名提取干净的型号线索（去除版本号、扩展名与补丁后缀）。"""
     stem = Path(filename).stem
-    # 去掉常见版本号和后缀，例如 X3ProN_V1.08_patched -> X3ProN
-    cleaned = re.sub(r"[_-]*(?:v\d+(?:\.\d+)*|app|patched|patch|keypatch|mod|container).*$", "", stem, flags=re.I)
-    return (cleaned or stem).strip("_- ")
+    # 版本号必须跟在分隔符后，否则 V100S、V860IIIS 本身会被当成版本号。
+    model = re.split(
+        r"[_\s-]+(?:v\d|rf\d+v\d|(?:app|patched|patch|keypatch|key[0-9a-f]{4}|mod|container)(?=$|[_\s-]))",
+        stem, maxsplit=1, flags=re.I,
+    )[0].strip("_- ")
+    # iT30Pro S V1.07 的内嵌名拼接了三个型号。演练只模拟首个型号的 A1 回复，
+    # 保留原始容器名供正式握手独立核对。
+    if model.casefold() == "it30prosit30sv480s":
+        return "iT30ProS"
+    return model or stem
 
 
 def _extract_from_zip(raw: bytes, zip_name: str) -> tuple[bytes, str, str]:
     """若输入为 .zip，自动定位内部的 .fri / .dfu / .bin 固件文件。"""
     with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
-        candidates = [
-            m for m in zf.namelist()
-            if not m.endswith("/") and Path(m).suffix.lower() in (".fri", ".dfu", ".bin")
-            and not Path(m).name.startswith("._")
-            and "__MACOSX" not in m
-        ]
+        candidates = []
+        for member in zf.infolist():
+            path = Path(member.filename.replace("\\", "/"))
+            if member.is_dir() or path.suffix.lower() not in (".fri", ".dfu", ".bin"):
+                continue
+            if path.name.startswith("._") or "__MACOSX" in path.parts:
+                continue
+            candidates.append((member, path.name))
         if not candidates:
             raise ValueError(f"压缩包 {zip_name} 中未找到 .fri / .dfu / .bin 固件文件")
-        # 优先选择最大体积的固件成员（避免误选小型说明文件）
-        best = max(candidates, key=lambda m: zf.getinfo(m).file_size)
-        return zf.read(best), Path(best).name, best
+        # X2T-S 标准版和 Z01 的原厂文件甚至同名，不能按文件名或大小代选。
+        if len(candidates) != 1:
+            raise ValueError(f"压缩包 {zip_name} 包含 {len(candidates)} 个固件文件，请解压后按机型、卡口和硬件版本选择单个文件")
+        member, basename = candidates[0]
+        return zf.read(member), basename, member.filename
 
 
 def inspect_firmware(
@@ -248,8 +259,11 @@ def inspect_firmware(
 
     from_zip = False
     zip_member = ""
-    if len(raw) >= 4 and raw[:4] == b"PK\x03\x04":
-        raw, fname, zip_member = _extract_from_zip(raw, fname)
+    if raw.startswith((b"PK\x03\x04", b"PK\x05\x06")) or Path(fname).suffix.lower() == ".zip":
+        try:
+            raw, fname, zip_member = _extract_from_zip(raw, fname)
+        except (zipfile.BadZipFile, RuntimeError) as exc:
+            raise ValueError(f"无法读取 ZIP 固件包 {fname}: {exc}") from exc
         from_zip = True
 
     ext = Path(fname).suffix.lower()

@@ -1316,7 +1316,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError("固件缓存已过期，请重新载入固件", status=404)
             elif build_id and filename:
                 full, fname = api_build_file(builds_dir, build_id, filename)
-                fw = inspect_firmware(full, filename=fname)
+                try:
+                    fw = inspect_firmware(full, filename=fname)
+                except ValueError as exc:
+                    raise ApiError(f"固件解析失败: {exc}") from exc
             else:
                 raise ApiError("缺少固件标识（token 或 build_id + filename）")
 
