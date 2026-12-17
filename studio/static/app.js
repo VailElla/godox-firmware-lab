@@ -618,15 +618,25 @@
 
   function toggleDevice(id) { setDeviceSelected(id, !state.selected.has(id)); }
 
+  // 单选、全选、目录和预设走同一条路径。统一范围未变时保留手调选项。
+  var appliedPowerRanges = new Map();
+  function addSelectedDevice(id) {
+    if (state.selected.has(id)) return;
+    state.selected.add(id);
+    var u = (state.flasher && state.flasher.unified) || {};
+    var mp = String(u.min_power || '1024');
+    var xp = String(u.max_power || '1.1');
+    var prev = appliedPowerRanges.get(id);
+    if (prev ? (prev.min !== mp || prev.max !== xp) : (mp !== '1024' || xp !== '1.1')) {
+      applyPowerRangeToDevice(id, mp, xp);
+    } else {
+      appliedPowerRanges.set(id, { min: mp, max: xp });
+    }
+  }
+
   function setDeviceSelected(id, on) {
     if (on) {
-      state.selected.add(id);
-      var u = (state.flasher && state.flasher.unified) || {};
-      var mp = String(u.min_power || '1024');
-      var xp = String(u.max_power || '1.1');
-      if (!state.deviceOptions[id] && (mp !== '1024' || xp !== '1.1')) {
-        applyPowerRangeToDevice(id, mp, xp);
-      }
+      addSelectedDevice(id);
     } else {
       state.selected.delete(id);
     }
@@ -727,6 +737,7 @@
     if (!opts.length) return;
     var mp = String(minP || '1024');
     var xp = String(maxP || '1.1');
+    appliedPowerRanges.set(devId, { min: mp, max: xp });
     var has512 = opts.some(function (o) { return optionIdOf(o) === 'unlock_512'; });
     var isNative512 = !!NATIVE_512_IDS[String(devId || '').toLowerCase()];
     if (!state.deviceOptions[devId]) state.deviceOptions[devId] = {};
@@ -743,6 +754,8 @@
         var wantMin = mp;
         if (mp === 'stock') {
           wantMin = (choices.indexOf('stock') !== -1) ? 'stock' : '256';
+        } else if (mp === '512' && choices.indexOf('512') === -1 && choices.indexOf('stock') !== -1) {
+          wantMin = 'stock';
         }
         if (choices.indexOf(wantMin) !== -1) state.deviceOptions[devId][oid] = wantMin;
       } else if (oid === 'unlock_8192') {
@@ -2590,7 +2603,7 @@
     if (els.btnSelectAll) els.btnSelectAll.addEventListener('click', function () {
       var list = state.devices.filter(matchesDeviceFilter);
       list.forEach(function (d) {
-        if (d.firmware && d.firmware.matches) state.selected.add(d.id);
+        if (d.firmware && d.firmware.matches) addSelectedDevice(d.id);
       });
       renderDevices();
       toast('info', '已全选', '仅勾选当前视图中固件已就位的设备。');
@@ -2831,7 +2844,7 @@
       btn.addEventListener('click', function () {
         var id = btn.getAttribute('data-pick-id');
         if (id && deviceById(id)) {
-          state.selected.add(id);
+          addSelectedDevice(id);
           renderDevices();
           updateSelectionUI();
         }
@@ -2885,7 +2898,7 @@
     if (Array.isArray(profile.devices) && profile.devices.length) {
       state.selected.clear();
       profile.devices.forEach(function (id) {
-        if (deviceById(id)) state.selected.add(id);
+        if (deviceById(id)) addSelectedDevice(id);
       });
       renderDevices();
     }
@@ -3892,10 +3905,8 @@
       if (saved.unified && typeof saved.unified === 'object') {
         var legacyPwr = saved.unified.power_ext !== false;
         var minP = String(saved.unified.min_power || (legacyPwr ? '1024' : 'stock'));
-        // '512' 已从 X3 系列移除（原厂档由 'stock' 表示）。历史存档里残留的 '512'/'256'
-        // 若原样下发会被后端 normalize_options 判为非法值并抛 400，此处一并归一到 1024。
-        if (minP === '512' || minP === '256') minP = '1024';
-        if (['stock', '1024', '2048', '4096', '8192'].indexOf(minP) === -1) minP = '1024';
+        // 统一配置保留 512，落实到各机型时再按其 choices 映射。
+        if (['stock', '512', '1024', '2048', '4096', '8192'].indexOf(minP) === -1) minP = '1024';
         var maxP = String(saved.unified.max_power || (legacyPwr ? '1.1' : 'stock'));
         if (['stock', '1.1', '1.3'].indexOf(maxP) === -1) maxP = '1.1';
         state.flasher.unified = {

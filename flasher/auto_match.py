@@ -259,12 +259,11 @@ def map_unified_options(
                 str(c.get("value") if isinstance(c, dict) else c)
                 for c in choices_raw
             }
-            # 「原厂」按该机型 choices 实际提供的档位落地：
-            #   全仓声明 min_power 的机型原厂下限一律是 1/512（选项值 "stock"）
-            #   保留 "256" 兜底仅用于将来出现以 1/256 为原厂下限的机型
-            # 两者都不能全局写死，否则会改写另一类机型的原厂语义。
+            # X3 系原厂 1/512 用 stock 表示，X2T/XProII 则有独立的 256、512 档。
             if min_pwr == "stock":
                 want_min = "stock" if "stock" in choices else "256"
+            elif min_pwr == "512" and "512" not in choices and "stock" in choices:
+                want_min = "stock"
             else:
                 want_min = min_pwr
             if want_min in choices:

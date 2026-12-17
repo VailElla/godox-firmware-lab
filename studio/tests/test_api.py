@@ -785,6 +785,10 @@ class StudioApiTest(unittest.TestCase):
             self.assertEqual(mapped.get("min_power"), "stock",
                              "%s 的 stock 应原样下发，实际 %r"
                              % (dev_id, mapped.get("min_power")))
+        for dev_id in x3_ids + trig_ids:
+            with self.subTest(device=dev_id, minimum=512):
+                mapped = map_unified_options(self.devices[dev_id], {"min_power": "512"})
+                self.assertEqual(mapped.get("min_power"), "stock" if dev_id in x3_ids else "512")
 
 
 if __name__ == "__main__":
