@@ -1536,6 +1536,35 @@ class TestAntiBrickSafetyInterlocks(unittest.TestCase):
             G3Flasher(mock_swap).flash(fw_v2, v2_mode=True, device_id="iT30ProC")
         self.assertFalse(mock_swap.prepared, "检测到换机冲突时绝不能发送擦除指令！")
 
+    def test_g3_reprobe_must_get_a_fresh_device_id_before_erase(self) -> None:
+        from flasher.proto_g3 import G3Flasher, G3ProtocolError
+
+        embedded = "iT30ProSiT30SV480S_V1.07.bin"
+        fw = inspect_firmware(pack_g3_v2_container(bytes(64), embedded), filename="iT30ProS_V1.07.bin")
+        unnamed = DeviceInfo("mock", "G3", 0x0483, 0x572B, "mock", "mock://g3", "G3 V2", g3_v2=True)
+        self.assertFalse(check_compatibility(fw, unnamed)["compatible"])
+        # 上一次扫描遗留了正确的 A1，但新连接的设备型号不同，或新的 A1 没有型号。
+        for actual, stale in (("V480S", True), ("", False)):
+            with self.subTest(actual=actual, stale=stale):
+                tx = MockG3HidDevice(v2_mode=True, device_id=actual)
+                if stale:
+                    tx._enqueue_resp(G3_RESP_PROBE_V2, b"iT30ProS\x00")
+                with self.assertRaises(G3ProtocolError):
+                    G3Flasher(tx).flash(fw, v2_mode=True, device_id="iT30ProS")
+                self.assertGreaterEqual(tx.probe_count, 2)
+                self.assertFalse(tx.prepared)
+
+        # 同一台设备连续两次探测，第二次不能把第一轮多出来的回包当成新结果。
+        tx = MockG3HidDevice(v2_mode=True, device_id="iT30ProS")
+        self.assertEqual(probe_g3_device(tx), (True, "iT30ProS"))
+        self.assertEqual(probe_g3_device(tx), (True, "iT30ProS"))
+        self.assertEqual(tx.probe_count, 4)
+
+        with patch.object(tx, "read_report", return_value=build_g3_frame(G3_RESP_PROBE_V2, b"iT30ProS")):
+            with self.assertRaises(TransportError):
+                probe_g3_device(tx)
+        self.assertEqual(tx.probe_count, 4)
+
     def test_g2_flash_layout_overflow_and_partial_bootloader_overlap_blocked(self) -> None:
         from flasher.proto_g2 import G2ProtocolError, validate_g2_range_against_sectors
 

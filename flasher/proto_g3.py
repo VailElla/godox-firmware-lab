@@ -24,7 +24,7 @@ import time
 from typing import Callable
 
 from flasher.firmware_probe import FirmwareInfo, g3_device_id_matches_firmware
-from flasher.usb_transport import HidTransport
+from flasher.usb_transport import HidTransport, TransportError
 
 G3_REPORT_SIZE = 65      # 1B ReportID (0x00) + 64B HID payload
 G3_BLOCK_SIZE = 1024     # 每块 1024 字节 = 16 × 64 字节 HID 数据包
@@ -121,17 +121,12 @@ def probe_g3_device(
     握手阶段连发 2 次 0xA0 探针；若首轮未响应再补发 1 轮，杜绝新插设备因枚举延迟被误判降级为 Legacy）。
     返回 ``(is_v2, device_id)``。
     """
-    # 清空 HID 缓冲区可能残留的旧报告，避免吞掉 0xA1 回包
-    for _ in range(4):
-        stale = transport.read_report(timeout_ms=5)
-        if not stale:
+    # 首轮连发两次 A0，上一轮往往还剩一个 A1。只有本轮发送探针后的回复能证明设备身份。
+    for _ in range(16):
+        if not transport.read_report(timeout_ms=5):
             break
-        parsed_stale = parse_g3_response(stale)
-        if parsed_stale is not None and parsed_stale[0] == G3_RESP_PROBE_V2:
-            raw_id = parsed_stale[1][:32].split(b"\x00", 1)[0]
-            dev_id = raw_id.decode("utf-8", errors="replace").strip()
-            if dev_id:
-                return True, dev_id
+    else:
+        raise TransportError("G3 探测前无法排空旧报告，请重新连接设备")
 
     frame = build_g3_frame(G3_CMD_PROBE)
     rounds = max(1, int(retries))
@@ -247,13 +242,15 @@ class G3Flasher:
                 f"硬件实时复核失败：预期为 G3 V2.0 设备 ('{expected_id or '未知'}')，"
                 "但开刷前 A0 握手未收到 V2.0 响应。已拒绝降级按 Legacy 写入以防变砖，请重新插拔数据线！"
             )
-        if live_v2 and expected_id and live_id and live_id.lower() != expected_id.lower():
+        if live_v2 and not live_id and (expected_id or not force):
+            raise G3ProtocolError("G3 V2.0 实时握手未返回有效型号 ID，已中止刷写，请重新扫描设备。")
+        if live_v2 and expected_id and live_id.lower() != expected_id.lower():
             raise G3ProtocolError(
                 f"硬件实时复核发现设备已更换：预期 '{expected_id}'，实测 '{live_id}'，已中止刷写防变砖！"
             )
 
         v2_mode = live_v2
-        device_id = live_id or expected_id
+        device_id = live_id
 
         # 2. 再次安全复核 V2.0 设备与容器/文件名严格主干匹配（防绕过预检直接调用）
         if v2_mode and not force:

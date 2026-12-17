@@ -640,7 +640,9 @@ def check_compatibility(
         dev_id = (getattr(dev, "g3_device_id", "") or "").strip()
 
         if dev_is_v2:
-            if expected_g3_v2 is False and not force:
+            if not dev_id and not force:
+                reasons.append("G3 V2.0 设备未返回有效型号 ID，请重新扫描设备")
+            elif expected_g3_v2 is False and not force:
                 reasons.append(
                     f"硬件协议代次冲突：当前连接的硬件为 G3 V2.0 设备（硬件直报 ID: '{dev_id or '未知'}'），"
                     f"但所选目标机型属于 G3 Legacy 系列（'{fw.filename}'），严禁跨代混刷！"
