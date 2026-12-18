@@ -25,11 +25,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import base64
 import os
 import struct
 import sys
-import zlib
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _KEYPATCH_DIR = os.path.dirname(_HERE)
@@ -39,6 +37,7 @@ if _KEYPATCH_DIR not in sys.path:
 import antireplay  # noqa: E402
 import common  # noqa: E402
 import ext_8192  # noqa: E402
+from families.lvgl_menu_font import decode_ar_cn_glyphs  # noqa: E402
 
 RAM_DIST = 0x20000056
 LEGACY_KEY_ON_FLAG_RAM = 0x20001080
@@ -77,21 +76,6 @@ AR_STR_OFF_EN = "Anti-Replay: OFF"
 AR_STR_ON_EN = "Anti-Replay: ON"
 AR_MAGIC_HDR = b"AR\x01"
 VERSION_BRAND_SLOT = b"v9.1.2\x00\x00"                           # 8B null-padded 槽
-
-# 抗重放 3 个专属 4bpp 抗锯齿中文点阵字形（抗 U+6297 / 放 U+653E / 重 U+91CD，匹配原厂 font_cn lh=33 bl=8）
-# 通过 LVGL v8 原生 font->fallback 挂接原厂 font_cn，零缺字/零豆腐块且完全不依赖运行期字体文件。
-_AR_CN_GLYPHS_ZLIB_B64 = (
-    "eNqVkj9sEnEUx98dHIVW9I7JppeCutqAxsHEBJoYly6w6NgSE+NgYp0kcaFOxqntZOKCg4Pech1s0thE"
-    "iIuDGhy6GpgcWyyFOyh3z/d+dxyHRhPf8H75HO/f9z1e3NX1eXBWJYD6IwCQ34JngqK4HCKofwtTdntM"
-    "EvpWLpKzAsofovsDJubl/Z28LI9SYTocAeYAWkTXPyBOaBPxUy6gh3struKTXzMTIhnVEMVcYFLeCZob"
-    "CoqdCsr2BM0MBTXbghJ2SjoqJ7DEtLHYKyDmagNRDfFnGu04vmK6jKPlyFUV3gTq8vd0fQGcJ7RmeY8/"
-    "nDnwfojxtJDu+nHNBrm1tk/ZY3K1LZ+iNLsQRxFiN64iHtunOY8kDS9omlroaVq6q4LEC4B6n6p1gEjl"
-    "q9oAxbZPiy5pXG8wkZkHrtdSZlq5QhGtEpOmUetWWWww4opBajvxEc/liC0Xj8/2WdBIlE0OqtQOaH8S"
-    "skrkY89aVIh357CI5AlEmExePKQ7EKWyCcQNouoOKBRkWmK9RyWgTktYnsWPEHdlNT+YwRO+/tNCP4nY"
-    "rY+ErL7ZoPzykjjw/NZCRrqYCU7wdVvXz4NTohNIWurStVt37j9/SeeqYWA08er3L5/fm/azx7dvjlPP"
-    "dbx3DUNm3dhnq5+KZ3c6EpRJIM2iuIZhmENy/NdThuPI2p80nedUKpWqRa75f3n/6Dc953pIEMCKMc4z"
-    "Xv8WuTml/cF+yHZ/ARhHoWc="
-)
 
 LED_PAGE_ID = 14
 LED_TILE_IDX = 13
@@ -1047,20 +1031,6 @@ def _emit_sync_helpers(a: _Asm, spec: X3Spec, key: int) -> None:
     a.pop(0x70, pc=True)
 
 
-def _decode_ar_cn_glyphs() -> list[tuple[int, int, int, int, int, int, bytes]]:
-    """解包内嵌 3 个抗重放 4bpp 中文点阵（抗 U+6297 / 放 U+653E / 重 U+91CD，按码点升序）。"""
-    blob = zlib.decompress(base64.b64decode(_AR_CN_GLYPHS_ZLIB_B64))
-    out: list[tuple[int, int, int, int, int, int, bytes]] = []
-    pos = 0
-    while pos < len(blob):
-        cp, adv, bw, bh, ox, oy, n = struct.unpack_from("<HBBBbbH", blob, pos)
-        pos += 9
-        raw = blob[pos:pos + n]
-        pos += n
-        out.append((cp, adv, bw, bh, ox, oy, raw))
-    return out
-
-
 def build_ar_injection(spec: X3Spec, key: int, tx_id: int = 0) -> tuple[bytes, dict]:
     """生成三层纵深抗重放引擎（SPECK-64/128 12B 滚动码发射 + 抗/放/重 LVGL fallback 字库，spec.ar_inj_base 起）。"""
     if not spec.has_anti_replay:
@@ -1260,7 +1230,7 @@ def build_ar_injection(spec: X3Spec, key: int, tx_id: int = 0) -> tuple[bytes, d
     a.pop(0xF8, pc=True)
 
     # 2) LVGL v8 只读扩展字库 font_ar_cn（含「抗」「放」「重」，fallback -> 原厂 font_cn）
-    glyphs = _decode_ar_cn_glyphs()
+    glyphs = decode_ar_cn_glyphs()
     r_start = glyphs[0][0]
     r_end = glyphs[-1][0]
     r_len = (r_end - r_start) + 1

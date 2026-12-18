@@ -76,6 +76,7 @@ class X3ProExtras:
     # 核心功率 RAM & TouchGFX Unicode::snprintf
     g_groups: int                # 16 组 × 10 B（C/S/N/F=0x20001644, O=0x2000164C）
     g_sys_cfg: int               # 系统配置（[+1]=min_power, [+2]=step, [+9]=language 0=CN/1=EN）
+    default_lang_store: int      # 初始化 g_sys_cfg[8:10] 的 strh.w，不经过存档读取路径
     snprintf_fn: int             # touchgfx::Unicode::snprintf
     # 主屏 TopBar KEY 锁定指示（Font[4] + unique 'CH' tid + vt[47] tail）
     font4_glist: int
@@ -1965,6 +1966,13 @@ def build_extras_regions(ex: X3ProExtras, orig_image: bytes, base: int,
         for _ in range(pad_nops):
             asm.nop()
         return asm.build()
+
+    # 原厂此处 r3=0，ip=0x100。只换半字写入的源寄存器，保留后面复用的 ip。
+    # [8] 仍为 0，[9] 英文 1 → 中文 0；正常启动仍由 unpack_syscfg 恢复用户选择。
+    regions.append((
+        ex.default_lang_store, bytes.fromhex("a1f808c0"), bytes.fromhex("a1f80830"),
+        "X3 Pro 初始/恢复出厂语言默认中文，保留已保存的语言设置",
+    ))
 
     if ex.ver_addr and ex.ver_orig:
         if ex.ver_ptr_addr and extra_info.get("str_fw_ver"):
@@ -6275,6 +6283,22 @@ def check_power_ext_common(patched: bytes, base: int, ex: X3ProExtras,
         uc.reg_write(UC_ARM_REG_R3, r3 & 0xFFFFFFFF)
         uc.emu_start(fn | 1, sentinel, count=max_n)
         return uc.reg_read(UC_ARM_REG_R0)
+
+    # 从原厂 movs r3,#0 开始执行初始化片段，验证只改变语言，邻接设置不受影响。
+    uc.mem_write(ex.g_sys_cfg + 8, b"\xff\xff\xa5")
+    uc.emu_start((ex.default_lang_store - 34) | 1, ex.default_lang_store + 4, count=32)
+    default_ok = bytes(uc.mem_read(ex.g_sys_cfg + 8, 3)) == b"\x00\x00\xa5"
+    # 原厂 unpack_syscfg 的首条指令为 ldr r3,[pc,#0x70]，从其字面量解析存档缓冲区。
+    unpack = ex.unpack_syscfg_cmp - 0x14
+    assert bytes(uc.mem_read(unpack, 2)) == b"\x1c\x4b"
+    saved = struct.unpack("<I", uc.mem_read(((unpack + 4) & ~3) + 0x70, 4))[0] + 0xB5
+    restored = []
+    for lang in (1, 0, 0xFF):
+        uc.mem_write(saved + 9, bytes([lang]))
+        _call(unpack, 0xB5, ex.g_sys_cfg)
+        restored.append(uc.mem_read(ex.g_sys_cfg + 9, 1)[0])
+    out.append((default_ok and restored == [1, 0, 0],
+                "X3 Pro 初始化默认中文，开机恢复英文/中文/无效值: %r" % restored))
 
     def _read_u16(va: int) -> str:
         raw = bytes(uc.mem_read(va, 24))

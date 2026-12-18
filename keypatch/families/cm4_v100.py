@@ -66,6 +66,7 @@ if _KEYPATCH_DIR not in sys.path:
 import antireplay  # noqa: E402
 import common  # noqa: E402
 import container  # noqa: E402
+from families.lvgl_menu_font import build_ar_title_font  # noqa: E402
 import native_ttl_rx as nttl_rx  # noqa: E402
 import speedlite_cm4_native_ttl as sl_nttl  # noqa: E402
 
@@ -84,6 +85,8 @@ OD11_PULSE_LM_2 = 7200       # Lux Master Path2: 4500 * 1.6 = 7200us（绝不升
 LED_FLASH_HOLD_TICKS = 16    # 造型灯闪光曝光保持 tick 数（曝光结束归 0%）
 VER_ORIG_8 = b"V%d.%d%d"
 VER_NEW_8 = b"V9.1.2\x00\x00"
+
+AR_OFF_TITLE = 0x30          # u32: Speedlight 抗重放标题对象，紧随光控指针
 
 # 抗重放 ext_sram 布局（位于 16 组按钮/标签表 +0x40..+0xBF 之后的 +0xC0..+0x113，共 84 B）
 AR_OFF_FLAG = 0xC0           # u8: AR_FLAG（Flash 持久化，默认 0 关闭）
@@ -1277,7 +1280,7 @@ def _emit_ext_ensure_init(
     has_ar: bool = False,
 ) -> None:
     """公共冷启动 SRAM 守卫：
-    - 若 [+3] != 0xA5，清零运行期状态（+0..+15、+0x12，可选 +0x14..+0x2F 与抗重放运行态）并置 [+3]=0xA5；
+    - 若 [+3] != 0xA5，清零运行期状态（+0..+15、+0x12，可选 +0x14..+0x33 与抗重放运行态）并置 [+3]=0xA5；
     - 若 [+0x13] != 0x5A（unpack 尚未执行时的冷启动兜底），清零 KEY_FLAG(+0x10)/OPT_HIDE_FLAG(+0x11)/AR_FLAG(+0xC0)
       并置 [+0x13]=0x5A；若 [+0x13]==0x5A 则完整保留已从 Flash 解包的持久化标志！
     """
@@ -1295,7 +1298,7 @@ def _emit_ext_ensure_init(
     a.strb_i(1, 0, 0x12)
     a.str_w_i(1, 0, NTTL_OFF_STATE)
     if clear_menu_ptrs:
-        for off_p in range(0x14, 0x30, 4):
+        for off_p in range(0x14, AR_OFF_TITLE + 4, 4):
             a.str_i(1, 0, off_p)
     if has_ar:
         a.strb_w_i(1, 0, AR_OFF_ATK)
@@ -3096,6 +3099,18 @@ def _build_speedlight_ext(
     a.label("aoh_done")
     a.pop([4, 5], pc=True)
 
+    def menu_text(en: str, cn: str, name: str) -> None:
+        # 与原厂 menu_titles 使用相同的语言字节，0 为中文。保留 r0 的标签对象。
+        a.ldr_lit(1, spec.settings_base)
+        a.ldrb_i(1, 1, ext.lang_off)
+        a.cbz(1, name + "_cn")
+        a.adr_str(1, en)
+        a.b(name + "_set")
+        a.label(name + "_cn")
+        a.adr_utf8(1, cn)
+        a.label(name + "_set")
+        a.bl_abs(ext.lv_set_text)
+
     a.label("upd_menu_rows")
     a.push([4, 5], lr=True)
     a.bl("ext_ensure_init")
@@ -3114,8 +3129,7 @@ def _build_speedlight_ext(
         a.ldrb_w_i(0, 4, AR_OFF_FLAG)
         a.cbz(0, "umr_key_plain")
         a.mov(0, 5)
-        a.adr_str(1, "ON+AR")
-        a.bl_abs(ext.lv_set_text)
+        menu_text("ON+AR", "开+AR", "umr_key_ar_text")
         a.mov(0, 5)
         a.movw(1, COL_CYAN)
         a.movs_i(2, 0)
@@ -3123,8 +3137,7 @@ def _build_speedlight_ext(
         a.b("umr_ar_val")
         a.label("umr_key_plain")
     a.mov(0, 5)
-    a.adr_str(1, "ON")
-    a.bl_abs(ext.lv_set_text)
+    menu_text("ON", "开", "umr_key_on_text")
     a.mov(0, 5)
     a.movw(1, COL_GREEN)
     a.movs_i(2, 0)
@@ -3132,8 +3145,7 @@ def _build_speedlight_ext(
     a.b("umr_ar_val")
     a.label("umr_key_off")
     a.mov(0, 5)
-    a.adr_str(1, "OFF")
-    a.bl_abs(ext.lv_set_text)
+    menu_text("OFF", "关", "umr_key_off_text")
     a.mov(0, 5)
     a.movw(1, COL_GRAY)
     a.movs_i(2, 0)
@@ -3142,6 +3154,32 @@ def _build_speedlight_ext(
     # 7a-2) Anti-Replay 独立开关行值刷新
     a.label("umr_ar_val")
     if ar_on:
+        # 原厂菜单字库不含「抗重放」，只对这个标题切换字体。
+        a.ldr_i(5, 4, AR_OFF_TITLE)
+        a.cbz(5, "umr_ar_status")
+        a.mov(0, 5)
+        a.bl_abs(ext.lv_is_valid)
+        a.cbz(0, "umr_ar_status")
+        a.ldr_lit(0, spec.settings_base)
+        a.ldrb_i(0, 0, ext.lang_off)
+        a.cbz(0, "umr_ar_cn")
+        a.ldr_lit(1, ext.menu_font)
+        a.mov(0, 5)
+        a.movs_i(2, 0)
+        a.bl_abs(ext.lv_text_font)
+        a.adr_str(1, "Anti-Replay")
+        a.b("umr_ar_set")
+        a.label("umr_ar_cn")
+        a.ldr_label(1, "ar_cn_font")
+        a.mov(0, 5)
+        a.movs_i(2, 0)
+        a.bl_abs(ext.lv_text_font)
+        a.adr_utf8(1, "抗重放")
+        a.label("umr_ar_set")
+        a.mov(0, 5)
+        a.bl_abs(ext.lv_set_text)
+
+        a.label("umr_ar_status")
         a.ldr_w_i(5, 4, AR_OFF_VAL)     # AR_VAL_PTR
         a.cmp_i(5, 0)
         a.bcond_w("eq", "umr_opt_ttl")
@@ -3152,8 +3190,7 @@ def _build_speedlight_ext(
         a.ldrb_w_i(0, 4, AR_OFF_FLAG)
         a.cbz(0, "umr_ar_off")
         a.mov(0, 5)
-        a.adr_str(1, "ON")
-        a.bl_abs(ext.lv_set_text)
+        menu_text("ON", "开", "umr_ar_on_text")
         a.mov(0, 5)
         a.movw(1, COL_CYAN)
         a.movs_i(2, 0)
@@ -3161,8 +3198,7 @@ def _build_speedlight_ext(
         a.b("umr_opt_ttl")
         a.label("umr_ar_off")
         a.mov(0, 5)
-        a.adr_str(1, "OFF")
-        a.bl_abs(ext.lv_set_text)
+        menu_text("OFF", "关", "umr_ar_off_text")
         a.mov(0, 5)
         a.movw(1, COL_GRAY)
         a.movs_i(2, 0)
@@ -3175,16 +3211,8 @@ def _build_speedlight_ext(
     a.mov(0, 5)
     a.bl_abs(ext.lv_is_valid)
     a.cbz(0, "umr_opt_val")
-    a.ldr_lit(0, spec.settings_base)
-    a.ldrb_i(0, 0, ext.lang_off)
-    a.cbz(0, "umr_opt_cn")
-    a.adr_str(1, "No Optical")
-    a.b("umr_opt_tset")
-    a.label("umr_opt_cn")
-    a.adr_utf8(1, "关闭光控")
-    a.label("umr_opt_tset")
     a.mov(0, 5)
-    a.bl_abs(ext.lv_set_text)
+    menu_text("No Optical", "关闭光控", "umr_opt_title")
 
     # 7c) No Optical 行值刷新
     a.label("umr_opt_val")
@@ -3196,8 +3224,7 @@ def _build_speedlight_ext(
     a.ldrb_i(0, 4, 0x11)                # OPT_HIDE_FLAG
     a.cbz(0, "umr_opt_off")
     a.mov(0, 5)
-    a.adr_str(1, "ON")
-    a.bl_abs(ext.lv_set_text)
+    menu_text("ON", "开", "umr_opt_on_text")
     a.mov(0, 5)
     a.movw(1, COL_GREEN)
     a.movs_i(2, 0)
@@ -3205,8 +3232,7 @@ def _build_speedlight_ext(
     a.b("umr_opt_apply")
     a.label("umr_opt_off")
     a.mov(0, 5)
-    a.adr_str(1, "OFF")
-    a.bl_abs(ext.lv_set_text)
+    menu_text("OFF", "关", "umr_opt_off_text")
     a.mov(0, 5)
     a.movw(1, COL_GRAY)
     a.movs_i(2, 0)
@@ -3216,6 +3242,11 @@ def _build_speedlight_ext(
     a.bl("apply_opt_hide")
     a.pop([4, 5], pc=True)
     a.flush_pool()
+
+    def menu_value_font() -> None:
+        a.ldr_lit(1, ext.menu_font)
+        a.movs_i(2, 0)
+        a.bl_abs(ext.lv_text_font)
 
     # 7d) 设置菜单创建末尾追加独立行：KEY + Anti-Replay（抗重放）+ No Optical / 关闭光控
     a.label("cave_menu_append")
@@ -3233,6 +3264,7 @@ def _build_speedlight_ext(
     a.str_i(0, 5, 0x14)                 # KEY_ROW_PTR
     a.ldr_w_i(0, 4, off_val)
     a.str_i(0, 5, 0x18)                 # KEY_VAL_PTR
+    menu_value_font()
     a.ldr_w_i(0, 4, off_ttl)
     a.str_i(0, 5, 0x1C)                 # KEY_TTL_PTR
     a.adr_str(1, "KEY")
@@ -3264,9 +3296,9 @@ def _build_speedlight_ext(
         a.str_w_i(0, 5, AR_OFF_ROW)     # AR_ROW_PTR
         a.ldr_w_i(0, 4, off_val)
         a.str_w_i(0, 5, AR_OFF_VAL)     # AR_VAL_PTR
+        menu_value_font()
         a.ldr_w_i(0, 4, off_ttl)
-        a.adr_str(1, "Anti-Replay")
-        a.bl_abs(ext.lv_set_text)
+        a.str_i(0, 5, AR_OFF_TITLE)
         a.ldr_w_i(0, 4, off_ibox)
         a.movw(1, COL_VIOLET)
         a.movs_i(2, 0)
@@ -3293,6 +3325,7 @@ def _build_speedlight_ext(
     a.str_i(0, 5, 0x20)                 # OPT_ROW_PTR
     a.ldr_w_i(0, 4, off_val)
     a.str_i(0, 5, 0x24)                 # OPT_VAL_PTR
+    menu_value_font()
     a.ldr_w_i(0, 4, off_ttl)
     a.str_i(0, 5, 0x28)                 # OPT_TTL_PTR
     a.ldr_w_i(0, 4, off_ibox)
@@ -3881,6 +3914,11 @@ def _build_speedlight_ext(
         a.strb_i(1, 2, 1)
         a.bw_abs(sg.rx_grp_va + len(sg.rx_grp_orig))
         a.flush_pool()
+
+    if ar_on:
+        a.flush_pool()
+        a.align(4)
+        a.label("ar_cn_font")  # 由 _patch_entries 根据本机型原厂菜单字库头追加
 
     blob = a.finalize()
     labels = dict(a.labels)
@@ -5598,6 +5636,12 @@ def _patch_entries(
     ext_patches: list[tuple[int, bytes, bytes, str]] = []
     if spec.ext_sl is not None:
         ext_blob, ext_labels, ext_patches = _build_speedlight_ext(spec, key, eff_opts)
+        if "ar_cn_font" in ext_labels:
+            assert payload_in is not None
+            font_va = ext_labels["ar_cn_font"]
+            assert font_va == spec.cave_addr + EXT_CAVE_OFFSET + len(ext_blob)
+            off = _off(spec.ext_sl.menu_font)
+            ext_blob += build_ar_title_font(font_va, payload_in[off:off + 12])
         if eff_opts.get("unlock_1024", False) and payload_in is not None:
             ext_patches.extend(_find_speedlight_03ev_slider_patches(payload_in, spec.ext_sl))
             for orig_s, new_s, desc_s in (
@@ -6945,6 +6989,17 @@ def _verify_speedlight_ext(
           % (packed_byte, unpk_r0, unpk_key, unpk_opt, unpk_ar))
 
     # 9) 独立设置菜单行（KEY + Anti-Replay + No Optical / 关闭光控）创建、点击切换、语言联动与光控隐藏
+    # 直接取原厂第一行标题作对照，防止不同卡口的语言偏移或中英文判断写反。
+    native_titles = []
+    for lang in (0, 1):
+        native = _uc_create(spec, payload)
+        native.mem_write(spec.settings_base + ext.lang_off, bytes([lang]))
+        native.emu_start(ext.menu_titles_va | 1, ext.lv_set_text, 0, 150)
+        native_titles.append(_uc_read_cstr(native, native.reg_read(UC_ARM_REG_R1)))
+    check(any("\u4e00" <= c <= "\u9fff" for c in native_titles[0])
+          and bool(native_titles[1]) and native_titles[1].isascii(),
+          "原厂首行菜单中英文顺序: %r" % native_titles)
+
     menu_stubs = [
         ext.lv_is_valid, ext.lv_set_text, ext.lv_bg_color, ext.lv_text_color,
         ext.lv_text_font, ext.lv_add_flag, ext.lv_clear_flag, ext.lv_get_child_va,
@@ -6965,8 +7020,11 @@ def _verify_speedlight_ext(
     off_ilbl = ext.menu_cont_off - 0x0C
     off_ttl = ext.menu_cont_off - 0x08
     off_val = ext.menu_cont_off - 0x04
+    check(not _uc_check_font_glyphs(spec, payload, ext.menu_font, "关闭光控开+AR"),
+          "设置菜单中文标题和开关值字形齐全")
     row_seq = [0]
     m_texts: dict[int, str] = {}
+    m_fonts: dict[int, int] = {}
     m_flags: dict[int, list[tuple[str, int]]] = {}
 
     def hk_ma(_uc, addr, _sz, _u):
@@ -6987,6 +7045,8 @@ def _verify_speedlight_ext(
             _uc.reg_write(UC_ARM_REG_R0, 0x2003C900)
         elif addr == ext.lv_set_text:
             m_texts[_uc.reg_read(UC_ARM_REG_R0)] = _uc_read_cstr(_uc, _uc.reg_read(UC_ARM_REG_R1))
+        elif addr == ext.lv_text_font:
+            m_fonts[_uc.reg_read(UC_ARM_REG_R0)] = _uc.reg_read(UC_ARM_REG_R1)
         elif addr == ext.lv_add_flag:
             m_flags.setdefault(_uc.reg_read(UC_ARM_REG_R0), []).append(("add", _uc.reg_read(UC_ARM_REG_R1)))
         elif addr == ext.lv_clear_flag:
@@ -6998,22 +7058,32 @@ def _verify_speedlight_ext(
     ar_row_ptr = struct.unpack_from("<I", u_ma.mem_read(ext.ext_sram + AR_OFF_ROW, 4), 0)[0] if ar_on else 0
     opt_row_ptr = struct.unpack_from("<I", u_ma.mem_read(ext.ext_sram + 0x20, 4), 0)[0]
     opt_ttl_obj = 0x2003C330 if ar_on else 0x2003C230
-    en_opt_ttl = m_texts.get(opt_ttl_obj, "")
 
-    # 切换中文语言 -> "关闭光控"
-    u_ma.mem_write(spec.settings_base + ext.lang_off, b"\x00")
-    u_ma.reg_write(UC_ARM_REG_SP, UC_STACK)
-    u_ma.reg_write(UC_ARM_REG_LR, UC_SENTINEL | 1)
-    u_ma.emu_start(labels["upd_menu_rows"] | 1, 0, 0, 15000)
-    cn_opt_ttl = m_texts.get(opt_ttl_obj, "")
+    def menu_snapshot() -> tuple:
+        state = (m_texts.get(0x2003C140), m_texts.get(opt_ttl_obj), m_texts.get(opt_ttl_obj + 0x10))
+        if ar_on:
+            state += (m_texts.get(0x2003C230), m_texts.get(0x2003C240), m_fonts.get(0x2003C230))
+        return state
+
+    en = ("OFF", "No Optical", "OFF")
+    cn = ("关", "关闭光控", "关")
+    if ar_on:
+        en += ("Anti-Replay", "OFF", ext.menu_font)
+        cn += ("抗重放", "关", labels["ar_cn_font"])
+    snapshots = [menu_snapshot()]
+    for lang in (0, 1):
+        u_ma.mem_write(spec.settings_base + ext.lang_off, bytes([lang]))
+        u_ma.reg_write(UC_ARM_REG_SP, UC_STACK)
+        u_ma.reg_write(UC_ARM_REG_LR, UC_SENTINEL | 1)
+        u_ma.emu_start(labels["upd_menu_rows"] | 1, 0, 0, 15000)
+        snapshots.append(menu_snapshot())
     want_rows = 3 if ar_on else 2
     want_opt_row = 0x2003C300 if ar_on else 0x2003C200
-    ar_row_ok = (not ar_on) or (ar_row_ptr == 0x2003C200 and m_texts.get(0x2003C230) == "Anti-Replay" and m_texts.get(0x2003C240) == "OFF")
-    check(row_seq[0] == want_rows and key_row_ptr == 0x2003C100 and opt_row_ptr == want_opt_row and ar_row_ok
-          and m_texts.get(0x2003C130) == "KEY" and m_texts.get(0x2003C140) == "OFF"
-          and en_opt_ttl == "No Optical" and cn_opt_ttl == "关闭光控",
-          "独立设置菜单新增 %d 行: KEY(OFF)%s + %r/%r (原厂 Units 零改动)"
-          % (want_rows, " + Anti-Replay(OFF)" if ar_on else "", en_opt_ttl, cn_opt_ttl))
+    check(row_seq[0] == want_rows and key_row_ptr == 0x2003C100 and opt_row_ptr == want_opt_row
+          and (not ar_on or ar_row_ptr == 0x2003C200) and m_texts.get(0x2003C130) == "KEY"
+          and snapshots == [en, cn, en]
+          and all(m_fonts.get(0x2003C140 + n * 0x100) == ext.menu_font for n in range(want_rows)),
+          "独立设置菜单 %d 行，标题、值与字体英→中→英: %r" % (want_rows, snapshots))
 
     # 点击 KEY 行 & Anti-Replay 行 & OPT 行 & 非新行穿透（验证 Units 未被劫持）
     def run_menu_click(target_obj: int, init_key: int = 0, init_opt: int = 0, init_ar: int = 0) -> dict:
@@ -7081,14 +7151,16 @@ def _verify_speedlight_ext(
         rar = run_menu_click(0x2003C200, init_key=0, init_ar=0)
         ar_clk_ok = (rar["ar"] == 1 and rar["key"] == 1 and rar["atk"] == 0
                      and rar["prev_id"] == 0xFF and rar["save"] == 1
-                     and rar["texts"].get(0x2003C140) == "ON+AR"
-                     and rar["texts"].get(0x2003C240) == "ON")
+                     and rar["texts"].get(0x2003C140) == "开+AR"
+                     and rar["texts"].get(0x2003C240) == "开")
     check(rk["key"] == 1 and rk["prev_id"] == 0xFF and rk["save"] == 1 and ar_clk_ok
+          and rk["texts"].get(0x2003C140) == "开"
+          and ro_on["texts"].get(want_opt_row + 0x40) == "开" and ro_off["texts"].get(want_opt_row + 0x40) == "关"
           and ro_on["opt"] == 1 and ro_on["save"] == 1 and ro_on["ph_set"] == 0 and ro_on["opt_ram"] == 0 and "hide" in ro_on["ph_act"]
           and ro_off["opt"] == 0 and "show" in ro_off["ph_act"]
           and rfact["pc"] == ext.menu_click_hook_va + 6,
           "设置菜单点击验证: KEY翻转%s + 光控开关隐藏/恢复(S1/S2归零) + 原厂行穿透无损"
-          % (" + Anti-Replay开关(联动KEY->ON+AR)" if ar_on else ""))
+          % (" + 抗重放开关(联动KEY->开+AR)" if ar_on else ""))
 
     # 10) 2.4G RF 0xA9 接收引闪 RX (1/1024..1/1..1.1/1=0xFE) 与主控发射 TX 0xFE
     def run_rf_rx(code: int, init_od: int = 0) -> dict:
@@ -7205,6 +7277,23 @@ def _verify_speedlight_ext(
     # 12) 三层抗重放（抗重放 UI 零豆腐块 + 顶栏 AR/ATK 告警消警 + SPECK/CC2500 全闭环）
     if ar_on:
         assert ext.ar is not None
+        ar_font = labels["ar_cn_font"]
+        width_cn = _uc_measure_text_width(spec, payload, ar_font, "抗重放")
+        bitmap_fn = struct.unpack_from("<I", payload, _off(ar_font) + 4)[0]
+        u_font = _uc_create(spec, payload)
+        font_off = _off(ext.menu_font)
+        font_end = ar_font + len(build_ar_title_font(ar_font, payload[font_off:font_off + 12]))
+        bitmaps = set()
+        for ch in "抗重放":
+            u_font.reg_write(UC_ARM_REG_R0, ar_font)
+            u_font.reg_write(UC_ARM_REG_R1, ord(ch))
+            u_font.reg_write(UC_ARM_REG_LR, UC_SENTINEL | 1)
+            u_font.emu_start(bitmap_fn | 1, UC_SENTINEL, 0, 5000)
+            ptr = u_font.reg_read(UC_ARM_REG_R0)
+            if ar_font < ptr <= font_end - 32 and any(u_font.mem_read(ptr, 32)):
+                bitmaps.add(ptr)
+        check(len(bitmaps) == 3 and 0 < width_cn <= ext.menu_row_w - 100,
+              "抗重放中文标题实测 %d px，独立非空位图 %d/3" % (width_cn, len(bitmaps)))
         miss_ar_ui = _uc_check_font_glyphs(spec, payload, ext.ui_font, "ARATKKEY")
         miss_ar_menu = _uc_check_font_glyphs(spec, payload, ext.menu_font, "Anti-ReplayON+AROFF")
         w_ar_row = _uc_measure_text_width(spec, payload, ext.menu_font, "Anti-Replay")

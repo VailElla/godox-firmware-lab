@@ -50,6 +50,7 @@ import common  # noqa: E402
 import container  # noqa: E402
 import native_ttl_rx as nttl_rx  # noqa: E402
 import speedlite_cm4_native_ttl as sl_nttl  # noqa: E402
+from families.lvgl_menu_font import AR_KANG_BMP, AR_FANG_BMP, AR_ZHONG_BMP, build_menu_font  # noqa: E402
 
 BASE = 0x0800C000
 VT_HOOK_ADDR = 0x0800C01C          # Cortex-M4 保留向量槽 vecs[7..10]（16 B 全 0）
@@ -1320,7 +1321,8 @@ class ITExtSpec:
     car_title_fn_va: int = 0
     car_title_settings_ram: int = 0
     car_title_ui_ram: int = 0
-    lang_idx_ram: int = 0             # 0 on iT30Pro (固定 settings+9), 0x200000D8 on iT32
+    lang_idx_ram: int = 0             # iT32 从 RAM 读取动态索引
+    lang_off: int = 9                 # iT30Pro C/S 固定 +9，N/F/O/L 固定 +8
     photocell_car_idx: int = -1       # iT30Pro 固定索引, iT32=-1 (读 [photocell_idx_ram])
     photocell_idx_ram: int = 0
     photocell_ram: int = 0
@@ -1649,12 +1651,6 @@ def build_x5_sub_sync_fn(sub: X5SubSpec, key: int) -> bytes:
 # 4. Pro II 影室灯增强补丁规划（独立 KEY 菜单 / 抗重放 / 1/1024 / 1.1/1 / UI / LED）
 # ==============================================================================
 
-_AR_FB_KANG_BMP = bytes.fromhex(
-    "1020040c01010047fefc00040001000043f01c840c210d08404210108404611110444c11f20780"
-)
-_AR_FB_FANG_BMP = bytes.fromhex(
-    "0808010100106004080ffdfe2061040c2083841f50822320446408848110f0221c08418108582111882c193b01c00000"
-)
 _AR_FB_ZHONG_BMP = bytes.fromhex(
     "7ffe00403fffe01003ffe1041082087ffc208210410fff8410400803fff80201ffff"
 )
@@ -1692,11 +1688,11 @@ def _build_lvgl_fallback_font_32(fb_va: int, get_dsc_fmt_va: int, get_bmp_va: in
     gdscs = (
         bytes(8)
         + _gdsc(0, 352, 18, 17, 2, -1)
-        + _gdsc(len(_AR_FB_KANG_BMP), 352, 19, 20, 1, -2)
+        + _gdsc(len(AR_KANG_BMP), 352, 19, 20, 1, -2)
     )
     assert len(gdscs) == 0x18
     ulist = struct.pack("<HH", 0, 0x653E - 0x6297)
-    blob = lv_font + fmt_dsc + cmap + gdscs + ulist + _AR_FB_KANG_BMP + _AR_FB_FANG_BMP + b"\x00"
+    blob = lv_font + fmt_dsc + cmap + gdscs + ulist + AR_KANG_BMP + AR_FANG_BMP + b"\x00"
     assert len(blob) == _PROII_AR_FB_SIZE, len(blob)
     return blob
 
@@ -1707,17 +1703,15 @@ _IT_FB_GLYPHS: tuple[tuple[int, int, int, int, int, int, bytes], ...] = (
     (0x5F0F, 304, 19, 18, 0, -2, bytes.fromhex(
         "001200023000447ffff00100002000040000807fc8008100102002040040820808417908f032e003c00038"
     )),  # 式
-    (0x6297, 304, 18, 17, 0, -1, _AR_FB_KANG_BMP),  # 抗
-    (0x653E, 304, 19, 20, 0, -3, _AR_FB_FANG_BMP),  # 放
+    (0x6297, 304, 18, 17, 0, -1, AR_KANG_BMP),  # 抗
+    (0x653E, 304, 19, 20, 0, -3, AR_FANG_BMP),  # 放
     (0x6A21, 304, 18, 18, 0, -2, bytes.fromhex(
         "10420410813ffc4108fc42047fe31008e7fe350094c0251ffb4422900804fff103c0419011c3058030"
     )),  # 模
     (0x85CF, 304, 19, 18, 0, -3, bytes.fromhex(
         "02101ffff80842200224fffe900812fd1251227a24817e93e84c250984bf20944c928a96510a9bf9420018"
     )),  # 藏
-    (0x91CD, 304, 17, 17, 1, -1, bytes.fromhex(
-        "00003fff00201ffff00801fff0820841043ffe1041082087ffc208200401fffc0100ffff80"
-    )),  # 重
+    (0x91CD, 304, 17, 17, 1, -1, AR_ZHONG_BMP),  # 重
     (0x9690, 304, 18, 19, 1, -3, bytes.fromhex(
         "00403e20089fc24c30920829ffea000a800291ffa40029000a47fe9020bcac48692a120b8482623f080000"
     )),  # 隐
@@ -1727,45 +1721,7 @@ _IT_AR_FB_SIZE = 448  # 28B lv_font + 24B dsc + 20B cmap + 64B gdsc[8] + 16B uli
 
 def _build_lvgl_fallback_font_28(fb_va: int, get_dsc_fmt_va: int, get_bmp_va: int) -> bytes:
     """构造 448 B LVGL v8 1-bpp 中文回退字库（补齐 MENU24 缺失 7 字：模式抗重放隐藏，适配 28 B lv_font_t）。"""
-    assert (fb_va & 3) == 0
-    dsc_va = fb_va + 0x1C
-    cmap_va = fb_va + 0x34
-    gdsc_va = fb_va + 0x48
-    ulist_va = fb_va + 0x88
-    bmp_va = fb_va + 0x98
-
-    lv_font = struct.pack(
-        "<IIHHBbbBIII",
-        get_dsc_fmt_va | 1,
-        get_bmp_va | 1,
-        24, 5,
-        0, -2, 1, 0,
-        dsc_va,
-        0,
-        0,
-    )
-    assert len(lv_font) == 0x1C
-    fmt_dsc = struct.pack("<IIIIHHI", bmp_va, gdsc_va, cmap_va, 0, 0, 0x0201, 0)
-    assert len(fmt_dsc) == 0x18
-    r_start = _IT_FB_GLYPHS[0][0]
-    r_len = _IT_FB_GLYPHS[-1][0] - r_start + 1
-    cmap = struct.pack("<IHHIIHH", r_start, r_len, 1, ulist_va, 0, len(_IT_FB_GLYPHS), 3)
-    assert len(cmap) == 0x14
-
-    gdscs = bytearray(8)  # glyph_id=0 空保留槽
-    ulist = bytearray()
-    bmps = bytearray()
-    for cp, adv16, bw, bh, ox, oy, bdata in _IT_FB_GLYPHS:
-        w0 = (len(bmps) & 0xFFFFF) | ((adv16 & 0xFFF) << 20)
-        gdscs.extend(struct.pack("<IBBbb", w0, bw, bh, ox, oy))
-        ulist.extend(struct.pack("<H", cp - r_start))
-        bmps.extend(bdata)
-    while len(ulist) & 3:
-        ulist.append(0)
-    while len(bmps) & 3:
-        bmps.append(0)
-
-    blob = lv_font + fmt_dsc + cmap + bytes(gdscs) + bytes(ulist) + bytes(bmps)
+    blob = build_menu_font(fb_va, get_dsc_fmt_va, get_bmp_va, 24, 5, 1, _IT_FB_GLYPHS)
     assert len(blob) == _IT_AR_FB_SIZE, len(blob)
     return blob
 
@@ -5379,14 +5335,14 @@ def _plan_it_ext(
         a.b(ext.car_title_fn_va + 4)
 
         a.label("cct_ext")
-        # r1 = idx (N 或 N+1), r2 = N -> r3 = lang (0=EN, !=0=CN)
+        # r1 = idx (N 或 N+1), r2 = N -> r3 = lang (0=CN, !=0=EN)
         a.ldr_lit(0, ext.car_title_settings_ram)
         if is_it32:
             a.ldr_lit(3, ext.lang_idx_ram)
             a.ldrb_i(3, 3, 0)
             a.ldrb_idx(3, 0, 3)
         else:
-            a.ldrb_i(3, 0, 9)
+            a.ldrb_i(3, 0, ext.lang_off)
         a.ldr_lit(0, ext.car_title_ui_ram)
         a.ldr_i(0, 0, 0)                    # r0 = title_lbl
         a.cmp_r(1, 2)
@@ -5395,7 +5351,7 @@ def _plan_it_ext(
         a.ldr_lit(2, EXT_RAM_KEY_MODE)
         a.ldrb_i(2, 2, 0)
         a.cmp_i(3, 0)
-        a.bcc16("eq", "cct_key_en")
+        a.bcc16("ne", "cct_key_en")
         a.cmp_i(2, 1)
         a.bcc16("eq", "cct_k_cn1")
         a.cmp_i(2, 2)
@@ -5426,7 +5382,7 @@ def _plan_it_ext(
         a.ldr_lit(2, EXT_RAM_OPT_HIDE)
         a.ldrb_i(2, 2, 0)
         a.cmp_i(3, 0)
-        a.bcc16("eq", "cct_opt_en")
+        a.bcc16("ne", "cct_opt_en")
         a.cmp_i(2, 0)
         a.bcc16("ne", "cct_o_cn1")
         a.adr(1, "s_opt_cn0")
@@ -8731,11 +8687,12 @@ def _verify_it_ext(
         uc.mem_write(page_ptr + ext.car_spacer_off, struct.pack("<I", spacer_ptr))
         uc.mem_write(ext.car_title_ui_ram, struct.pack("<I", ui_ptr))
         n_val = 12 if is_it32 else ext.car_n_items
+        lang_off = 9 if is_it32 else ext.lang_off
         if is_it32:
             uc.mem_write(ext.car_cnt_ram, bytes([n_val]))
             uc.mem_write(ext.photocell_idx_ram, b"\x02")
             uc.mem_write(ext.lang_idx_ram, b"\x09")
-        uc.mem_write(ext.car_title_settings_ram + 9, b"\x01")  # CN
+        uc.mem_write(ext.car_title_settings_ram + lang_off, b"\x00")  # CN
         uc.mem_write(EXT_RAM_KEY_MODE, b"\x00")
         uc.mem_write(EXT_RAM_OPT_HIDE, b"\x00")
 
@@ -8805,11 +8762,22 @@ def _verify_it_ext(
         oh1, t_opt_cn1 = uc.mem_read(EXT_RAM_OPT_HIDE, 1)[0], title_text[0]
         pc_zeroed = uc.mem_read(ext.photocell_ram, 1)[0] == 0
         eep_dirty = uc.mem_read(ext.eep_ctrl_ram + ext.eep_dirty_off, 1)[0] == 1
-        # 切换 EN 验证英文标题
-        uc.mem_write(ext.car_title_settings_ram + 9, b"\x00")
-        uc.reg_write(UC_ARM_REG_LR, st | 1)
-        uc.emu_start(ext.car_title_fn_va | 1, st, count=500)
-        t_opt_en1 = title_text[0]
+        # 以原厂光控标题为语言基准，防止扩展项和测试同时把中英文写反。
+        def read_title(index: int, lang: int) -> str:
+            uc.mem_write(ext.car_title_settings_ram + lang_off, bytes([lang]))
+            uc.mem_write(ext.cur_setting_ram, bytes([index]))
+            title_text[0] = ""
+            uc.reg_write(UC_ARM_REG_LR, st | 1)
+            uc.emu_start(ext.car_title_fn_va | 1, st, count=2000)
+            return title_text[0]
+
+        pc_idx = uc.mem_read(ext.photocell_idx_ram, 1)[0] if is_it32 else ext.photocell_car_idx
+        stock_titles = (read_title(pc_idx, 0), read_title(pc_idx, 1))
+        check(stock_titles == ("光控引闪", "Photocell"), "原厂光控中英文顺序: %r" % (stock_titles,))
+        t_opt_en1 = read_title(n_val + 1, 1)
+        t_key_en = read_title(n_val, 1)
+        uc.mem_write(EXT_RAM_OPT_HIDE, bytes([0]))
+        off_titles = (read_title(n_val + 1, 1), read_title(n_val + 1, 0))
         want_km2 = 2 if ar else 0
         want_t2 = "KEY模式: 抗重放" if ar else "KEY模式: 关"
         check(
@@ -8818,6 +8786,8 @@ def _verify_it_ext(
             and aligned.get(spacer_ptr) == 128 + (n_val + 2) * 118
             and title_cn0 == "KEY模式: 关" and km1 == 1 and t_cn1 == "KEY模式: 开"
             and km2 == want_km2 and t_cn2 == want_t2
+            and t_key_en == ("KEY: AR-ON" if ar else "KEY: OFF")
+            and off_titles == ("Hide Opt: OFF", "隐藏光控: 关")
             and oh1 == 1 and t_opt_cn1 == "隐藏光控: 开" and t_opt_en1 == "Hide Opt: ON"
             and pc_zeroed and eep_dirty and (pc_tile, 1) in flags_added,
             "Unicorn Settings 轮播 N+2: KEY=%r->%r->%r, 隐藏光控=%r/%r(清S1/S2+隐藏磁贴+存盘)"
