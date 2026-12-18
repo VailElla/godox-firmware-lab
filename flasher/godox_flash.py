@@ -108,26 +108,22 @@ def _cmd_flash(args: argparse.Namespace) -> int:
 
     print(f"[固件] {fw.filename} | 协议={fw.protocol} ({fw.format_id}) | 净负载={fw.payload_size:,} B")
 
-    if args.dry_run and not args.device:
-        devices = scan_devices(probe_g3=True, force_probe=True)
-        if any(d.protocol == fw.protocol for d in devices):
-            dev = _pick_device(devices, None, fw.protocol)
-        else:
-            # 演练模式在未插硬件时也可自动构造虚拟目标完成流程验证
-            dev = DeviceInfo(
-                id="dry-run:0",
-                protocol=fw.protocol,
-                vid=fw.expected_vid or 0x0483,
-                pid=fw.expected_pid or 0x572B,
-                backend="dry_run",
-                path="dry-run://virtual",
-                description=f"虚拟 {fw.protocol} 演练设备",
-                driver_status="ready",
-                g3_v2=fw.g3_is_v2_container,
-                g3_device_id=fw.model_hint if fw.g3_is_v2_container else "",
-            )
+    devices = scan_devices(probe_g3=True, force_probe=True)
+    if args.dry_run and not args.device and not any(d.protocol == fw.protocol for d in devices):
+        # 没有同协议设备时才使用虚拟目标。多台同协议设备仍须显式选择。
+        dev = DeviceInfo(
+            id="dry-run:0",
+            protocol=fw.protocol,
+            vid=fw.expected_vid or 0x0483,
+            pid=fw.expected_pid or 0x572B,
+            backend="dry_run",
+            path="dry-run://virtual",
+            description=f"虚拟 {fw.protocol} 演练设备",
+            driver_status="ready",
+            g3_v2=fw.g3_is_v2_container,
+            g3_device_id=fw.model_hint if fw.g3_is_v2_container else "",
+        )
     else:
-        devices = scan_devices(probe_g3=True, force_probe=True)
         try:
             dev = _pick_device(devices, args.device, fw.protocol)
         except RuntimeError as exc:

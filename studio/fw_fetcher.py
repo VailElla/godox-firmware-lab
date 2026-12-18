@@ -72,7 +72,7 @@ _ARCHIVE_EXTS = (".zip", ".rar")
 _FIRMWARE_EXTS = (".bin", ".dfu", ".fri", ".hex", ".s19", ".fw")
 
 _sources_lock = threading.Lock()
-_sources_cache: tuple[tuple[int, int] | None, dict[str, dict]] = (None, {})
+_sources_cache: tuple[tuple[int, ...] | None, dict[str, dict]] = (None, {})
 
 _locks_guard = threading.Lock()
 _device_locks: dict[str, threading.Lock] = {}
@@ -90,6 +90,11 @@ def _get_device_lock(device_id: str) -> threading.Lock:
         return lock
 
 
+def file_cache_signature(st: os.stat_result) -> tuple[int, ...]:
+    """同时检查文件身份与时间，识别保留原始修改时间的同长度替换。"""
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
 def _load_sources() -> dict[str, dict]:
     with _sources_lock:
         global _sources_cache
@@ -97,8 +102,7 @@ def _load_sources() -> dict[str, dict]:
             _sources_cache = (None, {})
             return {}
         try:
-            st = os.stat(SOURCES_PATH)
-            sig = (int(st.st_mtime_ns), int(st.st_size))
+            sig = file_cache_signature(os.stat(SOURCES_PATH))
         except OSError:
             return {}
         if _sources_cache[0] == sig:

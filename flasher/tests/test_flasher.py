@@ -27,6 +27,7 @@ REPO = Path(__file__).resolve().parent.parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
+from flasher.auto_match import infer_catalog_g3_is_v2  # noqa: E402
 from flasher.engine import FlasherManager, flash_firmware  # noqa: E402
 from flasher.firmware_probe import (  # noqa: E402
     G3_CONTAINER_MAGIC,
@@ -485,6 +486,39 @@ class TestFirmwareProbeAndSafety(unittest.TestCase):
             with redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(cli_main(["flash", str(path), "--dry-run"]), 0)
             self.assertNotIn("已刷入", output.getvalue())
+
+    def test_dry_run_requires_target_when_multiple_g3_devices_are_attached(self) -> None:
+        devices = [
+            DeviceInfo(name, "G3", 0x0483, 0x572B, "mock", "mock://" + name, name)
+            for name in ("x3pros", "x2ts")
+        ]
+        with tempfile.TemporaryDirectory() as tmp, patch("flasher.godox_flash.scan_devices", return_value=devices):
+            path = Path(tmp) / "X2T-S_Z01_V1.4.bin"
+            path.write_bytes(struct.pack("<II", 0x20020000, 0x08000101) + bytes(512))
+            args = ["flash", str(path), "--dry-run"]
+            with redirect_stdout(io.StringIO()) as output, patch("flasher.godox_flash.flash_firmware") as flash:
+                self.assertEqual(cli_main(args), 1)
+                self.assertIn("--device", output.getvalue())
+                flash.assert_not_called()
+                flash.return_value = {"dry_run": True, "bytes_written": 520, "elapsed_sec": 0.1}
+                self.assertEqual(cli_main([*args, "--device", "x2ts"]), 0)
+                self.assertIs(flash.call_args.args[1], devices[1])
+                self.assertTrue(flash.call_args.kwargs["dry_run"])
+
+    def test_catalog_rechecks_replaced_g3_image_even_with_preserved_time_and_size(self) -> None:
+        payload = struct.pack("<II", 0x20020000, 0x08000101) + bytes(512)
+        packed = pack_g3_v2_container(payload, "iT30ProS_V1.07.bin")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "iT30ProS_V1.07.bin"
+            row = {"firmware": {"path_abs": str(path)}}
+            path.write_bytes(payload.ljust(len(packed), b"\x00"))
+            stamp = path.stat().st_mtime_ns
+            self.assertIs(infer_catalog_g3_is_v2(row), False)
+            replacement = path.with_suffix(".tmp")
+            replacement.write_bytes(packed)
+            os.utime(replacement, ns=(stamp, stamp))
+            os.replace(replacement, path)
+            self.assertIs(infer_catalog_g3_is_v2(row), True)
 
     def test_x3pro_vector_layout_and_application_base(self) -> None:
         payload = struct.pack("<IIII", 0x20270000, 0x0803139D, 0x0803022D, 0x08030231)

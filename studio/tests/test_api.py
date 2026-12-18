@@ -151,6 +151,32 @@ class ExportValidationTest(unittest.TestCase):
                 studio_server.api_generate(self.payload, str(self.root))
             self.assertFalse(any(p.is_dir() for p in self.root.iterdir()))
 
+    def test_replacing_same_size_file_with_preserved_time_invalidates_cache(self):
+        def replace(path, data):
+            stamp = path.stat().st_mtime_ns
+            tmp = path.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            self.assertEqual(path.stat().st_size, tmp.stat().st_size)
+            os.utime(tmp, ns=(stamp, stamp))
+            os.replace(tmp, path)
+
+        image = Path(self.info["image"])
+        old = studio_server._cached_file_sha256(str(image))
+        data = b"\x01" * 64
+        replace(image, data)
+        new = studio_server._cached_file_sha256(str(image))
+        self.assertNotEqual(old, new)
+        self.assertEqual(new, (True, len(data), studio_server.common.sha256_hex(data)))
+
+        fetcher = studio_server.fw_fetcher
+        source = self.root / "official_sources.json"
+        source.write_bytes(b'{"test":{"version":"1"}}')
+        with mock.patch.object(fetcher, "SOURCES_PATH", str(source)), \
+             mock.patch.object(fetcher, "_sources_cache", (None, {})):
+            self.assertEqual(fetcher.get_sources()["test"]["version"], "1")
+            replace(source, b'{"test":{"version":"2"}}')
+            self.assertEqual(fetcher.get_sources()["test"]["version"], "2")
+
     @unittest.skipIf(os.name == "nt", "Windows 创建符号链接需要额外权限")
     def test_upload_preserves_link_target_and_failed_replace_preserves_mode(self):
         original = Path(self.info["image"])

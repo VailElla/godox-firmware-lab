@@ -138,12 +138,12 @@ def _load_device(device_id: str):
     return dev_registry.load(device_id)
 
 
-_SHA256_CACHE: dict[str, tuple[int, int, str]] = {}
+_SHA256_CACHE: dict[str, tuple[tuple[int, ...], str]] = {}
 _SHA256_CACHE_LOCK = threading.Lock()
 
 
 def _cached_file_sha256(abs_path: str) -> tuple[bool, int | None, str | None]:
-    """基于 (mtime_ns, size) 的轻量缓存，避免每次 /api/devices 重复读取与哈希 122 份固件。"""
+    """按文件身份与修改时间缓存，避免每次 /api/devices 重复读取和哈希固件。"""
     if not abs_path:
         return False, None, None
     try:
@@ -152,19 +152,19 @@ def _cached_file_sha256(abs_path: str) -> tuple[bool, int | None, str | None]:
         return False, None, None
     if not stat.S_ISREG(st.st_mode):
         return False, None, None
-    mtime_ns = getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))
+    signature = fw_fetcher.file_cache_signature(st)
     size = st.st_size
     with _SHA256_CACHE_LOCK:
         hit = _SHA256_CACHE.get(abs_path)
-        if hit and hit[0] == mtime_ns and hit[1] == size:
-            return True, size, hit[2]
+        if hit and hit[0] == signature:
+            return True, size, hit[1]
     try:
         raw = common.read_file(abs_path)
         digest = _sha256(raw)
     except OSError:
         return False, None, None
     with _SHA256_CACHE_LOCK:
-        _SHA256_CACHE[abs_path] = (mtime_ns, size, digest)
+        _SHA256_CACHE[abs_path] = (signature, digest)
     return True, size, digest
 
 
