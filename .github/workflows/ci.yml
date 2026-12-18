@@ -54,8 +54,10 @@ jobs:
         # 这里覆盖设备注册、密钥校验、静态资源、路径穿越防护等逻辑。
         run: python studio/tests/test_api.py -v
 
-      - name: Studio simulator API tests
-        run: python studio/tests/test_sim_api.py -v
+      - name: Studio simulator API tests (firmware-free subset)
+        # 完整 test_sim_api.py 需要原厂固件做 Unicorn 整机仿真（CI 不随附原厂固件）；
+        # 这里先跑不依赖固件样本的模拟器核心用例，完整 16 项请在本地放入镜像后执行。
+        run: python studio/tests/test_sim_api.py -v SimRadioModeTest SimLazyInitTest
 
       - name: Studio front-end syntax & probes
         run: |
