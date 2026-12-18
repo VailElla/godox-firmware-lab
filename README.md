@@ -1,6 +1,6 @@
 <div align="center">
 
-# Godox Firmware Lab · 固件研究工坊（V9.1.2-r3）
+# Godox Firmware Lab · 固件研究工坊（V9.1.2-r4）
 
 **全系 125 款神牛闪光灯 / 引闪器开源固件研究、增强与 G1-G3 统一刷机工坊（非官方个人研究项目）：**
 **📱 X3 / X2T / XProII 共 22 款引闪器全线支持 Type-C OTG 直连手机引闪专业闪光灯 · 主力引闪器全能力大满贯（`1/8192–1.3/1` + 机内多槽位预设 + `A–F & 0–9` 16 分组）· 全系 94 款精准线性 TTL 协议引擎（Direct EV TTL · `0xE0..0xE5`）· 防扫频爆闪 · 三层防重放爆闪 · X3 Pro 统控智云 / 神牛 / 斯丹德 / 爱图仕 Amaran / 影器 INKEE 五品牌常亮灯并开启闪光模式 · G1/G2/G3 三代合一免导出自动识别直刷！**
@@ -9,7 +9,7 @@
 原位补丁、独立菜单零占用原厂功能、容器打包与 Unicorn 2.1.4 离线验证全部在本地完成，原厂固件不改动、支持一键恢复原厂。
 
 [![License](https://img.shields.io/github/license/shengmojiaogexing/godox-firmware-lab?color=blue&cacheSeconds=300)](LICENSE)
-[![Version](https://img.shields.io/badge/version-V9.1.2--r3-orange)](#核心功能与优势)
+[![Version](https://img.shields.io/badge/version-V9.1.2--r4-orange)](#核心功能与优势)
 [![Devices](https://img.shields.io/badge/devices-125%20supported-success)](#-设备支持矩阵全系-125-款完美支持)
 [![Anti-Replay](https://img.shields.io/badge/anti--replay-SPECK--64%2F128%20%2B%20PHY-blueviolet)](#工作原理与三层抗重放架构)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](#快速开始与使用动线)
@@ -110,7 +110,7 @@
 2. **🎛️ 全系列打通 `A–F + 0–9` 16 分组**：全系 125 款闪光灯与引闪器统一对齐 AD200 Pro II 线协议（`0..9 / A..F / ALL`），让多代新老灯具在复杂多组布光中无缝互通。
 3. **⚡ 全系列扩展 `1/1024 – 1.1/1` 全功率段（主力引闪器与外拍灯支持 `1/8192` 与 `1.3/1` 自选）**：向下支持大光圈近距补光所需的 `1/512`、`1/1024` 超微功率，**X3 / X3 Pro / X2T / XProII 全系 27 款主力引闪器 + AD100 Pro / AD200 Pro / VerA / AD200 Pro II（普通 M 实验档） / AD200 一代** 更支持自选下探至 **`1/2048`、`1/4096`、`1/8192`**；向上采用 **途径 A（不改动高压电容充电目标电压、绝不跳过 `1/1`）** 提供 `1.1/1` 默认满放档，上述主力机型还支持自选高风险 **`1.3/1` 娱乐超频档**（仅作个人娱乐测试，严禁高频连闪，烧机自负）。
 4. **🛡️ 防扫频爆闪**：独立新增 `KEY` 菜单支持 16 位私有同步字（`KEY ^ ID`，保留 CH + ID 00–99 双维度隔离）+ 密钥派生合法 ISM 频点偏移 + CC2500 硬件白化，让遍历原厂 100 个同步字的扫频爆闪干扰器彻底“变瞎”，远离漫展/活动现场乱闪。
-5. **🔐 防重放爆闪（支持独立 128-bit AR 密钥）**：内置独立 **`AR`（抗重放）** 开关，采用 **`12B SPECK-64/128` 滚动码 + 32-bit MAC**（支持 Studio / CLI 配置独立 128-bit AR 安全密钥抗离线穷举，全系接收端内置计数器顶格防永锁与冷启动魔数加固）并封堵原厂 `0x1A` 1 字节盲闪旁路——**同一条无线信号第二次出现立即作废并触发 `ATK` 攻击告警**，彻底阻断录制重放爆闪攻击。
+5. **🔐 防重放爆闪（支持独立 128-bit AR 密钥）**：内置独立 **`AR`（抗重放）** 开关，采用 **`12B SPECK-64/128` 滚动码 + 32-bit MAC**（支持 Studio / CLI 配置独立 128-bit AR 安全密钥抗离线穷举；支持随机 128-bit、强口令 PBKDF2，以及把短口令写入 txt 后按「文件原始字节 SHA-256 前 128 位」自动派生并填入 AR 密钥，Studio / Android / CLI 同一规则）并封堵原厂 `0x1A` 1 字节盲闪旁路——**同一条无线信号第二次出现立即作废并触发 `ATK` 攻击告警**，彻底阻断录制重放爆闪攻击。
 6. **🧱 硬反制市面恶意引闪器（无法复制本固件信号）**：针对市面流行的低成本 ESP32-S3（`esp-sdr`）等恶意抓包/复制引闪器做了精准物理层反制——开启 `AR` 后空口帧长提升至 **`640–768µs`**，直接击穿 ESP32-S3 片上 IQ 发射缓冲硬上限（`403.2µs`），配合硬件白化与频偏，**让恶意引闪器从硬件层面装不下、录不全、无法复制本固件发出的信号**。
 7. **💡 X3 Pro / Studio / 手机端统控智云 / 神牛 / 斯丹德 / 爱图仕 Amaran / 影器 INKEE 五品牌常亮灯 + 开启闪光模式**：X3 Pro 全 5 卡口内置常亮灯编程与多品牌 BLE 联控引擎，打通 **智云（Zhiyun）、神牛（Godox）、斯丹德（Sidande）、爱图仕 / Amaran（Sidus Link Telink BLE SIG Mesh，支持 Pano 60c / 120c / 150c / T2c / Ace 等，原生 2300–10000K / G-M / HSI 全彩，支持从本机 Amaran Desktop `amaran.db` 一键读取 Mesh 密钥）、影器 / INKEE（Gold Crow 金乌无连接 BLE 广播 `0x004E`，覆盖 GC30 / GC60 / GC150 / GCA12 / GCA20U / GCA30C / CC700，支持开机 10 秒配对、开关、0–150% 超频亮度、2700–6500K、HSI、FX 与 Turbo）** 五大品牌常亮灯，还可**一键开启常亮灯闪光模式（HYBRID 闪光同步：平时自动压至 0% 不晃眼省电，按下快门瞬间恢复目标亮度同步曝光，拍完即归 0%）**！
    - **GC150 实测边界** · [X3 Pro S 免拆直控实验与复现文件](research/x3pro_gc150/README.md)记录了主控回传、iPhone 广播和两轮实灯测试。原装机内蓝牙直接控灯尚未验证成功。
@@ -132,7 +132,7 @@
 1. **漫展 / 活动现场极易串闪误触**：任何一台同信道同 ID 的原厂引闪器都能触发你的灯；
 2. **极易被廉价 SDR 录制重放**：即便改了静态私有同步字，攻击者只需用 50 元左右的 ESP32-S3（`esp-sdr`）或 HackRF 录制你按一次快门的原始 RF 波形，就能无限次重放闪光。
 
-本项目（**V9.1.2-r3**）在**不改动任何硬件**的前提下，通过纯软件原位固件补丁，为全系 **125 款设备** 同时提供**两级安全防护**与**全套拍摄互操作增强**：
+本项目（**V9.1.2-r4**）在**不改动任何硬件**的前提下，通过纯软件原位固件补丁，为全系 **125 款设备** 同时提供**两级安全防护**与**全套拍摄互操作增强**：
 
 ```text
 KEY = OFF  →  50024 / (ID + 1)                           # 随时一键切回原厂，与未刷机设备无缝混用
@@ -484,9 +484,10 @@ python flasher/tests/test_flasher.py -v
 # 7. V100 五卡口 M 档滑动回归。有原版镜像时还会对比修复前后的完整事件回调。
 python keypatch/verify_v100_slider.py -v
 
-# 8. 前端语法、最低功率文案与刷机台可靠性探针（需 Node.js）
+# 8. 前端语法、最低功率文案、AR 文件派生与刷机台可靠性探针（需 Node.js）
 node --check studio/static/app.js
 node studio/tests/probe_min_power_ui.mjs
+node studio/tests/probe_ar_file.mjs
 node studio/tests/probe_usb_reliability.mjs
 ```
 
@@ -515,7 +516,7 @@ V100C、S、F、O 使用旧版 RC9 增强固件时，主控 Gr 页的 M 档滑�
 <details>
 <summary><b>X3 Pro N 控制 AD200 Pro II 造型灯色温没反应？</b></summary>
 
-AD200 Pro II V1.05 原厂两路无线处理会忽略 X3 Pro 发出的 `A9 <组> D8 <百K>` 调温指令；本版灯端已补上 D8 接收并映射到 2800–6000 K。X3 Pro 全 5 卡口（C/S/N/F/O）的造型灯拨轮都会发送该指令，本轮仅 S 版滑条做了跟手性优化并完成实机配对验证，N/C/F/O 为离线链路验证、待实机复测。请同时更新 **AD200 Pro II** 与 **X3 Pro** 到 V9.1.2-r3 构建，确保同一 CH/ID/组与 KEY，造型灯设为 FREE 固定亮度，再依次试 2800 / 4200 / 6000 K。若仍无效，请附 X3 Pro 与灯端固件版本、灯头型号（H200 II / H200J II 等）与操作视频。
+AD200 Pro II V1.05 原厂两路无线处理会忽略 X3 Pro 发出的 `A9 <组> D8 <百K>` 调温指令；本版灯端已补上 D8 接收并映射到 2800–6000 K。X3 Pro 全 5 卡口（C/S/N/F/O）的造型灯拨轮都会发送该指令，本轮仅 S 版滑条做了跟手性优化并完成实机配对验证，N/C/F/O 为离线链路验证、待实机复测。请同时更新 **AD200 Pro II** 与 **X3 Pro** 到 V9.1.2-r4 构建，确保同一 CH/ID/组与 KEY，造型灯设为 FREE 固定亮度，再依次试 2800 / 4200 / 6000 K。若仍无效，请附 X3 Pro 与灯端固件版本、灯头型号（H200 II / H200J II 等）与操作视频。
 
 </details>
 
@@ -525,6 +526,19 @@ AD200 Pro II V1.05 原厂两路无线处理会忽略 X3 Pro 发出的 `A9 <组> 
 旧增强版把 `0x08005130` 的 `r1=8` 改成 9，这个寄存器同时被 M 档功率码使用，导致功率码从 6 跳到 9、跳过原有的 8，表现为 M 档在 1/2 以下卡住；同时 KEY 行画在多页共用出口，造成 C.Fn 首页 APO / 第二页 LIGHT 文字重叠。本版已改为仅在 C.Fn 首项回绕时跳转、KEY 行只在第三页绘制，M 档逐档恢复原厂序列。
 
 V860II-N (G3) / AD600BM (G3) 保持原厂 M 档功率序列，**不另加 1/1024 / 1.1/1 扩展档**（根 README 此前误把它们列入 1/1024..1.1/1，已更正）。若需要新增扩展功率档，请单独反馈，我们评估逆向与实机安全后再排期。请务必使用原版 V2.0 / V1.3 重新生成，旧增强版与新版顶栏都显示 V9.1.2，需查看生成记录确认。
+
+</details>
+
+<details>
+<summary><b>不想输入长口令？如何用 txt 文件派生 128-bit AR 密钥？</b></summary>
+
+把口令（如 `123456`）按原样写入一个 txt 文件，然后：
+
+- **Studio**：在「AR 独立加密密钥」右侧点 **「从文件派生」**，选择该 txt，自动填入 32 位 HEX AR 密钥；
+- **Android**：在 AR 密钥栏点 **「文件派生」**，选择该 txt，自动填入并显示安全摘要；
+- **CLI**：`python keypatch/keypatch.py ar-from-file pass.txt` 查看派生结果，或 `patch/patch-all --ar-secret-file pass.txt` 直接生成固件（`verify` 也支持 `--ar-secret-file` 保持一致）。
+
+规则统一为：**SHA-256(文件原始字节) 取前 128 位 → 32 位大写 HEX**。同一份文件在 Studio / Android / CLI 得到同一个 AR 密钥；同一套引闪器与闪光灯使用同一文件即可互通。注意按磁盘**原始字节**计算：不要把 CRLF 改成 LF、增删换行或添加 BOM，否则派生结果会变化；文件请离线妥善保管，不要公开发布。
 
 </details>
 
@@ -643,7 +657,14 @@ V860II-N (G3) / AD600BM (G3) 保持原厂 M 档功率序列，**不另加 1/1024
 
 ---
 
-## 更新日志（Changelog · v1.0.0 -> v9.1.2-r3）
+## 更新日志（Changelog · v1.0.0 -> v9.1.2-r4）
+
+### v9.1.2-r4（2026-12-18 · AR 文件派生 + Android 重编）
+
+- **AR 密钥「从文件派生」**：把短口令写入 txt 后，按 **SHA-256(文件原始字节) 前 128 位 → 32 位大写 HEX** 自动派生并填入 AR 密钥。Studio「AR 独立加密密钥」右侧新增 **「从文件派生」** 按钮；Android AR 密钥栏新增 **「文件派生」**；CLI 新增 `python keypatch/keypatch.py ar-from-file <文件>`、`patch/patch-all/verify --ar-secret-file <文件>`。三端同一规则，同一文件得到同一密钥；空文件拒绝，换行/字节变化会改变结果（不做换行规范化）。
+- **Android v4.3.2 重新编译**：`OpenFlashStudio-Android-v4.3.2.apk` 重新打包，包含 PR #47 的移动端 Python 更新（125 款设备、V100 生成器独立加载、USB 短写/中断保护等）、AR 文件派生入口及 #27 悬浮快门修复；`versionCode=17 / versionName=4.3.2`。
+- **桌面 EXE 重新打包**：`OpenFlashStudio.exe` 同步包含 AR 文件派生（Studio 前端 + Python 核心）与 r3 全部内容。
+- **文档与测试**：README / keypatch README / Android README 补充文件派生说明；新增 Node 探针 `studio/tests/probe_ar_file.mjs`（5 项）并接入 CI；`antireplay.py` 与 Android 单元测试增加 `123456` → `8D969EEF6ECAD3C29A3A629280E686CF` 黄金向量。
 
 ### v9.1.2-r3（2026-12-18 · 社区协作与工具修订）
 

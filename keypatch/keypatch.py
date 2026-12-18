@@ -204,13 +204,42 @@ def _patch_one(device_id: str, key_text: str, out_dir: str,
     return True, dst
 
 
+def _ar_secret_from_args(args) -> str:
+    """解析 --ar-secret / --ar-secret-file；文件模式按原始字节 SHA-256 前 128 位派生。"""
+    path = getattr(args, "ar_secret_file", "") or ""
+    if path:
+        try:
+            return antireplay.derive_ar_secret_from_file(os.path.abspath(path))
+        except OSError as exc:
+            raise common.PatchError("无法读取 AR 密钥文件: %s" % exc)
+        except ValueError as exc:
+            raise common.PatchError(str(exc))
+    return args.ar_secret or ""
+
+
 def cmd_patch(args) -> int:
     out_dir = _resolve(args.out)
     os.makedirs(out_dir, exist_ok=True)
     global_opts, _ = common.parse_opt_specs(args.opt, allow_device_prefix=False)
     _patch_one(args.device, args.key, out_dir, args.verify,
                do_container=args.container, options=global_opts,
-               ar_secret=args.ar_secret or "")
+               ar_secret=_ar_secret_from_args(args))
+    return 0
+
+
+def cmd_ar_from_file(args) -> int:
+    """从文件原始字节派生 128-bit AR 密钥（SHA-256 前 128 位），打印结果供复制。"""
+    path = os.path.abspath(args.file)
+    try:
+        sec = antireplay.derive_ar_secret_from_file(path)
+    except (OSError, ValueError) as exc:
+        raise common.PatchError(str(exc))
+    sm = antireplay.classify_ar_secret(sec)
+    print("文件     : %s" % path)
+    print("AR 密钥  : %s" % sec)
+    print("等级     : %s (指纹 s%s)" % (sm["label"], sm["fingerprint"]))
+    print("说明     : SHA-256(文件原始字节) 前 128 位；同一文件在 Studio / Android / CLI 均得到同一密钥。")
+    print("注意     : 请保持文件逐字节一致（不要把 CRLF 改成 LF 或增删换行），否则派生结果会变化。")
     return 0
 
 
@@ -251,7 +280,7 @@ def cmd_patch_all(args) -> int:
         dev_opts.update(per_dev_opts.get(d, {}))
         ok, dst = _patch_one(d, "0x%04X" % key, out_dir, args.verify, quiet=False,
                              do_container=args.container, options=dev_opts or None,
-                             ar_secret=args.ar_secret or "")
+                             ar_secret=_ar_secret_from_args(args))
         made.append(dst)
     print("\n全部完成（%d 个，跳过 %d 个未放固件的设备）:" % (len(made), len(skipped)))
     for m in made:
@@ -266,7 +295,7 @@ def cmd_verify(args) -> int:
     key = common.key_from_text(args.key)
     global_opts, _ = common.parse_opt_specs(args.opt, allow_device_prefix=False)
     norm_opts = common.normalize_options(info, global_opts) if global_opts else None
-    sec_norm = antireplay.normalize_ar_secret(args.ar_secret or "")
+    sec_norm = antireplay.normalize_ar_secret(_ar_secret_from_args(args))
     path = _resolve(args.image)
     data = common.read_file(path)
     orig = _read_original(mod)
@@ -351,6 +380,8 @@ def main(argv=None) -> int:
     p.add_argument("--device", required=True)
     p.add_argument("--key", required=True, help="16 位密钥：6B21 / 0x6B21 / 十进制 / 口令")
     p.add_argument("--ar-secret", default="", help="可选：独立 128-bit AR 加密密钥（32位HEX或强口令，留空兼容旧版）")
+    p.add_argument("--ar-secret-file", default="", metavar="FILE",
+                   help="可选：从文件派生 AR 密钥（SHA-256 文件原始字节前 128 位，自动填入，优先于 --ar-secret）")
     p.add_argument("--out", default="keypatch/out")
     p.add_argument("--verify", action="store_true", help="打完后做离线验证")
     p.add_argument("--container", action="store_true",
@@ -362,6 +393,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("patch-all", help="给全部设备打同一把密钥")
     p.add_argument("--key", required=True)
     p.add_argument("--ar-secret", default="", help="可选：独立 128-bit AR 加密密钥（32位HEX或强口令）")
+    p.add_argument("--ar-secret-file", default="", metavar="FILE",
+                   help="可选：从文件派生 AR 密钥（SHA-256 文件原始字节前 128 位）")
     p.add_argument("--out", default="keypatch/out")
     p.add_argument("--verify", action="store_true")
     p.add_argument("--container", action="store_true",
@@ -375,9 +408,15 @@ def main(argv=None) -> int:
     p.add_argument("--image", required=True)
     p.add_argument("--key", required=True)
     p.add_argument("--ar-secret", default="", help="与打补丁时一致的独立 AR 加密密钥")
+    p.add_argument("--ar-secret-file", default="", metavar="FILE",
+                   help="与打补丁时一致的 AR 密钥文件（SHA-256 前 128 位派生）")
     p.add_argument("--opt", action="append", default=[], metavar="KEY[=VAL]",
                    help="与打补丁时一致的可选开关（可重复传入）")
     p.set_defaults(fn=cmd_verify)
+
+    p = sub.add_parser("ar-from-file", help="从文件派生 128-bit AR 密钥（SHA-256 前 128 位）")
+    p.add_argument("file", help="包含口令/密钥文本的文件；按原始字节计算，不规范化换行")
+    p.set_defaults(fn=cmd_ar_from_file)
 
     p = sub.add_parser("info", help="显示设备信息")
     p.add_argument("--device", required=True)

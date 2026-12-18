@@ -144,6 +144,11 @@ class FlashStudioActivity : AppCompatActivity() {
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? -> if (uri != null) importStockFirmware(uri) }
 
+    // 选择包含口令的 txt/key 文件：按原始字节 SHA-256 前 128 位派生 AR 密钥并自动填入。
+    private val pickArSecretLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? -> if (uri != null) importArSecretFile(uri) }
+
     private val exportFwLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri: Uri? ->
@@ -526,6 +531,14 @@ class FlashStudioActivity : AppCompatActivity() {
             textSize = 12f
             setTextColor(Color.parseColor(CyberUi.TEXT))
         }
+        val btnArFile = TextView(this).apply {
+            text = "文件派生"
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor(CyberUi.CYAN))
+            setPadding(0, 0, CyberUi.dp(10), 0)
+            setOnClickListener { pickArSecretLauncher.launch(arrayOf("*/*")) }
+        }
         val btnEditAr = TextView(this).apply {
             text = "配置 →"
             textSize = 11.5f
@@ -533,6 +546,7 @@ class FlashStudioActivity : AppCompatActivity() {
             setTextColor(Color.parseColor(CyberUi.CYAN))
         }
         arBar.addView(tvArSummary, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        arBar.addView(btnArFile)
         arBar.addView(btnEditAr)
         keyCard.addView(arBar)
 
@@ -1049,7 +1063,7 @@ class FlashStudioActivity : AppCompatActivity() {
         box.addView(inp)
         AlertDialog.Builder(this)
             .setTitle("128-bit AR 独立加密密钥")
-            .setMessage("开启抗重放时生效；同一套引闪器与闪光灯需使用相同的 16-bit 密钥与 AR 安全密钥。")
+            .setMessage("开启抗重放时生效；同一套引闪器与闪光灯需使用相同的 16-bit 密钥与 AR 安全密钥。\n可点上方「文件派生」选择包含口令的 txt：对文件原始字节做 SHA-256，取前 128 位自动填入（同一文件各端一致，勿改换行）。")
             .setView(box)
             .setPositiveButton("确定") { _, _ ->
                 currentArSecret = FirmwarePatcher.normalizeArSecret(inp.text?.toString())
@@ -1276,6 +1290,27 @@ class FlashStudioActivity : AppCompatActivity() {
             if (c.moveToFirst()) { val n = c.getString(0); if (!TextUtils.isEmpty(n)) return n }
         }
         return uri.lastPathSegment?.substringAfterLast('/') ?: "firmware.bin"
+    }
+
+    private fun importArSecretFile(uri: Uri) {
+        val name = queryDisplayName(uri)
+        worker.execute {
+            try {
+                val raw = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("无法读取文件")
+                if (raw.isEmpty()) throw IllegalArgumentException("文件为空")
+                val sec = FirmwarePatcher.deriveArSecretFromFileBytes(raw)
+                runOnUiThread {
+                    currentArSecret = sec
+                    validateKeyUi()
+                    appendLog("AR 密钥文件派生: $name -> SHA-256 前 128 位 ${sec.take(8)}…（完整值已填入 AR 密钥）")
+                    Toast.makeText(this, "已从 $name 派生 128-bit AR 密钥并自动填入", Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Throwable) {
+                appendLog("AR 密钥文件派生失败: ${e.message}")
+                runOnUiThread { Toast.makeText(this, "AR 密钥文件派生失败: ${e.message}", Toast.LENGTH_LONG).show() }
+            }
+        }
     }
 
     private fun importStockFirmware(uri: Uri) {

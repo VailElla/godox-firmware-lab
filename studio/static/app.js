@@ -1335,6 +1335,26 @@
     return { level: 'weak_passphrase', cls: 'is-weak', label: '短口令 (建议 ≥8 位)', shortLabel: '短口令' };
   }
 
+  function arSecretHexFromDigest(buf) {
+    var bytes = new Uint8Array(buf);
+    var out = '';
+    for (var i = 0; i < 16 && i < bytes.length; i++) out += ('0' + bytes[i].toString(16)).slice(-2);
+    return out.toUpperCase();
+  }
+
+  function deriveArSecretFromBytes(buf) {
+    if (!buf || !buf.byteLength) return Promise.reject(new Error('文件为空，无法派生 AR 密钥'));
+    if (!(window.crypto && window.crypto.subtle && window.crypto.subtle.digest)) {
+      return Promise.reject(new Error('当前浏览器不支持 SHA-256；请改用 localhost/HTTPS 或手动输入 32 位 HEX'));
+    }
+    return window.crypto.subtle.digest('SHA-256', buf).then(arSecretHexFromDigest);
+  }
+
+  function deriveArSecretFromFile(file) {
+    if (!file) return Promise.reject(new Error('未选择文件'));
+    return file.arrayBuffer().then(deriveArSecretFromBytes);
+  }
+
   function syncArSecretDOM() {
     var val = String(state.arSecret || '');
     var info = classifyArSecretLocal(val);
@@ -2666,6 +2686,21 @@
     if (btnArRand) btnArRand.addEventListener('click', requestRandomArSecret);
     var btnArClear = $('btn-ar-secret-clear');
     if (btnArClear) btnArClear.addEventListener('click', function () { setArSecret(''); });
+    var btnArFile = $('btn-ar-secret-file');
+    var arFileInput = $('ar-secret-file');
+    if (btnArFile && arFileInput) {
+      btnArFile.addEventListener('click', function () { arFileInput.value = ''; arFileInput.click(); });
+      arFileInput.addEventListener('change', function () {
+        var file = arFileInput.files && arFileInput.files[0];
+        if (!file) return;
+        deriveArSecretFromFile(file).then(function (sec) {
+          setArSecret(sec);
+          toast('success', '已从文件派生 128-bit AR 密钥', file.name + ' → SHA-256 前 128 位已填入（同一文件在 Studio / Android / CLI 得到同一密钥）');
+        }).catch(function (err) {
+          toast('error', '文件派生 AR 密钥失败', (err && err.message) || '');
+        });
+      });
+    }
     var btnSavePreset = $('btn-save-key-preset');
     if (btnSavePreset) btnSavePreset.addEventListener('click', function () { openSaveKeyPresetModal('studio'); });
     bindKeyPresetClicks($('key-preset-chips'));
@@ -5847,6 +5882,8 @@
     /* 测试钩子（只读）：供 studio/tests/probe_min_power_ui.mjs 在 Node 无 DOM 环境下
        校验「原厂下限文案按机型区分」的纯函数与两张演示/提示表，不参与运行时逻辑。 */
     stockMinLabel: stockMinLabel,
+    deriveArSecretFromBytes: deriveArSecretFromBytes,
+    deriveArSecretFromFile: deriveArSecretFromFile,
     __usageSwitch: USAGE_SWITCH,
     __mockModels: MOCK_MODELS,
     __debug: function () {

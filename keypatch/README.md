@@ -1,4 +1,4 @@
-# keypatch — 固件原位补丁与验证引擎（V9.1.2-r3）
+# keypatch — 固件原位补丁与验证引擎（V9.1.2-r4）
 
 > 本引擎为**非官方、非商业的个人开源互操作研究工具**，不收录、不分发任何原版固件。刷写第三方修改固件存在变砖、硬件损坏（尤其是高风险 `1.3/1` 娱乐超频档）及失去官方保修的风险，所有后果均由使用者自行承担。动手前请完整阅读 [`../DISCLAIMER.md`](../DISCLAIMER.md) 与 [`../LEGAL.md`](../LEGAL.md)。
 
@@ -48,6 +48,9 @@ python keypatch/keypatch.py patch --device ad200 --key 0xD798 --verify
 python keypatch/keypatch.py patch --device it30pros --key 0xD798 --opt tx_gr_scroll=true --verify
 #    - 独立 128-bit AR 安全密钥（推荐开启抗重放时全套设备共用，彻底杜绝 16-bit 密钥离线穷举）
 python keypatch/keypatch.py patch --device x3c --key 0xD798 --ar-secret "你的独立口令或32位HEX" --verify
+#    - 从 txt 文件派生 AR 密钥（SHA-256 文件原始字节前 128 位；也可把短口令写进 txt 后自动填入）
+python keypatch/keypatch.py ar-from-file "口令.txt"
+python keypatch/keypatch.py patch --device x3c --key 0xD798 --ar-secret-file "口令.txt" --verify
 #    - 自定义最低 / 最高功率范围（如回原厂下限 1/512 或选实验档，最高止步原厂 1/1 关闭超频）
 #      X3 / X3 Pro 原版最低 1/512 对应 stock。X2T / XPro II 的 1/512 对应 512。
 #      min_power 可选：stock(1/512 原厂) / 1024(默认) / 2048 / 4096 / 8192(实验·高风险)

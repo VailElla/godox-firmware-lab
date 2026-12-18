@@ -241,6 +241,10 @@
                     <span class="ar-sec-badge is-legacy mono" id="ar-secret-badge">兼容 16-bit</span>
                   </label>
                   <div class="ar-secret-actions">
+                    <button type="button" class="btn btn-soft btn-xs" id="btn-ar-secret-file" title="选择包含口令的 txt 文件：对文件原始字节做 SHA-256，取前 128 位自动填入 AR 密钥">
+                      <span data-ico="upload" data-size="12"></span>
+                      <span>从文件派生</span>
+                    </button>
                     <button type="button" class="btn btn-soft btn-xs" id="btn-ar-secret-rand" title="生成密码学安全 128-bit 随机 AR 密钥">
                       <span data-ico="shuffle" data-size="12"></span>
                       <span>随机 128-bit</span>
@@ -253,7 +257,8 @@
                 </div>
                 <input id="ar-secret-input" class="ar-secret-input mono" type="text" autocomplete="off" spellcheck="false"
                        placeholder="可选：留空兼容旧固件；点右侧随机 128-bit 或输入强口令，彻底抵御离线穷举 SPECK 与频偏">
-                <p class="ar-secret-hint">开启 AR 抗重放时生效；同一套引闪器与闪光灯必须使用相同的 16-bit 密钥与 AR 安全密钥。</p>
+                <input type="file" id="ar-secret-file" class="hidden" accept=".txt,.key,.json,text/plain,application/octet-stream">
+                <p class="ar-secret-hint">开启 AR 抗重放时生效；同一套引闪器与闪光灯必须使用相同的 16-bit 密钥与 AR 安全密钥。<br>可把短口令写入 txt 后点 <strong>「从文件派生」</strong>：对文件<strong>原始字节</strong>做 SHA-256，取前 128 位作为 32 位 HEX AR 密钥自动填入；同一份文件在 Studio / Android / CLI 得到同一密钥（请保持逐字节一致，勿改换行）。</p>
               </div>
               <div class="key-presets-box" id="key-presets-box">
                 <div class="key-presets-head">

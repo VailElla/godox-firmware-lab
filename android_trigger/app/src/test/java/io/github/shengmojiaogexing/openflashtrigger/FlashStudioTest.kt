@@ -48,6 +48,23 @@ class FlashStudioTest {
         assertEquals(3, FirmwarePatcher.deriveFreqOffsetSteps(0x1357, "0102030405060708090A0B0C0D0E0F10"))
         // step * 504 == -2520 (0xFFFFF628) => step == -5 for (0xD798, 0102..10)
         assertEquals(-5, FirmwarePatcher.deriveFreqOffsetSteps(0xD798, "0102030405060708090A0B0C0D0E0F10"))
+
+        // 文件哈希派生 AR 密钥：与 Python/Studio 同一规则，SHA-256(b"123456") 前 16 字节
+        val derived = FirmwarePatcher.deriveArSecretFromFileBytes("123456".toByteArray(Charsets.UTF_8))
+        assertEquals("8D969EEF6ECAD3C29A3A629280E686CF", derived)
+        assertEquals("128-bit 独立加密", FirmwarePatcher.arSecurityLabel(derived).substringBefore(" ·"))
+        // 换行/字节变化必须改变结果，不做换行规范化
+        val derivedNl = FirmwarePatcher.deriveArSecretFromFileBytes("123456\n".toByteArray(Charsets.UTF_8))
+        assertEquals(32, derivedNl.length)
+        assertNotNull(derivedNl)
+        assertFalse(derivedNl == derived)
+        // 空文件拒绝
+        try {
+            FirmwarePatcher.deriveArSecretFromFileBytes(ByteArray(0))
+            fail("空文件应被拒绝")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message.orEmpty().contains("空"))
+        }
     }
 
     @Test

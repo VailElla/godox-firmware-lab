@@ -138,6 +138,17 @@ object FirmwarePatcher {
         return b.toHexLower().uppercase(Locale.US)
     }
 
+    /**
+     * 从文件原始字节派生 128-bit AR 密钥：SHA-256(bytes) 前 16 字节 → 32 位大写 HEX。
+     * 与 Studio「从文件派生」、CLI `--ar-secret-file`、`keypatch/antireplay.py` 同规则；
+     * 同一份文件（逐字节一致）在任意端得到同一密钥。空文件拒绝。
+     */
+    fun deriveArSecretFromFileBytes(bytes: ByteArray): String {
+        require(bytes.isNotEmpty()) { "AR 密钥文件为空" }
+        val h = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return h.copyOf(16).toHexLower().uppercase(Locale.US)
+    }
+
     fun arSecretFingerprint(secret: String?): String {
         val norm = normalizeArSecret(secret)
         if (norm.isEmpty()) return ""

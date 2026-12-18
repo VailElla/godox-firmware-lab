@@ -103,6 +103,26 @@ def generate_ar_secret() -> str:
     return secrets.token_hex(16).upper()
 
 
+def derive_ar_secret_from_bytes(data: bytes) -> str:
+    """从文件原始字节派生 128-bit AR 密钥：SHA-256(data) 前 16 字节 → 32 位 HEX。
+
+    与 Studio「从文件派生」、Android 端、CLI `--ar-secret-file` / `ar-from-file`
+    共用同一规则；同一份文件（逐字节一致）在任意端得到同一 AR 密钥。空文件拒绝。
+    """
+    if not data:
+        raise ValueError("AR 密钥文件为空")
+    return hashlib.sha256(bytes(data)).digest()[:16].hex().upper()
+
+
+def derive_ar_secret_from_file(path: str | os.PathLike[str]) -> str:
+    """读取文件全部原始字节并派生 128-bit AR 密钥（不修改换行/编码，按磁盘字节计算）。"""
+    with open(path, "rb") as fh:
+        data = fh.read()
+    if not data:
+        raise ValueError("AR 密钥文件为空：%s" % path)
+    return derive_ar_secret_from_bytes(data)
+
+
 def classify_ar_secret(secret: str | None) -> dict[str, str]:
     """评估独立 AR 安全密钥强度并返回非敏感短指纹（绝不回显原文）。"""
     norm = normalize_ar_secret(secret)
@@ -776,6 +796,33 @@ def _selftest() -> None:
     assert len(sec128) == 32 and classify_ar_secret(sec128)["level"] == "hex128"
     assert classify_ar_secret("")["level"] == "legacy16"
     assert classify_ar_secret("MyStrongPassphrase!")["level"] == "passphrase"
+
+    # 5a) 文件哈希派生：把短口令写入 txt 后按原始字节 SHA-256 取前 128 位；
+    #     SHA-256(b"123456") = 8d969eef...，前 16 字节 = 8D969EEF6ECAD3C29A3A629280E686CF。
+    import tempfile
+    _fd, _ftxt = tempfile.mkstemp(prefix="godox_ar_file_", suffix=".txt")
+    try:
+        with os.fdopen(_fd, "wb") as _fh:
+            _fh.write(b"123456")
+        fsec = derive_ar_secret_from_file(_ftxt)
+        assert fsec == "8D969EEF6ECAD3C29A3A629280E686CF", fsec
+        assert classify_ar_secret(fsec)["level"] == "hex128"
+        assert derive_ar_secret_from_bytes(open(_ftxt, "rb").read()) == fsec
+        # 换行/字节变化必须改变结果（按原始字节计算，不做换行规范化）
+        with open(_ftxt, "wb") as _fh:
+            _fh.write(b"123456\n")
+        fsec_nl = derive_ar_secret_from_file(_ftxt)
+        assert len(fsec_nl) == 32 and fsec_nl != fsec
+    finally:
+        try:
+            os.unlink(_ftxt)
+        except OSError:
+            pass
+    try:
+        derive_ar_secret_from_bytes(b"")
+        raise AssertionError("空文件应被拒绝")
+    except ValueError:
+        pass
 
     with ar_secret_context(sec128):
         k_sec = derive_master_key_128(KEY)
