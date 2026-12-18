@@ -1209,12 +1209,17 @@ class TestAutoMatchAndUnifiedConfig(unittest.TestCase):
         )
         ad200proii_meta = {
             "id": "ad200proii_mask",
-            "options": [{"id": "unlock_1024", "type": "bool", "default": True}],
+            "options": [
+                {"id": "unlock_1024", "type": "bool", "default": True},
+                {"id": "unlock_8192", "type": "bool", "default": False},
+            ],
         }
-        self.assertEqual(
-            map_unified_options(ad200proii_meta, {"min_power": "512", "max_power": "1.1"}),
-            {"unlock_1024": False},
-        )
+        for minimum in ("stock", "512", "1024", "2048", "4096", "8192"):
+            self.assertEqual(
+                map_unified_options(ad200proii_meta, {"min_power": minimum}),
+                {"unlock_1024": minimum not in ("stock", "512"),
+                 "unlock_8192": minimum in ("2048", "4096", "8192")},
+            )
         v860iiis_meta = {
             "id": "v860iiis",
             "options": [{"id": "unlock_1024", "type": "bool", "default": True}],

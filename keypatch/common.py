@@ -196,7 +196,7 @@ def normalize_options(device_info: dict | None, raw: dict | None = None) -> dict
     """按 DEVICE["options"] 声明校验并填充默认选项值，返回规范化 dict。
 
     - 设备未声明 options 时：raw 为 None 或空 dict 返回 {}；传入未知键抛 PatchError。
-    - 声明了 options 时：支持 type="bool" 与 type="enum"，并校验 requires / conflicts。
+    - 声明了 options 时：展开 implies 包含的布尔选项，再校验 requires / conflicts。
     """
     info = device_info or {}
     specs = info.get("options") or []
@@ -247,6 +247,20 @@ def normalize_options(device_info: dict | None, raw: dict | None = None) -> dict
             normalized[oid] = ival
         else:
             raise PatchError("设备 %s 选项 %r 声明了未知类型 %r" % (dev_id, oid, otype))
+
+    # 包含关系要同时反映在镜像、文件名和工坊清单中。每个布尔值至多由假变真一次。
+    pending = [spec for spec in specs if spec.get("implies")
+               and _is_option_active(spec, normalized[str(spec["id"])])]
+    while pending:
+        spec = pending.pop()
+        for target in spec["implies"]:
+            implied = spec_by_id.get(target)
+            if not implied or implied.get("type", "bool") != "bool":
+                raise PatchError("设备 %s 选项 %r 包含无效的布尔项 %r" % (dev_id, spec["id"], target))
+            if not normalized[target]:
+                normalized[target] = True
+                if implied.get("implies"):
+                    pending.append(implied)
 
     # 校验 requires / conflicts
     for spec in specs:

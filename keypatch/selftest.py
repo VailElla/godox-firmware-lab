@@ -145,6 +145,11 @@ def _option_variants(info: dict) -> list[dict]:
             cand[bid] = True
         _try_add(cand)
 
+    if info.get("id") == "ad200proii_mask":
+        _try_add({"unlock_8192": True, "unlock_1024": False, "overdrive_level": "off",
+                  "anti_replay": False, "ui_redesign": False, "led_flash_mode": False})
+        _try_add({"unlock_8192": True, "overdrive_level": "1.3"})
+
     return variants
 
 

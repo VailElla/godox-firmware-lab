@@ -91,6 +91,76 @@ class StudioApiTest(unittest.TestCase):
         self.assertGreaterEqual(parsed["devices"], 1)
         self.assertTrue(parsed.get("version"))
 
+    def test_ad200proii_low_power_options_and_filename(self):
+        mod = studio_server._load_device("ad200proii_mask")
+        common = studio_server.common
+        defaults = common.normalize_options(mod.DEVICE)
+        self.assertFalse(defaults["unlock_8192"])
+        self.assertTrue(defaults["unlock_1024"])
+        raw = {"unlock_8192": True, "unlock_1024": False}
+        self.assertEqual(common.normalize_options(mod.DEVICE, raw), {**defaults, "unlock_8192": True})
+        name = common.format_out_name(mod.DEVICE["out_name"], 0x6B21, mod.DEVICE, raw)
+        self.assertTrue(name.endswith("_8192.bin"))
+        self.assertNotIn("no1024", name)
+        self.assertFalse(raw["unlock_1024"])
+
+    def test_ad200proii_pulse_without_stock_image(self):
+        """CI 无需分发原厂固件即可执行新增的 Thumb 脉宽分支。"""
+        try:
+            from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS
+        except ImportError:
+            self.skipTest("未安装 Unicorn")
+        mod = studio_server._load_device("ad200proii_mask")
+        for level in ("off", "1.1", "1.3"):
+            opts = mod._norm_options({"unlock_8192": True, "overdrive_level": level})
+            patches, meta = mod._build_all_patches(0x6B21, opts)
+            image = {addr: data for addr, data, _ in patches}
+            start = mod.STYLE_DUP_ADDR
+            uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+            uc.mem_map(start & ~0xFFF, 4096)
+            uc.mem_write(start, image[start])
+            uc.mem_map(0x20000000, 4096)
+            uc.mem_write(mod.RAM_MODE_FLAGS, b"\x01")
+            pulse_fn = meta["labels_extra"]["micro_pulse"]
+            for head, sub, expected in ((1, 6, [35, 28, 22]), (3, 7, [42, 34, 27]),
+                                        (4, 4, [0, 0, 0]), (5, 5, [0, 0, 0])):
+                uc.mem_write(mod.RAM_HEAD_TYPE, bytes([head]))
+                uc.mem_write(mod.RAM_HEAD_SUB, bytes([sub]))
+                codes = (110, 120, 130, 131, 255)
+                pulses = [mod._call(uc, 0x20000F00, pulse_fn, {0: code}) for code in codes]
+                self.assertEqual(pulses, expected + [0, 0], (level, head))
+
+    def test_ad200proii_low_power_image(self):
+        if "ad200proii_mask" not in self.ready_ids:
+            self.skipTest("未放置 AD200 Pro II V1.05 原厂固件")
+        mod = studio_server._load_device("ad200proii_mask")
+        original = studio_server.common.read_file(studio_server._resolve(mod.DEVICE["image"]))
+        key = 0x6B21
+        opts = {"unlock_8192": True, "unlock_1024": False, "overdrive_level": "off",
+                "anti_replay": False, "ui_redesign": False, "led_flash_mode": False}
+        status, resp, _, _ = jrequest(self.port, "/api/generate", "POST", {
+            "devices": ["ad200proii_mask"], "key": "6B21", "verify": True, "auto_fetch": False,
+            "options": {"ad200proii_mask": opts},
+        })
+        self.assertEqual(status, 200, resp)
+        entry = resp["build"]["files"][0]
+        self.assertIn("_8192", entry["filename"])
+        self.assertNotIn("no1024", entry["filename"])
+        status, image, _ = request(self.port, entry["download"])
+        self.assertEqual(status, 200)
+        normalized = studio_server.common.normalize_options(mod.DEVICE, opts)
+        self.assertEqual(image, mod.apply(original, key, options={**opts, "unlock_1024": True})[0])
+        checks = mod.verify(image, key, options=normalized)
+        self.assertTrue(checks)
+        self.assertEqual([msg for ok, msg in checks if not ok], [])
+        for addr in (mod.STYLE_DUP_ADDR, mod.PROP_INDEX_LITERAL, mod.FN_HV_CHARGE_WAIT,
+                     0x08019A7A, 0x080177CE):
+            with self.subTest(address=hex(addr)):
+                damaged = bytearray(image)
+                damaged[addr - mod.BASE] ^= 1
+                self.assertTrue(any(not ok for ok, _ in mod.verify(bytes(damaged), key, options=normalized)))
+        self.assertTrue(any(not ok for ok, _ in mod.verify(image, key, options={**opts, "unlock_8192": False})))
+
     # --------------------------------------------------------------- devices
     def test_devices_registry(self):
         status, parsed, _, _ = jrequest(self.port, "/api/devices")

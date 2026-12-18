@@ -47,9 +47,9 @@ python keypatch/keypatch.py patch --device ad200 --key 0xD798 --verify
 python keypatch/keypatch.py patch --device x3c --key 0xD798 --ar-secret "你的独立口令或32位HEX" --verify
 #    - 自定义最低 / 最高功率范围（如最高止步原厂 1/1 关闭超频，或 X3 自由设定 1/256~1/8192）
 python keypatch/keypatch.py patch --device x3c --key 0xD798 --opt min_power=512 --opt overdrive_level=off --verify
-#    - 实验性 1/8192 超低功率（高风险：支持 X3×6 / AD100Pro / AD200Pro / AD200A / AD200 v1；遇黑屏发热立即拔电池断电）
+#    - 实验性 1/8192 超低功率（高风险：支持 X3×6 / AD100Pro / AD200Pro / AD200A / AD200ProII 普通 M / AD200 v1；遇黑屏发热立即拔电池断电）
 python keypatch/keypatch.py patch --device ad200 --key 0xD798 --opt unlock_8192=true --verify
-#    - 娱乐超频 1.3/1（高风险：仅作娱乐测试，严禁高频连闪，烧机自负；支持上述 10 款 + AD200ProII）
+#    - 娱乐超频 1.3/1（高风险：仅作娱乐测试，严禁高频连闪，烧机自负；支持上述机型）
 python keypatch/keypatch.py patch --device ad200 --key 0xD798 --opt overdrive_level=1.3 --verify
 #    - 多机位开启 AR 抗重放时，为副引闪器分配独立 TX_ID (1..3)
 python keypatch/keypatch.py patch --device x3s --key 0xD798 --opt tx_id=1 --verify
