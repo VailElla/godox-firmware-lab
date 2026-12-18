@@ -1,4 +1,4 @@
-"""Offline Gr TX → RX checks for iT30Pro S V1.07-derived images.
+"""Offline Gr TX → RX checks for iT30Pro-derived images.
 
 Use verify_radio(image) for the built-in matrix or pass pages=[[10, 13, 15],
 [0, 9]], retired=[11]. The inputs are radio addresses (A=10), not mask bits.
@@ -11,6 +11,7 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
+from targets import hw
 from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc
 from unicorn.arm_const import (
     UC_ARM_REG_LR,
@@ -26,11 +27,11 @@ from unicorn.arm_const import (
 BASE = 0x0800C000
 END = 0x080FF000
 STATE = 0x2001FEA0
-RADIO = 0x200003D8
-BUF = 0x2000040B
-MODE = 0x20000580
-POWER = 0x2000058C
-GR = 0x200005C1
+RADIO = hw.role
+BUF = hw.buf
+MODE = hw.shoe_mode
+POWER = hw.power
+GR = hw.rx_slot
 ORDER = tuple(range(10, 16)) + tuple(range(10))
 POWER_BY_WIRE = {wire: 25 + i for i, wire in enumerate(ORDER)}
 CLEAR_RAM = bytes(0x20000)
@@ -57,7 +58,7 @@ def _emulator(payload, hooks):
 
 
 def _run(u, addr, end=END):
-    u.reg_write(UC_ARM_REG_SP, 0x2001F478)
+    u.reg_write(UC_ARM_REG_SP, hw.stack)
     u.reg_write(UC_ARM_REG_LR, END | 1)
     u.emu_start(addr | 1, end, count=80000)
     pc = u.reg_read(UC_ARM_REG_PC)
@@ -70,13 +71,13 @@ def _mask(wires):
 
 def _layout(pages, retired):
     rows = [list(row) for row in pages]
-    if not rows or any(len(row) > 3 for row in rows):
-        raise ValueError("Pass up to three radio addresses per page, [[]] for empty")
+    if not rows or any(len(row) > hw.slots for row in rows):
+        raise ValueError("Too many radio addresses per page")
     selected = [wire for row in rows for wire in row if wire is not None]
     if selected != [w for w in ORDER if w in selected]:
         raise ValueError("Use unique radio addresses in ABCDEF0123456789 order")
-    padded = [row + [None] * (3 - len(row)) for row in rows]
-    if sum(padded, []) != selected + [None] * ((-len(selected)) % 3 if selected else 3):
+    padded = [row + [None] * (hw.slots - len(row)) for row in rows]
+    if sum(padded, []) != selected + [None] * ((-len(selected)) % hw.slots if selected else hw.slots):
         raise ValueError("Only the last page may have empty trailing slots")
     if retired is None:
         retired = [w for w in (10, 13, 15, 0, 9) if w not in selected]
@@ -90,17 +91,17 @@ def _emit(tx, frames, selected, retired, bank, slots, test):
     tx.mem_write(0x20000000, CLEAR_RAM)
     tx.mem_write(0x20000078, b"\x04")
     tx.mem_write(RADIO, b"\x03")
-    tx.mem_write(0x200004BA, b"\x03\x32")  # Sony, zoom 50
+    tx.mem_write(hw.camera_id, bytes([hw.camera, 50]))  # zoom 50
     tx.mem_write(MODE, b"\x01")
     tx.mem_write(STATE, bytes((bank, 1, 0)))
     tx.mem_write(STATE + 8, struct.pack("<HH", _mask(selected), _mask(retired)))
-    # In the scroll edition the active three RF slots are independent
+    # In the scroll edition the active RF slots are independent
     # of the visible row offset. Test both the first and alternate subsets.
     tx.mem_write(STATE + 0x5C, struct.pack("<H", _mask([w for w in slots if w is not None])))
     # Stale active entries force the sender to consult the mask, not only mode.
     tx.mem_write(STATE + 0x10, b"\x01" * 16)
     tx.mem_write(STATE + 0x20, bytes(POWER_BY_WIRE[w] for w in ORDER))
-    for i, wire in enumerate(slots, 1):
+    for i, wire in enumerate(slots, hw.first):
         tx.mem_write(MODE + 1 + i, b"\x01")
         tx.mem_write(POWER + i, bytes([POWER_BY_WIRE.get(wire, 62)]))
         if wire is not None:
@@ -108,18 +109,22 @@ def _emit(tx, frames, selected, retired, bank, slots, test):
             tx.mem_write(STATE + 0x20 + ORDER.index(wire), b"\x31")
     frames.clear()
     if test:
-        _run(tx, 0x08022A9C, 0x08022AD0)  # TEST through the actual D5 09 call
+        _run(tx, hw.test, hw.test_end)  # TEST through the actual D5 09 call
     else:
-        _run(tx, 0x08010EFC)  # Gr hot-shoe group sync ending with B2 (zoom)
+        _run(tx, hw.full_sync)  # Gr hot-shoe group sync ending with B2 (zoom)
     _check(tx.mem_read(STATE + 2, 1)[0] == 0, "TX lock not released")
 
 
 def _check_frames(frames, expected, test, context):
     end = b"\xd5\x09" if test else b"\xa9\x50\xb2\x32"
     _check(frames and frames[-1] == end, f"{context}: missing final {end.hex()}")
+    # L resets sync mode immediately before the native TEST trigger.
+    if hw.device == "it30prol" and test:
+        _check(frames.count(b"\xa9\x50\xb3\x00") == 1, "L TEST sync mode")
+        frames = [frame for frame in frames if frame != b"\xa9\x50\xb3\x00"]
     actual = set()
     for frame in frames[:-1]:
-        if frame == b"\xa9\x50\xc0\x03":
+        if frame == bytes((0xA9, 0x50, 0xC0, hw.camera)):
             continue
         _check(len(frame) == 4 and frame[0] == 0xA9, f"{context}: unexpected frame {frame.hex()}")
         actual.add(tuple(frame[1:]))
@@ -134,10 +139,10 @@ def _receive(rx, flashes, frames, expected, test, context):
     for wire in ORDER:
         rx.mem_write(0x20000000, CLEAR_RAM)
         rx.mem_write(RADIO, bytes((4, 0, (wire - 1) % 16)))
-        _run(rx, 0x08015390, 0x080153AE)  # Actual RX dial → radio group and bounded slot
+        _run(rx, hw.group_inc, hw.group_ret)  # Actual RX dial → radio group and bounded slot
         slot = rx.mem_read(GR, 1)[0]
-        _check(1 <= slot <= 4 and rx.mem_read(RADIO + 2, 1)[0] == wire, "RX dial selection failed")
-        rx.mem_write(0x200005CA, b"\x01")  # Flash ready
+        _check(hw.first <= slot <= 4 and rx.mem_read(RADIO + 2, 1)[0] == wire, "RX dial selection failed")
+        rx.mem_write(hw.ready, b"\x01")  # Flash ready
         rx.mem_write(0x20000078, b"\x04")
         rx.mem_write(MODE, b"\x01")
         rx.mem_write(POWER + slot, b"\x38")  # Previously on, even for retired groups
@@ -148,10 +153,10 @@ def _receive(rx, flashes, frames, expected, test, context):
             rx.reg_write(UC_ARM_REG_R4, RADIO)
             rx.reg_write(UC_ARM_REG_R5, 0)
             rx.reg_write(UC_ARM_REG_R6, BUF)
-            rx.reg_write(UC_ARM_REG_R7, 0x200005BA)
+            rx.reg_write(UC_ARM_REG_R7, hw.rx_mode)
             rx.reg_write(UC_ARM_REG_R8, 0x20000078)
             rx.mem_write(BUF, frame.ljust(4, b"\0"))
-            _run(rx, 0x080188CE, 0x080189EE if frame[0] == 0xA9 else 0x080189D4)
+            _run(rx, hw.rx_cmd, hw.rx_end if frame[0] == 0xA9 else hw.rx_start)
         p = expected.get(wire, 0x38)
         got = (rx.mem_read(MODE, 1)[0] & 3, rx.mem_read(POWER + slot, 1)[0], flashes)
         # Never-selected addresses receive no settings. A pre-armed receiver
@@ -163,25 +168,25 @@ def _receive(rx, flashes, frames, expected, test, context):
 def verify_radio(image, pages=None, *, retired=None, test_button=False):
     """Raise on any mismatch. Return the number of checked paths and receivers."""
     data = Path(image).read_bytes() if isinstance(image, (str, Path)) else bytes(image)
-    if len(data) not in (688128, 688182) or data[:8] != bytes.fromhex("78f4012079c20008"):
-        raise ValueError("Expected an iT30Pro S V1.07-derived payload or G3 image")
+    if len(data) not in (688128, hw.file_size) or data[:8] != struct.pack("<II", hw.stack, 0x0800C279):
+        raise ValueError("Expected an iT30Pro-derived payload or G3 image")
     payload = data[:688128]
     frames, flashes = [], []
     tx = _emulator(
         payload,
         {
-            0x080231DC: lambda u: frames.append(bytes(u.mem_read(BUF, 4))),
-            0x080232E8: lambda u: frames.append(bytes(u.mem_read(BUF, 2))),
-            0x08028048: lambda _: None,  # delay
+            hw.fifo: lambda u: frames.append(bytes(u.mem_read(BUF, 4))),
+            hw.trigger_fifo: lambda u: frames.append(bytes(u.mem_read(BUF, 2))),
+            hw.delay: lambda _: None,  # delay
         },
     )
     rx = _emulator(
         payload,
         {
-            0x08018778: lambda _: None,
-            0x080187B8: lambda _: None,  # GPIO
-            0x08023700: lambda _: flashes.append("M"),
-            0x08023890: lambda _: flashes.append("Multi"),
+            hw.radio_rx: lambda _: None,
+            hw.radio_rx_end: lambda _: None,  # GPIO
+            hw.manual: lambda _: flashes.append("M"),
+            hw.repeat: lambda _: flashes.append("Multi"),
         },
     )
     if pages is not None:
@@ -202,6 +207,11 @@ def verify_radio(image, pages=None, *, retired=None, test_button=False):
             ([[10, 11, 8], [9]], []),
             ([ORDER[i : i + 3] for i in range(0, 16, 3)], []),
         ]
+        if hw.first == 0:
+            # C has four external slots, including slot 0.
+            cases = [([wires[i:i + 4] for i in range(0, len(wires), 4)] or [[]], removed)
+                     for rows, removed in cases
+                     for wires in [[w for row in rows for w in row if w is not None]]]
     paths = frame_count = retired_checks = 0
     for page_list, removed in cases:
         rows, selected, removed = _layout(page_list, removed)

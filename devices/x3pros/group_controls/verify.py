@@ -8,11 +8,14 @@ from collections import Counter
 from itertools import pairwise, product
 from pathlib import Path
 
-from board import DIAL, FOCUS, GROUPS, MASTER, PAGE, ROOT, Board
+from board import BOARDS, PAGE, ROOT, Board
 from families import x3pros_group as layer
 from families import x3pros_group_code as code
 
-from devices import x3pros
+from devices import load
+from families.x3pro_layout import LAYOUTS
+
+DEVICE = "x3pros"
 
 KEY = 0xD798  # public test setting
 HERE = Path(__file__).resolve().parent
@@ -20,40 +23,47 @@ ZOOM = (0, 24, 28, 35, 50, 70, 80, 105, 135, 200)
 DEFAULT = (0, 90, 30, 0xC0, 40, 0, 50, 1, 42, 56)
 
 
+def board(image, **kwargs):
+    return Board(image, device=DEVICE, **kwargs)
+
+
 def static():
-    assert hashlib.sha256((HERE / "controls.c").read_text(encoding="utf-8").encode()).hexdigest() == code.SOURCE_SHA256
-    parts = sorted(layer.patches())
+    files = (HERE / "controls.c", ROOT / "keypatch/families/x3pro_layout.py")
+    source = b"".join(p.read_text(encoding="utf-8").encode("utf-8") for p in files)
+    assert hashlib.sha256(source).hexdigest() == code.SOURCE_SHA256
+    parts = sorted(layer.patches(DEVICE))
     for (a, before, after, _), (b, *_) in pairwise(parts):
         assert layer.BASE <= a < a + len(before) <= b and len(before) == len(after)
     assert parts[-1][0] + len(parts[-1][2]) <= layer.END
     assert not layer.OPTION["default"]
-    print(f"{len(parts)-1} entry points, {len(code.CODE)} bytes, source and code hashes OK")
+    print(f"{len(parts)-1} entry points, {len(parts[-1][2])} bytes, source and code hashes OK")
 
 
 def verify_image(raw, options):
-    old, _ = x3pros.apply(raw, KEY, options)
+    dev = load(DEVICE)
+    old, _ = dev.apply(raw, KEY, options)
     on = {**options, "group_controls": True}
-    new, _ = x3pros.apply(raw, KEY, on)
-    assert len(new) == len(old) == layer.SIZE and new == layer.apply(old, [])
-    restored, checks = layer.verify_and_restore(new, True)
+    new, _ = dev.apply(raw, KEY, on)
+    assert len(new) == len(old) == dev.SPEC.image_size and new == layer.apply(old, [], DEVICE)
+    restored, checks = layer.verify_and_restore(new, True, DEVICE)
     assert all(ok for ok, _ in checks) and restored == old
     assert new[layer.END-layer.BASE:] == old[layer.END-layer.BASE:]
-    checks = x3pros.verify(new, KEY, on)
+    checks = dev.verify(new, KEY, on)
     assert all(ok for ok, _ in checks), [msg for ok, msg in checks if not ok]
     if options == {"min_power": "8192"}:
         for img, opt in ((old, None), (new, None), (old, {**options, "group_controls": False})):
-            assert all(ok for ok, _ in x3pros.verify(img, KEY, opt))
+            assert all(ok for ok, _ in dev.verify(img, KEY, opt))
         for img, opt in ((new, options), (old, on), (new[:-1], on)):
-            assert not all(ok for ok, _ in x3pros.verify(img, KEY, opt))
-        for a, before, _, _ in layer.patches():
+            assert not all(ok for ok, _ in dev.verify(img, KEY, opt))
+        for a, before, _, _ in layer.patches(DEVICE):
             for idx in {a-layer.BASE, a-layer.BASE+len(before)-1}:
                 damaged = bytearray(new)
                 damaged[idx] ^= 1
-                assert not all(ok for ok, _ in x3pros.verify(bytes(damaged), KEY, on))
+                assert not all(ok for ok, _ in dev.verify(bytes(damaged), KEY, on))
                 conflict = bytearray(old)
                 conflict[idx] ^= 1
                 try:
-                    layer.apply(bytes(conflict), [])
+                    layer.apply(bytes(conflict), [], DEVICE)
                 except ValueError:
                     pass
                 else:
@@ -70,16 +80,16 @@ def matrix(raw):
         _, image = verify_image(raw, options)
         limits(image, 18 if manager and timeline else 28, 100 if manager and timeline else 60)
         count += 1
-    for manager, timeline in product((False, True), repeat=2):
+    for manager, timeline in product((False, True), repeat=2) if DEVICE == "x3pros" else ():
         _, image = verify_image(raw, {"mode": "id99", "led_mgr": manager, "led_prog": timeline})
         limits(image, 18 if manager and timeline else 28, 100 if manager and timeline else 60)
         count += 1
-    print(f"{count} keybtn/id99 option combinations verified")
+    print(f"{count} option combinations verified")
 
 
 def locked_to(q, idx):
-    assert q.read(PAGE) == 0 and q.read(FOCUS) == idx + 1 and not q.read(0x20000FAA, 2)
-    assert not q.read(q.VIEW + 0x7394, 4) and q.read(q.VIEW + 0x1119A, 2) == 0xFD80
+    assert q.read(PAGE) == 0 and q.read(q.FOCUS) == idx + 1 and not q.read(q.FOCUS - 4, 2)
+    assert not q.read(q.VIEW + 0x7394, 4) and q.read(q.VIEW + LAYOUTS[DEVICE].drawer, 2) == 0xFD80
 
 
 def hit_regions(image):
@@ -94,28 +104,28 @@ def hit_regions(image):
                  539, 540, 541, 596, 597, 598, 599, 600, 601})
     n = 0
     for extra, enabled, master in product((False, True), repeat=3):
-        q = Board(image, extra=extra, master=master)
+        q = board(image, extra=extra, master=master)
         q.tick(16)
         if not enabled:
             q.tap(244, 257)
             q.tick(10)
         assert bool(q.group()[3] & 0x40) == enabled
         before = [q.group(i) for i in range(16)]
-        q.write(0x2000113A, 1, 1)  # touch lock
+        q.write(0x2000113A + LAYOUTS[DEVICE].ram_shift, 1, 1)  # touch lock
         for y in (374, 435, 469, 502, 555, 572):
             q.tap(240, y, 5)
             q.swipe(275, y, 120)
             q.tap(430, y, 5)
-            assert q.group() == before[1] and q.read(MASTER) == master
-        q.write(0x2000113A, 0, 1)
+            assert q.group() == before[1] and q.read(q.MASTER) == master
+        q.write(0x2000113A + LAYOUTS[DEVICE].ram_shift, 0, 1)
         for x, y in product(xs, ys):
             q.tap(x, y)
             n += 1
             locked_to(q, 1)
             if not enabled:
                 assert q.group() == before[1]
-            if not master and q.read(MASTER):
-                q.write(MASTER, 0, 1)
+            if not master and q.read(q.MASTER):
+                q.write(q.MASTER, 0, 1)
             if n % 64 == 0:
                 q.tick()
                 q.damage()
@@ -124,7 +134,7 @@ def hit_regions(image):
 
 
 def limits(image, lo, hi):
-    q = Board(image)
+    q = board(image)
     for y, a, b, index in ((555, lo, hi, 8), (466, 10, 100, 4)):
         for start, end in ((a, b), (b, a)):
             data = list(DEFAULT)
@@ -141,14 +151,14 @@ def limits(image, lo, hi):
 
 def release_and_guard(image):
     for extra, y_led, y_zoom, y_temp in ((False, 468, 380, 558), (True, 502, 435, 569)):
-        q = Board(image, master=False, extra=extra)
+        q = board(image, master=False, extra=extra)
         q.tick(16)
-        data = bytes(q.cpu.mem_read(GROUPS, 160))
+        data = bytes(q.cpu.mem_read(q.GROUPS, 160))
         q.tap(430, y_led)
         q.tap(100, y_temp)
         q.swipe(125, y_led, 240)
         q.tap(230, y_led)
-        assert q.read(MASTER) == 1 and data == q.cpu.mem_read(GROUPS, 160)
+        assert q.read(q.MASTER) == 1 and data == q.cpu.mem_read(q.GROUPS, 160)
         locked_to(q, 1)
         q.tap(240, y_led)
         assert q.group()[4] == 168
@@ -197,19 +207,19 @@ def release_and_guard(image):
 
 def radio_cycle(q):
     """Four main-loop ticks run the native incremental group encoder once."""
-    q.cpu.mem_write(x3pros.SPEC.rf_head_ram - 3, bytes(6))
-    q.write(x3pros.SPEC.rf_dual_ram, 0, 1)
+    q.cpu.mem_write(q.spec.rf_head_ram - 3, bytes(6))
+    q.write(q.spec.rf_dual_ram, 0, 1)
     for _ in range(4):
-        q.call(0x0802CB80)
-    return [bytes(q.cpu.mem_read(x3pros.SPEC.rf_fifo + n*4, 4))
-            for n in range(q.read(x3pros.SPEC.rf_head_ram))]
+        q.call(q.hw.radio)
+    return [bytes(q.cpu.mem_read(q.spec.rf_fifo + n*4, 4))
+            for n in range(q.read(q.spec.rf_head_ram))]
 
 
 def settle_radio(q):
     q.write(0x200000A2, 0, 1)  # channel change countdown expired
-    q.write(0x200000A1, q.read(0x20001768), 1)
-    q.write(0x200000A0, q.read(0x20001769), 1)
-    q.cpu.mem_write(0x200018C0, bytes(q.cpu.mem_read(GROUPS, 160)))
+    q.write(0x200000A1, q.read(q.spec.settings), 1)
+    q.write(0x200000A0, q.read(q.spec.settings + 1), 1)
+    q.cpu.mem_write(q.hw.shadow, bytes(q.cpu.mem_read(q.GROUPS, 160)))
     for _ in range(3):
         radio_cycle(q)
     assert not radio_cycle(q)
@@ -218,7 +228,7 @@ def settle_radio(q):
 def groups(image):
     counts = Counter()
     for i, extra in product(range(16), (False, True)):
-        q = Board(image, focus=i+1, extra=extra)
+        q = board(image, focus=i+1, extra=extra)
         q.tick(5)
         original = [q.group(n) for n in range(16)]
         y_zoom, y_lamp, y_temp = (435, 502, 569) if extra else (380, 469, 558)
@@ -246,7 +256,7 @@ def groups(image):
         check([])
         q.tap(281, y_zoom)
         assert q.group()[7] == 1
-        q.write(GROUPS + i*10 + 6, 35, 1)  # a lens update in auto
+        q.write(q.GROUPS + i*10 + 6, 35, 1)  # a lens update in auto
         q.tap(281, y_zoom)
         assert q.group()[6:8] == bytes([200, 0])
         q.tap(430, y_temp)  # stage temperature with lamp off
@@ -268,7 +278,7 @@ def groups(image):
             check([(0xC3, 57)])
             assert q.group()[8] == 42
         q.tap(52, y_zoom)
-        assert q.group()[0] == (i < 5)
+        assert q.group()[0] == (i < (3 if DEVICE == "x3pron" else 5))
         assert q.group()[1:4] == bytes(DEFAULT[1:4])
         assert all(q.group(n) == original[n] for n in range(16) if n != i)
         locked_to(q, i)
@@ -278,7 +288,7 @@ def groups(image):
 def gestures(image):
     count = 0
     for extra in (False, True):
-        q = Board(image, extra=extra)
+        q = board(image, extra=extra)
         q.tick(12)
         tests = [(6, 435 if extra else 380, 204, 163, 0, 9),
                  (4, 502 if extra else 469, 117, 250, 10, 100),
@@ -324,7 +334,7 @@ def gestures(image):
         q.set_group(1, DEFAULT)
         q.down(250, y)
         q.move(280, y)
-        q.write(FOCUS, 3, 1)
+        q.write(q.FOCUS, 3, 1)
         other = q.group()
         q.move(360, y)
         q.up()
@@ -334,7 +344,7 @@ def gestures(image):
 
 def wheel(image):
     for i, extra in product(range(16), (False, True)):
-        q = Board(image, focus=i+1, extra=extra)
+        q = board(image, focus=i+1, extra=extra)
         q.tick(4)
         q.wheel(1)
         q.wheel(0)
@@ -342,30 +352,30 @@ def wheel(image):
         assert q.group()[1] > 90  # lower power
         q.wheel(0)
         q.wheel(1)
-        assert q.read(DIAL+1) == 2
+        assert q.read(q.spec.extras.enc_state_ram+1) == 2
         if extra:
             q.wheel(1)
             q.wheel(0)
             q.wheel(-1)
             q.wheel(0)
             assert q.group()[9] == 57
-        if i < 5:
+        if i < (3 if DEVICE == "x3pron" else 5):
             q.wheel(1)
             q.wheel(0)
             assert q.group()[0] == 1
             q.wheel(0)
         q.wheel(1)
-        assert q.read(DIAL+1) == 4 + extra
+        assert q.read(q.spec.extras.enc_state_ram+1) == 4 + extra
         for field, expected in ((6, 24), (4, 168), (8, 43)):
             if field != 6:
                 q.wheel(1)
             q.tick()
             q.wheel(0)
-            assert q.read(DIAL) == 1
+            assert q.read(q.spec.extras.enc_state_ram) == 1
             q.wheel(-1)
             q.wheel(0)
             assert q.group()[field] == expected, (i, extra, field, q.group())
-            assert not q.read(DIAL)
+            assert not q.read(q.spec.extras.enc_state_ram)
             locked_to(q, i)
         q.wheel(-1)  # temperature -> brightness
         q.wheel(0)
@@ -374,14 +384,14 @@ def wheel(image):
         assert q.group()[4] == 167 and q.group()[8] == 43
         q.wheel(-1)
         q.wheel(-1)
-        assert q.read(DIAL+1) == (3 if i < 5 else 2) + extra
+        assert q.read(q.spec.extras.enc_state_ram+1) == (3 if i < (3 if DEVICE == "x3pron" else 5) else 2) + extra
     print("16 groups × 2 dial layouts, including fixed-M groups and separate flash temperature OK")
 
 
 def lifecycle(image, before):
     for extra in (False, True):
-        q = Board(image, focus=0, extra=extra)
-        old = Board(before, focus=0, extra=extra)
+        q = board(image, focus=0, extra=extra)
+        old = board(before, focus=0, extra=extra)
         for b in (q, old):
             b.tick(16)
         assert q.frame().tobytes() == old.frame().tobytes()
@@ -402,47 +412,51 @@ def lifecycle(image, before):
             assert q.group() == original
             # Returning to the list retains its group cursor. Navigate
             # back to the exit stop when the next entry starts on power.
-            if q.read(DIAL+1) == 1:
+            if q.read(q.spec.extras.enc_state_ram+1) == 1:
                 q.wheel(-1)
-            assert not q.read(DIAL, 2)
+            assert not q.read(q.spec.extras.enc_state_ram, 2)
             q.wheel(0)
             q.tick(25)
-            assert q.read(FOCUS) == 0 and q.read(q.VIEW+0x7394, 2) == 480
+            assert q.read(q.FOCUS) == 0 and q.read(q.VIEW+0x7394, 2) == 480
         q.tap(225, 227, 10)
         q.tick(18)
         q.swipe(220, 10, 10, 410, ticks=True)
         q.tick(28)
-        assert q.read(FOCUS) == 18 and q.read(q.VIEW + 0x1119A, 2) == 0
+        assert q.read(q.FOCUS) == 18 and q.read(q.VIEW + LAYOUTS[DEVICE].drawer, 2) == 0
     print("List pixel identity, native entry, vertical transitions, group isolation, return and quick menu OK")
 
 
 def power(image, before):
-    q, old = Board(image), Board(before)
+    layout = LAYOUTS[DEVICE]
+    shift = 0x58 if layout.compact_power else 0
+    q, old = board(image), board(before)
     for b in (q, old):
         b.tick(12)
     for fmt, alternate in product((0, 1), repeat=2):
         for b in (q, old):
-            b.write(0x20001744, fmt, 1)
+            b.write(q.spec.extras.g_sys_cfg, fmt, 1)
         for n in (*range(131), 254, 90):
             for b in (q, old):
                 data = list(DEFAULT)
                 data[1] = n
                 b.set_group(1, data)
                 b.view_call(0x80, alternate, 1)
-            panel = q.VIEW + (0x9544 if alternate else 0x77D4)
+            panel = q.VIEW + layout.power[alternate] - shift
             original = old.read(panel + 0x284, 2)
             extended = fmt == 0 and 90 < n <= 130
-            assert q.read(panel + 0x284, 2) == (497 if extended else original)
+            assert q.read(panel + 0x284, 2) == (layout.large_tid if extended else original)
             # The formatted denominator, fractional digits and power bytes
             # must be identical regardless of the display font.
             assert q.cpu.mem_read(panel + 0x5EC, 40) == old.cpu.mem_read(panel + 0x5EC, 40)
             assert q.group() == old.group()
-    q.write(0x20001744, 0, 1)
+    q.write(q.spec.extras.g_sys_cfg, 0, 1)
     for x, expected in ((60, 93), (60, 97), (60, 100), (405, 97), (405, 93), (405, 90)):
         q.tap(x, 253)
         q.tick(3)
         assert q.group()[1] == expected
-        assert q.read(q.VIEW + 0x7A58, 2) == (497 if expected > 90 else 655)
+        assert q.read(q.VIEW + layout.power[0] + 0x284 - shift, 2) == (
+            layout.large_tid if expected > 90 else q.spec.extras.gc_orig_tid
+        )
     print("Power values, tenths, decimal layout, both animation panels and 1/512 boundary OK")
 
 
@@ -455,8 +469,8 @@ def screens(image, before, directory=None):
 
     if directory:
         directory.mkdir(parents=True, exist_ok=True)
-    old = Board(before)
-    q = Board(image)
+    old = board(before)
+    q = board(image)
     old.tick(16)
     q.tick(16)
     original = save(old, "before")
@@ -487,15 +501,15 @@ def screens(image, before, directory=None):
     q.tap(250, 261)
     compare("off")
     for n, extra in enumerate((False, True)):
-        b = Board(image, extra=extra)
+        b = board(image, extra=extra)
         b.tick(10)
         b.set_group(1, [0, 130, 30, 192, 228, 0, 200, 0, 100, 100])
         b.view_call(0x80, 0, 1)
         save(b, "flash" if n else "limits")
-        b = Board(image, extra=extra, master=False, english=bool(n))
+        b = board(image, extra=extra, master=False, english=bool(n))
         b.tick(16)
         save(b, "master-en" if n else "master")
-    q = Board(image)
+    q = board(image)
     q.tick(10)
     q.tap(240, 469)
     q.tick(3)
@@ -512,15 +526,18 @@ def screens(image, before, directory=None):
 
 
 def main():
+    global DEVICE
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--device", choices=BOARDS, default=DEVICE)
     parser.add_argument("--matrix", action="store_true")
     parser.add_argument("--screens", type=Path)
     parser.add_argument("--static", action="store_true", help="No device image required")
     args = parser.parse_args()
+    DEVICE = args.device
     static()
     if args.static:
         return
-    raw = (ROOT / x3pros.SPEC.image).read_bytes()
+    raw = (ROOT / load(DEVICE).SPEC.image).read_bytes()
     before, image = verify_image(raw, {"min_power": "8192"})
     limits(image, 18, 100)
     release_and_guard(image)

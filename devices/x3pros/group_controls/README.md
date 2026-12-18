@@ -1,6 +1,13 @@
-# X3 Pro S 单组同屏调节
+# X3 Pro 单组同屏调节
 
-适用于 Sony 版 X3 Pro S V1.11。在 Studio 为该机型勾选 **单组同屏调节（实验）**，或为命令行构建加入 `--opt group_controls=true`。默认关闭。其他卡口不显示这个选项。
+在 Studio 选择对应机型，勾选 **单组同屏调节（实验）**，或在命令行加入 `--opt group_controls=true`。五个版本均默认关闭。下图以 S 版为例。
+
+| 卡口 | S | C | N | F | O |
+| --- | --- | --- | --- | --- | --- |
+| 设备 ID | `x3pros` | `x3pro` | `x3pron` | `x3prof` | `x3proo` |
+| 输入版本 | V1.11 | V1.22 | V1.14 | V1.08 | V1.08 |
+
+C 版设备 ID 是 `x3pro`。各版本保留自己的模式限制，例如 N 版仅 A–C 组可切换 M / TTL。单组同屏调节与造型灯色温滑条修复可独立使用。启用常亮灯管理和编程（`led_mgr`、`led_prog`）后，即使不勾选同屏调节，原有页面也能连续拖动调温。
 
 进入任意一个组，屏幕上方仍显示状态、功率和组开关。下方参照 V100S 主控的单组布局，直接显示焦距、造型灯和色温。点按、横滑和转动拨轮都留在这一页。
 
@@ -32,16 +39,17 @@
 
 ## 构建与复核
 
-在仓库根目录运行。准备项目 Python 依赖、Pillow、Unicorn、Capstone 和本地 `devices/x3pros/firmware/X3pro_S_v1.11_app.bin`。下面使用公开测试参数，输出用于离线验证。
+在仓库根目录运行。准备项目 Python 依赖、Pillow、Unicorn、Capstone 和该卡口的原版镜像。以下用 C 版和公开测试参数演示离线验证。切换机型时，两条命令的 `--device` 使用同一设备 ID。
 
 ```sh
-python keypatch/keypatch.py patch --device x3pros --key D798 --opt min_power=8192 --opt group_controls=true --verify --out work/x3-group
-python devices/x3pros/group_controls/verify.py --matrix --screens work/x3-group/screens
+python keypatch/keypatch.py patch --device x3pro --key D798 --opt min_power=8192 --opt group_controls=true --verify --out work/x3-group
+python devices/x3pros/group_controls/verify.py --device x3pro --matrix --screens work/x3-group/screens
 ```
 
-- [安装与校验](../../../keypatch/families/x3pros_group.py) 在基础构建完成后检查 8 个入口的原始字节和代码空间。模块位于 `0x081E0000` 起的空白区，上限为 `0x081E8000`，保留后面的 TTL 模块和热靴镜像。校验时逐字节核对模块和入口，再还原基础镜像交给既有校验器。关闭选项时与基础构建逐字节一致。
+- [安装与校验](../../../keypatch/families/x3pros_group.py) 按[各版本布局](../../../keypatch/families/x3pro_layout.py)在基础构建完成后检查 8 个入口的原始字节和代码空间。模块位于 `0x081E0000` 起的空白区，上限为 `0x081E8000`，保留后面的 TTL 模块和热靴镜像。校验时逐字节核对模块和入口，再还原基础镜像交给既有校验器。关闭选项时与基础构建逐字节一致。
 - [界面源码](controls.c) 复用两个滑动容器和现有字体，独占 `0x20183000` 起的 256 字节运行区。触摸通过现有 Presenter 写入，拨轮沿用现有组数据模型，不新增持久化字段。
-- [仿真器](board.py) 运行固件的 TouchGFX 页面、手势、拨轮和 LCD 绘制。硬件寄存器与 DMA2D 线段操作在本地模拟。[测试](verify.py) 覆盖 16 个组、两种布局、菜单返回、局部刷新、四位功率显示、无线命令队列及不同构建选项。只校验模块可运行 `python devices/x3pros/group_controls/verify.py --static`。
+- [仿真器](board.py) 运行固件的 TouchGFX 页面、手势、拨轮和 LCD 绘制。硬件寄存器与 DMA2D 线段操作在本地模拟。[测试](verify.py) 覆盖 16 个组、两种布局、菜单返回、局部刷新、四位功率显示、无线命令队列及不同构建选项。只校验模块可运行 `python devices/x3pros/group_controls/verify.py --device x3pro --static`。
+- `python keypatch/verify_x3pro_cct.py` 覆盖原有调温页面。准备 AD200 Pro II 镜像后，可用 `python keypatch/verify_ad200proii_cct.py` 核对各版本的造型灯色温指令和接收端处理。
 - 日常构建使用[预编译模块](../../../keypatch/families/x3pros_group_code.py)。修改 C 文件后，使用 Arm GNU Toolchain 14.2.1，将 `arm-none-eabi-gcc`、`arm-none-eabi-objcopy` 和 `arm-none-eabi-nm` 加入 PATH。以下命令生成模块并重新编译比对，无需设备镜像或配对参数。
 
 ```sh

@@ -1,10 +1,11 @@
-"""Compare the two S-mount TTL implementations on a V100 RC9 image.
+"""Cross-check iT30Pro TTL with V100 S RC9 in both directions.
 Only the transport is stubbed. No physical radio or USB is opened.
 """
 
 from lvgl import check
 from menu import FLAGS
-from shoot import linear
+from shoot import TTL_SPEC, expected_eff_b0, linear
+from targets import hw
 from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc
 from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_SP
 
@@ -34,14 +35,14 @@ class Target:
                 "V100 RC9 entry changed",
             )
         else:
-            self.fifo, self.buf, self.delay = 0x080231DC, 0x2000040B, 0x08028048
+            self.fifo, self.buf, self.delay = hw.fifo, hw.buf, hw.delay
             self.flags, self.role, self.routine, self.receive = (
                 FLAGS,
-                0x200003D8,
-                0x080A8000,
-                0x0801B70C,
+                hw.role,
+                TTL_SPEC.cave_va,
+                hw.receive,
             )
-            self.hss, self.brand, self.slot = 0x200005D0, 0x20000609, 0x200005C1
+            self.hss, self.brand, self.slot = hw.shot, hw.brand, hw.rx_slot
         for addr in (self.fifo, self.delay):
             u.hook_add(UC_HOOK_CODE, self.capture, begin=addr, end=addr)
 
@@ -70,16 +71,24 @@ class Target:
     def tx(self, direct, hss, wire, value):
         self.frames.clear()
         self.byte(self.flags, (3 if direct else 1) if self.v100 else (0 if direct else 8))
-        self.byte(self.hss, 0x1A if hss else 0x0A)
+        if not self.v100 and TTL_SPEC.hss_mode == "nz":
+            self.byte(TTL_SPEC.hss_ram, int(hss))
+        else:
+            self.byte(self.hss, 0x1A if hss else 0x0A)
         self.byte(self.role, 3)
         # Use the iT overlay's explicit destinations for D/E. Exercise
         # real slot mapping in shoot.py via complete camera packets.
-        slot = 0x50 if wire == 0x50 else wire - 9 if self.v100 or wire <= 12 else wire | 0x80
+        slot = wire - 9 if self.v100 else wire - 10 + hw.first
+        if not self.v100 and slot > 3:
+            slot = wire | 0x80
+        if wire == 0x50:
+            slot = wire
         self.call(self.routine, slot, 0xB9, value)
         return self.frames[:]
 
     def rx(self, auto, wire, frames):
-        slot = wire - 9 if 10 <= wire <= 13 else 1
+        first = 1 if self.v100 else hw.first
+        slot = wire - 10 + first if 10 <= wire <= 13 else first
         self.byte(self.role, 4)
         self.byte(self.role + 2, wire)
         self.byte(self.slot, slot)
@@ -108,22 +117,27 @@ def compare(image, ref):
                         expected.insert(0, bytes([0xA9, 0x50, 0xE0, 0x20 + int(hss)]))
                         if wire != 0x50:
                             expected.append(bytes([0xA9, wire, 0xE5, linear(value)]))
-                    check(
-                        sent == other == expected, f"TTL TX mismatch {wire} {value} {sent} {other}"
-                    )
+                    check(other == expected, f"V100 S TX mismatch {wire} {value} {other}")
+                    if direct:
+                        expected[0] = bytes((0xA9, 0x50, 0xE0, TTL_SPEC.proto_hi + int(hss)))
+                        if wire != 0x50:
+                            eff = expected_eff_b0(TTL_SPEC.brand, value, int(hss))
+                            expected[-1] = bytes((0xA9, wire, 0xE5, eff))
+                    check(sent == expected, f"iT30Pro TX mismatch {wire} {value} {sent}")
                     tx_cases += 1
                     if value not in (0, 1, 16, 17, 34, 90, 100, 127, 254, 255):
                         continue
                     for auto in (False, True):
                         address = wire if wire != 0x50 else 13
                         tail = [bytes([0xA9, address, 0xB9, 0x41])]
-                        actual = it.rx(auto, address, other + tail)
-                        reference = v.rx(auto, address, sent + tail)
-                        check(
-                            actual == reference and actual[-1] == (0x41, 3),
-                            f"TTL RX mismatch {wire} {value} {auto} {actual} {reference}",
-                        )
-                        rx_cases += 1
+                        for frames in (other, sent):
+                            actual = it.rx(auto, address, frames + tail)
+                            reference = v.rx(auto, address, frames + tail)
+                            check(
+                                actual == reference and actual[-1] == (0x41, 3),
+                                f"TTL RX mismatch {wire} {value} {auto} {actual} {reference}",
+                            )
+                            rx_cases += 1
     return {
         "tx_sequences": tx_cases,
         "cross_rx_sequences": rx_cases,

@@ -4463,9 +4463,9 @@ def _plan_it_ext(
     tx_id = int(opts.get("tx_id", 0)) & 0x03
     is_it32 = ext.car_n_items < 0
     is_it30pro = (not is_it32) and spec.device_id.startswith("it30pro")
-    # V1.07: the photocell interrupt reads settings[1] (0x0800fa3c).
+    # The optical setting is at index 2 on C and 1 on the other iT30Pro mounts.
     # Keep the Gr menu's hide, boot and restore paths off the TCM byte.
-    optical_index = 1 if opts.get("tx_gr_scroll") and spec.device_id == "it30pros" else 2
+    optical_index = ext.photocell_car_idx if opts.get("tx_gr_scroll") else 2
     tx16_info = (
         _detect_it30_tx16_info(orig_payload, ext)
         if (is_it30pro and orig_payload is not None and (ui or touch))
@@ -8658,14 +8658,14 @@ def _verify_it_ext(
         oh_rest = uc.mem_read(EXT_RAM_OPT_HIDE, 1)[0]
         # 验证 eep_load_pop 在 OPT_HIDE=1 时强制关停光控 S1/S2
         uc.mem_write(ext.photocell_ram, b"\x02")
-        pc_off_v = 1 if opts.get("tx_gr_scroll") and spec.device_id == "it30pros" else 2
+        pc_off_v = ext.photocell_car_idx if opts.get("tx_gr_scroll") else 2
         if is_it32:
             uc.mem_write(ext.photocell_idx_ram, bytes([pc_off_v]))
         uc.mem_write(spec.settings_addr + pc_off_v, b"\x02")
         sp_l = 0x2001D700
         uc.mem_write(sp_l, struct.pack("<10I", *([0] * 9 + [st | 1])))
         uc.reg_write(UC_ARM_REG_SP, sp_l)
-        # The Gr startup path also restores the mask and builds three live slots.
+        # The Gr startup path also restores the mask and builds the live slots.
         uc.emu_start(ext.eep_load_pop_va | 1, st, count=8000 if opts.get("tx_gr_scroll") else 300)
         if opts.get("tx_gr_scroll"):
             check(
@@ -9333,7 +9333,7 @@ def _verify_it_ext(
 
     if opts.get("tx_gr_scroll"):
         from . import it30pros_gr
-        it30pros_gr.verify_slots(payload, check)
+        it30pros_gr.verify_slots(spec, payload, check, u1024)
 
     # 6f) 验证所有 rsb #0x50 查表防下溢安全钳位（彻底杜绝 1/1024 偶发爆大功率）
     if u1024:

@@ -474,206 +474,240 @@ class StudioApiTest(unittest.TestCase):
         self.assertEqual(rules["width"], 4)
         self.assertEqual(len(rules["public_sync_values"]), 100)
 
-    def test_it30pros_gr_option(self):
-        """Exercise discovery and the checked-in Gr code even on CI without vendor images."""
-        import hashlib
-        from pathlib import Path
+    IT_GR = ("it30pros", "it30proc", "it30pron", "it30prof", "it30proo", "it30prol")
+    V100_GR = ("v100s", "v100c", "v100n", "v100f", "v100o")
+    X3_PRO = ("x3pros", "x3pro", "x3pron", "x3prof", "x3proo")
 
+    def _assert_control_option(self, option, models, suffix):
         import common
+
+        for model in models:
+            dev = self.devices[model]
+            self.assertIs(common.normalize_options(dev)[option], False)
+            for enabled, end in ((False, "D798.bin"), (True, f"D798_{suffix}.bin")):
+                opts = common.normalize_options(dev, {option: enabled})
+                filename = common.format_out_name(dev["out_name"], 0xD798, dev, opts)
+                self.assertTrue(filename.endswith(end), filename)
+
+    def test_it30pros_gr_option(self):
+        """All registered mounts must expose exactly one opt-in control layer."""
+        import hashlib
         from families import it30pros_gr_code as code
 
-        options = [(row["id"], opt) for row in self.devices.values()
-                   for opt in row.get("options", []) if opt["id"] == "tx_gr_scroll"]
-        self.assertCountEqual([model for model, _ in options], ["it30pros", "v100s"])
-        for _, spec in options:
-            self.assertIs(spec["default"], False)
-        dev = self.devices["it30pros"]
-        for enabled, suffix in ((False, "D798.bin"), (True, "D798_grscroll.bin")):
-            opts = common.normalize_options(dev, {"tx_gr_scroll": enabled})
-            self.assertTrue(common.format_out_name(dev["out_name"], 0xD798, dev, opts).endswith(suffix))
+        for name, expected in (("tx_gr_scroll", self.IT_GR + self.V100_GR),
+                               ("group_controls", self.X3_PRO)):
+            models = [row["id"] for row in self.devices.values()
+                      for opt in row.get("options", []) if opt["id"] == name]
+            self.assertCountEqual(models, expected)
+        self._assert_control_option("tx_gr_scroll", self.IT_GR, "grscroll")
+        self._assert_control_option("tx_gr_scroll", self.V100_GR, "grcontrols")
+        self._assert_control_option("group_controls", self.X3_PRO, "group")
         root = Path(REPO, "devices/it30pros/gr_scroll")
         fonts = Path(REPO, "devices/it32/preset_page/layers/it32-preset-page")
         sources = [root / name for name in ("groups.c", "presets.h", "preset_ui.h",
-                                           "shoot.h", "menu.h", "menu_font.S")]
+                                           "shoot.h", "menu.h", "menu_font.S", "targets.py")]
         sources += [fonts / name for name in ("ui/font.S", "ui/action_font.S", "entry/caption_font.S")]
+        self._assert_control_sources(code, sources)
+        self.assertEqual(code.ASSETS, 0x0809BB00)
+        self.assertEqual(code.OTHER_ASSETS, 0x0809BE00)
+        self.assertEqual(hashlib.sha256(code.ASSET_DATA).hexdigest(), code.ASSET_SHA256)
+
+    def _assert_control_sources(self, code, sources):
+        import hashlib
+
         digest = hashlib.sha256()
         for source in sources:
             digest.update(source.read_text(encoding="utf-8").encode("utf-8"))
         self.assertEqual(digest.hexdigest(), code.SOURCE_SHA256)
         self.assertEqual(hashlib.sha256(code.CODE).hexdigest(), code.CODE_SHA256)
-        self.assertLessEqual(code.START + len(code.CODE), 0x080A8000)
-        self.assertEqual(code.ASSETS, 0x0809BB00)
-        self.assertGreater(len(code.ASSET_DATA), 0)
-        self.assertLessEqual(code.ASSETS + len(code.ASSET_DATA), 0x080A0000)
-        self.assertEqual(hashlib.sha256(code.ASSET_DATA).hexdigest(), code.ASSET_SHA256)
-        for item in ("gr_rollover", "gr_menu_add", "gr_menu_action", "gr_shot_sync",
-                     "gr_contact", "gr_rx_policy", "gr_camera"):
-            self.assertIn(item, code.ENTRIES)
-        self.assertTrue(all(code.START <= target < code.START + len(code.CODE)
-                            for target in code.ENTRIES.values()))
 
     def test_x3pros_single_group_option(self):
-        """Keep the experimental page scoped to S and test it without a device image."""
-        import hashlib
+        """Apply and undo every X3 Pro layout without a firmware file."""
+        from families import x3pros_group as group, x3pros_group_code as code
 
-        import common
-        from families import x3pros_group as group
-        from families import x3pros_group_code as code
-
-        models = [dev["id"] for dev in self.devices.values()
-                  if any(opt["id"] == "group_controls" for opt in dev.get("options", []))]
-        self.assertEqual(models, ["x3pros"])
-        dev = self.devices["x3pros"]
-        self.assertFalse(common.normalize_options(dev)["group_controls"])
-        source = Path(REPO, "devices/x3pros/group_controls/controls.c").read_text(encoding="utf-8")
-        self.assertEqual(hashlib.sha256(source.encode("utf-8")).hexdigest(), code.SOURCE_SHA256)
-        sample = bytearray(b"\xff" * group.SIZE)
-        for address, before, _, _ in group.patches():
-            offset = address - group.BASE
-            sample[offset:offset + len(before)] = before
-        patched = group.apply(bytes(sample), [])
-        original, checks = group.verify_and_restore(patched, None)
-        self.assertTrue(checks and all(ok for ok, _ in checks))
-        self.assertEqual(original, sample)
-        with self.assertRaises(ValueError):
-            group.apply(patched, [])
-
-    def test_x3pros_single_group_generate(self):
-        if "x3pros" not in self.ready_ids:
-            self.skipTest("Requires X3 Pro S V1.11")
-        from families import x3pros_group as group
-
-        outputs = []
-        for opts in ({}, {"group_controls": False}, {"group_controls": True}):
-            status, parsed, _, _ = jrequest(self.port, "/api/generate", "POST",
-                                            {"key": "D798", "devices": ["x3pros"], "verify": True,
-                                             "options": {"x3pros": opts}}, timeout=180)
-            self.assertEqual(status, 200, parsed)
-            entry, = parsed["build"]["files"]
-            self.assertTrue(entry["verify_results"])
-            self.assertTrue(all(check["ok"] for check in entry["verify_results"]))
-            self.assertEqual("_group." in entry["filename"], bool(opts.get("group_controls")))
-            status, raw, _ = request(self.port, entry["download"])
-            self.assertEqual(status, 200)
-            outputs.append(raw)
-        self.assertEqual(outputs[0], outputs[1])
-        self.assertEqual(outputs[2], group.apply(outputs[0], []))
+        self._assert_control_sources(code, [Path(REPO, "devices/x3pros/group_controls/controls.c"),
+                                           Path(REPO, "keypatch/families/x3pro_layout.py")])
+        self.assertCountEqual(group.LAYOUTS, self.X3_PRO)
+        self.assertCountEqual(code.VARIANTS, self.X3_PRO[1:])
+        for model in self.X3_PRO:
+            with self.subTest(model=model):
+                sample = bytearray(b"\xff" * group.LAYOUTS[model].size)
+                for address, before, _, _ in group.patches(model):
+                    offset = address - group.BASE
+                    sample[offset:offset + len(before)] = before
+                patched = group.apply(bytes(sample), [], model)
+                original, checks = group.verify_and_restore(patched, None, model)
+                self.assertTrue(checks and all(ok for ok, _ in checks))
+                self.assertEqual(original, sample)
+                with self.assertRaises(ValueError):
+                    group.apply(patched, [], model)
+                damaged = bytearray(patched)
+                damaged[group.START - group.BASE + 5] ^= 1
+                _, checks = group.verify_and_restore(bytes(damaged), True, model)
+                self.assertFalse(all(ok for ok, _ in checks))
 
     def test_v100s_gr_overlay(self):
-        """Check the authored code and every patch site without vendor firmware."""
-        import hashlib
-        import common
+        """Check every overlay and hook without requiring local RC9 images."""
         from families import v100s_gr as gr, v100s_gr_code as code
 
-        dev = self.devices["v100s"]
-        for enabled, suffix in ((False, "D798.bin"), (True, "D798_grcontrols.bin")):
-            opts = common.normalize_options(dev, {"tx_gr_scroll": enabled})
-            self.assertTrue(common.format_out_name(dev["out_name"], 0xD798, dev, opts).endswith(suffix))
-        source = Path(REPO, "devices/v100s/gr_controls/groups.c").read_text(encoding="utf-8")
-        self.assertEqual(hashlib.sha256(source.encode("utf-8")).hexdigest(), code.SOURCE_SHA256)
-        end = int(dev["base"], 0)
-        for start, old, new, _ in sorted(gr.patches()):
-            self.assertGreaterEqual(start, end)
-            self.assertEqual(len(old), len(new))
-            self.assertNotEqual(old, new)
-            end = start + len(new)
-        self.assertLessEqual(end, 0x080C6000)
-        with patch.object(code, "CODE", code.CODE[:-1]):
-            with self.assertRaises(ValueError):
-                gr.patches()
-        with patch.dict(code.ENTRIES, {"gr_mount": code.START - 2}):
-            with self.assertRaises(ValueError):
-                gr.patches()
+        root = Path(REPO, "devices/v100s/gr_controls")
+        self._assert_control_sources(code, [root / f for f in ("groups.c", "metering.h", "targets.py")])
+        self.assertCountEqual(code.VARIANTS, self.V100_GR[1:])
+        for model in self.V100_GR:
+            with self.subTest(model=model):
+                end = int(self.devices[model]["base"], 0)
+                for start, old, new, _ in sorted(gr.patches(model)):
+                    self.assertGreaterEqual(start, end)
+                    self.assertEqual(len(old), len(new))
+                    self.assertNotEqual(old, new)
+                    end = start + len(new)
+                self.assertLessEqual(end, 0x080C6000)
+        with patch.object(code, "CODE", code.CODE[:-1]), self.assertRaises(ValueError):
+            gr.patches()
+        with patch.dict(code.ENTRIES, {"gr_mount": code.START - 2}), self.assertRaises(ValueError):
+            gr.patches()
 
-    def test_v100s_gr_generate(self):
-        if "v100s" not in self.ready_ids:
-            self.skipTest("V100S V1.06 原版固件未就位")
-        from families import v100s_gr
+    def test_control_module_integrity(self):
+        """Reject truncated, oversized, trailing and wrong-digest sibling streams."""
+        from families import v100s_gr_code as code
+        from families.control_code import expand
 
-        outputs = []
-        for opts in ({}, {"tx_gr_scroll": False}, {"tx_gr_scroll": True}):
-            status, parsed, _, _ = jrequest(self.port, "/api/generate", "POST",
-                                            {"key": "D798", "devices": ["v100s"], "verify": True,
-                                             "options": {"v100s": opts}})
-            self.assertEqual(status, 200, parsed)
-            entry, = parsed["build"]["files"]
-            self.assertTrue(entry["verify_results"])
-            self.assertTrue(all(check["ok"] for check in entry["verify_results"]))
-            self.assertEqual("_grcontrols." in entry["filename"], bool(opts.get("tx_gr_scroll")))
-            status, raw, _ = request(self.port, entry["download"])
-            self.assertEqual(status, 200)
-            outputs.append(raw)
-        self.assertEqual(outputs[0], outputs[1])
-        # Gr changes the built-in settings menu before linking its Thumb overlay.
-        # Generate just that layout, then check every hook against its input.
-        from devices import v100s
-        with patch.object(v100s_gr, "patches", return_value=[]):
-            menu_only, _ = v100s.apply((Path(REPO) / v100s.DEVICE["image"]).read_bytes(),
-                                       0xD798, {"tx_gr_scroll": True})
-        self.assertNotEqual(menu_only, outputs[0])
-        expected = bytearray(menu_only)
-        for address, old, new, _ in v100s_gr.patches():
-            offset = address - int(self.devices["v100s"]["base"], 0)
-            self.assertEqual(expected[offset:offset + len(old)], old)
-            expected[offset:offset + len(old)] = new
-        self.assertEqual(outputs[2], expected)
+        _, digest, packed = code.VARIANTS["v100c"]
+        payload = expand(code.CODE, packed, digest, 0x4000)
+        for data, expected, limit in ((packed[:-1], digest, 0x4000),
+                                      (packed, digest, len(payload) - 1),
+                                      (packed + b"!", digest, 0x4000),
+                                      (packed, code.CODE_SHA256, 0x4000)):
+            with self.assertRaises(ValueError):
+                expand(code.CODE, data, expected, limit)
 
     def test_it30pros_gr_relocations(self):
-        """The overlay must also be verifiable without the vendor image on CI."""
+        """Check per-image continuations and flash bounds on firmware-free CI."""
         import struct
         from dataclasses import replace
 
-        from devices.it30pros import SPEC
+        from devices import load
         from families import it30pros_gr as gr
 
-        symbols = {name: SPEC.ext.ext_cave_va + 4 * i for i, name in enumerate(gr.SLOTS)}
-        linked = gr.bind_code(SPEC, symbols)
-        for name, offset in gr.SLOTS.items():
-            self.assertEqual(struct.unpack_from("<I", linked, offset)[0], symbols[name] | 1)
-        del symbols["cave_sbar_wrap"]
-        stock_bar = gr.bind_code(SPEC, symbols)
-        self.assertEqual(struct.unpack_from("<I", stock_bar, gr.SLOTS["cave_sbar_wrap"])[0],
-                         SPEC.ext.sbar_va | 1)
-        for invalid in (None, SPEC.ext.ext_cave_va + 1, gr.START):
-            with self.assertRaises(ValueError):
-                gr.bind_code(SPEC, dict(symbols, cave_eep_load_pop=invalid))
-        with self.assertRaises(ValueError):
-            gr.bind_code(replace(SPEC, version="V1.06"), symbols)
-        for name in ("cave_car_title", "cave_car_add_tiles", "cave_nttl_rx"):
-            with self.assertRaises(ValueError):
-                gr.bind_code(SPEC, {key: val for key, val in symbols.items() if key != name})
+        self.assertCountEqual(gr.VARIANTS, self.IT_GR[1:])
+        self.assertCountEqual(gr.HOOKS, self.IT_GR)
+        self.assertCountEqual(gr.VIEW, self.IT_GR)
+        for model in self.IT_GR:
+            with self.subTest(model=model):
+                spec = load(model).SPEC
+                ext = spec.ext
+                slots = gr.SLOTS if model == "it30pros" else gr.VARIANTS[model][1]
+                symbols = {name: ext.ext_cave_va + 4 * i for i, name in enumerate(slots)}
+                linked, entries, address, data = gr._bind(spec, symbols)
+                self.assertGreater(len(data), 0)
+                self.assertLessEqual(address + len(data), 0x080A0000)
+                self.assertLessEqual(gr.START + len(linked), 0x080A8000)
+                self.assertTrue(all(gr.START <= target < gr.START + len(linked)
+                                    and not target % 2 for target in entries.values()))
+                self.assertIn("gr_shot_sync", entries)
+                spans = [(va, len(bytes.fromhex(old))) for va, old, _, _ in gr.HOOKS[model]]
+                spans.extend((va, 4) for _, _, sites in gr.VIEW[model] for va in sites)
+                end = 0x0800C000
+                for va, size in sorted(spans):
+                    self.assertGreaterEqual(va, end)
+                    end = va + size
+                self.assertLessEqual(end, address)
+                for _, _, name, _ in gr.HOOKS[model]:
+                    self.assertIn(name, entries)
+                for name, offset in slots.items():
+                    self.assertEqual(struct.unpack_from("<I", linked, offset)[0], symbols[name] | 1)
+                del symbols["cave_sbar_wrap"]
+                stock_bar = gr.bind_code(spec, symbols)
+                self.assertEqual(struct.unpack_from("<I", stock_bar, slots["cave_sbar_wrap"])[0],
+                                 ext.sbar_va | 1)
+                for invalid in (None, ext.ext_cave_va + 1, gr.START, ext.ext_cave_va + ext.ext_cave_size):
+                    with self.assertRaises(ValueError):
+                        gr.bind_code(spec, dict(symbols, cave_eep_load_pop=invalid))
+                with self.assertRaises(ValueError):
+                    gr.bind_code(replace(spec, version="unknown"), symbols)
+                for name in ("cave_car_title", "cave_car_add_tiles", "cave_nttl_rx"):
+                    with self.assertRaises(ValueError):
+                        gr.bind_code(spec, {k: v for k, v in symbols.items() if k != name})
+
+    def _control_outputs(self, models, name, suffix):
+        """Exercise the normal Studio API for all locally available mounts."""
+        available = [model for model in models if model in self.ready_ids]
+        if not available:
+            self.skipTest("No matching images installed")
+        results = []
+        for model in available:
+            with self.subTest(model=model):
+                outputs = []
+                for opts in ({}, {name: False}, {name: True}):
+                    status, parsed, _, _ = jrequest(self.port, "/api/generate", "POST",
+                                                    {"key": "D798", "devices": [model], "verify": True,
+                                                     "options": {model: opts}}, timeout=180)
+                    self.assertEqual(status, 200, parsed)
+                    entry, = parsed["build"]["files"]
+                    self.assertTrue(entry["verify_results"])
+                    self.assertTrue(all(row["ok"] for row in entry["verify_results"]))
+                    self.assertEqual(f"_{suffix}." in entry["filename"], bool(opts.get(name)))
+                    status, raw, _ = request(self.port, entry["download"])
+                    self.assertEqual(status, 200)
+                    outputs.append(raw)
+                self.assertEqual(outputs[0], outputs[1])
+                self.assertNotEqual(outputs[0], outputs[2])
+                results.append((model, outputs[0], outputs[2], entry["filename"]))
+        return results
+
+    def test_x3pros_single_group_generate(self):
+        from families import x3pros_group as group
+
+        for model, base, enabled, _ in self._control_outputs(self.X3_PRO, "group_controls", "group"):
+            self.assertEqual(enabled, group.apply(base, [], model))
+
+    def test_v100s_gr_generate(self):
+        from devices import load
+        from families import v100s_gr
+
+        for model, base, enabled, _ in self._control_outputs(self.V100_GR, "tx_gr_scroll", "grcontrols"):
+            # Generate just the settings menu, then check every hook against its input.
+            module = load(model)
+            with patch.object(v100s_gr, "patches", return_value=[]):
+                menu_only, _ = module.apply((Path(REPO) / module.DEVICE["image"]).read_bytes(),
+                                            0xD798, {"tx_gr_scroll": True})
+            self.assertNotEqual(menu_only, base)
+            expected = bytearray(menu_only)
+            for address, old, new, _ in v100s_gr.patches(model):
+                offset = address - int(self.devices[model]["base"], 0)
+                self.assertEqual(expected[offset:offset + len(old)], old)
+                expected[offset:offset + len(old)] = new
+            self.assertEqual(enabled, expected)
 
     def test_it30pros_gr_generate(self):
-        if "it30pros" not in self.ready_ids:
-            self.skipTest("iT30Pro S V1.07 原版固件未就位")
+        from devices import load
+        from families import it30pros_gr as gr
         from flasher.firmware_probe import inspect_firmware, g3_device_id_matches_firmware
 
-        outputs = []
-        for opts in ({}, {"tx_gr_scroll": False}, {"tx_gr_scroll": True}):
-            status, parsed, _, _ = jrequest(self.port, "/api/generate", "POST",
-                                            {"key": "D798", "devices": ["it30pros"], "verify": True,
-                                             "options": {"it30pros": opts}})
-            self.assertEqual(status, 200, parsed)
-            entry, = parsed["build"]["files"]
-            self.assertTrue(entry["verify_results"])
-            self.assertTrue(all(v["ok"] for v in entry["verify_results"]))
-            status, raw, _ = request(self.port, entry["download"])
-            self.assertEqual(status, 200)
-            fw = inspect_firmware(raw, filename=entry["filename"])
+        for model, base, enabled, filename in self._control_outputs(self.IT_GR, "tx_gr_scroll", "grscroll"):
+            fw = inspect_firmware(enabled, filename=filename)
             self.assertTrue(fw.valid and fw.g3_is_v2_container)
             self.assertEqual(fw.payload_size, 688128)
-            self.assertTrue(g3_device_id_matches_firmware("iT30ProS", fw))
-            self.assertEqual("_grscroll." in entry["filename"], bool(opts.get("tx_gr_scroll")))
-            outputs.append(raw)
-        self.assertEqual(outputs[0], outputs[1])
-        self.assertNotEqual(outputs[0], outputs[2])
-        from families import it30pros_gr_code as code
-
-        start = code.ASSETS - 0x0800C000
-        end = start + len(code.ASSET_DATA)
-        self.assertEqual(outputs[0][start:end], b"\xff" * len(code.ASSET_DATA))
-        self.assertEqual(outputs[2][start:end], code.ASSET_DATA)
-        self.assertEqual(outputs[0][0xA0000:688128], outputs[2][0xA0000:688128])
+            self.assertTrue(g3_device_id_matches_firmware("iT30Pro" + model[-1].upper(), fw))
+            spec = load(model).SPEC
+            symbols = {name: spec.ext.ext_cave_va + 4 * i for i, name in enumerate(gr.SLOTS)}
+            _, _, va, data = gr._bind(spec, symbols)
+            start = va - 0x0800C000
+            end = start + len(data)
+            self.assertEqual(base[start:end], b"\xff" * len(data))
+            self.assertEqual(enabled[start:end], data)
+            # S stores its settings extension below Gr. The other builds use
+            # a higher block, where the optical offset can legitimately change.
+            limit = 688128 if model == "it30pros" else spec.ext.ext_cave_va - 0x0800C000
+            ttl = 0x080A8000 - 0x0800C000
+            self.assertEqual(base[ttl:limit], enabled[ttl:limit])
+            if spec.ext.car_n_items == 11:
+                changes = [(before, after) for before, after in zip(base[limit:688128],
+                                                                   enabled[limit:688128])
+                           if before != after]
+                self.assertCountEqual(changes, [(0x88, 0x48), (0x8A, 0x4A)])
+            else:
+                self.assertEqual(base[limit:688128], enabled[limit:688128])
 
     # ------------------------------------------------------------------- key
     def test_key_validate_ok(self):

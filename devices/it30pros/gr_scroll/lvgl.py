@@ -1,4 +1,4 @@
-"""Exercise the iT30Pro S Gr selector in the firmware's actual LVGL runtime.
+"""Exercise the iT30Pro Gr selector in the firmware's actual LVGL runtime.
 
 Touch input, encoder GPIO and external RF operations are simulated. All
 widget, event, allocator and input dispatch code runs from the image.
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import struct
 
+from targets import hw
 from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc
 from unicorn.arm_const import (
     UC_ARM_REG_LR,
@@ -24,9 +25,9 @@ RADIO_GROUPS = "ABCDEF0123456789"
 GROUPS = "ABCDEF123"
 GROUP_MASK = sum(1 << RADIO_GROUPS.index(c) for c in GROUPS)
 CANCEL, PALETTE, APPLY = 9, 10, 11
-TX_SCREEN, TX_UI = 0x200006C0, 0x20001364
-FOCUS, DIAL = 0x20000A64, 0x200005A1
-SEARCH = 0x0803AA5C
+TX_SCREEN, TX_UI = hw.screen, hw.ui
+FOCUS, DIAL = hw.group, hw.dial
+SEARCH = hw.hit
 POINT = 0x2001F500  # beyond MSP, below the Gr extension
 
 
@@ -37,47 +38,47 @@ def check(ok, msg):
 
 class Display:
     def __init__(self, image, record=None):
-        if len(image) not in (688128, 688182) or image[:8] != bytes.fromhex("78f4012079c20008"):
-            raise ValueError("Expected iT30Pro S V1.07-derived payload or G3 container")
+        if len(image) not in (688128, hw.file_size) or image[:8] != struct.pack("<II", hw.stack, 0x0800C279):
+            raise ValueError("Expected iT30Pro-derived payload or G3 container")
         u = self.u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         u.mem_map(0x08000000, 0x100000)
         u.mem_map(0x20000000, 0x20000)
         u.mem_map(0x10000000, 0x10000)
         u.mem_map(0x40020000, 0x1000)  # encoder GPIO only
         u.mem_write(BASE, bytes(image[:688128]))
-        for addr in (0x080231DC, 0x08028048):  # radio FIFO and physical delay
+        for addr in (hw.fifo, hw.delay):  # radio FIFO and physical delay
             u.hook_add(UC_HOOK_CODE, self.skip_io, begin=addr, end=addr)
-        self.top_hit = self.bl(0x08030438)
-        check(self.top_hit == self.bl(0x08030464), "Initial and repeated hit tests differ")
+        self.top_hit = self.bl(hw.hit_press)
+        check(self.top_hit == self.bl(hw.hit_release), "Initial and repeated hit tests differ")
         # Respect the actual reset vector's application handoff and scatter loading.
         self.call(self.rd(0x0800C2A4), end=0x0800C25A)
-        for addr in (0x0803AADC, 0x080410AC, 0x08041100):
+        for addr in (hw.lv_init, hw.driver_init, hw.input_init):
             self.call(addr)  # LVGL, screen driver, input devices
         u.mem_write(0x20000075, b"\0")
         u.mem_write(0x20000086, b"\0")
-        u.mem_write(0x20000095, b"\1")
-        u.mem_write(0x200003D8, b"\3")  # radio TX
-        u.mem_write(0x20000580, b"\1" * 5)  # non-MULTI manual
-        u.mem_write(0x200003D9, b"\x14")  # illustrative channel 21
-        u.mem_write(0x20000F2C, b"\x03")  # mirror radio role for the status bar
+        u.mem_write(hw.logo, b"\1")
+        u.mem_write(hw.role, b"\3")  # radio TX
+        u.mem_write(hw.shoe_mode, b"\1" * 5)  # non-MULTI manual
+        u.mem_write(hw.channel, b"\x14")  # illustrative channel 21
+        u.mem_write(hw.ui_role, b"\x03")  # mirror radio role for the status bar
         if record is not None:
             u.mem_map(0x40023000, 0x1000)
             u.mem_write(0x0800B800, b"\xff" * 2048)
             u.mem_write(0x0800B800, record)
-            self.call(0x08019048)
-            u.mem_write(0x20000095, b"\x01")  # logo already dismissed
-            u.mem_write(0x20000F2C, b"\x03")
-        self.call(0x08047364)  # theme, TX screen, cards, native pull-down drawer
+            self.call(hw.load)
+            u.mem_write(hw.logo, b"\x01")  # logo already dismissed
+            u.mem_write(hw.ui_role, b"\x03")
+        self.call(hw.theme)  # theme, TX screen, cards, native pull-down drawer
         self.screen = self.rd(TX_SCREEN)
-        self.top = self.call(0x08033E1A, 0)
-        self.system = self.call(0x08033E08, 0)
-        check(self.screen and self.screen == self.call(0x08033E40, 0), "TX screen is not active")
+        self.top = self.call(hw.top, 0)
+        self.system = self.call(hw.system, 0)
+        check(self.screen and self.screen == self.call(hw.active, 0), "TX screen is not active")
         self.layout()
-        drv = self.rd(self.rd(0x20000A58))
+        drv = self.rd(self.rd(hw.touch))
         self.timer = self.rd(drv + 0x14)
         self.long_ms = self.rd(drv + 0x1C, 2)
         read = self.rd(drv + 4) & ~1
-        check(read == 0x0804FD40, "Unexpected touch driver")
+        check(read == hw.touch_read, "Unexpected touch driver")
         u.hook_add(UC_HOOK_CODE, self.touch_driver, begin=read, end=read)
         self.taps = self.checks = self.swipes = self.samples = 0
         self.update()
@@ -108,7 +109,7 @@ class Display:
 
     def call(self, addr, *args, end=STOP):
         u = self.u
-        u.reg_write(UC_ARM_REG_SP, 0x2001F478)
+        u.reg_write(UC_ARM_REG_SP, hw.stack)
         u.reg_write(UC_ARM_REG_LR, STOP | 1)
         for i, value in enumerate(args):
             u.reg_write(UC_ARM_REG_R0 + i, value)
@@ -119,7 +120,7 @@ class Display:
 
     def layout(self):
         for elem in (self.screen, self.top, self.system):
-            self.call(0x08040DE8, elem)
+            self.call(hw.layout, elem)
 
     def heap(self):
         # Walk TLSF's physical blocks. LVGL's requested-byte count omits reallocs.
@@ -139,23 +140,23 @@ class Display:
         return struct.unpack("<hhhh", self.u.mem_read(obj + 0x14, 8))
 
     def text(self, obj):
-        check(self.rd(obj) == 0x0809B3C0, f"Not an LVGL label {obj:#x}")
+        check(self.rd(obj) == hw.label_class, f"Not an LVGL label {obj:#x}")
         return bytes(self.u.mem_read(self.rd(obj + 0x24), 48)).split(b"\0")[0].decode()
 
     def buttons(self):
         root = self.rd(POPUP)
-        check(root and self.call(0x0803F244, root), "Selector not mounted")
-        check(self.call(0x0803D9B2, root) == 13, "Expected 12 selector items and a focus outline")
-        return [self.call(0x0803D98C, root, i) for i in range(12)]
+        check(root and self.call(hw.valid, root), "Selector not mounted")
+        check(self.call(hw.count, root) == 13, "Expected 12 selector items and a focus outline")
+        return [self.call(hw.child, root, i) for i in range(12)]
 
     def hit(self, x, y):
         self.checks += 1
         self.u.mem_write(POINT, struct.pack("<hh", x, y))
-        # Same display order as 0x08030420. The top layer normally catches y < 24.
+        # Same display order as hw.dispatch. The top layer normally catches y < 24.
         return (
             self.call(SEARCH, self.system, POINT)
             or self.call(self.top_hit, self.top, POINT)
-            or self.call(SEARCH, self.call(0x08033E40, 0), POINT)
+            or self.call(SEARCH, self.call(hw.active, 0), POINT)
         )
 
     def center(self, obj):
@@ -178,19 +179,19 @@ class Display:
         sequence.append((40, 0))
         for dt, pressed in sequence:
             self.sample = struct.pack("<hh10xBB", x, y, pressed, 0)
-            self.call(0x08044180, dt)
-            self.call(0x0803A38C, self.timer)  # real LVGL read, press, focus and release
+            self.call(hw.tick, dt)
+            self.call(hw.sample, self.timer)  # real LVGL read, press, focus and release
         self.update()
         self.taps += 1
 
     def check_encoder(self):
         # Spinning the physical knob can navigate the popup only.
         snap = self.live(), self.rd(MASK, 2), self.rd(DRAFT, 2)
-        for handler, delta in ((0x08014E60, 1), (0x0800E274, -1)):
+        for handler, delta in ((hw.increase, 1), (hw.decrease, -1)):
             self.call(handler)
             self.dial(delta)
             check(
-                self.rd(DIAL, 1) == 0xFF and self.call(0x803936C, self.rd(FOCUS)) in self.buttons(),
+                self.rd(DIAL, 1) == 0xFF and self.call(hw.focused, self.rd(FOCUS)) in self.buttons(),
                 "Encoder escaped the picker",
             )
             check(
@@ -203,17 +204,17 @@ class Display:
         self.u.mem_write(POINT, struct.pack("<hh", 42, 12))
         drawer = self.call(SEARCH, self.top, POINT)
         check(drawer and self.hit(42, 12) == drawer, "Native drawer is blocked")
-        other = self.call(0x0803CFAC, 0)
-        self.call(0x08033EB8, other)
+        other = self.call(hw.create, 0)
+        self.call(hw.load_screen, other)
         check(self.hit(241, 12) == drawer, "Selector intercepted an inactive screen")
-        self.call(0x08033EB8, self.screen)
-        self.call(0x0803CFC4, other)
-        modal = self.call(0x0803CFAC, self.top)
-        self.call(0x0804086C, modal, 320, 172)
-        self.call(0x0803C69A, modal, 1, 0, 0)
+        self.call(hw.load_screen, self.screen)
+        self.call(hw.destroy, other)
+        modal = self.call(hw.create, self.top)
+        self.call(hw.size, modal, 320, 172)
+        self.call(hw.align, modal, 1, 0, 0)
         self.layout()
         check(self.hit(241, 12) == modal, "Selector intercepted a native modal")
-        self.call(0x0803CFC4, modal)
+        self.call(hw.destroy, modal)
         self.layout()
 
     def open(self):
@@ -228,14 +229,14 @@ class Display:
         self.min_free = min(self.min_free, free)
         self.min_largest = min(self.min_largest, largest)
         check(self.rd(DIAL, 1) == 0xFF, "Underlying dial was not suspended")
-        check(self.call(0x0803936C, self.rd(FOCUS)) in buttons, "Focus not in picker")
+        check(self.call(hw.focused, self.rd(FOCUS)) in buttons, "Focus not in picker")
         return buttons
 
     def close(self, buttons, *, save):
         self.tap(buttons[APPLY if save else CANCEL])
         check(not self.rd(POPUP), "Popup pointer still live after close")
         check(self.rd(DIAL, 1) == 0, "Dial not restored")
-        check(self.call(0x0803936C, self.rd(FOCUS)), "TX focus was not restored")
+        check(self.call(hw.focused, self.rd(FOCUS)), "TX focus was not restored")
 
     def select(self, names):
         buttons = self.open()
@@ -248,24 +249,24 @@ class Display:
 
     def settle(self):
         # Complete focus and scroll animations without running unrelated MCU timers.
-        timer = self.rd(0x20000B1C)
-        check(self.rd(timer + 8) == 0x08026119, "Unexpected LVGL animation timer")
+        timer = self.rd(hw.animation)
+        check(self.rd(timer + 8) == hw.anim + 1, "Unexpected LVGL animation timer")
         for dt in (40, 180, 400):
-            self.call(0x08044180, dt)
-            self.call(0x08026118, timer)
+            self.call(hw.tick, dt)
+            self.call(hw.anim, timer)
         self.layout()
 
     def save_png(self, path=None):
         """Run the native LVGL refresh timer and export its RGB565 LCD buffer."""
         from PIL import Image
 
-        disp = self.call(0x08033DB0)
-        self.u.mem_write(0x200000A2, b"\1")  # signal flush ready
-        self.u.mem_write(0x20000A3D, b"\0")  # disable physical LCD transfer
-        self.call(0x08023F5C, self.rd(disp + 4))
-        rect = struct.unpack("<4h", self.u.mem_read(0x20000A48, 8))
+        disp = self.call(hw.display)
+        self.u.mem_write(hw.flush_ready, b"\1")  # signal flush ready
+        self.u.mem_write(hw.transfer, b"\0")  # disable physical LCD transfer
+        self.call(hw.flush, self.rd(disp + 4))
+        rect = struct.unpack("<4h", self.u.mem_read(hw.area, 8))
         check(rect == (0, 0, 319, 171), f"Incomplete LCD frame: {rect}")
-        data = self.u.mem_read(self.rd(0x20000A40), 320 * 172 * 2)
+        data = self.u.mem_read(self.rd(hw.pixels), 320 * 172 * 2)
         frame = Image.new("RGB", (320, 172))
         frame.putdata(
             [
@@ -278,31 +279,31 @@ class Display:
         return frame
 
     def cards(self):
-        return [self.text(self.rd(TX_UI + 0x34 + i * 4)) for i in range(1, 4)]
+        return [self.text(self.rd(TX_UI + 0x34 + i * 4)) for i in range(hw.first, 4)]
 
     def update(self):
-        self.call(0x08044AF0)  # full native UI service, including differential refresh
+        self.call(hw.service)  # full native UI service, including differential refresh
         self.layout()
 
     def scroll(self, y):
         # A programmatic scroll stop creates two native 80 ms transitions.
         # Advance the actual LVGL animation timer at display cadence.
-        self.call(0x08044180, 25)
-        self.call(0x08026118, self.rd(0x20000B1C))
-        self.call(0x080405D0, self.rd(TX_UI), y, 0)
+        self.call(hw.tick, 25)
+        self.call(hw.anim, self.rd(hw.animation))
+        self.call(hw.scroll_to, self.rd(TX_UI), y, 0)
         self.update()
 
     def scroll_bottom(self):
-        self.scroll(self.rd(MASK, 2).bit_count() * 71)
+        self.scroll(max(0, self.rd(MASK, 2).bit_count() + hw.first - 1) * 71)
 
     def offset(self):
-        return self.call(0x0803DF28, self.rd(TX_UI)) & 0xFFFF
+        return self.call(hw.scroll_y, self.rd(TX_UI)) & 0xFFFF
 
     def input(self, x, y, pressed, ms=25, update=True):
         self.sample = struct.pack("<hh10xBB", x, y, int(pressed), 0)
-        self.call(0x08044180, ms)
-        self.call(0x0803A38C, self.timer)
-        self.call(0x08026118, self.rd(0x20000B1C))
+        self.call(hw.tick, ms)
+        self.call(hw.sample, self.timer)
+        self.call(hw.anim, self.rd(hw.animation))
         if update:
             self.update()
         self.samples += 1
@@ -324,16 +325,16 @@ class Display:
 
     def snap(self):
         self.settle()
-        # Firmware timer 0x0801a6d4 is one-shot; run only when actually scheduled.
-        if self.rd(0x200007E5, 1):
-            one_shot = self.rd(0x20000858)
+        # Firmware timer hw.refresh_timer is one-shot; run only when actually scheduled.
+        if self.rd(hw.scrolling + 1, 1):
+            one_shot = self.rd(hw.timer)
             check(
-                self.rd(one_shot + 8) == 0x0801A6D5 and self.rd(one_shot + 16) == 1,
+                self.rd(one_shot + 8) == hw.refresh_timer + 1 and self.rd(one_shot + 16) == 1,
                 "Expected OEM scroll snap timer",
             )
-            self.call(0x0801A6D4, one_shot)
+            self.call(hw.refresh_timer, one_shot)
             self.call(
-                0x080441D4, one_shot
+                hw.timer_delete, one_shot
             )  # lv_timer_del, as lv_timer_handler does after one execution
             self.settle()
         self.update()
@@ -360,21 +361,21 @@ class Display:
     def live(self):
         return (
             self.rd(STATE + 0x5C, 2),
-            bytes(self.u.mem_read(0x20000581, 4)),
-            bytes(self.u.mem_read(0x2000058C, 4)),
-            bytes(self.u.mem_read(0x200005AC, 4)),
-            bytes(self.u.mem_read(0x200005C2, 4)),
-            self.rd(0x200004BE, 1),
+            bytes(self.u.mem_read(hw.mode, 4)),
+            bytes(self.u.mem_read(hw.power, 4)),
+            bytes(self.u.mem_read(hw.fec, 4)),
+            bytes(self.u.mem_read(hw.enabled, 4)),
+            self.rd(hw.active_mask, 1),
             bytes(self.u.mem_read(STATE + 0x10, 64)),
             self.rd(STATE + 0x58, 1),
         )
 
     def dial(self, delta=0, down=False, ms=30):
-        drv = self.rd(self.rd(0x20000A5C))
+        drv = self.rd(self.rd(hw.encoder))
         self.u.mem_write(0x20000068, struct.pack("<i", delta))
         self.u.mem_write(0x40020810, struct.pack("<I", 0 if down else 0x4000))
-        self.call(0x08044180, ms)
-        self.call(0x0803A38C, self.rd(drv + 0x14))
+        self.call(hw.tick, ms)
+        self.call(hw.sample, self.rd(drv + 0x14))
         self.update()
 
     def turn(self, delta):
@@ -391,13 +392,15 @@ class Display:
 
     def rows(self):
         """Check every visible pixel row against the intended continuous list."""
-        y = 30 - self.rect(self.rd(TX_UI + 4))[1]
+        y = self.offset()
+        if y >= 0x8000:
+            y -= 0x10000  # elastic overscroll is signed
         selected = "".join(c for i, c in enumerate(RADIO_GROUPS) if self.rd(MASK, 2) & (1 << i))
-        names = "M" + selected
+        names = "M" * hw.first + selected
         found = {}
         for j in range(4):
             row = self.rd(TX_UI + 4 + j * 4)
-            hidden = bool(self.call(0x803EA90, row, 1))
+            hidden = bool(self.call(hw.has_flag, row, 1))
             if hidden:
                 continue
             label = self.text(self.rd(TX_UI + 0x34 + 4 * j))
@@ -409,7 +412,7 @@ class Display:
             )
             check(pos == (0, 30 + 71 * r - y, 319, 98 + 71 * r - y), f"Card moved {pos}")
             check(r not in found, "Duplicate card")
-            if j:
+            if j >= hw.first:
                 i = RADIO_GROUPS.index(label)
                 for src, dest in ((0x10, 0x60), (0x20, 0x65), (0x40, 0x6A)):
                     check(
@@ -435,7 +438,7 @@ def verify_dial(image):
     d.dial()
 
     def focus():
-        return d.call(0x803936C, d.rd(FOCUS))
+        return d.call(hw.focused, d.rd(FOCUS))
 
     # An idle TX screen may consume the first detent to show focus.
     for _ in range(6):
@@ -449,16 +452,16 @@ def verify_dial(image):
     for k in range(1, 6):
         d.turn(1)
         check(focus() == b[k], f"Dial skipped group {GROUPS[k]}")
-        if k >= 3:
+        if k >= hw.slots:
             d.click()
-    check(d.rd(DRAFT, 2) == 63 and d.rd(MASK, 2) == 7, "SET did not edit the draft")
+    check(d.rd(DRAFT, 2) == 63 and d.rd(MASK, 2) == hw.initial, "SET did not edit the draft")
     for _ in range(6):
         d.turn(-1)
     check(focus() == b[APPLY], "Reverse from A did not reach OK")
     d.click()
     check(not d.rd(POPUP) and d.rd(MASK, 2) == 63, "Encoder commit failed")
     d.scroll(0)
-    d.call(0x803924C, d.rd(TX_UI + 4))
+    d.call(hw.focus, d.rd(TX_UI + 4))
     d.snap()
 
     def name():
@@ -470,30 +473,30 @@ def verify_dial(image):
         raise AssertionError("No active dial row")
 
     forward = name()
-    for c in "ABCDEF*":
+    for c in (hw.local + "ABCDEF*")[1:]:
         d.turn(1)
         forward += name()
         check(name() == c, f"Down skipped {c}, {forward=}")
-        if c == "D":
+        if c == GROUPS[hw.slots]:
             d.click(True)
             d.click(True)
-            check(d.rd(STATE + 0x13, 1) == 1, "SET long-press did not enable D in M")
+            check(d.rd(STATE + 0x10 + hw.slots, 1) == 1, "SET long-press did not enable new group in M")
             d.click()
             check(d.rd(DIAL, 1) == 17, "SET did not enable edit")
-            for handler, want in ((0x08014E60, 69), (0x08014E60, 68), (0x0800E274, 69)):
+            for handler, want in ((hw.increase, 69), (hw.increase, 68), (hw.decrease, 69)):
                 d.call(handler)
                 d.update()
-                check(d.rd(STATE + 0x23, 1) == want, "Edited wrong dial value")
-                check(d.rd(0x2000058E, 1) == 0, "Dial also edited B")
+                check(d.rd(STATE + 0x20 + hw.slots, 1) == want, "Edited wrong dial value")
+                check(d.rd(hw.power + hw.first + 1, 1) == 0, "Dial also edited B")
             d.click()
             check(d.rd(DIAL, 1) == 0, "SET did not finish edit")
     back = name()
-    for c in "FEDCBAM":
+    for c in "FEDCBA" + hw.local:
         d.turn(-1)
         back += name()
         check(name() == c, f"Up skipped {c}, {back=}")
     d.turn(-1)
-    check(name() == "M", "List wrapped unexpectedly")
+    check(name() == (hw.local or "A"), "List wrapped unexpectedly")
     return dict(
         down=forward, up=back, selector=True, power_both_directions=True, mask=d.rd(MASK, 2)
     )
@@ -502,13 +505,13 @@ def verify_dial(image):
 def verify_ui(image):
     d = Display(image)
     initial = d.heap()[0]
-    check(d.cards() == list("ABC") and d.rows() == "MA", "Boot group list")
+    check(d.cards() == list(hw.default_groups) and d.rows() == (hw.local + "AB")[:2], "Boot group list")
     d.check_routing()
     drawer = d.hit(236, 12)
     for x in [12, 80, 204, 245, 280, 311]:
         check(d.hit(x, 12) == drawer, "Top edge unexpectedly captured")
     d.drag(161, 140, 161, 45)
-    check(d.rows() == "C" and d.offset() == 213, "Natural scroll to footer failed")
+    check(d.rows() == hw.default_groups[-1] and d.offset() == 213, "Natural scroll to footer failed")
     entry = d.rd(ENTRY)
     box = d.rect(entry)
     preset = d.hit(224, 135)
@@ -521,7 +524,7 @@ def verify_ui(image):
     d.drag(150, 145, 150, 42)
     check(not d.rd(POPUP), "Dragging footer opened it")
     after = []
-    for i in range(6):
+    for i in range(9 - hw.slots):
         b = d.open()
         if i == 0:
             d.check_encoder()
@@ -530,19 +533,19 @@ def verify_ui(image):
                 for x in (x0 + 6, (x0 + x1) // 2, x1 - 6):
                     for y in (y0 + 5, (y0 + y1) // 2, y1 - 5):
                         check(d.hit(x, y) == obj, f"Unreachable picker key {j} at {x},{y}")
-        d.tap(b[3 + i])
+        d.tap(b[hw.slots + i])
         check(
-            d.rd(DRAFT, 2) == 7 | (1 << RADIO_GROUPS.index(GROUPS[3 + i]))
-            and d.text(b[PALETTE]) == "4/9",
+            d.rd(DRAFT, 2) == hw.initial | (1 << RADIO_GROUPS.index(GROUPS[hw.slots + i]))
+            and d.text(b[PALETTE]) == f"{hw.slots + 1}/9",
             "Draft count",
         )
         d.close(b, save=False)
         d.snap()
-        check(d.rd(MASK, 2) == 7 and d.rows() == "C" and d.offset() == 213, "Cancel drift")
+        check(d.rd(MASK, 2) == hw.initial and d.rows() == hw.default_groups[-1] and d.offset() == 213, "Cancel drift")
         after.append(d.heap()[0])
     check(max(after[1:]) - min(after[1:]) <= 80, f"Popup leak {after}")
     b = d.open()
-    for i in (3, 4, 5):
+    for i in range(hw.slots, 6):
         d.tap(b[i])
     check(d.text(b[PALETTE]) == "6/9" and d.rd(DRAFT, 2) == 63, "A to F selection")
     d.tap(b[3])
@@ -554,23 +557,24 @@ def verify_ui(image):
     d.scroll(0)
     original = d.live()
     pairs = [d.rows()]
-    for x in (160, 23, 294, 70, 182, 120):
+    for x in (160, 23, 294, 70, 182, 120)[:5 + hw.first]:
         d.drag(x, 143, x, 43, 8, 6, Display.rows)
         pairs.append(d.rows())
         check(original == d.live(), "Vertical swipe changed radio data")
-    check(pairs == ["MA", "AB", "BC", "CD", "DE", "EF", "F"], f"Wrong continuous list: {pairs}")
+    check(pairs == ["MA", "AB", "BC", "CD", "DE", "EF", "F"][1 - hw.first:], f"Wrong continuous list: {pairs}")
     for x in (166, 24, 294, 70):
         d.drag(x, 48, x, 152, 5, 0, Display.rows)
         check(original == d.live(), "Reverse flick changed radio data")
-    check(d.offset() == 0 and d.rows() == "MA", "Flick did not reach top")
+    check(d.offset() == 0 and d.rows() == (hw.local + "AB")[:2], "Flick did not reach top")
     layouts = ["ADF", "AF", "DEF", "AD3", "", "F", "DF", GROUPS, "ABC"]
     sampled = 0
     for names in layouts:
         d.select(names)
         d.snap()
         d.scroll(0)
-        offsets = {0, 71 * len(names)}
-        for rank in range(len(names)):
+        last = max(0, len(names) + hw.first - 1)
+        offsets = {0, 71 * last}
+        for rank in range(last):
             offsets.update(71 * rank + dy for dy in (0, 1, 15, 35, 58, 69, 70))
         stable = d.live()
         for y in sorted(offsets):
@@ -578,8 +582,11 @@ def verify_ui(image):
             d.rows()
             sampled += 1
             check(d.offset() == y and d.live() == stable, "Swiping changed output")
+        shift = 0 if hw.first or names else 71
+        footer_box = (box[0], box[1] - shift, box[2], box[3] - shift)
         check(
-            d.rect(entry) == box and d.hit(154, 130) == entry and d.hit(164, 130) == preset,
+            d.rect(entry) == footer_box and d.hit(154, 130 - shift) == entry
+            and d.hit(164, 130 - shift) == preset,
             "Lost footer in " + names,
         )
         if names == GROUPS:
