@@ -35,7 +35,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
-import antireplay  # noqa: E402
+import common  # noqa: E402
 from families import cm0_flash  # noqa: E402
 
 DEVICE = {
@@ -58,17 +58,17 @@ DEVICE = {
         "C.Fn 顶栏版本更新为 V9.1.2，恢复出厂自动清零 KEY。"
     ),
     "usage": {
-        "on": "进入 C.Fn 菜单翻至第 4 页第 3 行（RESET 下方）独立 KEY 项：设为 ON（私有密钥）或 AR（三层抗重放）",
-        "tip": "设为 OFF 即无缝切回原厂 50024/(ID+1) 通信；原厂 CH/ID (01..99)、LIGHT 背光与全部 11 项 C.Fn 100% 完好",
+        "on": "默认进入 C.Fn 菜单翻至第 4 页第 3 行（RESET 下方）独立 KEY 项：设为 ON（私有密钥）或 AR（三层抗重放）",
+        "tip": "如遇设置页或功率异常，可选保留原厂设置页，此时无 KEY 菜单，启用抗重放固定为 AR，关闭固定为 ON",
         "toggle": "按 MENU 进入 C.Fn 翻至第 4 页 KEY，旋钮切换 OFF / ON / AR（即时刷新同步字与抗重放物理层）",
         "on_state": "ON：CC2500 同步字切换为 KEY ^ (ID & 0x7F)；AR：同步启用 12B SPECK-64/128 滚动码 + 32-bit MAC + 白化 + 8B 前导 + 密钥频偏并封堵盲闪",
         "off_state": "恢复原厂公式 50024/(ID+1) 及 4B 原厂空口帧，完全兼容原厂引闪器",
         "indicator": "C.Fn 第 4 页独立 KEY 项显示 OFF / ON / AR，顶栏版本显示 V9.1.2",
-        "side_effect": "无（原厂 11 项 C.Fn 功能 100% 保留）",
+        "side_effect": "保留原厂设置页时，机内不能切换 KEY，恢复公开通信需要重新刷写",
         "persistence": "是（独立保存于 Flash 参数记录字节 +0x29，开机自动校验，RESET 恢复出厂自动清零）",
     },
     "options": [
-        antireplay.ANTI_REPLAY_OPTION,
+        *cm0_flash.stock_cfn_options(default=False),
     ],
 }
 
@@ -477,7 +477,10 @@ SPEC = cm0_flash.Cm0FlashSpec(
     cfn_id_idx=9,
     extra_patches=(
         # 1) C.Fn 菜单项数 11 -> 12 (0..10 -> 0..11)
-        (0x08004860, b"\x0a\x25", b"\x0b\x25", "C.Fn 递减菜单环绕上限 10 -> 11 (新增独立项 #12 KEY)"),
+        # 0x4860 的 r5=10 也供 0x49E8 写功率、0x4B86 写计时下限，必须保留。
+        (0x080048BA, bytes.fromhex("e574 f8bd"),
+         cm0_flash.t_movs_imm(1, 11) + cm0_flash.t_b(0x080048BC, 0x080048A6),
+         "C.Fn 专用回绕 0 -> 11，保留 M 档功率码和计时下限 10"),
         (0x080096A0, b"\x0a\x29", b"\x0b\x29", "C.Fn 递增菜单环绕上限 10 -> 11 (新增独立项 #12 KEY)"),
         # 2) C.Fn 改值即时刷新 CC2500 同步字（保留 LCD 项 #8 独立分支）
         (0x080048B0, b"\x02\xd1", b"\x00\xbf", "C.Fn 递减处理：非 LCD 项改值即时调用 SYNC_FN 刷新同步字与 AR PHY"),
@@ -556,9 +559,16 @@ SPEC = cm0_flash.Cm0FlashSpec(
 )
 
 
+def _build_spec(options: dict | None):
+    opts = common.normalize_options(DEVICE, options)
+    return cm0_flash.with_stock_cfn(SPEC, opts), opts
+
+
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    return cm0_flash.apply(SPEC, data, key, options=options)
+    spec, opts = _build_spec(options)
+    return cm0_flash.apply(spec, data, key, options=opts)
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
-    return cm0_flash.verify(SPEC, patched, key, options=options)
+    spec, opts = _build_spec(options)
+    return cm0_flash.verify(spec, patched, key, options=opts)

@@ -7,7 +7,7 @@
   基址 ``0x08003000``，sha256 ``a77016486670a3c4...``）。
 * 输出保持原位同长度（80,736 B），可直接通过 Godox G3（或 OpenFlash Studio 内置 G3 刷机台）刷入。
 
-核心功能（零占用原厂 C.Fn 项）
+默认保留机内 KEY 切换。可选保留原厂设置页，固定 ON / AR。
 ------------------------------
 1. **独立 C.Fn 第 10 项 `KEY`（索引 `9`，RAM `0x20001039 = settings[9]`）**：
    * 原厂 C.Fn 菜单共 9 项（`0..8`，Page 2 仅含 Row 0 项 8，Row 1 留空）；
@@ -37,7 +37,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
-import antireplay  # noqa: E402
+import common  # noqa: E402
 from families import cm0_flash  # noqa: E402
 
 DEVICE = {
@@ -52,25 +52,21 @@ DEVICE = {
     "out_name": "V860N2_V2.0_key{key:04X}.bin",
     "container_name": "V860N2_V2.0_key{key:04X}_container.bin",
     "notes": (
-        "V860II-N G3 主板（STM32F0 Cortex-M0，V2.0 -> V9.1.2）："
-        "C.Fn 菜单扩容 9->10 项，Page 3 第 2 行新增独立 KEY 三态开关（RAM 0x20001039，原生 Flash 持久化："
-        "OFF=原厂 50024/(ID+1) / ON=私有 KEY^(ID&0x7F) / AR=12B SPECK-64/128 双端抗重放），"
-        "100% 保留原厂 LIGHT 背光、无线 ID (01..99) 及全部 9 项原厂 C.Fn；"
-        "默认开启 Master TX + Slave RX 双端三层抗重放（滚动码 + 32-bit MAC + 硬件白化 + 8B 前导 + 密钥频偏 + 封堵 0x1A/PKTLEN=1 盲闪）；"
-        "C.Fn 顶栏版本更新为 V9.1.2，恢复出厂自动清零 KEY。"
+        "V860II-N G3 主板 V2.0，默认在第三页 Sv LED 下方增加 KEY。"
+        "保留原厂九项设置和普通 M 档 1/128 至 1/1。支持无线主控和从机。"
     ),
     "usage": {
-        "on": "进入 C.Fn 菜单翻至第 3 页第 2 行独立 KEY 项：设为 ON（私有密钥）或 AR（双端三层抗重放）",
-        "tip": "设为 OFF 即无缝切回原厂 50024/(ID+1) 通信；Master TX 与 Slave RX 均支持 AR 抗重放（支持 TX_ID 0..3 多机位）；原厂 LIGHT 背光与全部 9 项 C.Fn 100% 完好",
-        "toggle": "按 C.Fn 进入菜单翻至第 3 页 KEY，旋钮切换 OFF / ON / AR（即时刷新同步字与抗重放物理层）",
-        "on_state": "ON：CC2500 同步字切换为 KEY ^ (ID & 0x7F)；AR：主控发射与从机接收同步启用 12B SPECK-64/128 滚动码 + 32-bit MAC + 白化 + 8B 前导 + 密钥频偏并封堵盲闪",
-        "off_state": "恢复原厂公式 50024/(ID+1) 及 4B 原厂空口帧，完全兼容原厂引闪器与闪光灯",
-        "indicator": "C.Fn 第 3 页独立 KEY 项显示 OFF / ON / AR，顶栏版本显示 V9.1.2",
-        "side_effect": "无（原厂 9 项 C.Fn 功能 100% 保留）",
-        "persistence": "是（原生随 Flash 参数记录掉电保存，开机自动校验，双键 CLEAR 与 C.Fn 复位自动清零）",
+        "on": "在 C.Fn 第 3 页将 KEY 设为 ON 或 AR，收发两端须匹配密钥、频道、ID 和抗重放模式",
+        "tip": "普通 M 档范围 1/128 至 1/1。旧版若出现设置重叠或功率卡档，请用原厂 V2.0 重新生成",
+        "toggle": "默认在 C.Fn 第 3 页切换 OFF / ON / AR，关闭抗重放时仅有 OFF / ON",
+        "on_state": "ON 为普通私有密钥，AR 为双端抗重放",
+        "off_state": "默认菜单版选择 OFF 可恢复原厂公开通信",
+        "indicator": "默认显示 V9.1.2，勾选保留原厂设置页时显示 Ver 2.0",
+        "side_effect": "勾选保留原厂设置页时，无线模式固定为 ON 或 AR，机内不能切换 KEY",
+        "persistence": "菜单版自动保存 KEY，恢复出厂设置时清为 OFF",
     },
     "options": [
-        antireplay.ANTI_REPLAY_OPTION,
+        *cm0_flash.stock_cfn_options(default=False),
         {
             "id": "tx_id",
             "type": "enum",
@@ -123,7 +119,9 @@ _ORIG_VER_60 = bytes.fromhex(
 )
 _ORIG_FRESET2_4 = bytes.fromhex("e5712572")
 _ORIG_SB_4 = bytes.fromhex("12780221")
-_ORIG_P2_HOOK_4 = bytes.fromhex("02f08bf8")
+# 0x43AA 也是其它页末字符的共用出口。只拦截第三页 Sv LED 标签的 D。
+_P2_HOOK = 0x0800438E
+_ORIG_P2_HOOK_4 = bytes.fromhex("02f099f8")
 _ORIG_PREARM_BL_4 = bytes.fromhex("01f0b0fa")
 _DELAY48_ORIG = bytes.fromhex(
     "401e80b2002100bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf"
@@ -131,24 +129,53 @@ _DELAY48_ORIG = bytes.fromhex(
 )
 
 
-def _build_ver_patch() -> bytes:
-    """原位替换 0x08003FF4..0x0800402F (60 B)：Ver 2.0 -> V9.1.2。"""
-    a = cm0_flash.Asm(0x08003FF4)
-    for x, glyph in (
-        (0x26, 0x1F),  # 'V'
-        (0x1E, 0x09),  # '9'
-        (0x17, 0x40),  # '.'
-        (0x14, 0x01),  # '1'
-        (0x0D, 0x40),  # '.'
-        (0x0A, 0x02),  # '2'
-    ):
-        a.emit(cm0_flash.t_movs_imm(1, x))
-        a.emit(cm0_flash.t_movs_imm(2, glyph))
-        a.emit(cm0_flash.t_movs_imm(0, 0x0B))
-        a.bl(_DRAW_CHAR_FN)
-    blob = a.finish()
-    assert len(blob) == len(_ORIG_VER_60) == 60, len(blob)
-    return blob
+_VER = 0x08003FF4
+_CFN_MAX = 0x0801665E
+_PRIVATE_MAX = _VER + 48
+# V2.0 实测三条 PC 相对 LDR 分别在 0x519A、0xBD3C、0xEB54。
+# 仅重定向对应的字面量，不在镜像中搜索替换，也不占用紧邻的 0x08016667。
+_LIMIT_POINTERS = (("DEC", 0x08005510), ("INC", 0x0800C0D0), ("开机校验", 0x0800EC60))
+_STOCK_LIMITS = bytes.fromhex("01 01 01 01 01 02 09 63 01")
+
+
+def _build_ver_patch(limits: bytes) -> bytes:
+    """将顶栏的六次绘字改为循环，在跳过的数据区放独立上限表。"""
+    if len(limits) != 10:
+        raise ValueError("C.Fn 上限表长度错误")
+    a = cm0_flash.Asm(_VER)
+    a.emit(cm0_flash.t_push(0x30))  # 保存 r4/r5，保持调用栈对齐
+    a.adr_pc(4, "version")
+    a.emit(cm0_flash.t_movs_imm(5, 6))
+    a.label("loop")
+    a.emit(cm0_flash.t_ldrb_imm(1, 4))
+    a.emit(cm0_flash.t_ldrb_imm(2, 4, 1))
+    a.emit(cm0_flash.t_movs_imm(0, 11))
+    a.bl(_DRAW_CHAR_FN)
+    a.emit(cm0_flash.t_adds_imm8(4, 2))
+    a.emit(cm0_flash.t_subs_imm8(5, 1))
+    a.branch("bne", "loop")
+    a.emit(cm0_flash.t_pop(0x30))
+    a.branch("b", _VER + len(_ORIG_VER_60))
+    a.align4()
+    a.label("version")
+    a.emit(bytes.fromhex("261f 1e09 1740 1401 0d40 0a02"))  # V9.1.2
+    if a.here() > _PRIVATE_MAX:
+        raise ValueError("C.Fn 顶栏超出预留空间")
+    a.emit(bytes(_PRIVATE_MAX - a.here()))
+    a.emit(limits)
+    return a.finish().ljust(len(_ORIG_VER_60), b"\x00")
+
+
+def _menu_limits(image: bytes, ar_on: bool) -> list[tuple[int, bytes, bytes, str]]:
+    off = _CFN_MAX - DEVICE["base"]
+    if image and image[off:off + 9] != _STOCK_LIMITS:
+        raise ValueError("原厂 C.Fn 上限表与 V860N2 V2.0 不符")
+    limits = _STOCK_LIMITS + bytes([2 if ar_on else 1])
+    patches = [(_VER, _ORIG_VER_60, _build_ver_patch(limits), "C.Fn 顶栏与独立十项上限表")]
+    for name, pool in _LIMIT_POINTERS:
+        patches.append((pool, struct.pack("<I", _CFN_MAX), struct.pack("<I", _PRIVATE_MAX),
+                        f"C.Fn {name} 单独引用十项上限表"))
+    return patches
 
 
 def _build_vec_helpers() -> tuple[bytes, bytes, int, int, int]:
@@ -192,49 +219,47 @@ def _build_vec_helpers() -> tuple[bytes, bytes, int, int, int]:
 def _build_p2_key_hook() -> bytes:
     """在 0x08013DD0..0x08013E2F (96 B) 绘制 Page 2 Row 1 独立 KEY 项 (OFF / ON / AR)。"""
     a = cm0_flash.Asm(_DELAY_CAVE_A)
-    a.emit(cm0_flash.t_push((1 << 4) | (1 << 5), lr=True))
-    a.bl(_DRAW_CHAR_FN)                                  # 完成原厂 Page 2 Row 0 末字形
+    a.emit(cm0_flash.t_push(1 << 4, lr=True))
+    a.bl(_DRAW_CHAR_FN)                                  # 完成原厂 Sv LED 末字形 D
     # 1) 绘制左侧标签 'KEY' (page=7, x=0x8A/0x83/0x7C)
     a.adr_pc(4, "tbl_key")
     a.bl("draw_seq")
-    # 2) 按 settings[9] 选择右侧值表: 0=OFF, 1=ON, 2=AR
+    # 此调用点只在第三页执行。KEY 值始终在第二行，随后由原厂绘制第一行 Sv LED 值。
     a.ldr_pc(0, "lit_kflag")
-    a.emit(cm0_flash.t_ldrb_imm(0, 0, 0))
-    a.emit(cm0_flash.t_cmp_imm(0, 1))
-    a.branch("blo", "v0")
-    a.branch("bhi", "v2")
-    a.adr_pc(4, "tbl_on")
-    a.branch("b", "do_val")
-    a.label("v0")
+    a.emit(cm0_flash.t_ldrb_imm(0, 0))
+    a.emit(cm0_flash.t_cmp_imm(0, 2))
+    a.branch("bls", "valid")
+    a.emit(cm0_flash.t_movs_imm(0, 0))
+    a.label("valid")
+    a.emit(cm0_flash.t_lsls_imm(0, 0, 2))  # OFF / ON / AR 三段各 4 B
     a.adr_pc(4, "tbl_off")
-    a.branch("b", "do_val")
-    a.label("v2")
-    a.adr_pc(4, "tbl_ar")
-    a.label("do_val")
+    a.emit(cm0_flash.t_adds_reg(4, 4, 0))
     a.bl("draw_seq")
-    a.emit(cm0_flash.t_pop((1 << 4) | (1 << 5), pc=True))
+    a.emit(cm0_flash.t_pop(1 << 4, pc=True))
 
-    # 局部子程序 draw_seq(r4 = (x, glyph)*, 0xFF 终止)，固定绘制于 page=7
+    # 每行 4 B：起始 x 和最多三个字形。r4、r5 跨绘字调用保存。
     a.label("draw_seq")
-    a.emit(cm0_flash.t_push(0, lr=True))
+    a.emit(cm0_flash.t_push(1 << 5, lr=True))
+    a.emit(cm0_flash.t_ldr_imm(4, 4))
+    a.emit(cm0_flash.t_uxtb(5, 4))
     a.label("ds_lp")
-    a.emit(cm0_flash.t_ldrb_imm(1, 4, 0))
-    a.emit(cm0_flash.t_cmp_imm(1, 0xFF))
+    a.emit(cm0_flash.t_lsrs_imm(4, 4, 8))
     a.branch("beq", "ds_ret")
-    a.emit(cm0_flash.t_ldrb_imm(2, 4, 1))
-    a.emit(cm0_flash.t_adds_ri(4, 4, 2))
+    a.emit(cm0_flash.t_uxtb(2, 4))
+    a.emit(cm0_flash.t_mov(1, 5))
+    a.emit(cm0_flash.t_subs_imm8(5, 7))
     a.emit(cm0_flash.t_movs_imm(0, 7))
     a.bl(_DRAW_CHAR_FN)
     a.branch("b", "ds_lp")
     a.label("ds_ret")
-    a.emit(cm0_flash.t_pop(0, pc=True))
+    a.emit(cm0_flash.t_pop(1 << 5, pc=True))
 
     a.align4()
     a.label("lit_kflag"); a.word(_KEY_FLAG_ADDR)
-    a.label("tbl_key");   a.emit(bytes([0x8A, 0x14, 0x83, 0x0E, 0x7C, 0x22, 0xFF, 0x00]))
-    a.label("tbl_off");   a.emit(bytes([0x3D, 0x18, 0x36, 0x0F, 0x2F, 0x0F, 0xFF, 0x00]))
-    a.label("tbl_on");    a.emit(bytes([0x39, 0x18, 0x32, 0x17, 0xFF, 0x00, 0x00, 0x00]))
-    a.label("tbl_ar");    a.emit(bytes([0x39, 0x0A, 0x32, 0x1B, 0xFF, 0x00, 0x00, 0x00]))
+    a.label("tbl_key");   a.emit(bytes([0x8A, 0x14, 0x0E, 0x22]))
+    a.label("tbl_off");   a.emit(bytes([0x3D, 0x18, 0x0F, 0x0F]))
+    a.emit(bytes([0x39, 0x18, 0x17, 0]))  # ON
+    a.emit(bytes([0x39, 0x0A, 0x1B, 0]))  # AR
     blob = a.finish()
     assert len(blob) <= 96, len(blob)
     return blob + b"\x00" * (96 - len(blob))
@@ -265,15 +290,9 @@ _P2_KEY_HOOK_BLOB = _build_p2_key_hook()
 
 def _build_options_patches(orig_data: bytes, opts: dict) -> list[tuple[int, bytes, bytes, str]]:
     ar_on = bool(opts.get("anti_replay", True))
-    patches: list[tuple[int, bytes, bytes, str]] = []
+    patches = _menu_limits(orig_data, ar_on)
     if ar_on:
         patches.extend([
-            (
-                0x08016667,
-                b"\x01",
-                b"\x02",
-                "CFN_MAX_TABLE[9] (KEY): 0x01 -> 0x02（开启三态 OFF / ON / AR 抗重放）",
-            ),
             (
                 _VEC_PREARM,
                 struct.pack("<I", 0x080030E7) * 6,
@@ -363,29 +382,62 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
         f"Unicorn C.Fn 10 项菜单环绕：DEC 0->{dw_idx}, INC 9->{iw_idx}",
     ))
 
-    # 4) C.Fn Page 2 真机渲染 (cfn_idx=9, val=0..max_key) + 滚动条钳位防越界
-    fbs: list[bytes] = []
-    for kv in range(max_key + 1):
-        mu_ui = cm0_flash.run_uc_call(
-            patched,
-            0x08003FF0,
-            ram_init={
-                _CFN_IDX_ADDR: b"\x09",
-                0x2000042F: b"\x01",
-                _KEY_FLAG_ADDR: bytes([kv]),
-                0x200007E4: b"\x00" * 1920,
-            },
+    # 分别验证原厂选项与 KEY 的两个环绕边界，不能只测 0->1 和 1->0。
+    if orig_data is not None:
+        start = _CFN_MAX - SPEC.base
+        limits = orig_data[start:start + 9]
+        same_table = patched[start:start + 10] == orig_data[start:start + 10]
+        private = _PRIVATE_MAX - SPEC.base
+        same_table &= patched[private:private+10] == limits + bytes([max_key])
+        res.append((same_table, "原厂九项上限及紧邻字节未改，KEY 上限使用独立副本"))
+        failures = []
+        for item, limit in enumerate((*limits, max_key)):
+            for entry, before, expected in ((h.inc_entry, limit, 0), (h.dec_entry, 0, limit)):
+                # 原厂选项可能有单独的环绕逻辑，以同一入口的实际原厂结果为准。
+                init = bytearray([0, 0, 0, 0, 0, 0, 0, 37, 1, max_key])
+                init[item] = before
+                ram = {h.ui_base + h.off_open: b"\x01", h.ui_base + h.off_edit: b"\x01",
+                       _CFN_IDX_ADDR: bytes([item]), _SETTINGS_BASE: bytes(init)}
+                if item < 9:
+                    ref = cm0_flash.run_uc_call(orig_data, entry, ram_init=ram, stubs=stubs)
+                    wanted = bytes(ref.mem_read(_SETTINGS_BASE, 9)) + bytes([max_key])
+                else:
+                    wanted = bytes(init[:9]) + bytes([expected])
+                trial = cm0_flash.run_uc_call(patched, entry, ram_init=ram, stubs=stubs)
+                if trial.reg_read(UC_ARM_REG_PC) != cm0_flash.UC_SENTINEL or bytes(trial.mem_read(_SETTINGS_BASE, 10)) != wanted:
+                    failures.append((item, hex(entry)))
+        res.append((not failures, f"Unicorn C.Fn 原厂九项与 KEY 增减边界互不改写，异常项 {failures}"))
+
+    # 4) 对比实际绘制的 160x96 LCD 缓冲区。每两条 160 B 页带为一行。
+    def frame(image: bytes, item: int, edit: int, key_mode: int, led: int = 0) -> bytes:
+        mu = cm0_flash.run_uc_call(
+            image, 0x08003FF0,
+            ram_init={_CFN_IDX_ADDR: bytes([item]), h.ui_base + h.off_edit: bytes([edit]),
+                      _SETTINGS_BASE + 8: bytes([led, key_mode])},
             stubs={0x08006278: lambda uc: None, 0x08006984: lambda uc: None},
         )
-        fbs.append(bytes(mu_ui.mem_read(0x200007E4, 1920)))
-    ok_ui = (
-        all(any(b != 0 for b in fb) for fb in fbs)
-        and len(set(fbs)) == len(fbs)
-    )
-    res.append((
-        ok_ui,
-        f"Unicorn C.Fn Page 2 渲染 (0x08003FF0)：V9.1.2 + Row 1 KEY + OFF/ON{'/AR' if ar_on else ''} {len(fbs)} 态互异且滚动条安全钳位",
-    ))
+        if mu.reg_read(UC_ARM_REG_PC) != cm0_flash.UC_SENTINEL:
+            return b""
+        return bytes(mu.mem_read(0x200007E4, 1920))
+
+    for edit in (0, 1):
+        if orig_data is not None:
+            # 排除 V9.1.2 顶栏，包含首两页的全部菜单文字、反白和滚动条。
+            ok = True
+            for item in range(8):
+                ref = frame(orig_data, item, edit, 0)
+                trial = frame(patched, item, edit, max_key)
+                ok &= any(ref) and ref[:1600] == trial[:1600]
+            res.append((ok, f"Unicorn C.Fn 前两页 edit={edit}：八项菜单像素与原厂一致"))
+        ok_ui = True
+        for item in (8, 9):
+            rows = [[frame(patched, item, edit, k, led) for k in range(max_key + 1)] for led in (0, 1)]
+            for row in rows:
+                ok_ui &= all(any(fb) for fb in row) and len({fb[960:1280] for fb in row}) == len(row)
+                ok_ui &= len({fb[:960] + fb[1280:] for fb in row}) == 1
+            for a, b in zip(*rows):
+                ok_ui &= a[1280:1600] != b[1280:1600] and a[:1280] == b[:1280]
+        res.append((ok_ui, f"Unicorn C.Fn 第三页 edit={edit}：Sv LED 与 KEY 独立显示"))
 
     # 5) 抗重放 Master TX 1B 0xD5 预装守卫验证
     if ar_on:
@@ -432,7 +484,10 @@ SPEC = cm0_flash.Cm0FlashSpec(
     cfn_id_idx=7,
     extra_patches=(
         # 1) C.Fn 菜单项数 9 -> 10 (0..8 -> 0..9) + 开机 Flash 校验 9 -> 10
-        (0x08005130, b"\x08\x21", b"\x09\x21", "C.Fn 递减菜单环绕上限 8 -> 9 (新增独立项 #10 KEY)"),
+        # 0x5130 的 r1=8 在 M 档 0x538A 也要写入功率。仅在菜单从 0 回绕时赋值。
+        (0x08005196, bytes.fromhex("0170 f8bd"),
+         cm0_flash.t_movs_imm(3, 9) + cm0_flash.t_b(0x08005198, 0x08005192),
+         "C.Fn 专用回绕 0 -> 9，保留 M 档功率码 8"),
         (0x0800BD68, b"\x08\x29", b"\x09\x29", "C.Fn 递增菜单环绕上限 8 -> 9 (新增独立项 #10 KEY)"),
         (0x0800EB72, b"\x09\x28", b"\x0a\x28", "Flash 开机校验循环 9 -> 10 项（同步校验 settings[9] KEY）"),
         # 2) C.Fn 改值即时刷新 CC2500 同步字（保留 LCD 项 #6 独立分支）
@@ -458,9 +513,7 @@ SPEC = cm0_flash.Cm0FlashSpec(
             for c in _DELAY_CAVE_B_CALLERS
         ),
         (_DELAY_CAVE_A, _DELAY48_ORIG + _DELAY48_ORIG, _P2_KEY_HOOK_BLOB, "C.Fn Page 2 Row 1 独立 KEY 项渲染例程 (OFF / ON / AR)"),
-        (0x080043AA, _ORIG_P2_HOOK_4, cm0_flash.t_bl(0x080043AA, _DELAY_CAVE_A), "C.Fn Page 2 Row 0 末尾挂接独立 KEY 行渲染"),
-        # 5) C.Fn 顶栏版本号 Ver 2.0 -> V9.1.2
-        (0x08003FF4, _ORIG_VER_60, _build_ver_patch(), "C.Fn 顶栏版本号 Ver 2.0 -> V9.1.2"),
+        (_P2_HOOK, _ORIG_P2_HOOK_4, cm0_flash.t_bl(_P2_HOOK, _DELAY_CAVE_A), "仅在第三页 Sv LED 标签处绘制独立 KEY 行"),
     ),
     cfn_handlers=cm0_flash.CfnHandlerSpec(
         dec_entry=0x080050F8,
@@ -533,9 +586,23 @@ SPEC = cm0_flash.Cm0FlashSpec(
 )
 
 
+def _build_spec(options: dict | None):
+    opts = common.normalize_options(DEVICE, options)
+    # 固定 AR 时始终跳过 1B 预装，保留真正发送帧的路径。无需占用中断向量做条件判断。
+    radio = ()
+    if opts["stock_cfn"] and opts["anti_replay"]:
+        radio = ((0x08010CA0, _ORIG_PREARM_BL_4, cm0_flash.t_nop() * 2, "固定 AR 跳过 1B 预装"),)
+    return cm0_flash.with_stock_cfn(SPEC, opts, radio_patches=radio), opts
+
+
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    return cm0_flash.apply(SPEC, data, key, options=options)
+    spec, opts = _build_spec(options)
+    return cm0_flash.apply(spec, data, key, options=opts)
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
-    return cm0_flash.verify(SPEC, patched, key, options=options)
+    spec, opts = _build_spec(options)
+    try:
+        return cm0_flash.verify(spec, patched, key, options=opts)
+    except ValueError as exc:
+        return [(False, str(exc))]

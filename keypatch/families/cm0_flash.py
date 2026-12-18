@@ -27,7 +27,7 @@ import hashlib
 import os
 import struct
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -471,6 +471,39 @@ class Cm0FlashSpec:
     options_verifier: Callable[[bytes, bytes | None, dict], list[tuple[bool, str]]] | None = None
     anti_replay: AntiReplaySpec | None = None
     base: int = BASE
+
+
+def stock_cfn_options(*, default: bool) -> list[dict]:
+    """仅供已确认 vec[4] 原值为零的两款 G3 改版主板使用。"""
+    return [
+        {
+            "id": "stock_cfn", "type": "bool", "default": default,
+            "label": "保留原厂设置页和参数表（固定无线模式）",
+            "description": "不增加机内 KEY 菜单，保留原厂版本显示。勾选抗重放固定为 AR，取消则固定为 ON。"
+                           "收发两端需同模式和密钥，恢复公开通信需刷回原厂或改用带 KEY 菜单的版本。",
+            "filename_tag": {True: "stockcfn", False: "keymenu"},
+        },
+        {
+            **antireplay.ANTI_REPLAY_OPTION,
+            "label": "抗重放保护（AR）",
+            "description": "保留原厂设置页时，勾选固定为 AR，取消固定为普通私有 KEY。"
+                           "使用扩展菜单时，勾选会在 OFF / ON 以外增加 AR 选项。",
+        },
+    ]
+
+
+def with_stock_cfn(spec: Cm0FlashSpec, opts: dict, *, radio_patches=()) -> Cm0FlashSpec:
+    """完全排除菜单、参数保存、复位与显示补丁。所有射频入口读同一个只读模式字节。"""
+    if not opts["stock_cfn"]:
+        return spec
+    mode = 2 if opts["anti_replay"] else 1
+    flag = spec.base + 0x10  # Cortex-M0 保留向量 vec[4]，两款原扩展菜单都在这里放代码或字形
+    return replace(
+        spec, key_flag_addr=flag,
+        extra_patches=((flag, b"\x00", bytes([mode]), "原厂设置页，固定 KEY=" + ("AR" if mode == 2 else "ON")),
+                       *radio_patches),
+        options_builder=None, options_verifier=None,
+    )
 
 
 def _repo_root() -> str:
@@ -1537,7 +1570,7 @@ def _run_sync_fn(
     spec: Cm0FlashSpec,
     image: bytes,
     id_val: int,
-    flag_val: int,
+    flag_val: int | None,
 ) -> tuple[list[tuple[int, int]], list[int], list[int]]:
     """执行一次 SYNC_FN(id_val)，返回 (reg_writes, cmd_writes, delays)。"""
     from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1  # type: ignore
@@ -1559,7 +1592,7 @@ def _run_sync_fn(
         image,
         spec.sync_fn,
         regs={UC_ARM_REG_R0: id_val},
-        ram_init={spec.key_flag_addr: bytes([flag_val & 0xFF])},
+        ram_init={spec.key_flag_addr: bytes([flag_val & 0xFF])} if flag_val is not None else None,
         stubs={
             spec.write_reg: _on_reg,
             spec.write_cmd: _on_cmd,
@@ -1683,6 +1716,10 @@ def verify(
             if ok_diff else f"diff 不一致：多余={extra[:8]}, 缺失={missing[:8]}",
         ))
 
+    # 固定模式错误时不能按旧菜单或错误射频指针执行。
+    if opts.get("stock_cfn") and not all(ok for ok, _ in results):
+        return results
+
     # 5. Unicorn 真机执行验证（缺省时优雅降级）
     try:
         import unicorn  # noqa: F401
@@ -1696,7 +1733,7 @@ def verify(
         orig_err = ""
         for id_v in (0, 1, 37, 99):
             want = ID_NUMERATOR // (id_v + 1)
-            rw, cw, dl = _run_sync_fn(spec, orig_data, id_v, 0)
+            rw, cw, dl = _run_sync_fn(spec, orig_data, id_v, None)
             if rw != [(4, (want >> 8) & 0xFF), (5, want & 0xFF)] or cw != [0x33] or dl != [20, 1000]:
                 orig_ok = False
                 orig_err = f"id={id_v}: rw={rw}, cw={cw}, dl={dl}"
@@ -1706,6 +1743,22 @@ def verify(
             "Unicorn 原厂 SYNC_FN 对照自证（WriteReg 4/5 = 50024/(id+1) + SCAL 0x33 + 20/1000µs）"
             if orig_ok else f"原厂 SYNC_FN 自证失败：{orig_err}",
         ))
+
+    if opts.get("stock_cfn"):
+        # 原厂没有新增项，不能用越界 item 调用旋钮处理器，也不能向 ROM 注入虚构的开关值。
+        mode = 2 if opts["anti_replay"] else 1
+        ok = patched[spec.key_flag_addr - spec.base] == mode
+        for ident in TEST_IDS:
+            writes, _, _ = _run_sync_fn(spec, patched, ident, None)
+            want = common.private_sync(key, ident)
+            regs = dict(writes)
+            ok &= (regs.get(4), regs.get(5)) == (want >> 8, want & 0xff)
+            if mode == 2:
+                ok &= (regs.get(6), regs.get(8)) == (12, 0x40)
+        results.append((ok, f"Unicorn 固定 KEY={mode}，原厂 ID {TEST_IDS}，同步字与无线模式"))
+        if mode == 2:
+            results.extend(verify_antireplay(spec, patched, orig_data, key, opts))
+        return results
 
     # 5b. 补丁后 SYNC_FN：KEY-ON（写入 KEY ^ (ID & 0x7F)，ID=0 时等于 KEY，不同 ID 互异）
     on_ok = True
@@ -1950,6 +2003,12 @@ def verify_antireplay(
     ))
 
     # 3) PHY 切换（KEY=2 启用白化/12B/频偏 + KEY=2->0 恢复原厂）
+    fixed = opts.get("stock_cfn", False)
+
+    def flag_ram(mode: int) -> dict[int, bytes]:
+        # 固定模式直接读取镜像中的常量，不能用仿真初始化覆盖 ROM。
+        return {} if fixed else {spec.key_flag_addr: bytes([mode])}
+
     ch_test = 6   # Godox CH7 (0-indexed 6)
     id_test = 37
     f_off = ar.freq_tbl_addr - spec.base
@@ -1962,7 +2021,7 @@ def verify_antireplay(
         patched,
         spec.sync_fn,
         regs={UC_ARM_REG_R0: id_test},
-        ram_init={spec.key_flag_addr: b"\x02", ar.ch_addr: bytes([ch_test]), ar.state_addr: b"\x00" * 40},
+        ram_init={**flag_ram(2), ar.ch_addr: bytes([ch_test]), ar.state_addr: b"\x00" * 40},
         stubs={
             spec.write_reg: lambda uc: rw_ar.append((uc.reg_read(UC_ARM_REG_R0) & 0xFF, uc.reg_read(UC_ARM_REG_R1) & 0xFF)),
             spec.write_cmd: lambda uc: cw_ar.append(uc.reg_read(UC_ARM_REG_R0) & 0xFF),
@@ -1989,7 +2048,7 @@ def verify_antireplay(
         patched,
         spec.sync_fn,
         regs={UC_ARM_REG_R0: id_test},
-        ram_init={spec.key_flag_addr: b"\x00", ar.ch_addr: bytes([ch_test]), ar.state_addr + 3: b"\x01"},
+        ram_init={**flag_ram(0), ar.ch_addr: bytes([ch_test]), ar.state_addr + 3: b"\x01"},
         stubs={
             spec.write_reg: lambda uc: rw_exit.append((uc.reg_read(UC_ARM_REG_R0) & 0xFF, uc.reg_read(UC_ARM_REG_R1) & 0xFF)),
             spec.write_cmd: lambda uc: cw_exit.append(uc.reg_read(UC_ARM_REG_R0) & 0xFF),
@@ -2008,10 +2067,12 @@ def verify_antireplay(
         and cw_exit == [0x33]
         and mu_exit.mem_read(ar.state_addr + 3, 1)[0] == 0
     )
+    if fixed:
+        ok_exit = rm_ex == rm_ar and cw_exit == cw_ar and mu_exit.mem_read(ar.state_addr + 3, 1)[0] == 1
     res.append((
         ok_enter and ok_exit,
         f"Unicorn 抗重放 PHY 切换：KEY=2 启用 PKTCTRL0=0x40+PKTLEN=12+频偏({antireplay.derive_cc2500_freq_delta(key):+d})+SCAL，"
-        f"切回 KEY=0 自动还原原厂 4B/0x00/原频点"
+        + ("重复同步仍保持 AR" if fixed else "切回 KEY=0 自动还原原厂 4B/0x00/原频点")
         if (ok_enter and ok_exit) else f"PHY 切换异常: enter={ok_enter}({rm_ar}), exit={ok_exit}({rm_ex})",
     ))
 
@@ -2021,14 +2082,14 @@ def verify_antireplay(
     run_uc_call(
         patched, addrs["ar_write_pktlen"],
         regs={UC_ARM_REG_R0: 6, UC_ARM_REG_R1: 1},
-        ram_init={spec.key_flag_addr: b"\x02"},
+        ram_init=flag_ram(2),
         stubs={spec.write_reg: lambda uc: rw_p2.append((uc.reg_read(UC_ARM_REG_R0) & 0xFF, uc.reg_read(UC_ARM_REG_R1) & 0xFF))},
         base=spec.base,
     )
     run_uc_call(
         patched, addrs["ar_write_pktlen"],
         regs={UC_ARM_REG_R0: 6, UC_ARM_REG_R1: 1},
-        ram_init={spec.key_flag_addr: b"\x01"},
+        ram_init=flag_ram(1),
         stubs={spec.write_reg: lambda uc: rw_p1.append((uc.reg_read(UC_ARM_REG_R0) & 0xFF, uc.reg_read(UC_ARM_REG_R1) & 0xFF))},
         base=spec.base,
     )
@@ -2037,28 +2098,28 @@ def verify_antireplay(
     mu_1a_blk = run_uc_call(
         patched, addrs["ar_chk_1a"],
         regs={reg_id_1a: flag_buf, UC_ARM_REG_R6: 0x55 if ar.rx_1a_sets_r6_zero else flag_buf},
-        ram_init={spec.key_flag_addr: b"\x02", flag_buf: b"\x1A"},
+        ram_init={**flag_ram(2), flag_buf: b"\x1A"},
         base=spec.base,
     )
     mu_1a_ok = run_uc_call(
         patched, addrs["ar_chk_1a"],
         regs={reg_id_1a: flag_buf, UC_ARM_REG_R6: 0x55 if ar.rx_1a_sets_r6_zero else flag_buf},
-        ram_init={spec.key_flag_addr: b"\x01", flag_buf: b"\x1A"},
+        ram_init={**flag_ram(1), flag_buf: b"\x1A"},
         base=spec.base,
     )
     if ar.rx_1a_sets_r6_zero:
         ok_1a = (
             mu_1a_blk.reg_read(UC_ARM_REG_R0) == 0 and mu_1a_blk.reg_read(UC_ARM_REG_R6) == 0
-            and mu_1a_ok.reg_read(UC_ARM_REG_R0) == 0x1A and mu_1a_ok.reg_read(UC_ARM_REG_R6) == 0
+            and mu_1a_ok.reg_read(UC_ARM_REG_R0) == (0 if fixed else 0x1A) and mu_1a_ok.reg_read(UC_ARM_REG_R6) == 0
         )
     else:
         z_blk = (mu_1a_blk.reg_read(UC_ARM_REG_CPSR) >> 30) & 1
         z_ok = (mu_1a_ok.reg_read(UC_ARM_REG_CPSR) >> 30) & 1
-        ok_1a = (z_blk == 0 and z_ok == 1)
-    ok_blind = (rw_p2 == [(6, 12)] and rw_p1 == [(6, 1)] and ok_1a)
+        ok_1a = (z_blk == 0 and z_ok == (0 if fixed else 1))
+    ok_blind = (rw_p2 == [(6, 12)] and rw_p1 == [(6, 12 if fixed else 1)] and ok_1a)
     res.append((
         ok_blind,
-        f"Unicorn 抗重放防盲闪封堵：KEY=2 锁定 PKTLEN=12 ({len(ar.pktlen_write_sites)} 处) 且拦截 0x1A 盲闪，KEY=1 保留原厂"
+        f"Unicorn 抗重放防盲闪封堵：KEY=2 锁定 PKTLEN=12 ({len(ar.pktlen_write_sites)} 处) 且拦截 0x1A 盲闪"
         if ok_blind else f"防盲闪封堵失败: p2={rw_p2}, p1={rw_p1}, ok_1a={ok_1a}",
     ))
 
@@ -2080,7 +2141,7 @@ def verify_antireplay(
             patched, addrs["ar_rx_hook"],
             regs={UC_ARM_REG_R0: buf4_odd, UC_ARM_REG_R1: 4},
             ram_init={
-                spec.key_flag_addr: bytes([flag_v]),
+                **flag_ram(flag_v),
                 ar.ch_addr: bytes([ch0]),
                 ar.id_addr: bytes([rf_id]),
                 ar.state_addr: bytes(ar_ram),
@@ -2116,7 +2177,16 @@ def verify_antireplay(
     f_tx1 = antireplay.pack_secure_frame(key, p_pwr, 5, tx_id=1, channel=ch_test + 1, rf_id=id_test)
     out8, st8, _ = _rx_step(f_tx1)
     # 5.8 KEY=1 非抗重放态直通原厂 4B ReadFIFO
-    out_byp, _, n_byp = _rx_step(p_fire + b"\x00" * 8, flag_v=1)
+    if not fixed:
+        out_byp, _, n_byp = _rx_step(p_fire + b"\x00" * 8, flag_v=1)
+        bypass_ok = n_byp == 4 and out_byp == p_fire
+    else:
+        # 在独立窗口确认原厂明文帧不能直通，不扰动下面的重放计数。
+        saved = ar_ram
+        ar_ram = bytearray(40)
+        out_byp, _, n_byp = _rx_step(p_fire + b"\x00" * 8)
+        bypass_ok = n_byp == 12 and out_byp[0] == 0
+        ar_ram = saved
     # 5.9 24-bit 顶格防永锁拦截 (ctr >= 0xFFFF00 即使 MAC 合法也拒收并触发 ATK，绝不锁死计数器)
     f_top = antireplay.pack_secure_frame(key, p_fire, antireplay.MAX_SAFE_CTR, tx_id=0, channel=ch_test + 1, rf_id=id_test)
     out_top, st_top, _ = _rx_step(f_top)
@@ -2132,15 +2202,86 @@ def verify_antireplay(
         and out6[0] == 0 and struct.unpack_from("<I", st6, 20)[0] == 8000 and st6[1] == 3
         and out7 == p_fire and st7[2] == 1 and struct.unpack_from("<I", st7, 20)[0] == 0
         and out8 == p_pwr and lctr[0] == 8001 and lctr[1] == 5 and cctr[0] == 0
-        and n_byp == 4 and out_byp == p_fire
+        and bypass_ok
         and out_top[0] == 0 and st_top[0] == 1 and st_top[1] == 4
     )
     res.append((
         ok_rx,
         f"Unicorn 抗重放 12B SPECK-64/128 RX 全场景：正常解密/重放拦截+ATK/篡改&错信道拦截/丢2000包/"
-        f"KeeLoq双帧重同步(8000->8001)/4机位隔离(slot0={lctr[0]},slot1={lctr[1]})/顶格0xFFFF00防永锁/KEY=1直通 全部通过"
+        f"KeeLoq双帧重同步(8000->8001)/4机位隔离(slot0={lctr[0]},slot1={lctr[1]})/顶格0xFFFF00防永锁 全部通过"
         if ok_rx else f"RX 验签异常: o1={out1.hex()}, st2={st2[:4].hex()}, o5={out5.hex()}, o6={out6[0]}, o7={out7.hex()}, o8={out8.hex()}, top=({out_top[0]},{st_top[:4].hex()}), lctr={lctr}, n_byp={n_byp}",
     ))
+
+    if not fixed:
+        res.append(_verify_ar_menu(spec, patched, ar, ch_test, id_test))
+
+    # 7) 可选 Master TX 12B SPECK 封包 + TX->RX 真机闭环互通验证（TT350P / V860II-N G3）
+    if ar.write_fifo_fn and ar.tx_send4_bl_addr:
+        tx_id = int(opts.get("tx_id", 0)) & 0x03
+        tx_buf = ar.tx_buf_addr
+        tx4_entry = ar.tx_send4_entry or (ar.tx_send4_bl_addr - 6)
+        tx2_entry = ar.tx_send2_entry or (ar.tx_send2_bl_addr - 6)
+        tx_frames: list[bytes] = []
+        tx_dly: list[int] = []
+
+        def _wfifo(uc):
+            src = uc.reg_read(UC_ARM_REG_R0)
+            n = uc.reg_read(UC_ARM_REG_R1)
+            tx_frames.append(bytes(uc.mem_read(src, n)))
+
+        tx_stubs = {
+            ar.write_fifo_fn: _wfifo,
+            spec.write_cmd: lambda uc: None,
+            spec.delay_us: lambda uc: tx_dly.append(uc.reg_read(UC_ARM_REG_R0)),
+        }
+        for est in ar.tx_extra_stubs:
+            tx_stubs[est] = lambda uc: None
+
+        # Send4B (0xA9) & Send2B (0xD5)
+        st_tx = bytearray(40)
+        mu_tx4 = run_uc_call(
+            patched, tx4_entry,
+            ram_init={
+                **flag_ram(2), ar.ch_addr: bytes([ch_test]), ar.id_addr: bytes([id_test]),
+                ar.state_addr: bytes(st_tx), tx_buf: p_pwr,
+            },
+            stubs=tx_stubs,
+            base=spec.base,
+        )
+        st_tx = bytearray(mu_tx4.mem_read(ar.state_addr, 40))
+        mu_tx2 = run_uc_call(
+            patched, tx2_entry,
+            ram_init={
+                **flag_ram(2), ar.ch_addr: bytes([ch_test]), ar.id_addr: bytes([id_test]),
+                ar.state_addr: bytes(st_tx), tx_buf: b"\xD5\x09\xAA\xBB",
+            },
+            stubs=tx_stubs,
+            base=spec.base,
+        )
+        u4 = antireplay.unpack_secure_frame(key, tx_frames[0], channel=ch_test + 1, rf_id=id_test) if len(tx_frames) >= 1 else {"ok": False}
+        u2 = antireplay.unpack_secure_frame(key, tx_frames[1], channel=ch_test + 1, rf_id=id_test) if len(tx_frames) >= 2 else {"ok": False}
+        # 端到端闭环：直接把 Master TX 产出的 12B 帧喂给灯端 ar_rx_hook 解密！
+        ar_ram = bytearray(40)
+        rx_loop1, _, _ = _rx_step(tx_frames[0]) if len(tx_frames) >= 1 else (b"", b"", 0)
+        rx_loop2, _, _ = _rx_step(tx_frames[1]) if len(tx_frames) >= 2 else (b"", b"", 0)
+        ok_tx = (
+            len(tx_frames) == 2 and len(tx_frames[0]) == 12 and len(tx_frames[1]) == 12
+            and u4.get("ok") and u4["payload4"] == p_pwr and u4["ctr"] == 1 and u4["tx_id"] == tx_id
+            and u2.get("ok") and u2["payload4"] == p_fire and u2["ctr"] == 2 and u2["tx_id"] == tx_id
+            and rx_loop1 == p_pwr and rx_loop2 == p_fire
+            and tx_dly == [1000, 1000]
+        )
+        res.append((
+            ok_tx,
+            f"Unicorn 抗重放 Master TX->RX 闭环互通：Send4B(ctr=1)/Send2B(ctr=2) 12B 封包+1000us 空口延时+灯端零误差解密"
+            if ok_tx else f"Master TX 闭环失败: u4={u4}, u2={u2}, rx1={rx_loop1.hex()}, rx2={rx_loop2.hex()}, dly={tx_dly}",
+        ))
+
+    return res
+
+
+def _verify_ar_menu(spec, patched, ar, ch_test, id_test) -> tuple[bool, str]:
+    from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1  # type: ignore
 
     # 6) C.Fn 3 态切换：1(ON) -> 2(抗重放) 即时激活 PHY，2(抗重放) -> 1(ON) 即时还原 PHY
     h = spec.cfn_handlers
@@ -2176,72 +2317,8 @@ def verify_antireplay(
         after_12[sw] == 2 and rm_12.get(0x08) == 0x40 and rm_12.get(0x06) == 12
         and sw_after_21 == 1 and rm_21.get(0x08) == 0x00 and rm_21.get(0x06) == 4
     )
-    res.append((
+    return (
         ok_cfn3,
         f"Unicorn C.Fn KEY 3 态切换：INC 1->2 即时激活 12B+白化，DEC 2->1 即时切回 4B+普通 KEY"
         if ok_cfn3 else f"C.Fn 3 态切换异常: 1->2=({after_12[sw]}, {rm_12}), 2->1=({sw_after_21}, {rm_21})",
-    ))
-
-    # 7) 可选 Master TX 12B SPECK 封包 + TX->RX 真机闭环互通验证（TT350P / V860II-N G3）
-    if ar.write_fifo_fn and ar.tx_send4_bl_addr:
-        tx_id = int(opts.get("tx_id", 0)) & 0x03
-        tx_buf = ar.tx_buf_addr
-        tx4_entry = ar.tx_send4_entry or (ar.tx_send4_bl_addr - 6)
-        tx2_entry = ar.tx_send2_entry or (ar.tx_send2_bl_addr - 6)
-        tx_frames: list[bytes] = []
-        tx_dly: list[int] = []
-
-        def _wfifo(uc):
-            src = uc.reg_read(UC_ARM_REG_R0)
-            n = uc.reg_read(UC_ARM_REG_R1)
-            tx_frames.append(bytes(uc.mem_read(src, n)))
-
-        tx_stubs = {
-            ar.write_fifo_fn: _wfifo,
-            spec.write_cmd: lambda uc: None,
-            spec.delay_us: lambda uc: tx_dly.append(uc.reg_read(UC_ARM_REG_R0)),
-        }
-        for est in ar.tx_extra_stubs:
-            tx_stubs[est] = lambda uc: None
-
-        # Send4B (0xA9) & Send2B (0xD5)
-        st_tx = bytearray(40)
-        mu_tx4 = run_uc_call(
-            patched, tx4_entry,
-            ram_init={
-                spec.key_flag_addr: b"\x02", ar.ch_addr: bytes([ch_test]), ar.id_addr: bytes([id_test]),
-                ar.state_addr: bytes(st_tx), tx_buf: p_pwr,
-            },
-            stubs=tx_stubs,
-            base=spec.base,
-        )
-        st_tx = bytearray(mu_tx4.mem_read(ar.state_addr, 40))
-        mu_tx2 = run_uc_call(
-            patched, tx2_entry,
-            ram_init={
-                spec.key_flag_addr: b"\x02", ar.ch_addr: bytes([ch_test]), ar.id_addr: bytes([id_test]),
-                ar.state_addr: bytes(st_tx), tx_buf: b"\xD5\x09\xAA\xBB",
-            },
-            stubs=tx_stubs,
-            base=spec.base,
-        )
-        u4 = antireplay.unpack_secure_frame(key, tx_frames[0], channel=ch_test + 1, rf_id=id_test) if len(tx_frames) >= 1 else {"ok": False}
-        u2 = antireplay.unpack_secure_frame(key, tx_frames[1], channel=ch_test + 1, rf_id=id_test) if len(tx_frames) >= 2 else {"ok": False}
-        # 端到端闭环：直接把 Master TX 产出的 12B 帧喂给灯端 ar_rx_hook 解密！
-        ar_ram = bytearray(40)
-        rx_loop1, _, _ = _rx_step(tx_frames[0]) if len(tx_frames) >= 1 else (b"", b"", 0)
-        rx_loop2, _, _ = _rx_step(tx_frames[1]) if len(tx_frames) >= 2 else (b"", b"", 0)
-        ok_tx = (
-            len(tx_frames) == 2 and len(tx_frames[0]) == 12 and len(tx_frames[1]) == 12
-            and u4.get("ok") and u4["payload4"] == p_pwr and u4["ctr"] == 1 and u4["tx_id"] == tx_id
-            and u2.get("ok") and u2["payload4"] == p_fire and u2["ctr"] == 2 and u2["tx_id"] == tx_id
-            and rx_loop1 == p_pwr and rx_loop2 == p_fire
-            and tx_dly == [1000, 1000]
-        )
-        res.append((
-            ok_tx,
-            f"Unicorn 抗重放 Master TX->RX 闭环互通：Send4B(ctr=1)/Send2B(ctr=2) 12B 封包+1000us 空口延时+灯端零误差解密"
-            if ok_tx else f"Master TX 闭环失败: u4={u4}, u2={u2}, rx1={rx_loop1.hex()}, rx2={rx_loop2.hex()}, dly={tx_dly}",
-        ))
-
-    return res
+    )
