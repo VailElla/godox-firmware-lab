@@ -14,6 +14,10 @@
 
 > 原厂固件不随仓库分发，请从神牛官网获取并放置到 `devices/it30pros/firmware/iT30ProS_V1.07.bin`。
 
+## 可选的主控 Gr 滑动选组
+
+在 Studio 勾选「主控 Gr 滑动选组（实验）」或传入 `--opt tx_gr_scroll=true`。进入 TX → Gr 后向上滑到底，点 **☰ ±** 增删 A–F、0–9。此选项默认关闭。详见[操作图示、TTL 限制和离线验证](gr_scroll/README.md)。
+
 ## 1. 开关用法
 
 - **开启私有密钥模式**：设置菜单 → **引闪距离（Trigger Dist）** 设为 `0-30m` → 立即切换为私有 `KEY`（发射/接收双模式均生效）。

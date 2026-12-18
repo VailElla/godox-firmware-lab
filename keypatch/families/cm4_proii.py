@@ -7173,6 +7173,10 @@ def _plan_it(
             patches.append((_off(va), orig, new, desc))
         addrs.update(nttl_labels)
 
+    if (opts or {}).get("tx_gr_scroll"):
+        from . import it30pros_gr
+        patches = it30pros_gr.integrate(spec, patches, addrs)
+
     return patches, addrs
 
 
@@ -8702,7 +8706,13 @@ def _verify_it_ext(
         sp_l = 0x2001D700
         uc.mem_write(sp_l, struct.pack("<10I", *([0] * 9 + [st | 1])))
         uc.reg_write(UC_ARM_REG_SP, sp_l)
-        uc.emu_start(ext.eep_load_pop_va | 1, st, count=300)
+        # The Gr startup path also restores the mask and builds three live slots.
+        uc.emu_start(ext.eep_load_pop_va | 1, st, count=8000 if opts.get("tx_gr_scroll") else 300)
+        if opts.get("tx_gr_scroll"):
+            check(
+                uc.reg_read(UC_ARM_REG_PC) == st and uc.reg_read(UC_ARM_REG_SP) == sp_l + 40,
+                "Unicorn TX Gr 启动恢复后返回原调用栈",
+            )
         pc_after_load = (uc.mem_read(ext.photocell_ram, 1)[0], uc.mem_read(spec.settings_addr + pc_off_v, 1)[0])
         # 验证 factory_reset 清零全部扩展标志
         sp_f = 0x2001D600
@@ -9001,7 +9011,7 @@ def _verify_it_ext(
         is_it30pro = (not is_it32) and spec.device_id.startswith("it30pro")
         tx16_info = (
             {k[5:]: v for k, v in syms.items() if k.startswith("tx16_")}
-            if "tx16_ui_struct_va" in syms
+            if "tx16_ui_struct_va" in syms and not opts.get("tx_gr_scroll")
             else None
         )
         lv_is_valid_va = syms.get("lv_is_valid_va", 0) or _detect_lv_obj_is_valid_va(payload)
@@ -9341,6 +9351,10 @@ def _verify_it_ext(
                 rf_pkts == want_pkts and uc_rf.mem_read(TX16_RAM_BASE + 2, 1)[0] == 0,
                 "Unicorn TX16 全体同步 0x50/0xB1/2 自动保留全 16 组活跃灯: 发射 %d 帧 (防重入锁已释放)" % len(rf_pkts),
             )
+
+    if opts.get("tx_gr_scroll"):
+        from . import it30pros_gr
+        it30pros_gr.verify_slots(payload, check)
 
     # 6f) 验证所有 rsb #0x50 查表防下溢安全钳位（彻底杜绝 1/1024 偶发爆大功率）
     if u1024:

@@ -118,6 +118,73 @@ class StudioApiTest(unittest.TestCase):
         self.assertEqual(rules["width"], 4)
         self.assertEqual(len(rules["public_sync_values"]), 100)
 
+    def test_it30pros_gr_option(self):
+        """Exercise discovery and the checked-in Gr code even on CI without vendor images."""
+        import hashlib
+        from pathlib import Path
+
+        import common
+        from families import it30pros_gr_code as code
+
+        options = [(row["id"], opt) for row in self.devices.values()
+                   for opt in row.get("options", []) if opt["id"] == "tx_gr_scroll"]
+        self.assertEqual([model for model, _ in options], ["it30pros"])
+        self.assertIs(options[0][1]["default"], False)
+        dev = self.devices["it30pros"]
+        for enabled, suffix in ((False, "D798.bin"), (True, "D798_grscroll.bin")):
+            opts = common.normalize_options(dev, {"tx_gr_scroll": enabled})
+            self.assertTrue(common.format_out_name(dev["out_name"], 0xD798, dev, opts).endswith(suffix))
+        source = Path(REPO, "devices/it30pros/gr_scroll/groups.c").read_text(encoding="utf-8")
+        self.assertEqual(hashlib.sha256(source.encode("utf-8")).hexdigest(), code.SOURCE_SHA256)
+        self.assertEqual(hashlib.sha256(code.CODE).hexdigest(), code.CODE_SHA256)
+
+    def test_it30pros_gr_relocations(self):
+        """The overlay must also be verifiable without the vendor image on CI."""
+        import struct
+        from dataclasses import replace
+
+        from devices.it30pros import SPEC
+        from families import it30pros_gr as gr
+
+        symbols = {name: SPEC.ext.ext_cave_va + 4 * i for i, name in enumerate(gr.SLOTS)}
+        linked = gr.bind_code(SPEC, symbols)
+        for name, offset in gr.SLOTS.items():
+            self.assertEqual(struct.unpack_from("<I", linked, offset)[0], symbols[name] | 1)
+        del symbols["cave_sbar_wrap"]
+        stock_bar = gr.bind_code(SPEC, symbols)
+        self.assertEqual(struct.unpack_from("<I", stock_bar, gr.SLOTS["cave_sbar_wrap"])[0],
+                         SPEC.ext.sbar_va | 1)
+        for invalid in (None, SPEC.ext.ext_cave_va + 1, gr.START):
+            with self.assertRaises(ValueError):
+                gr.bind_code(SPEC, dict(symbols, cave_eep_load_pop=invalid))
+        with self.assertRaises(ValueError):
+            gr.bind_code(replace(SPEC, version="V1.06"), symbols)
+
+    def test_it30pros_gr_generate(self):
+        if "it30pros" not in self.ready_ids:
+            self.skipTest("iT30Pro S V1.07 原厂固件未就位")
+        from flasher.firmware_probe import inspect_firmware, g3_device_id_matches_firmware
+
+        outputs = []
+        for opts in ({}, {"tx_gr_scroll": False}, {"tx_gr_scroll": True}):
+            status, parsed, _, _ = jrequest(self.port, "/api/generate", "POST",
+                                            {"key": "D798", "devices": ["it30pros"], "verify": True,
+                                             "options": {"it30pros": opts}})
+            self.assertEqual(status, 200, parsed)
+            entry, = parsed["build"]["files"]
+            self.assertTrue(entry["verify_results"])
+            self.assertTrue(all(v["ok"] for v in entry["verify_results"]))
+            status, raw, _ = request(self.port, entry["download"])
+            self.assertEqual(status, 200)
+            fw = inspect_firmware(raw, filename=entry["filename"])
+            self.assertTrue(fw.valid and fw.g3_is_v2_container)
+            self.assertEqual(fw.payload_size, 688128)
+            self.assertTrue(g3_device_id_matches_firmware("iT30ProS", fw))
+            self.assertEqual("_grscroll." in entry["filename"], bool(opts.get("tx_gr_scroll")))
+            outputs.append(raw)
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertNotEqual(outputs[0], outputs[2])
+
     # ------------------------------------------------------------------- key
     def test_key_validate_ok(self):
         status, parsed, _, _ = jrequest(self.port, "/api/key/validate",
@@ -268,6 +335,18 @@ class StudioApiTest(unittest.TestCase):
             self.skipTest("容器模块未就绪")
         self.assertEqual(status, 200, parsed)
         entry = parsed["build"]["files"][0]
+        if self.devices[entry["device"]]["container_builtin"]:
+            # With only an iT30Pro S sample the primary file is already a G3
+            # container. A second wrapper would put its footer in the payload.
+            from flasher.firmware_probe import inspect_firmware
+
+            self.assertEqual(entry["extra_files"], [])
+            status, raw, _ = request(self.port, entry["download"])
+            self.assertEqual(status, 200)
+            fw = inspect_firmware(raw, filename=entry["filename"])
+            self.assertTrue(fw.valid and fw.g3_is_v2_container)
+            self.assertFalse(fw.payload.endswith(bytes.fromhex("aa55669977882233")))
+            return
         self.assertTrue(entry["extra_files"], "应生成容器备用件")
         status, raw, _ = request(self.port, "/api/builds/%s/%s"
                                  % (parsed["build"]["id"], entry["extra_files"][0]))

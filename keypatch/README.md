@@ -43,6 +43,8 @@ python keypatch/keypatch.py patch --device x3c --key 0xD798 --verify
 python keypatch/keypatch.py patch --device ad200 --key 0xD798 --verify
 
 # 5. 开启可选高级参数示例
+#    - iT30Pro S 主控 Gr 滑动选组（默认关闭，滑到底部点 ☰ ± 增删组别）
+python keypatch/keypatch.py patch --device it30pros --key 0xD798 --opt tx_gr_scroll=true --verify
 #    - 独立 128-bit AR 安全密钥（推荐开启抗重放时全套设备共用，彻底杜绝 16-bit 密钥离线穷举）
 python keypatch/keypatch.py patch --device x3c --key 0xD798 --ar-secret "你的独立口令或32位HEX" --verify
 #    - 自定义最低 / 最高功率范围（如最高止步原厂 1/1 关闭超频，或 X3 自由设定 1/256~1/8192）
