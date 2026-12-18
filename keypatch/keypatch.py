@@ -343,6 +343,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         description="神牛固件私有密钥(CC2500 16 位同步字)补丁工具",
         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    ap.add_argument("--version", action="version", version="%(prog)s " + common.TOOL_VERSION)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("list", help="列出支持的设备与原厂固件状态")

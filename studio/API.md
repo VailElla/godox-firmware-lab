@@ -11,7 +11,7 @@
 ### `GET /api/health`
 
 ```json
-{"ok": true, "version": "1.0.0", "python": "3.12.10", "devices": 3}
+{"ok": true, "version": "9.1.2-r3", "python": "3.12.13", "devices": 125}
 ```
 
 ### `GET /api/devices`
@@ -101,7 +101,11 @@ sha256 与原厂不符（HTTP 400）：
 | `key` | 同 validate 的文本（十六进制 / 十进制 / 口令） |
 | `devices` | 要生成的设备 id 数组，至少 1 个 |
 | `verify` | 是否执行离线验证（Unicorn 调用级 + 静态检查），默认 `true` |
-| `container` | 是否额外打包 G3 V2.0 容器格式备用件（`*_container.bin`），默认 `false` |
+| `container` | 是否额外打包 G3 V2.0 备用容器，默认 `false`。已含容器的镜像不会重复封装 |
+| `options` | 按所选设备 ID 分组的 JSON 对象。每个值也是对象，例如 `{"x3pros":{"min_power":"stock"}}`。参数错误返回 HTTP 400 |
+| `auto_fetch` | 缺少原厂文件时是否自动拉取，默认 `true` |
+
+选择离线验证后，校验失败或没有校验结果都会中止导出。备用容器和主文件保留相同的选项标识与 AR 指纹。
 
 成功（HTTP 200）：
 
@@ -110,6 +114,7 @@ sha256 与原厂不符（HTTP 400）：
   "ok": true,
   "build": {
     "id": "20261107-214500_D798",
+    "studio_version": "9.1.2-r3",
     "created": "2026-11-07T21:45:00+08:00",
     "key": {"hex": "0xD798", "decimal": 55192, "sync1": "0xD7", "sync0": "0x98"},
     "verify": true,

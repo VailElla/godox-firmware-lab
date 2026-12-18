@@ -1,6 +1,6 @@
 <div align="center">
 
-# Godox Firmware Lab · 神牛固件研究工坊（V9.1.2）
+# Godox Firmware Lab · 神牛固件研究工坊（V9.1.2-r3）
 
 **全系 125 款神牛闪光灯 / 引闪器开源固件研究、增强与 G1-G3 统一刷机工坊（非官方个人研究项目）：**
 **📱 X3 / X2T / XProII 共 22 款引闪器全线支持 Type-C OTG 直连手机引闪专业闪光灯 · 主力引闪器全能力大满贯（`1/8192–1.3/1` + 机内多槽位预设 + `A–F & 0–9` 16 分组）· 全系 94 款精准线性 TTL 协议引擎（Direct EV TTL · `0xE0..0xE5`）· 防扫频爆闪 · 三层防重放爆闪 · X3 Pro 统控智云 / 神牛 / 斯丹德 / 爱图仕 Amaran / 影器 INKEE 五品牌常亮灯并开启闪光模式 · G1/G2/G3 三代合一免导出自动识别直刷！**
@@ -9,7 +9,7 @@
 原位补丁、独立菜单零占用原厂功能、容器打包与 Unicorn 2.1.4 离线验证全部在本地完成，原厂固件不改动、支持一键恢复原厂。
 
 [![License](https://img.shields.io/github/license/shengmojiaogexing/godox-firmware-lab?color=blue&cacheSeconds=300)](LICENSE)
-[![Version](https://img.shields.io/badge/version-V9.1.2-orange)](#核心功能与优势)
+[![Version](https://img.shields.io/badge/version-V9.1.2--r3-orange)](#核心功能与优势)
 [![Devices](https://img.shields.io/badge/devices-125%20supported-success)](#-设备支持矩阵全系-125-款完美支持)
 [![Anti-Replay](https://img.shields.io/badge/anti--replay-SPECK--64%2F128%20%2B%20PHY-blueviolet)](#工作原理与三层抗重放架构)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](#快速开始与使用动线)
@@ -131,7 +131,7 @@
 1. **漫展 / 活动现场极易串闪误触**：任何一台同信道同 ID 的原厂引闪器都能触发你的灯；
 2. **极易被廉价 SDR 录制重放**：即便改了静态私有同步字，攻击者只需用 50 元左右的 ESP32-S3（`esp-sdr`）或 HackRF 录制你按一次快门的原始 RF 波形，就能无限次重放闪光。
 
-本项目（**V9.1.2**）在**不改动任何硬件**的前提下，通过纯软件原位固件补丁，为全系 **124 款神牛设备** 同时提供**两级安全防护**与**全套拍摄互操作增强**：
+本项目（**V9.1.2-r3**）在**不改动任何硬件**的前提下，通过纯软件原位固件补丁，为全系 **125 款神牛设备** 同时提供**两级安全防护**与**全套拍摄互操作增强**：
 
 ```text
 KEY = OFF  →  50024 / (ID + 1)                           # 随时一键切回原厂，与未刷机设备无缝混用
@@ -288,7 +288,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 | **ST DfuSe 系列** | 19 | AD200(v1)、AD600Pro、TT350×5、V350×5、XPro×5、X1T-F/O | Cortex-M0 (`.dfu`) | C.Fn 末尾独立 `KEY` + 机顶闪独立 `oP` 关光控 | 三层 AR + 16 组（X1T 为 A–F+ALL）+ 1/1024..1.1/1（AD200 v1 可选 1/8192 & 1.3/1）+ DFU CRC32 |
 | **G1 老芯片 AVR 系列** | 20 | AD600/M、AD360II、V860II×5、TT685×5、X1T×3、X1R×3 | ATxmega (`.fri`) | C.Fn 独立 `KEY` 项（原厂项完整保留） | SPECK/物理层 AR + 16 组 + 1/1024..1.1/1 + Intel HEX/MD5 |
 
-<sub>¹ `X2TC_Z02_V1.01.bin`、`iT30Pro`、`V100` 等原厂自带 **G3 V2.0 容器**的机型，工具会在容器内原位修改 payload 并自动重算 MD5，直接输出可刷写容器，无需二次勾选容器选项。</sub>
+<sub>¹ `X2TC_Z02_V1.01.bin`、`iT30Pro S V1.07` 等原厂自带 **G3 V2.0 容器**的机型，工具会在容器内原位修改 payload 并自动重算 MD5，直接输出可刷写容器，无需二次勾选容器选项。`V100S V1.06` 使用 G3 裸镜像。</sub>
 <br>
 <sub>² 请注意区分 **`x2ts`（X2T-S Z01 / CM4，58,628 B）** 与 **`x2ts_v1`（X2T-S 标准版 / 非 Z01 · CM0，62,576 B）**，切勿混刷。</sub>
 <br>
@@ -586,9 +586,16 @@ CI 会在每次推送时自动执行语法检查、设备注册、抗重放内�
 
 ---
 
-## 更新日志（Changelog · v1.0.0 -> v9.1.2）
+## 更新日志（Changelog · v1.0.0 -> v9.1.2-r3）
 
-### v9.1.2（2026-12-08 ~ 2026-12-09 · 当前版本）
+### v9.1.2-r3（2026-12-18 · 工具修订）
+
+- **AD200 Pro** 标准版使用同一段代码生成各档功率，修复 `1/8192` 下的按键覆盖与 HSS 返回异常。最高功率、UI、抗重放可分别设置。标准版与 Ver.A 都会核对密钥和镜像改动，Pro II 会先检查输入长度。
+- **引闪器与机顶灯** 统一选择 `1/512` 时，X3 系列映射至原厂档，X2T 与 XPro II 映射至独立的 `512` 档。模拟器按热靴灯的无线模式和 TX ID 发送试闪帧。
+- **G3 刷写与导出** 修复 V100S、V860III-S、iT30Pro S 的型号识别和 X3 Pro 的向量表解析。刷写前重新读取 V2 设备型号。多镜像 ZIP 需先解压并选择单个文件。重新封装保留原嵌入名，校验失败停止导出。
+- **复现与版本** 用 `python keypatch/keypatch.py --version` 或 Studio 的构建清单查看工具修订号。机内显示沿用 `V9.1.2` 或段码 `9.1`。可用 [按机型自检](keypatch/README.md#二命令行速查) 验证已有原厂镜像。
+
+### v9.1.2（2026-12-08 ~ 2026-12-09）
 
 - **全系 124 款机型统一 `V9.1.2`（新增 G3 新主板 AD600BM & V860II-N）**：统一全部 124 款固件与 Studio 版本号显示至 `V9.1.2`，新增 **AD600BM (G3 / V1.3)** 与 **V860II-N (G3 / V2.0)** 两款 STM32F0 G3 主板专用模块（独立 C.Fn `KEY` 项零占用原厂、Flash 持久化、出厂复位清零、三层 SPECK-64/128 抗重放，其中 V860II-N G3 支持 Master TX + Slave RX 双端抗重放），升级 X2T 开机启动画面，优化 XPro II 代码洞空间并修复仿真器单测。
 - **防砖刷机台底层重写（`OpenFlashStudio.exe`）**：针对识别冲突刷砖问题重写防砖联锁 —— 严格校验设备 ID 阻断子串碰撞、擦除前实时复检拦截降级或换机误刷、硬件上报 ID 永不回退队列兜底、拦截 G2 布局越界与只读 Bootloader 扇区；修复 G2 `STTub30` 的 `IOCTL_GET_CONFIG_DESC` / 字符串语言序 / 超时问题。

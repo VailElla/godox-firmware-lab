@@ -1,4 +1,4 @@
-# keypatch — 神牛固件原位补丁与验证引擎（V9.1.2）
+# keypatch — 神牛固件原位补丁与验证引擎（V9.1.2-r3）
 
 > 本引擎为**非官方、非商业的个人开源互操作研究工具**，不收录、不分发任何原厂固件。刷写第三方修改固件存在变砖、硬件损坏（尤其是高风险 `1.3/1` 娱乐超频档）及失去官方保修的风险，所有后果均由使用者自行承担。动手前请完整阅读 [`../DISCLAIMER.md`](../DISCLAIMER.md) 与 [`../LEGAL.md`](../LEGAL.md)。
 
@@ -20,14 +20,14 @@
 | `antireplay.py` | 三层抗重放核心（NSA SPECK-64/128 + Thumb-1 88B 生成器 + 独立自检） |
 | `ext_8192.py` | 10 款主力 `1/8192` 实验超低功率 & 11 款主力 `1.3/1` 娱乐超频扩展引擎 |
 | `container.py` / `dfuse.py` / `fri.py` | G3 V2.0 容器、ST DfuSe `.dfu` 与 G1 `.fri` 容器编解码 |
-| `selftest.py` | 全系 122 款机型 + 多选项变体严格回归自检 |
+| `selftest.py` | 全注册表或指定机型的多选项变体严格回归自检 |
 
 ---
 
 ## 二、命令行速查
 
 ```bash
-# 1. 查看全系 122 款设备与原厂固件就绪状态
+# 1. 查看已注册设备与原厂固件就绪状态
 python keypatch/keypatch.py list
 
 # 2. 查看单台设备详情、原厂 SHA-256、机内开关与可选参数
@@ -45,8 +45,8 @@ python keypatch/keypatch.py patch --device ad200 --key 0xD798 --verify
 # 5. 开启可选高级参数示例
 #    - 独立 128-bit AR 安全密钥（推荐开启抗重放时全套设备共用，彻底杜绝 16-bit 密钥离线穷举）
 python keypatch/keypatch.py patch --device x3c --key 0xD798 --ar-secret "你的独立口令或32位HEX" --verify
-#    - 自定义最低 / 最高功率范围（如最高止步原厂 1/1 关闭超频，或 X3 自由设定 1/256~1/8192）
-python keypatch/keypatch.py patch --device x3c --key 0xD798 --opt min_power=512 --opt overdrive_level=off --verify
+#    - X3 / X3 Pro 原厂最低 1/512 对应 stock。X2T / XPro II 的 1/512 对应 512。
+python keypatch/keypatch.py patch --device x3c --key 0xD798 --opt min_power=stock --opt overdrive_level=off --verify
 #    - 实验性 1/8192 超低功率（高风险：支持 X3×6 / AD100Pro / AD200Pro / AD200A / AD200 v1；遇黑屏发热立即拔电池断电）
 python keypatch/keypatch.py patch --device ad200 --key 0xD798 --opt unlock_8192=true --verify
 #    - 娱乐超频 1.3/1（高风险：仅作娱乐测试，严禁高频连闪，烧机自负；支持上述 10 款 + AD200ProII）
@@ -60,6 +60,9 @@ python keypatch/keypatch.py patch-all --key 0xD798 --verify
 # 7. 运行内核与全系回归自检
 python keypatch/antireplay.py
 python keypatch/selftest.py --key 0xD798 --test-options --strict
+
+# 8. 只对指定硬件版本执行严格自检，可重复传入 --device
+python keypatch/selftest.py --strict --test-options --device ad200 --device ad200a --device ad200proii_mask --device v100s --device v860iiis --device it30pros --device x3pros --device x2ts --device x2ts_v1
 ```
 
 > **离线验证环境说明**：若当前 Python 环境安装了 `unicorn`（推荐，Windows 下可通过 `tools\setup.ps1` 自动配置便携环境），`--verify` 会执行真实 ARM/AVR 机器码仿真验证；若在未安装 `unicorn` 的系统 Python 环境下运行，验证器会自动降级为静态字节/容器校验并给出提示，不会异常崩溃。

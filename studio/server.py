@@ -27,7 +27,6 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "9.1.2"
 MAX_BODY = 32 * 1024 * 1024      # 32 MB 请求体上限
 MAX_UPLOAD = 16 * 1024 * 1024    # 16 MB 固件上传上限
 
@@ -53,6 +52,8 @@ import antireplay  # noqa: E402  (keypatch/antireplay.py)
 import common  # noqa: E402  (keypatch/common.py)
 import devices as dev_registry  # noqa: E402  (keypatch/devices/__init__.py)
 import fw_fetcher  # noqa: E402  (studio/fw_fetcher.py)
+
+VERSION = common.TOOL_VERSION
 
 try:  # container.py 由 keypatch 提供；缺失时容器功能自动隐藏
     import container as g3_container  # noqa: E402
@@ -758,6 +759,7 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
         created = datetime.now().astimezone().isoformat(timespec="seconds")
         manifest = {
             "id": build_id,
+            "studio_version": VERSION,
             "created": created,
             "key": _key_obj(key),
             "ar_security": ar_security,
@@ -2087,7 +2089,7 @@ def main(argv=None) -> int:
     devices = _device_rows()
     ready = sum(1 for d in devices if d["firmware"]["matches"])
     print("=" * 62)
-    print("  神牛密钥工坊 / Godox Key Studio  v9.1.2")
+    print("  神牛密钥工坊 / Godox Key Studio  v" + VERSION)
     print("=" * 62)
     print("  地址     : %s" % url)
     print("  设备     : %d 台（原厂固件就绪 %d 台）" % (len(devices), ready))

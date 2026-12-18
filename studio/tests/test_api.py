@@ -121,6 +121,7 @@ class ExportValidationTest(unittest.TestCase):
         for template in ("Test_{key:04X}_container.bin", None):
             self.info["container_name"] = template
             manifest = studio_server.api_generate(self.payload, str(self.root))
+            self.assertEqual(manifest["studio_version"], studio_server.api_health()["version"])
             file = manifest["files"][0]
             name, = file["extra_files"]
             self.assertEqual(name.count("_8192"), 1)
