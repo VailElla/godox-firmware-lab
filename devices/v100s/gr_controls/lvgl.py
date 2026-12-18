@@ -33,7 +33,7 @@ FOCUS = 0x20000A38
 
 
 class Board:
-    def __init__(self, img, *, start_ui=True):
+    def __init__(self, img, *, start_ui=True, role=3, mode=1, language=1):
         self.u = u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         for p, n in [
             (0x08000000, 0x200000),
@@ -42,6 +42,7 @@ class Board:
             (0x1FFF7000, 0x1000),
             (0x40020000, 0x4000),
             (0x40000000, 0x18000),
+            (0xE000E000, 0x2000),  # NVIC configuration read by the RX task
         ]:
             u.mem_map(p, n)
         u.mem_write(BASE, img)
@@ -62,18 +63,18 @@ class Board:
         for p, n in {
             0x20000042: 0,
             0x20000050: 1,
-            0x2000038C: 3,
+            0x2000038C: role,
             0x2000038D: 10,
             0x2000059B: 0,
             0x200003E8: 1,
             0x20000035: 0,
             0x20000036: 0,
             0x20000049: 0,
-            0x2000134A: 1,
+            0x2000134A: language,
             0x2000005A: 1,
         }.items():
             self.wr(p, n)
-        self.wr(0x20000513, b"\1" * 7)
+        self.wr(0x20000513, bytes([mode]) + b"\1" * 6)
         self.wr(0x20000520, bytes([30, 40, 50, 60, 70, 80]))
         self.wr(0x20000556, b"\1" * 5)
         self.call(0x08045ABC)
@@ -174,6 +175,16 @@ class Board:
     def poll(self):
         self.call(0x804272C)
         self.layout()
+
+    def settle(self, cycles=10, dt=100):
+        """Run the native timer handler through a screen transition."""
+        self.sample = struct.pack("<hh10xBB", 240, 175, 0, 0)
+        self.wr(0x40020010, 0x2000, 4)
+        for _ in range(cycles):
+            self.call(0x8041DC8, dt)
+            self.call(0x8041E40)
+            self.screen = self.call(0x8031754, 0)
+            self.poll()
 
     def input(self, x, y, down, dt=25, poll=True):
         self.sample = struct.pack("<hh10xBB", x, y, down, 0)

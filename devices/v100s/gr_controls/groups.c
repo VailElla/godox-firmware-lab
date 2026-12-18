@@ -1,5 +1,5 @@
-/* V100S V1.06 + RC9. Dedicated TX Gr controls. No changes to discharge
- * timing, the hot shoe, on-camera output, RX, or the factory Multi page. */
+/* V100S V1.06 + RC9. TX Gr controls. Extend remote-group metering in
+ * the Sony sender packet, without changing local output, RX or Multi. */
 #include <stdint.h>
 #include <stddef.h>
 
@@ -29,16 +29,21 @@ void *memset(void *dst, int value, size_t n) {
 #define MULTI ((B(0x20000513) & 3) == 2)
 #define FLAGS B(0x20000035)
 #define SAVE B(0x20000383)
+#define CHINESE (B(0x2000134a) == 0)
 #define COLOR(r, g, b) ((((r) & 248u) << 8) | (((g) & 252u) << 3) | ((b) >> 3))
 #define RGB(x) COLOR((x) >> 16, (x) >> 8, (x) & 255)
 enum { TTL, MANUAL, OFF };
 enum { LIST_VIEW, PICK, DETAIL };
+enum { TAP, TRACKING, NO_TAP, HELD };
+enum { IDLE, OPEN_PENDING, MOVED, SWIPING, LONG_PENDING, SWITCHED };
+enum { POWER_VALUE = 2, MODE_KEY = 4, ZOOM_VALUE = 6, LED_VALUE = 9, CCT_VALUE = 12, DETAIL_KEYS = 14 };
 enum { UNKNOWN, DARK, FREE, PROP };
 enum { LAMP = 1, TEMP = 2, ZOOM = 4, FLASH = 8, RETIRE = 16 };
 enum {
     WHITE = 0xffff,
     GRAY = RGB(0x505050),
     BLACK = 0,
+    PANEL = RGB(0x141414),
     ACCENT = RGB(0x69db37),
     CARD = RGB(0x222223),
     DIM = RGB(0xb3b3b3),
@@ -78,7 +83,9 @@ struct State {
     u32 identity;
     struct Remote group[16];
     Obj slider;
-    u8 start, step;
+    u8 start, step, last_tick;
+    u8 e_fec, e_ttl, routes, shot_routes;
+    u16 follow;
 };
 #define S ((volatile struct State *)0x1000fd18u)
 _Static_assert(sizeof(*S) <= 256, "State overlaps RC9 CCM data");
@@ -116,6 +123,16 @@ static volatile u8 *mode(unsigned i) {
 }
 static volatile u8 *power(unsigned i) {
     return mode(i) + (i < 5 ? 12 : 16);
+}
+static volatile u8 *compensation(unsigned i) {
+    /* 0x20000540 is the local lamp, followed by only four remote bytes. */
+    return i < 4 ? (volatile u8 *)(0x20000541u + i) : &S->e_fec;
+}
+static unsigned flash_mode(unsigned i) {
+    unsigned m = *mode(i);
+    /* In a V1.06/RC9 record an uninitialized E byte can also be zero.
+     * Don't turn that into an enabled TTL group on startup. */
+    return m > OFF || (m == TTL && (i > 4 || (i == 4 && !S->e_ttl))) ? OFF : m;
 }
 static u16 hue(unsigned i, int mono) {
     return mono ? WHITE : colors[i & 15];
@@ -155,6 +172,9 @@ static void clear_remote(unsigned i) {
     volatile struct Remote *d = &S->group[i];
     d->lamp = d->level = d->kelvin = d->power = d->jobs = d->anchor = 0;
     S->pending &= ~BIT(i);
+    S->follow &= ~BIT(i);
+    if (i == 4)
+        S->e_ttl = S->e_fec = 0;
 }
 static void init(void) {
     if (!S->ready) {
@@ -164,6 +184,7 @@ static void init(void) {
     if (S->identity != identity()) {
         for (unsigned i = 0; i < 16; i++)
             clear_remote(i);
+        S->routes = S->shot_routes = 0;
         S->identity = identity();
     }
 }
@@ -243,20 +264,34 @@ static int width(unsigned font, unsigned c) {
     u32 m[5] = {0};
     return FN(0x080361dc, int, u32, void *, unsigned, unsigned)(font, m, c, 0) ? m[1] & 65535 : 0;
 }
+/* Panel strings are firmware constants or decimal digits. LVGL's letter
+ * callback accepts a Unicode code point, not the individual UTF-8 bytes. */
+static unsigned next_char(const char **s) {
+    const u8 *p = (const u8 *)*s;
+    unsigned c = *p++;
+    if (c >= 0xe0) {
+        c = ((c & 15) << 12) | ((p[0] & 63) << 6) | (p[1] & 63);
+        p += 2;
+    } else if (c >= 0xc0)
+        c = ((c & 31) << 6) | (*p++ & 63);
+    *s = (const char *)p;
+    return c;
+}
 static int measure(unsigned font, const char *s) {
     int n = 0;
-    for (; *s; s++)
-        n += width(font, *s);
+    while (*s)
+        n += width(font, next_char(&s));
     return n;
 }
 static void write_at(void *ctx, int x, int y, unsigned font, u16 color, const char *s) {
     Ink ink = {font, ~0u, ~0u, color, {0}, 255, 0, 2, 4, {0}};
     void (*letter)(void *, Ink *, i16 *, unsigned) =
         *(void (**)(void *, Ink *, i16 *, unsigned))((u8 *)ctx + 32);
-    for (; *s; s++) {
+    while (*s) {
+        unsigned c = next_char(&s);
         i16 p[2] = {x, y};
-        letter(ctx, &ink, p, *s);
-        x += width(font, *s);
+        letter(ctx, &ink, p, c);
+        x += width(font, c);
     }
 }
 static void label(void *ctx, int cx, int cy, unsigned font, u16 color, const char *s) {
@@ -266,6 +301,10 @@ enum {
     SMALL = 0x0805ad10,
     NORMAL = 0x0805fcac,
     LARGE = 0x080b9964,
+    /* Additional glyphs are linked separately by families/v100_menu.py. */
+    CN_MENU = 0x080c6000,
+    CN_SMALL = 0x080ca000,
+    CN_POWER = 0x080cd000,
     NUM = 0x08064a64,
     BIG = 0x0806a448,
     GROUP_A = 0x080bf3c8,
@@ -318,15 +357,32 @@ static Cell cell(unsigned view, unsigned id) {
     if (id == 0)
         return (Cell){3, 3, 88, 99};
     if (id == 1)
-        return (Cell){94, 3, 58, 99};
-    if (id == 2)
+        return (Cell){97, 3, 58, 99};
+    if (id == POWER_VALUE)
         return (Cell){155, 3, 245, 99};
     if (id == 3)
-        return (Cell){403, 3, 74, 99};
-    unsigned k = id & 3;
-    static const u16 x[] = {3, 148, 216, 413};
-    static const u8 w[] = {139, 62, 191, 64};
-    return (Cell){x[k], 106 + 84 * ((int)(id >> 2) - 1), w[k], 78};
+        return (Cell){400, 3, 76, 99};
+    if (id >= LED_VALUE - 1) {
+        int y = id < CCT_VALUE - 1 ? 190 : 274;
+        unsigned center = id < CCT_VALUE - 1 ? LED_VALUE : CCT_VALUE;
+        if (id == center)
+            return (Cell){87, y, 306, 78};
+        return (Cell){id < center ? 3 : 399, y, 78, 78};
+    }
+    unsigned k = id - MODE_KEY;
+    static const u16 x[] = {3, 87, 171, 399};
+    static const u8 w[] = {78, 78, 222, 78};
+    return (Cell){x[k], 106, w[k], 78};
+}
+static int slider(unsigned id) {
+    return id == POWER_VALUE || id == ZOOM_VALUE || id == LED_VALUE || id == CCT_VALUE;
+}
+static int direction(unsigned id) {
+    if (id == 0 || id == MODE_KEY || slider(id))
+        return 0;
+    return id == POWER_VALUE - 1 || id == ZOOM_VALUE - 1 || id == LED_VALUE - 1 || id == CCT_VALUE - 1
+               ? -1
+               : 1;
 }
 static void panel_key(void *ctx, Cell r, unsigned id, u16 bg) {
     if (S->cursor == id || (S->pressed == id && !S->drag)) {
@@ -335,12 +391,12 @@ static void panel_key(void *ctx, Cell r, unsigned id, u16 bg) {
         r.y += 3;
         r.w -= 6;
         r.h -= 6;
-    }
+    } else if (bg == PANEL)
+        return;
     box(ctx, r.x, r.y, r.w, r.h, bg, 8);
 }
 static void paint_picker(void *ctx) {
     unsigned m = S->draft;
-    box(ctx, 0, 0, 480, 360, BLACK, 0);
     for (unsigned k = 0; k < 12; k++) {
         Cell r = cell(PICK, k);
         int x = r.x + r.w / 2, y = r.y + r.h / 2;
@@ -362,7 +418,9 @@ static void paint_picker(void *ctx) {
                 box(ctx, x + j - 2, y + j - 2, 5, 5, WHITE, 2);
                 box(ctx, x - j - 2, y + j - 2, 5, 5, WHITE, 2);
             }
-        } else
+        } else if (CHINESE)
+            label(ctx, x, y, NORMAL, WHITE, "确定");
+        else
             label(ctx, x, y, LARGE, WHITE, "OK");
     }
 }
@@ -373,20 +431,29 @@ static unsigned output(unsigned i) {
 }
 static int remote_max(void);
 static void paint_power(void *ctx, int x, int y, unsigned i, int large) {
-    unsigned m = *mode(i), v = output(i);
+    unsigned m = flash_mode(i), v = output(i);
     char a[12], b[10];
     if (m == OFF) {
-        label(ctx, x, y, large ? BIG : NUM, WHITE, "OFF");
+        if (CHINESE)
+            label(ctx, x, y, large ? CN_POWER : LARGE, WHITE, "关闭");
+        else
+            label(ctx, x, y, large ? BIG : NUM, WHITE, "OFF");
         return;
     }
     if (m == TTL) {
-        int t = (int8_t)B(0x20000541u + i);
+        int t = (int8_t)*compensation(i);
         unsigned mag = ((t < 0 ? -t : t) * 10 + 3) / 6;
         char *s = a;
         s = decimal(s, mag / 10);
         *s++ = '.';
         decimal(s, mag % 10);
-        unsigned f = large ? BIG : NUM;
+        if (!large) {
+            /* Match the sign, number and color of the adjacent native TTL row. */
+            label(ctx, x - 39, y, SMALL, 0x07e0, t > 0 ? "-" : "+");
+            label(ctx, x + 6, y + 1, NUM, 0x07e0, a);
+            return;
+        }
+        unsigned f = BIG;
         if (t) {
             int left = x - measure(f, a) / 2;
             sign(ctx, left, y, t < 0, ACCENT);
@@ -421,32 +488,34 @@ static void paint_detail(void *ctx) {
     if (i >= 16)
         return;
     const volatile struct Remote *r = &S->group[i];
-    unsigned m = *mode(i), z = zoom_index(i), pct = r->level, k = r->kelvin;
-    box(ctx, 0, 0, 480, 360, RGB(0x141414), 0);
-    for (unsigned id = 0; id < 16; id++) {
+    unsigned m = flash_mode(i), z = zoom_index(i), pct = r->level, k = r->kelvin;
+    int cn = CHINESE;
+    for (unsigned id = 0; id < DETAIL_KEYS; id++) {
         Cell c = cell(DETAIL, id);
         int x = c.x + c.w / 2, y = c.y + c.h / 2;
-        u16 bg = id < 4 ? RGB(0x141414) : CARD;
+        u16 bg = id < 4 ? PANEL : CARD;
         panel_key(ctx, c, id, bg);
         if (!id) {
             back(ctx, 14, y);
             identifier(ctx, 60, y, i, 1, S->mono, 0);
-        } else if ((id & 3) == 1 || (id & 3) == 3) {
-            sign(ctx, x, y - (id < 4 ? 6 : 0), (id & 3) == 3, id < 4 && m == OFF ? GRAY : WHITE);
-        } else if (id == 2) {
+        } else if (direction(id)) {
+            sign(ctx, x, y - (id < 4 ? 6 : 0), direction(id) > 0, id < 4 && m == OFF ? GRAY : WHITE);
+        } else if (id == POWER_VALUE) {
             paint_power(ctx, x, y - 8, i, 1);
             int max = m == MANUAL ? remote_max() : 36;
             int value = m == OFF      ? -1
                         : m == MANUAL ? max - (int)output(i)
-                                      : 18 - (int8_t)B(0x20000541u + i);
+                                      : 18 - (int8_t)*compensation(i);
             line(ctx, c.x + 6, y + 34, c.w - 12, value, max, m == TTL ? ACCENT : WHITE, 0);
-        } else if (id == 4) {
-            label(ctx, x, y, LARGE, m == TTL ? ACCENT : WHITE,
-                  m == TTL      ? "TTL"
-                  : m == MANUAL ? "M"
-                                : "OFF");
-        } else if (id == 6) {
-            label(ctx, x, y - 18, SMALL, DIM, "ZOOM");
+        } else if (id == MODE_KEY) {
+            if (m == TTL)
+                label(ctx, x, y, LARGE, ACCENT, "TTL");
+            else if (m == MANUAL)
+                label(ctx, x, y, cn ? CN_MENU : LARGE, WHITE, cn ? "手动" : "M");
+            else
+                label(ctx, x, y, LARGE, WHITE, cn ? "关闭" : "OFF");
+        } else if (id == ZOOM_VALUE) {
+            label(ctx, x, y - 18, SMALL, DIM, cn ? "变焦" : "ZOOM");
             char s[10] = "AUTO";
             if (z) {
                 char *p = decimal(s, stops[z]);
@@ -454,21 +523,21 @@ static void paint_detail(void *ctx) {
                 *p++ = 'm';
                 *p = 0;
             }
-            label(ctx, x, y + 11, LARGE, WHITE, s);
-        } else if (id == 8) {
-            label(ctx, x, y, NORMAL, r->lamp == DARK ? DIM : WHITE, "LED");
-        } else if (id == 10) {
+            label(ctx, x, y + 11, LARGE, WHITE, cn && !z ? "自动" : s);
+        } else if (id == LED_VALUE) {
             char s[8] = "--%";
             if (r->lamp == FREE) {
                 char *p = decimal(s, pct);
                 *p++ = '%';
                 *p = 0;
             }
-            label(ctx, x, y - 6, LARGE, WHITE, r->lamp == DARK ? "OFF" : r->lamp == PROP ? "PROP" : s);
+            label(ctx, c.x + (cn ? 47 : 40), y - 6, SMALL, DIM, cn ? "造型灯" : "LED");
+            if (r->lamp == PROP)
+                label(ctx, x, y - 6, cn ? CN_MENU : LARGE, WHITE, cn ? "跟随" : "PROP");
+            else
+                label(ctx, x, y - 6, LARGE, WHITE, r->lamp == DARK ? (cn ? "关闭" : "OFF") : s);
             line(ctx, c.x + 15, y + 23, c.w - 30, r->lamp == FREE ? (int)pct - 10 : -1, 90, WHITE, 1);
-        } else if (id == 12) {
-            label(ctx, x, y, NORMAL, WHITE, "CCT");
-        } else if (id == 14) {
+        } else if (id == CCT_VALUE) {
             char s[10] = "-- K";
             if (k) {
                 char *p = decimal(s, k * 100);
@@ -476,6 +545,7 @@ static void paint_detail(void *ctx) {
                 *p++ = 'K';
                 *p = 0;
             }
+            label(ctx, c.x + (cn ? 47 : 40), y - 6, cn ? CN_SMALL : SMALL, DIM, cn ? "色温" : "CCT");
             label(ctx, x, y - 6, LARGE, WHITE, s);
             line(ctx, c.x + 15, y + 23, c.w - 30, k ? (int)k - 28 : -1, 32, WHITE, 1);
         }
@@ -502,6 +572,121 @@ static void emit(unsigned i, unsigned cmd, unsigned val) {
     FN(0x08014c50, void, int, unsigned, unsigned)(address, cmd, val);
     FN(0x08025114, void, unsigned)(500);
 }
+static int sender(void) {
+    return TX && !MULTI && S->ready && S->identity == identity();
+}
+static int metered(unsigned i) {
+    return (S->mask & BIT(i)) && flash_mode(i) == TTL;
+}
+/* RC9 maps all non-manual E values to BC FF. Give TTL its own entry in
+ * its existing cache. FF is OFF and FE means invalid. Leave F..9 alone. */
+__attribute__((used, noinline)) static int sync_e(unsigned full, volatile u8 *cache) {
+    if (!sender() || !metered(4))
+        return 0;
+    if (full || *cache != 0xfd) {
+        emit(4, 0xb1, 0);
+        *cache = 0xfd;
+    }
+    return 1;
+}
+__attribute__((naked)) void gr_sync_e(void) {
+    __asm__ volatile("cmp r1,#0\n bne 1f\n push {r0-r3,r12,lr}\n mov r0,r4\n mov r1,r5\n"
+                     "bl sync_e\n cmp r0,#0\n pop {r0-r3,r12,lr}\n bne 2f\n"
+                     "1: ldr pc,=0x080bde65\n 2: bx lr\n .ltorg");
+}
+/* The Sony preflash loop has three external metering slots. Keep A-C's
+ * native TTL assignments, prefer idle slots for D/E, then borrow a manual
+ * slot in the outgoing camera packet ONLY. More than three TTL groups
+ * share camera readings, with separate RF addresses and FEC per light.
+ * One pair of bits per added group: zero = absent, 1..3 = A..C reading. */
+static unsigned assign_slot(unsigned used, unsigned group) {
+    for (unsigned pass = 0; pass < 2; pass++)
+        for (unsigned j = 0; j < 3; j++)
+            if (!(used & BIT(j)) && (pass || *mode(j) == OFF))
+                return j;
+    return group - 3;
+}
+__attribute__((used, noinline)) static void request_metering(u8 *packet) {
+    unsigned routes = 0;
+    if (sender() && (packet[2] & 15) <= 1) {
+        unsigned used = 0;
+        for (unsigned j = 0; j < 3; j++)
+            if (metered(j))
+                used |= BIT(j);
+        for (unsigned i = 3; i <= 4; i++) {
+            if (!metered(i))
+                continue;
+            unsigned j = assign_slot(used, i);
+            routes |= (j + 1) << ((i - 3) * 2);
+            if (!(used & BIT(j))) {
+                packet[15 + j * 2] = TTL;
+                packet[16 + j * 2] = FN(0x0800e994, u8, unsigned)(*compensation(i));
+                packet[9] |= BIT(j + 1);
+                used |= BIT(j);
+            }
+            packet[2] &= 0xf0;
+            if (i == 3) {
+                packet[9] &= ~BIT(4);
+                packet[21] = OFF;
+                packet[22] = limit(*power(3), 0, 80);
+            }
+        }
+    }
+    S->routes = routes;
+}
+__attribute__((naked)) void gr_shoe(void) {
+    /* Reproduce the loop increment. On the last row, r8 is the 24-byte
+     * packet before the existing Sony guard and checksum. */
+    __asm__ volatile("adds r0,r3,#1\n uxtb r3,r0\n cmp r3,#5\n bne 1f\n"
+                     "push {r0-r3,r12,lr}\n mov r0,r8\n bl request_metering\n pop {r0-r3,r12,lr}\n"
+                     "1: ldr pc,=0x080191bb\n .ltorg");
+}
+__attribute__((used, noinline)) static int extra_preflash(void) {
+    unsigned routes = sender() && B(0x20000426) == 3 ? S->routes : 0;
+    for (unsigned i = 3; i <= 4; i++) {
+        unsigned mask = 3u << ((i - 3) * 2);
+        if (!(routes & mask))
+            continue;
+        if (!metered(i)) {
+            routes &= ~mask;
+            continue;
+        }
+        FN(0x08014c50, void, unsigned, unsigned, unsigned)(i + 1, 0xb1, 0);
+        FN(0x08025114, void, unsigned)(200);
+    }
+    S->shot_routes = routes;
+    return routes != 0;
+}
+__attribute__((naked)) void gr_preflash(void) {
+    __asm__ volatile("push {r0-r3,r12,lr}\n bl extra_preflash\n cmp r0,#0\n"
+                     "pop {r0-r3,r12,lr}\n it ne\n movne r5,#1\n"
+                     "ldrb.w r0,[r9,#10]\n ldr pc,=0x08019925\n .ltorg");
+}
+__attribute__((used, noinline)) static int extra_exposure(void) {
+    unsigned routes = S->shot_routes ? S->shot_routes : S->routes;
+    S->shot_routes = 0;
+    if (!routes || !sender() || B(0x20000426) != 3)
+        return 0;
+    for (unsigned i = 3; i <= 4; i++) {
+        unsigned slot = (routes >> ((i - 3) * 2)) & 3;
+        if (!slot || !metered(i))
+            continue;
+        unsigned raw = B(0x20000565u + slot);
+        unsigned corrected = FN(0x08008790, u8, unsigned, unsigned)(raw, *compensation(i));
+        /* Same B9 / optional direct-EV encoder as A..C, including HSS. */
+        FN(0x080bcc08, void, unsigned, unsigned, unsigned)(i + 1, 0xb9, corrected);
+        FN(0x08025114, void, unsigned)(200);
+    }
+    return (routes & 3) && metered(3);
+}
+__attribute__((naked)) void gr_exposure(void) {
+    /* Finish A-C first. Skip the native D iteration only if D has already
+     * been sent with its metered reading. Keep manual D and Multi intact. */
+    __asm__ volatile("adds r0,r5,#1\n uxtb r5,r0\n cmp r5,#3\n bne 1f\n"
+                     "push {r0-r3,r12,lr}\n bl extra_exposure\n cmp r0,#0\n"
+                     "pop {r0-r3,r12,lr}\n it ne\n movne r5,#4\n"
+                     "1: ldr pc,=0x08019b19\n .ltorg");
+}
 __attribute__((used, noinline)) static void format_frame(unsigned wire, unsigned cmd, unsigned val,
                                                          volatile u8 *frame) {
     if (!S->ready || !TX || MULTI || wire >= 16 || S->identity != identity())
@@ -511,8 +696,16 @@ __attribute__((used, noinline)) static void format_frame(unsigned wire, unsigned
     if (cmd == 0xbc && val != 255 && val == l->anchor && l->power && *mode(i) == MANUAL &&
         *power(i) == val && (S->mask & BIT(i)))
         frame[3] = l->power;
-    if (cmd == 0xd1 && l->lamp == FREE && val == ((l->level + 5u) / 10) * 10)
-        frame[3] = l->level;
+    if (cmd == 0xd1 && val == ((l->level + 5u) / 10) * 10) {
+        if (l->lamp == FREE)
+            frame[3] = l->level;
+        else if (l->lamp == PROP) {
+            /* RC9 resends a rounded D1 after D3 ON. A brightness command
+             * would immediately switch the receiver out of PROP again. */
+            frame[2] = 0xd6;
+            frame[3] = 1;
+        }
+    }
 }
 __attribute__((naked)) void gr_wire(void) {
     __asm__ volatile("push {r0-r3,r12,lr}\n bl format_frame\n pop {r0-r3,r12,lr}\n"
@@ -571,14 +764,25 @@ __attribute__((naked)) void gr_deferred(void) {
                      "ldr r12,=0x0809dc55\n bx r12\n .ltorg");
 }
 static void set_mode(unsigned i, unsigned m) {
-    if (i > 3 && m == TTL)
+    if (i > 4 && m == TTL)
         m = MANUAL;
+    if (i == 4)
+        S->e_ttl = m == TTL;
+    if (i <= 4)
+        S->routes = 0;
     *mode(i) = m;
-    if (i < 4)
+    if (i < 4) {
         B(0x20000557u + i) = m != OFF;
-    if (m != MANUAL)
-        S->group[i].power = 0;
+        if (m != OFF)
+            B(0x2000042a) |= BIT(i + 1);
+        else
+            B(0x2000042a) &= ~BIT(i + 1);
+    }
     SAVE = 1;
+}
+static void cycle_mode(unsigned i) {
+    unsigned m = flash_mode(i);
+    set_mode(i, m == OFF ? TTL : m == TTL ? MANUAL : OFF);
 }
 static void set_power(unsigned i, int n) {
     volatile struct Remote *l = &S->group[i];
@@ -599,19 +803,18 @@ static int remote_max(void) {
     int max = FN(0x0807f7b6, int, void)();
     return max == 100 ? 130 : max;
 }
-static void flash_step(unsigned i, int dir, int pos, int fast) {
-    unsigned m = *mode(i);
-    if (m == TTL && i < 4) {
-        volatile u8 *fec = (volatile u8 *)(0x20000541u + i);
-        *fec = pos >= 0 ? 18 - 2 * ((pos * 18 + 50) / 100)
-                        : FN(0x0801d8c4, u8, int, unsigned)(dir < 0, *fec);
+/* A nonnegative tick is already quantized to this control's own steps. */
+static void flash_step(unsigned i, int dir, int tick, int fast) {
+    unsigned m = flash_mode(i);
+    if (m == TTL) {
+        volatile u8 *fec = compensation(i);
+        *fec = tick >= 0 ? 18 - 2 * tick : FN(0x0801d8c4, u8, int, unsigned)(dir < 0, *fec);
         SAVE = 1;
     } else if (m == MANUAL) {
         int v = output(i), max = remote_max();
-        if (pos >= 0) {
-            v = B(0x2000005a) ? thirds(((100 - pos) * (max * 3 / 10) + 50) / 100)
-                              : ((100 - pos) * max + 50) / 100;
-        } else if (fast)
+        if (tick >= 0)
+            v = B(0x2000005a) ? thirds(max * 3 / 10 - tick) : max - tick;
+        else if (fast)
             v -= dir * 10;
         else if (B(0x2000005a)) {
             int m = v % 10;
@@ -624,52 +827,56 @@ static void flash_step(unsigned i, int dir, int pos, int fast) {
         set_power(i, limit(v, 0, max));
     }
 }
-static void change(unsigned id, int dir, int pos, int fast) {
+static void change(unsigned id, int dir, int tick, int fast) {
     unsigned i = S->index;
     if (i >= 16 || !(S->mask & BIT(i)) || !live())
         return;
     volatile struct Remote *l = &S->group[i];
     unsigned irq = lock();
     if (id < 4) {
-        if (dir || pos >= 0)
-            flash_step(i, dir, pos, fast);
-    } else if (id == 4) {
-        unsigned m = *mode(i);
-        set_mode(i, m == OFF ? TTL : m == TTL ? MANUAL : OFF);
-    } else if (id < 8) {
+        if (dir || tick >= 0)
+            flash_step(i, dir, tick, fast);
+    } else if (id == MODE_KEY) {
+        cycle_mode(i);
+    } else if (id <= ZOOM_VALUE + 1) {
         int n = zoom_index(i);
-        n = pos >= 0 ? (pos * 9 + 50) / 100 : dir ? limit(n + dir, 0, 9) : n ? 0 : 1;
+        n = tick >= 0 ? tick : dir ? limit(n + dir, 0, 9) : n ? 0 : 1;
         FN(0x080bcda0, int, unsigned, unsigned)(i, n);
         changed(i, ZOOM);
-    } else if (id < 12) {
+    } else if (id <= LED_VALUE + 1) {
         unsigned m = l->lamp;
         int v = l->level ? l->level : 10;
-        if (id == 8)
-            l->lamp = m >= FREE ? DARK : FREE;
-        else if (pos >= 0 || dir) {
-            v = pos >= 0    ? 10 + (pos * 90 + 50) / 100
-                : m == FREE ? limit(v + dir * (fast ? 5 : 1), 10, 100)
-                            : v;
+        if (tick >= 0 || dir) {
+            v = tick >= 0 ? 10 + tick : m == FREE ? limit(v + dir * (fast ? 5 : 1), 10, 100) : v;
             l->lamp = FREE;
-        } else
-            l->lamp = m == FREE ? PROP : FREE;
+        } else if (fast)
+            l->lamp = m == PROP ? FREE : PROP;
+        else
+            l->lamp = m >= FREE ? DARK : (S->follow & BIT(i)) ? PROP : FREE;
+        if (l->lamp == PROP)
+            S->follow |= BIT(i);
+        else if (l->lamp == FREE)
+            S->follow &= ~BIT(i);
         l->level = v;
         FN(0x080819a8, int, unsigned, unsigned)(i, l->lamp == DARK ? 0 : (v + 5) / 10);
         changed(i, LAMP);
     } else {
         int k = l->kelvin;
-        if (pos >= 0)
-            k = 28 + (pos * 32 + 50) / 100;
+        if (tick >= 0)
+            k = 28 + tick;
         else if (dir)
             k = k ? limit(k + dir * (fast ? 5 : 1), 28, 60) : 42;
-        else
-            k = k < 42 ? 42 : k < 56 ? 56 : k < 60 ? 60 : 28;
         l->kelvin = k;
         changed(i, TEMP);
     }
     unlock(irq);
-    invalidate(S->panel);
-    invalidate(child(LIST, i + 1));
+    if (tick >= 0) {
+        /* lv_obj_invalidate_area. The list is covered until close_panel. */
+        Cell c = cell(DETAIL, id);
+        Box rect = {0, c.y, 479, c.y + c.h - 1};
+        FN(0x0803cd84, void, Obj, const Box *)(S->panel, &rect);
+    } else
+        invalidate(S->panel);
 }
 static void project(int reveal) {
     unsigned n = 1, mark = 0;
@@ -778,20 +985,49 @@ static void activate(unsigned id) {
             close_panel();
             return;
         }
-        int dir = (id & 3) == 1 ? -1 : (id & 3) == 3 ? 1 : 0;
-        change(id, dir, -1, 0);
+        if (id == CCT_VALUE)
+            return;
+        if (id == POWER_VALUE)
+            id = MODE_KEY;
+        change(id, direction(id), -1, 0);
     }
 }
 static int distance(int v) {
     return v < 0 ? -v : v;
 }
 static unsigned hit(unsigned view, int x, int y) {
-    for (unsigned j = 0; j < (view == PICK ? 12u : 16u); j++) {
+    for (unsigned j = 0; j < (view == PICK ? 12u : DETAIL_KEYS); j++) {
         Cell c = cell(view, j);
         if (x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h)
             return j;
     }
     return NONE;
+}
+/* The tiny gaps next to the tracks, especially the bottom of CCT, can
+ * start a drag but must never produce a tap or press an adjacent button. */
+static unsigned track_at(int x, int y) {
+    unsigned id = y < 104 ? POWER_VALUE : y < 187 ? ZOOM_VALUE : y < 271 ? LED_VALUE : CCT_VALUE;
+    Cell c = cell(DETAIL, id);
+    return x >= c.x - 6 && x < c.x + c.w + 6 ? id : NONE;
+}
+static void track(unsigned id, int x) {
+    unsigned i = S->index;
+    if (i >= 16)
+        return;
+    Cell c = cell(DETAIL, id);
+    int pad = id == POWER_VALUE ? 6 : 15, width = c.w - 2 * pad;
+    int steps = id == ZOOM_VALUE ? 9 : id == LED_VALUE ? 90 : 32;
+    if (id == POWER_VALUE) {
+        steps = flash_mode(i) == TTL ? 18 : remote_max();
+        if (*mode(i) == MANUAL && B(0x2000005a))
+            steps = steps * 3 / 10;
+    }
+    int tick = (limit(x - c.x - pad, 0, width) * steps + width / 2) / width;
+    if (S->drag == TRACKING && S->last_tick == tick)
+        return;
+    S->last_tick = tick;
+    S->drag = TRACKING;
+    change(id, 0, tick, 0);
 }
 static void panel_event(Event *e) {
     if (e->current != S->panel || e->target != e->current)
@@ -820,7 +1056,11 @@ static void panel_event(Event *e) {
         S->pressed = hit(v, x, y);
         S->cursor = NONE;
         S->editing = 0;
-        S->drag = 0;
+        S->drag = TAP;
+        if (S->pressed == NONE && v == DETAIL) {
+            S->pressed = track_at(x, y);
+            S->drag = NO_TAP;
+        }
         S->x = x;
         S->y = y;
         invalidate(e->current);
@@ -829,33 +1069,44 @@ static void panel_event(Event *e) {
     unsigned id = S->pressed;
     if (id == NONE)
         return;
-    int same = hit(v, x, y) == id;
     if (code == LOST) {
         S->pressed = NONE;
+        S->drag = TAP;
         invalidate(e->current);
         return;
     }
+    int same = hit(v, x, y) == id;
+    int is_slider = v == DETAIL && slider(id);
     if (code == PRESSING || code == RELEASE) {
         int dx = distance(x - S->x), dy = distance(y - S->y);
-        if (dy > 30 || (!(v == DETAIL && (id & 3) == 2) && !same))
-            S->drag = 2;
-        if (!S->drag && dx >= 7 && v == DETAIL && (id & 3) == 2)
-            S->drag = 1;
-        if (S->drag == 1) {
-            Cell c = cell(v, id);
-            int pad = id == 2 ? 6 : 15;
-            int pos = limit(((x - c.x - pad) * 100 + (c.w - 2 * pad) / 2) / (c.w - 2 * pad), 0, 100);
-            change(id, 0, pos, 0);
-        }
+        /* Capture the original row through release. Vertical drift rules
+         * out a tap, but cannot cancel a horizontal adjustment. */
+        if (is_slider) {
+            if (S->drag != HELD && (S->drag == TRACKING || dx >= 7))
+                track(id, x);
+            else if (S->drag == TAP && (dy > 12 || !same))
+                S->drag = NO_TAP;
+        } else if (dy > 30 || !same)
+            S->drag = NO_TAP;
         if (code == RELEASE) {
             S->pressed = NONE;
-            invalidate(e->current);
-            if (!S->drag && same)
+            if (S->drag != TRACKING)
+                invalidate(e->current);
+            if (S->drag == TAP && same)
                 activate(id);
         }
-    } else if ((code == LONG || code == REPEAT) && v == DETAIL && (id & 1) && same && S->drag != 2) {
-        S->drag = 3;
-        change(id, (id & 3) == 1 ? -1 : 1, -1, 1);
+    } else if (code == REPEAT && v == DETAIL && (id == POWER_VALUE || id == MODE_KEY) && same &&
+               S->drag == TAP) {
+        /* V1.06 switches on the first long-press repeat. Consume release. */
+        S->drag = HELD;
+        activate(id);
+    } else if (code == LONG && v == DETAIL && id == LED_VALUE && same && S->drag == TAP) {
+        S->drag = HELD;
+        change(id, 0, -1, 1);
+    } else if ((code == LONG || code == REPEAT) && v == DETAIL && direction(id) && same &&
+               S->drag != NO_TAP) {
+        S->drag = HELD;
+        change(id, direction(id), -1, 1);
     }
 }
 static void open_panel(unsigned view, unsigned i) {
@@ -868,6 +1119,10 @@ static void open_panel(unsigned view, unsigned i) {
         destroy(o);
         return;
     }
+    /* An opaque LVGL surface skips repainting the native list and status
+     * bar behind every frame. A full-screen box in POST is too late. */
+    FN(0x0803e756, void, Obj, unsigned, unsigned)(o, view == PICK ? BLACK : PANEL, 0);
+    FN(0x0803e76e, void, Obj, unsigned, unsigned)(o, 255, 0);
     S->pressed = S->cursor = NONE;
     S->editing = S->drag = S->opening = S->held = 0;
     S->slider = 0;
@@ -914,9 +1169,25 @@ static void list_event(Event *e) {
         int y = (i16)H((u32)row + 22);
         if (y >= 296 || y + 82 <= 42)
             continue;
+        if (i == 4 && metered(i)) {
+            /* RC9 compact rows only know M and OFF. Draw E's exposure
+             * compensation over its OFF placeholder, inside the focus ring. */
+            box(e->param, 2, y + 2, 44, 78, RGB(0x505051), 0);
+            write_at(e->param, 14, y + 23, 0x0806ad4c, RGB(0xcbcbcb), "E");
+            box(e->param, 18, y + 62, 14, 4, hue(i, S->mono), 0);
+            box(e->param, 46, y + 2, 432, 78, RGB(0x282829), 0);
+            sign(e->param, 92, y + 41, 0, WHITE);
+            sign(e->param, 432, y + 41, 1, WHITE);
+            paint_power(e->param, 251, y + 40, i, 0);
+            int on = (H((u32)row + 32) & 2) != 0;
+            int span = (18 - (int8_t)S->e_fec) * 432 / 36;
+            box(e->param, 46, y + 72, span, 8, on ? RGB(0xffa500) : RGB(0x393939), 0);
+            continue;
+        }
         if (S->mono)
             box(e->param, 18, y + 62, 14, 4, WHITE, 1);
-        if (S->group[i].power && output(i) > 100 && *mode(i) == MANUAL) {
+        if ((CHINESE && flash_mode(i) == OFF) ||
+            (S->group[i].power && output(i) > 100 && *mode(i) == MANUAL)) {
             box(e->param, 119, y + 6, 284, 60, RGB(0x282829), 0);
             paint_power(e->param, 251, y + 40, i, 0);
         }
@@ -936,7 +1207,7 @@ __attribute__((used, noinline)) static void mount(void) {
     /* Keep enabled rows from an old preset accessible. A later OK
      * explicitly retires any legacy numeric groups no longer offered. */
     for (unsigned i = 0; i < 16; i++)
-        if (*mode(i) == MANUAL || (i < 4 && *mode(i) == TTL))
+        if (flash_mode(i) != OFF)
             S->mask |= BIT(i);
     Obj o = surface(LIST, 17 * PITCH, 82);
     if (!o)
@@ -956,8 +1227,7 @@ __attribute__((naked)) void gr_mount(void) {
                      "ldr r12,=0x080bd40d\n bx r12\n .ltorg");
 }
 Obj gr_list_target(Obj root, int fallback) {
-    /* The KEY/AR/optical buttons move the original list past child
-     * #13. Resolve it by ownership before RC9 attaches its handlers. */
+    /* Resolve the list by ownership, independent of the status bar layout. */
     Obj list = LIST;
     if (TX && !MULTI && list && root == SCREEN && PTR((u32)list + 4) == root)
         return list;
@@ -987,8 +1257,8 @@ static unsigned row_of(Obj obj) {
     return NONE;
 }
 static int extended_step(unsigned i, int dim) {
-    if (i >= 16 || *mode(i) != MANUAL || *power(i) != 100 || remote_max() != 130 ||
-        (!dim && !S->group[i].power))
+    if (!(i == 4 && metered(i)) && (i >= 16 || *mode(i) != MANUAL || *power(i) != 100 ||
+                                    remote_max() != 130 || (!dim && !S->group[i].power)))
         return 0;
     unsigned irq = lock();
     flash_step(i, dim ? -1 : 1, -1, 0);
@@ -1001,17 +1271,31 @@ static int extended_step(unsigned i, int dim) {
  * to the native power tables. Keep every other slider on its old path. */
 static int extended_drag(Obj obj) {
     unsigned i = S->selected;
-    if (i >= 16 || !(S->mask & BIT(i)) || *mode(i) != MANUAL || remote_max() != 130)
+    int e_ttl = i == 4 && metered(i);
+    if (i >= 16 || !(S->mask & BIT(i)) || (!e_ttl && (*mode(i) != MANUAL || remote_max() != 130)))
         return 0;
     const Pointer *p = TOUCH;
     if (!p)
         return 0;
-    if (distance(p->x - S->x) < 7 && S->opening == 1)
+    if (S->opening == SWITCHED || S->opening == LONG_PENDING)
         return 1;
-    if (distance(p->y - S->y) > distance(p->x - S->x) && S->opening != 3)
+    if (distance(p->x - S->x) < 7 && S->opening == OPEN_PENDING)
         return 1;
-    S->opening = 3;
+    if (distance(p->y - S->y) > distance(p->x - S->x) && S->opening != SWIPING)
+        return 1;
+    S->opening = SWIPING;
     int dx = p->x - S->x;
+    if (e_ttl) {
+        int delta = (distance(dx) * 18 + 215) / 430;
+        int value = limit((int8_t)S->start + (dx < 0 ? delta : -delta) * 2, -18, 18);
+        if (value != (int8_t)S->e_fec) {
+            S->e_fec = value;
+            Obj row = PTR((u32)obj + 4);
+            focus(row);
+            invalidate(row);
+        }
+        return 1;
+    }
     int inc = (distance(dx) * (S->step ? 30 : 100) + 215) / 430;
     int start = S->start;
     if (S->step)
@@ -1046,25 +1330,49 @@ int gr_event(Obj obj, unsigned event, void *param) {
                         S->x = p->x;
                         S->y = p->y;
                         S->selected = i;
-                        S->opening = 1;
-                        if (*mode(i) == MANUAL && *power(i) == 100 && remote_max() == 130 &&
+                        S->opening = OPEN_PENDING;
+                        int e_ttl = i == 4 && metered(i);
+                        if ((e_ttl ||
+                             (*mode(i) == MANUAL && *power(i) == 100 && remote_max() == 130)) &&
                             W((u32)obj) == 0x080bc3c4) {
                             S->slider = obj;
-                            S->start = output(i);
+                            S->start = e_ttl ? S->e_fec : output(i);
                             S->step = B(0x2000005a);
                         }
                     }
                 }
             } else if (S->opening) {
+                if (event == PRESSING && obj == S->slider && S->selected == 4 && metered(4))
+                    extended_drag(obj);
                 if (event == LOST || event == RELEASE)
                     S->slider = 0;
-                if (S->opening == 1 && (event == LOST || event == LONG || event == REPEAT ||
-                                        distance(p->x - S->x) > 7 || distance(p->y - S->y) > 7))
-                    S->opening = 2;
+                if ((S->opening == OPEN_PENDING || S->opening == LONG_PENDING) &&
+                    (event == LOST || distance(p->x - S->x) >= 7 || distance(p->y - S->y) > 7))
+                    S->opening = MOVED;
+                if (event == LONG || event == REPEAT) {
+                    unsigned i = S->selected;
+                    if (event == LONG && S->opening == OPEN_PENDING)
+                        S->opening = LONG_PENDING;
+                    /* A-C already switch on the first repeat. D through 3
+                     * need the same action, respecting the group's limits. */
+                    if (i >= 3 && i < 16 && row_of(obj) == i) {
+                        if (event == REPEAT && S->opening == LONG_PENDING) {
+                            S->opening = SWITCHED;
+                            S->slider = 0;
+                            unsigned irq = lock();
+                            cycle_mode(i);
+                            unlock(irq);
+                            Obj row = child(LIST, i + 1);
+                            focus(row);
+                            invalidate(row);
+                        }
+                        return 1;
+                    }
+                }
                 if (event == SHORT) {
                     unsigned i = S->selected;
-                    int open = S->opening == 1 && row_of(obj) == i;
-                    S->opening = 0;
+                    int open = S->opening == OPEN_PENDING && row_of(obj) == i;
+                    S->opening = IDLE;
                     if (open) {
                         focus(child(LIST, i + 1));
                         open_panel(DETAIL, i);
@@ -1117,7 +1425,7 @@ void gr_encoder(Obj driver, u8 *data) {
     *(i16 *)(data + 12) = 0;
     data[14] = 0;
     if (delta) {
-        int id = S->cursor, n = S->view == PICK ? 12 : 16;
+        int id = S->cursor, n = S->view == PICK ? 12 : DETAIL_KEYS;
         if (S->editing && id < n) {
             int dir = delta > 0 ? 1 : -1;
             for (int j = 0; j < limit(distance(delta), 1, 10); j++)
@@ -1135,7 +1443,7 @@ void gr_encoder(Obj driver, u8 *data) {
             S->cursor = S->view == PICK ? 0 : 2;
             S->editing = S->view == DETAIL;
             invalidate(S->panel);
-        } else if (S->view == DETAIL && (id & 3) == 2) {
+        } else if (S->view == DETAIL && slider(id)) {
             S->editing ^= 1;
             invalidate(S->panel);
         } else
@@ -1153,6 +1461,8 @@ __attribute__((used, noinline)) static void foreground(void) {
         return;
     if (S->identity != identity())
         init();
+    if (*mode(4) != TTL)
+        S->e_ttl = 0;
     if (S->view && B(0x1000fe82) == 1) {
         B(0x1000fe82) = 0;
         close_panel();
@@ -1160,9 +1470,9 @@ __attribute__((used, noinline)) static void foreground(void) {
     unsigned mask = S->mask;
     for (unsigned i = 0; i < 16; i++) {
         volatile struct Remote *l = &S->group[i];
-        if (l->power && (*mode(i) != MANUAL || *power(i) != l->anchor))
+        if (l->power && (*power(i) != l->anchor || remote_max() != 130))
             l->power = 0;
-        if (*mode(i) == MANUAL || (i < 4 && *mode(i) == TTL))
+        if (flash_mode(i) != OFF)
             mask |= BIT(i);
     }
     if (mask != S->mask) {

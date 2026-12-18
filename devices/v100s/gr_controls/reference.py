@@ -125,10 +125,10 @@ def compare(x3_image, image, tiles):
     for i in tiles:
         q.open(i)
         q.tap(72, 142)  # OFF to TTL or M
-        if i < 4:
+        if i < 5:
             q.tap(72, 142)  # TTL to M
         q.drag(265, 45, 158, 45)
-        q.drag(340, 220, 276, 220)
+        q.drag(340, 220, 179, 220)
         q.tap(440, 311)
         for _ in range(7):
             q.tap(438, 145)

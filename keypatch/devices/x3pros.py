@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Godox X3 Pro S（Sony 热靴）引闪器 V1.11 —— 私有密钥 + 独立 KEY Mode + 抗重放 + 常亮灯专业引擎 + 索尼原厂 ADI/P-TTL 双 MCU 补丁模块。
+"""Godox X3 Pro S（Sony 热靴）引闪器 V1.11 —— 私有密钥 + 独立 KEY Mode + 抗重放 + 常亮灯专业引擎 + Sony ADI/P-TTL 双 MCU 补丁模块。
 
 基于 `keypatch/families/x3pro_family.py` 与 `keypatch/x3pro_native_ttl.py`：
 - 默认 `mode="keybtn"` + `native_ttl=True`：100% 复用 `x3pro_family` 全部能力（独立第 15 项「锁频模式 / KEY Mode」
-  与独立第 16 项「TTL协议 / TTL Protocol」神牛原版 / 索尼原厂实时切换 + 掉电持久化 `0x20000E11` + 异步热推 `0xA0`，
-  100% 保留原厂「引闪距离 / Trigger Dist」、选框内独立「抗重放」3 层 SPECK-64/128 保护、
+  与独立第 16 项「TTL协议 / TTL Protocol」Godox / Sony实时切换 + 掉电持久化 `0x20000E11` + 异步热推 `0xA0`，
+  100% 保留原版「引闪距离 / Trigger Dist」、选框内独立「抗重放」3 层 SPECK-64/128 保护、
   主屏金黄 KEY 徽标、版本号 `v9.1.2`、1/1024..1/8192 动态缩放、常亮灯管理与 `x3pro_led_prog` 四合一引擎）；
 - 内存严格分区零重叠：keypatch `0x081CA000..0x081CFFFF`、led_prog `0x081D0000..0x081E7FFF`、
   native_ttl 主控引擎 `0x081E8000..0x081EBFFF`（Proto `0x20` 22B `0xBA` + 根除 HSS +3EV 爆闪 + `0xB2` 预闪 + 线性 TCM）、
@@ -24,7 +24,7 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 import common  # noqa: E402
-from families import x3pro_family  # noqa: E402
+from families import x3pro_family, x3pros_group
 
 SPEC = x3pro_family.X3ProSpec(
     device_id="x3pros",
@@ -271,6 +271,7 @@ DEVICE["options"] = [
         ],
     },
     *_BASE_DEVICE["options"],
+    x3pros_group.OPTION,
 ]
 
 # 兼容 verify_x3pro_led_prog.py 外部常量引用
@@ -541,6 +542,14 @@ def _detect_mode(patched: bytes) -> str:
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     key = common.validate_key(key)
     opts = common.normalize_options(DEVICE, options)
+    controls = opts.pop("group_controls")
+    patched, log = _apply_base(data, key, opts)
+    if controls:
+        patched = x3pros_group.apply(patched, log)
+    return patched, log
+
+
+def _apply_base(data: bytes, key: int, opts: dict) -> tuple[bytes, list[dict]]:
     if opts["mode"] == "keybtn":
         fam_opts = {k: v for k, v in opts.items() if k != "mode"}
         return x3pro_family.apply(SPEC, data, key, options=fam_opts)
@@ -573,7 +582,16 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     key = common.validate_key(key)
-    if options is None:
+    opts = common.normalize_options(DEVICE, options) if options is not None else None
+    controls = opts.pop("group_controls") if opts is not None else None
+    base, checks = x3pros_group.verify_and_restore(patched, controls)
+    if not all(ok for ok, _ in checks):
+        return checks
+    return checks + _verify_base(base, key, opts)
+
+
+def _verify_base(patched: bytes, key: int, opts: dict | None) -> list[tuple[bool, str]]:
+    if opts is None:
         mode = _detect_mode(patched)
         if mode == "keybtn":
             return x3pro_family.verify(SPEC, patched, key, options=None)
@@ -581,7 +599,6 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
         led_prog = x3pro_family.detect_led_prog(patched, base=SPEC.base)
         min_power, overdrive_level = x3pro_family._detect_power_ext(SPEC, patched)
     else:
-        opts = common.normalize_options(DEVICE, options)
         mode = opts["mode"]
         if mode == "keybtn":
             fam_opts = {k: v for k, v in opts.items() if k != "mode"}
@@ -609,7 +626,7 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
         out.append((got == after, "id99 补丁点 0x%08X (%s)" % (addr, desc)))
         buf[o:o + len(before)] = before
     orig = bytes(buf)
-    out.append((common.sha256_hex(orig) == SPEC.sha256, "id99 还原原厂 sha256 精确匹配"))
+    out.append((common.sha256_hex(orig) == SPEC.sha256, "id99 还原后与原版 sha256 精确匹配"))
     out += x3pro_family.check_power_ext_common(
         patched, SPEC.base, SPEC.extras, tgfx_get_text=SPEC.tgfx_get_text,
         min_power=min_power, overdrive_level=overdrive_level,

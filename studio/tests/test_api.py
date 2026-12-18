@@ -491,9 +491,73 @@ class StudioApiTest(unittest.TestCase):
         for enabled, suffix in ((False, "D798.bin"), (True, "D798_grscroll.bin")):
             opts = common.normalize_options(dev, {"tx_gr_scroll": enabled})
             self.assertTrue(common.format_out_name(dev["out_name"], 0xD798, dev, opts).endswith(suffix))
-        source = Path(REPO, "devices/it30pros/gr_scroll/groups.c").read_text(encoding="utf-8")
-        self.assertEqual(hashlib.sha256(source.encode("utf-8")).hexdigest(), code.SOURCE_SHA256)
+        root = Path(REPO, "devices/it30pros/gr_scroll")
+        fonts = Path(REPO, "devices/it32/preset_page/layers/it32-preset-page")
+        sources = [root / name for name in ("groups.c", "presets.h", "preset_ui.h",
+                                           "shoot.h", "menu.h", "menu_font.S")]
+        sources += [fonts / name for name in ("ui/font.S", "ui/action_font.S", "entry/caption_font.S")]
+        digest = hashlib.sha256()
+        for source in sources:
+            digest.update(source.read_text(encoding="utf-8").encode("utf-8"))
+        self.assertEqual(digest.hexdigest(), code.SOURCE_SHA256)
         self.assertEqual(hashlib.sha256(code.CODE).hexdigest(), code.CODE_SHA256)
+        self.assertLessEqual(code.START + len(code.CODE), 0x080A8000)
+        self.assertEqual(code.ASSETS, 0x0809BB00)
+        self.assertGreater(len(code.ASSET_DATA), 0)
+        self.assertLessEqual(code.ASSETS + len(code.ASSET_DATA), 0x080A0000)
+        self.assertEqual(hashlib.sha256(code.ASSET_DATA).hexdigest(), code.ASSET_SHA256)
+        for item in ("gr_rollover", "gr_menu_add", "gr_menu_action", "gr_shot_sync",
+                     "gr_contact", "gr_rx_policy", "gr_camera"):
+            self.assertIn(item, code.ENTRIES)
+        self.assertTrue(all(code.START <= target < code.START + len(code.CODE)
+                            for target in code.ENTRIES.values()))
+
+    def test_x3pros_single_group_option(self):
+        """Keep the experimental page scoped to S and test it without a device image."""
+        import hashlib
+
+        import common
+        from families import x3pros_group as group
+        from families import x3pros_group_code as code
+
+        models = [dev["id"] for dev in self.devices.values()
+                  if any(opt["id"] == "group_controls" for opt in dev.get("options", []))]
+        self.assertEqual(models, ["x3pros"])
+        dev = self.devices["x3pros"]
+        self.assertFalse(common.normalize_options(dev)["group_controls"])
+        source = Path(REPO, "devices/x3pros/group_controls/controls.c").read_text(encoding="utf-8")
+        self.assertEqual(hashlib.sha256(source.encode("utf-8")).hexdigest(), code.SOURCE_SHA256)
+        sample = bytearray(b"\xff" * group.SIZE)
+        for address, before, _, _ in group.patches():
+            offset = address - group.BASE
+            sample[offset:offset + len(before)] = before
+        patched = group.apply(bytes(sample), [])
+        original, checks = group.verify_and_restore(patched, None)
+        self.assertTrue(checks and all(ok for ok, _ in checks))
+        self.assertEqual(original, sample)
+        with self.assertRaises(ValueError):
+            group.apply(patched, [])
+
+    def test_x3pros_single_group_generate(self):
+        if "x3pros" not in self.ready_ids:
+            self.skipTest("Requires X3 Pro S V1.11")
+        from families import x3pros_group as group
+
+        outputs = []
+        for opts in ({}, {"group_controls": False}, {"group_controls": True}):
+            status, parsed, _, _ = jrequest(self.port, "/api/generate", "POST",
+                                            {"key": "D798", "devices": ["x3pros"], "verify": True,
+                                             "options": {"x3pros": opts}}, timeout=180)
+            self.assertEqual(status, 200, parsed)
+            entry, = parsed["build"]["files"]
+            self.assertTrue(entry["verify_results"])
+            self.assertTrue(all(check["ok"] for check in entry["verify_results"]))
+            self.assertEqual("_group." in entry["filename"], bool(opts.get("group_controls")))
+            status, raw, _ = request(self.port, entry["download"])
+            self.assertEqual(status, 200)
+            outputs.append(raw)
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertEqual(outputs[2], group.apply(outputs[0], []))
 
     def test_v100s_gr_overlay(self):
         """Check the authored code and every patch site without vendor firmware."""
@@ -540,7 +604,14 @@ class StudioApiTest(unittest.TestCase):
             self.assertEqual(status, 200)
             outputs.append(raw)
         self.assertEqual(outputs[0], outputs[1])
-        expected = bytearray(outputs[0])
+        # Gr changes the built-in settings menu before linking its Thumb overlay.
+        # Generate just that layout, then check every hook against its input.
+        from devices import v100s
+        with patch.object(v100s_gr, "patches", return_value=[]):
+            menu_only, _ = v100s.apply((Path(REPO) / v100s.DEVICE["image"]).read_bytes(),
+                                       0xD798, {"tx_gr_scroll": True})
+        self.assertNotEqual(menu_only, outputs[0])
+        expected = bytearray(menu_only)
         for address, old, new, _ in v100s_gr.patches():
             offset = address - int(self.devices["v100s"]["base"], 0)
             self.assertEqual(expected[offset:offset + len(old)], old)
@@ -568,6 +639,9 @@ class StudioApiTest(unittest.TestCase):
                 gr.bind_code(SPEC, dict(symbols, cave_eep_load_pop=invalid))
         with self.assertRaises(ValueError):
             gr.bind_code(replace(SPEC, version="V1.06"), symbols)
+        for name in ("cave_car_title", "cave_car_add_tiles", "cave_nttl_rx"):
+            with self.assertRaises(ValueError):
+                gr.bind_code(SPEC, {key: val for key, val in symbols.items() if key != name})
 
     def test_it30pros_gr_generate(self):
         if "it30pros" not in self.ready_ids:
@@ -593,6 +667,13 @@ class StudioApiTest(unittest.TestCase):
             outputs.append(raw)
         self.assertEqual(outputs[0], outputs[1])
         self.assertNotEqual(outputs[0], outputs[2])
+        from families import it30pros_gr_code as code
+
+        start = code.ASSETS - 0x0800C000
+        end = start + len(code.ASSET_DATA)
+        self.assertEqual(outputs[0][start:end], b"\xff" * len(code.ASSET_DATA))
+        self.assertEqual(outputs[2][start:end], code.ASSET_DATA)
+        self.assertEqual(outputs[0][0xA0000:688128], outputs[2][0xA0000:688128])
 
     # ------------------------------------------------------------------- key
     def test_key_validate_ok(self):
@@ -612,7 +693,7 @@ class StudioApiTest(unittest.TestCase):
         self.assertIn("suggest", parsed)
 
     def test_key_validate_public_sync_conflict(self):
-        # 取一个原厂同步字（如 ID=0 -> 50024 = 0xC368），必须被拒绝
+        # 取一个原版同步字（如 ID=0 -> 50024 = 0xC368），必须被拒绝
         status, parsed, _, _ = jrequest(self.port, "/api/key/validate",
                                         "POST", {"text": "C368"})
         self.assertEqual(status, 400)
@@ -634,7 +715,7 @@ class StudioApiTest(unittest.TestCase):
     # -------------------------------------------------------------- generate
     def _require_ready(self):
         if not self.ready_ids:
-            self.skipTest("原厂固件未就位，跳过生成相关测试")
+            self.skipTest("原版固件未就位，跳过生成相关测试")
 
     def test_generate_all_no_verify(self):
         self._require_ready()
@@ -712,7 +793,7 @@ class StudioApiTest(unittest.TestCase):
 
     def test_generate_with_verify_x3c(self):
         if "x3c" not in self.ready_ids:
-            self.skipTest("X3-C 原厂固件未就位")
+            self.skipTest("X3-C 原版固件未就位")
         status, parsed, _, _ = jrequest(self.port, "/api/generate", "POST",
                                         {"key": "0x5A3C", "devices": ["x3c"],
                                          "verify": True}, timeout=180)
@@ -724,7 +805,7 @@ class StudioApiTest(unittest.TestCase):
 
     def test_generate_with_verify_x3pros(self):
         if "x3pros" not in self.ready_ids:
-            self.skipTest("X3 Pro S 原厂固件未就位")
+            self.skipTest("X3 Pro S 原版固件未就位")
         status, parsed, _, _ = jrequest(self.port, "/api/generate", "POST",
                                         {"key": "0x5A3C", "devices": ["x3pros"],
                                          "verify": True}, timeout=180)
@@ -838,7 +919,7 @@ class StudioApiTest(unittest.TestCase):
         status, raw, _ = request(self.port, "/")
         self.assertEqual(status, 200)
         text = raw.decode("utf-8", "replace")
-        self.assertIn("神牛密钥工坊", text)
+        self.assertRegex(text, r"<title>[^<]*密钥工坊 · Aurora Godox Studio</title>")
         self.assertIn("app.js", text)
         status, raw, _ = request(self.port, "/favicon.svg")
         self.assertIn(status, (200, 204))
@@ -1190,7 +1271,7 @@ class StudioApiTest(unittest.TestCase):
         self.assertFalse(parsed["ok"])
 
     def test_direct_flash_out_size_expanding_device(self):
-        """直刷分支的长度断言必须对齐 out_size，不能写死原厂长度。
+        """直刷分支的长度断言必须对齐 out_size，不能写死原版长度。
 
         AD100ProII 的 apply 会把镜像扩容（357004 -> 368640 = out_size），
         此前 server.py 直刷分支用 `len(patched) != len(src)` 断言，导致该机型
@@ -1199,7 +1280,7 @@ class StudioApiTest(unittest.TestCase):
         """
         info = self.devices.get("ad100proii")
         if not info or not info["firmware"]["matches"]:
-            self.skipTest("AD100ProII 原厂固件未就位")
+            self.skipTest("AD100ProII 原版固件未就位")
         # 先确认前提：该机型确实是扩容机型，否则本用例测不到东西
         self.assertNotEqual(info.get("out_size"), info["firmware"]["size"],
                             "AD100ProII 应为扩容机型，用例前提不成立")
@@ -1222,7 +1303,7 @@ class StudioApiTest(unittest.TestCase):
     def test_direct_flash_preset_option(self):
         """直刷必须能把 options.preset=false 带到产物名（证明设备增强选项没被丢弃）。"""
         if "x3s" not in self.ready_ids:
-            self.skipTest("X3-S 原厂固件未就位")
+            self.skipTest("X3-S 原版固件未就位")
         status, parsed, _, _ = jrequest(
             self.port, "/api/flasher/direct-flash", "POST",
             {"device_id": "x3s", "mode": "patch", "key": "0xD798",
@@ -1235,13 +1316,13 @@ class StudioApiTest(unittest.TestCase):
         self.assertIn("nopreset", fname, "关闭预设后产物名应带 nopreset：%r" % (fname,))
 
     def test_min_power_option_contract(self):
-        """min_power 选项声明必须与各自的落地解析层一致（无需原厂固件即可跑）。
+        """min_power 选项声明必须与各自的落地解析层一致（无需原版固件即可跑）。
 
         背景：``ext_8192.X3_MIN_POWER_OPTION`` 是被三个 family 复用的共享 dict。
         2026-12-10 把它的 choices 从 ``256/512/1024/...`` 改成 ``stock/1024/...`` 后，
         ``trigger_cm0_m4._MIN_POWER_MAP`` 仍只认原六档，于是 16 款 X2T/XProII 在选项
-        面板选「原厂」时会带着 ``stock`` 直达设备层并抛 ValueError（Studio 侧表现为
-        整单 400，CLI 侧直接报错）。这 16 款在本机都没有原厂固件，e2e 全部 skip，
+        面板选「原版」时会带着 ``stock`` 直达设备层并抛 ValueError（Studio 侧表现为
+        整单 400，CLI 侧直接报错）。这 16 款在本机都没有原版固件，e2e 全部 skip，
         字节级回归抓不到，只能在选项层用本用例守住。
 
         断言四件事：
@@ -1307,8 +1388,11 @@ class StudioApiTest(unittest.TestCase):
                              "%s 的 min_power 不得出现 stock（该机型解析层只认六档）" % dev_id)
             label_256 = [c.get("label") for c in opt["choices"]
                          if isinstance(c, dict) and c.get("value") == "256"]
-            self.assertTrue(label_256 and "原厂" in label_256[0],
-                            "%s 的 1/256 档标签应标注原厂范围，实际 %r" % (dev_id, label_256))
+            self.assertEqual(len(label_256), 1)
+            self.assertRegex(label_256[0], r"^1/256（[^（）]+范围）$")
+            # The choice and the parent heading must identify the same stock range.
+            qualifier = label_256[0].removeprefix("1/256（").removesuffix("范围）")
+            self.assertIn(f"1/256 {qualifier}", opt["label"], dev_id)
             tags = opt.get("filename_tag") or {}
             self.assertEqual(tags.get("256"), "min256",
                              "%s 的 256 档产物名后缀应为 min256，实际 %r" % (dev_id, tags.get("256")))
@@ -1331,7 +1415,7 @@ class StudioApiTest(unittest.TestCase):
             opt = min_power_opt(self.devices[dev_id])
             values = choice_values(opt)
             self.assertIn("stock", values,
-                          "%s 的 min_power 必须提供 stock（原厂 1/512），实际 %r" % (dev_id, values))
+                          "%s 的 min_power 必须提供 stock（原版 1/512），实际 %r" % (dev_id, values))
             self.assertNotIn("256", values,
                              "%s 的 min_power 不应再有 256 档，实际 %r" % (dev_id, values))
             self.assertNotIn("512", values,

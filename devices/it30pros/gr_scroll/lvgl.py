@@ -424,7 +424,7 @@ class Display:
         check(found == want, f"Scroll gap at offset {y} in {names}: {found} != {want}")
         foot = self.rect(self.rd(ENTRY))
         check(
-            foot == (0, 30 + 71 * len(names) - y, 319, 30 + 71 * len(names) - y + 70),
+            foot == (0, 30 + 71 * len(names) - y, 157, 30 + 71 * len(names) - y + 70),
             f"Footer moved {foot}",
         )
         return "".join(found.values())
@@ -511,9 +511,13 @@ def verify_ui(image):
     check(d.rows() == "C" and d.offset() == 213, "Natural scroll to footer failed")
     entry = d.rd(ENTRY)
     box = d.rect(entry)
-    for x in (4, 19, 100, 132, 160, 178, 242, 301, 315):
+    preset = d.hit(224, 135)
+    check(d.rect(preset) == (162, 101, 319, 171), "Preset button position")
+    for x in (4, 19, 100, 132, 154, 166, 178, 242, 301, 315):
         for y in (104, 116, 135, 146, 167):
-            check(d.hit(x, y) == entry, f"Unreachable footer pixel {x},{y}")
+            check(
+                d.hit(x, y) == (entry if x < 158 else preset), f"Unreachable footer pixel {x},{y}"
+            )
     d.drag(150, 145, 150, 42)
     check(not d.rd(POPUP), "Dragging footer opened it")
     after = []
@@ -574,7 +578,10 @@ def verify_ui(image):
             d.rows()
             sampled += 1
             check(d.offset() == y and d.live() == stable, "Swiping changed output")
-        check(d.rect(entry) == box and d.hit(164, 130) == entry, "Lost footer in " + names)
+        check(
+            d.rect(entry) == box and d.hit(154, 130) == entry and d.hit(164, 130) == preset,
+            "Lost footer in " + names,
+        )
         if names == GROUPS:
             d.drag(160, 48, 160, 150, 3, 0, Display.rows)
             check(
@@ -586,6 +593,7 @@ def verify_ui(image):
     check(final >= initial - 560, f"Retained heap after operations: {initial - final}")
     return dict(
         footer=list(box),
+        preset=list(d.rect(preset)),
         hit_checks=d.checks,
         taps=d.taps,
         swipes=d.swipes,

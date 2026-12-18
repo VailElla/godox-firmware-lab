@@ -7,7 +7,7 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef void *Obj;
-/* rebuild.py supplies four unique Thumb literal markers. The Python
+/* rebuild.py supplies unique Thumb literal markers. The Python
  * planner binds them to the current build's status bar and settings
  * functions, whose addresses vary with the other enhancement options. */
 #define STR_IMPL(n) #n
@@ -53,15 +53,18 @@ _Static_assert(offsetof(struct gr_state, vm) == 0x60 && offsetof(struct gr_state
 /* Single-group TX controls. No receiver telemetry is available: an untouched
  * field is unknown, not a reading. No extra non-volatile settings. This RAM
  * is above the initial MSP (0x2001f478) and below the TX16 view. */
-enum { PICKER = 1, DETAIL = 2 };
+enum { PICKER = 1, DETAIL = 2, PRESETS = 3 };
+/* Eligibility follows the group letter, independent of screen row and TX slot. */
 /* Three columns, like X3 Pro. Keep the native indices of 1/2/3 (7..9)
  * and the old 16-bit record layout, even though the grid omits 0 and 4..9. */
 enum { AVAILABLE = 0x03bf, CANCEL = 9, PALETTE, APPLY, PICK_RING };
 static unsigned grid_index(unsigned k) {
     return k < 6 ? k : k + 1;
 }
+#include "shoot.h"
+static int ttl_group(unsigned i) { return i < 5 && !LEGACY; }
 enum { UNKNOWN, DARK, FIXED, FOLLOW };
-enum { LAMP_JOB = 1, CCT_JOB = 2, ZOOM_JOB = 4 };
+enum { LAMP_JOB = 1, CCT_JOB = 2, ZOOM_JOB = 4, FLASH_JOB = 8 };
 struct lamp {
     u8 mode, pct, cct, zoom, jobs, low;
 };
@@ -71,13 +74,15 @@ struct details {
     u8 camera, group_id, slot, adjust, drag, start, axis, next;
     int16_t down_x, down_y;
     u8 pressed, mono, draft_mono, param, primed;
-    Obj lamps[3];
+    Obj lamps[3], preset_key;
+    u8 selected, confirm, feedback;
 };
 #define D ((volatile struct details *)0x2001fe00u)
 _Static_assert(sizeof(*D) <= 0xa0 && 0x2001fe00u + sizeof(*D) <= 0x2001fea0u,
                "Detail storage overlaps TX16");
 static void clear_detail(void) {
     for (unsigned i = 0; i < sizeof(*D); ++i) B(0x2001fe00u + i) = 0;
+    for (unsigned i = 0; i < 16; ++i) FLASH_K(i) = 0;
 }
 static void queue(unsigned i, unsigned flags) {
     D->group[i].jobs |= flags;
@@ -89,7 +94,7 @@ static void retire(unsigned i) {
     D->manual &= ~BIT(i);
     D->queued &= ~BIT(i);
     l->mode = lit ? DARK : UNKNOWN;
-    l->zoom = l->pct = l->cct = l->jobs = 0;
+    l->zoom = l->pct = l->cct = l->jobs = FLASH_K(i) = 0;
     if (lit) queue(i, LAMP_JOB);
 }
 
@@ -134,6 +139,12 @@ static void save_slots(void) {
     for (unsigned j = 1; j <= 3; j++) {
         unsigned i = idx(j);
         if (i == EMPTY) break;
+        /* Never turn stray TTL metadata for a manual-only group into a flash. */
+        if (!ttl_group(i) && MODE(j) == TTL) {
+            MODE(j) = OFF;
+            ENABLE(j) = 0;
+            B(0x200004be) &= ~BIT(j);
+        }
         S->mode[i] = MODE(j);
         S->power[i] = POWER(j);
         unsigned low = D->group[i].low;
@@ -147,7 +158,7 @@ static u16 pick_slots(u16 mask) {
     u16 live = 0;
     unsigned n = 0;
     for (unsigned i = 0; i < 16 && n < 3; i++)
-        if ((mask & BIT(i)) && S->mode[i] == TTL) {
+        if (ttl_group(i) && (mask & BIT(i)) && S->mode[i] == TTL) {
             live |= BIT(i);
             n++;
         }
@@ -164,6 +175,7 @@ static void load_slots(void) {
     S->live = pick_slots(S->mask);
     for (unsigned j = 1; j <= 3; j++) {
         unsigned i = idx(j);
+        if (i != EMPTY && !ttl_group(i) && S->mode[i] == TTL) S->mode[i] = OFF;
         u8 mode = i == EMPTY ? OFF : S->mode[i];
         MODE(j) = mode;
         POWER(j) = i == EMPTY ? 70 : S->power[i];
@@ -216,6 +228,7 @@ static void commit_view(void) {
         if (!dm && !dp && !dt) continue;
         if (!j) {
             if (dm) {
+                if (LEGACY && m == TTL) m = MANUAL;
                 MODE(0) = m;
                 ENABLE(0) = m != OFF;
                 B(0x200004be) = (B(0x200004be) & ~1u) | (m != OFF);
@@ -231,7 +244,7 @@ static void commit_view(void) {
                 unsigned metered = 0;
                 for (unsigned k = 0; k < 16; k++)
                     if (k != i && (S->mask & BIT(k)) && S->mode[k] == TTL) metered++;
-                if (metered >= 3) m = MANUAL;
+                if (!ttl_group(i) || metered >= 3) m = MANUAL;
             }
             S->mode[i] = m;
             if (m != OFF && D->manual && !D->group[i].zoom) queue(i, ZOOM_JOB);
@@ -309,8 +322,9 @@ static u8 crc(u16 mask) {
 }
 u8 *gr_pack(u8 *record, unsigned nibble) {
     CALL(GR_PACK, void, u8 *, unsigned)(record, nibble);
-    if (record != (u8 *)0x20000c04 || !S->init) return record;
-    u16 mask = S->mask;
+    if (record != (u8 *)0x20000c04) return record;
+    if (!S->init && !PREF->flags) return record;
+    u16 mask = pack_choices(S->init ? S->mask : ABC);
     if (S->loaded) {
         for (unsigned i = 0; i < 3; i++) {
             unsigned m = S->mode[i], p = S->power[i], t = S->fec[i];
@@ -333,7 +347,8 @@ u8 *gr_pack(u8 *record, unsigned nibble) {
         unsigned v = (mask >> (4 * i)) & 15;
         record[0x29 + i] = (record[0x29 + i] & 1) | (v << 1) | (((check >> (2 * i)) & 3) << 5);
     }
-    record[0x2d] = (record[0x2d] & 1) | (0x56 << 1);
+    unsigned tag = clean_flags(PREF->flags) ? FLAGS_TAG : LEGACY_TAG;
+    record[0x2d] = (record[0x2d] & 1) | (tag << 1);
     return record;
 }
 void gr_loaded(void) {
@@ -343,9 +358,10 @@ void gr_loaded(void) {
         m |= ((p[i] >> 1) & 15) << (4 * i);
         c |= ((p[i] >> 5) & 3) << (2 * i);
     }
-    seed((p[4] >> 1) == 0x56 && crc(m) == c ? m : ABC);
+    seed(load_choices(p[4] >> 1, m, crc(m) == c));
 }
 void gr_reset(void) {
+    clear_options();
     S->init = 0;
     clear_detail();
     S->first = 0;
@@ -374,6 +390,8 @@ __attribute__((naked)) void gr_reset_tail(void) {
 /* Keep existing KEY / replay / 1.1/1 paths. Never use an empty slot as a
    real destination. Only explicitly retired groups receive stop frames. */
 void gr_wire(unsigned slot, unsigned key, unsigned val, volatile u8 *buf) {
+    if (key >= 0xe0 && key <= 0xe5 && (PREF->flags & TX_STANDARD)) return;
+    if (contact_active() && (key == 0xb9 || (key >= 0xe0 && key <= 0xe5))) return;
     unsigned wire;
     if (slot == 0x50)
         wire = slot;
@@ -387,6 +405,8 @@ void gr_wire(unsigned slot, unsigned key, unsigned val, volatile u8 *buf) {
         if (i == EMPTY) return;
         wire = (i + 10) & 15;
     }
+    if (key == 0xb1 && val == TTL && slot && wire < 16 && S->init && TX && !IS_MULTI &&
+        !ttl_group((wire + 6) & 15)) return;
     if (key == 0xbc && slot && wire < 16 && val != 0xff && S->init && TX && !IS_MULTI) {
         unsigned i = (wire + 6) & 15;
         unsigned low = D->group[i].low;
@@ -427,8 +447,14 @@ static void sync_others(unsigned us) {
 /* X3 Pro single-group A9 updates, issued by the normal TX poll. Send at
  * most one changed group per pass. A drag replaces stale intermediate
  * values; it cannot fill a FIFO with hundreds of LED/zoom commands. */
+/* The hot-shoe sender reads this exact byte for the group-independent B2
+ * broadcast. Do not snap an incoming focal length to a UI detent. */
+static unsigned lens_mm(void) {
+    unsigned mm = B(0x200004bb);
+    return mm == 0xff ? 0 : mm;
+}
 static void update_camera(unsigned mm) {
-    if (!mm || mm == D->camera || !D->manual) return;
+    if (!mm || mm == 0xff || mm == D->camera || !D->manual) return;
     D->camera = mm;
     unsigned automatic = S->mask & ~D->manual;
     for (unsigned i = 0; i < 16; i++)
@@ -437,7 +463,7 @@ static void update_camera(unsigned mm) {
 static void flush_detail(void) {
     if (!S->init || S->busy || !TX || IS_MULTI || (B(0x20000079) & 0x80) || B(0x200005d0)) return;
     unsigned irq = lock();
-    update_camera(B(0x200004bb));
+    update_camera(lens_mm());
     unsigned pending = D->queued;
     if (!pending) {
         unlock(irq);
@@ -448,7 +474,7 @@ static void flush_detail(void) {
     D->next = (i + 1) & 15;
     volatile struct lamp *l = &D->group[i];
     unsigned job = l->jobs, mode = l->mode, pct = l->pct, cct = l->cct;
-    unsigned zoom = l->zoom ? l->zoom : B(0x200004bb);
+    unsigned zoom = l->zoom ? l->zoom : lens_mm(), flash = FLASH_K(i);
     l->jobs = 0;
     D->queued &= ~BIT(i);
     if (!(S->mask & BIT(i))) job = mode == DARK ? job & LAMP_JOB : 0;
@@ -465,13 +491,15 @@ static void flush_detail(void) {
             }
         }
         if ((job & CCT_JOB) && cct) emit(i, 0xd8, cct, 500);
-        if (job & ZOOM_JOB) emit(i, 0xb2, zoom, 500);
+        if ((job & FLASH_JOB) && flash && LED_FLASH) emit(i, 0xc3, flash, 500);
+        if ((job & ZOOM_JOB) && zoom) emit(i, 0xb2, zoom, 500);
     }
     S->busy = 0;
 }
 
 void gr_zoom(unsigned slot, unsigned key, unsigned val) {
     sync_others(200);
+    if (key == 0xb2 && (!val || val == 0xff) && !D->manual) return;
     /* A broadcast camera focal length would immediately undo manual zoom.
      * Keep this shutter path at one B2 frame. The idle task sends changes
      * to all other automatic groups outside the exposure timing window. */
@@ -683,6 +711,7 @@ static void project(void) {
         if (D->lamps[j - 1]) show(D->lamps[j - 1], D->group[i].mode >= FIXED);
     }
     align(S->footer, 1, 0, (n + 1) * PITCH);
+    if (D->preset_key) align(D->preset_key, 1, 162, (n + 1) * PITCH);
 }
 static void repaint(void) {
     project();
@@ -729,6 +758,9 @@ static void attach_footer(void) {
     if (GROUP && CALL(0x0803db54, Obj, Obj)(ROW(0)) == GROUP &&
         CALL(0x0803db54, Obj, Obj)(S->footer) != GROUP)
         CALL(0x08039158, void, Obj, Obj)(GROUP, S->footer);
+    if (D->preset_key && GROUP && CALL(0x0803db54, Obj, Obj)(ROW(0)) == GROUP &&
+        CALL(0x0803db54, Obj, Obj)(D->preset_key) != GROUP)
+        CALL(0x08039158, void, Obj, Obj)(GROUP, D->preset_key);
 }
 static void drop_panel(void) {
     D->adjust = D->pressed = 0;
@@ -741,9 +773,11 @@ static void drop_panel(void) {
 static void close_picker(int commit) {
     S->guard = 1;
     unsigned origin = S->open == DETAIL ? D->slot : 0;
+    int presets = S->open == PRESETS, recalled = presets && commit;
+    if (presets) commit = 0;
     if (commit) D->mono = D->draft_mono;
     drop_panel();
-    int y = scroll_y();
+    int y = recalled ? 0 : scroll_y();
     if (commit && S->draft != S->mask) {
         unsigned added = S->draft & ~S->mask;
         apply_mask(S->draft);
@@ -772,6 +806,7 @@ static void close_picker(int commit) {
     unsigned r = (unsigned)y / PITCH;
     Obj target = r == count(S->mask) ? S->footer : ROW(r - S->first + 1);
     if (origin && origin <= 3 && visible(origin) == D->group_id) target = ROW(origin);
+    if (presets) target = recalled ? ROW(0) : D->preset_key;
     focus(target);
     scroll_to(y);
     S->guard = 0;
@@ -779,13 +814,19 @@ static void close_picker(int commit) {
 /* The X3 Pro's portrait layout becomes three bands on the 320 x 172 LCD.
  * A single large +/- control, value and slider always edit the highlighted
  * field. The compact fields are touch targets in their own right. */
-enum { BACK, FLASH, ZOOM, LED, LIGHT, PROP, KELVIN, MINUS, OUTPUT, PLUS, RING };
+enum { BACK, ZOOM, LIGHT, PROP, KELVIN, MINUS, OUTPUT, PLUS, RING, LED_SWITCH, MODE_SWITCH };
 enum { BG = 0x181818, TILE = 0x202020, ACTIVE = 0x343434, WHITE = 0xffffff, MUTED = 0x888888 };
 static const u8 stops[] = {0, 24, 28, 35, 50, 70, 80, 105, 135, 200};
 static unsigned focal_index(unsigned focal) {
     for (unsigned n = 1; n < sizeof(stops); n++)
-        if (stops[n] == focal) return n;
-    return 0;
+        if (stops[n] >= focal) return n;
+    return 9;
+}
+static unsigned next_zoom(unsigned mm, int dir) {
+    unsigned n = focal_index(mm);
+    if (dir > 0 && mm >= stops[n] && n < 9) ++n;
+    if (dir < 0 && n > 1) --n;
+    return stops[n];
 }
 static int bound(int v, int lo, int hi) {
     return v < lo ? lo : v > hi ? hi : v;
@@ -900,25 +941,30 @@ static void power_text(unsigned i) {
 static int limit(void) {
     return B(0x08049400) == 101 ? 130 : 80;
 }
+/* AUTO follows the lens on the wire. Only a manual setting has a numeric readout. */
+static void zoom_text(unsigned id, unsigned mm) {
+    if (mm)
+        value_text(id, mm, " mm");
+    else
+        text(child(id), "AUTO");
+}
 static void draw_detail(void) {
     unsigned i = D->group_id, active = D->param;
     volatile struct lamp *l = &D->group[i];
-    unsigned mode = S->mode[i], pct = l->pct, k = l->cct, z = l->zoom;
-    text(child(FLASH), mode == OFF ? "OFF" : mode == TTL ? "TTL" : "M");
-    colors(child(FLASH), active == OUTPUT ? ACTIVE : TILE, mode == OFF ? MUTED : WHITE);
-    if (z)
-        value_text(ZOOM, z, " mm");
-    else
-        text(child(ZOOM), "AUTO");
+    unsigned mode = S->mode[i], pct = l->pct, k = LED_FLASH ? FLASH_K(i) : l->cct, z = l->zoom;
+    Obj badge = part(OUTPUT, 2);
+    text(badge, mode == OFF ? "OFF" : mode == TTL ? "TTL" : "M");
+    show(badge, active == OUTPUT && mode != OFF);
+    zoom_text(ZOOM, z);
+    text(part(ZOOM, 0), z ? "ZOOM  M" : "ZOOM");
     colors(child(ZOOM), active == ZOOM ? ACTIVE : TILE, WHITE);
     int lit = l->mode >= FIXED;
-    text(child(LED), "LED");
-    colors(child(LED), TILE, lit ? WHITE : MUTED);
-    Obj knob = part(LED, 1);
+    Obj knob = part(LIGHT, 2);
     if (knob) {
         tint(knob, lit ? 0xffff : 0x94b2);
-        align(knob, 1, lit ? 35 : 20, 25);
+        align(knob, 1, lit ? -19 : -34, 14);
     }
+    style(part(LIGHT, 0), 0x08040c78, lit ? 0xffff : 0x94b2);
     value_text(LIGHT, pct, "%");
     colors(child(LIGHT), active == LIGHT ? ACTIVE : TILE,
            active == LIGHT || l->mode == FIXED ? WHITE : MUTED);
@@ -928,14 +974,11 @@ static void draw_detail(void) {
     int amount = -1;
     unsigned font = 0x08064a14;
     if (active == ZOOM) {
-        if (z)
-            value_text(OUTPUT, z, " mm");
-        else
-            text(child(OUTPUT), "AUTO");
-        amount = focal_index(z) * 180 / 9;
+        zoom_text(OUTPUT, z);
+        if (z) amount = (focal_index(z) - 1) * 180 / 8;
     } else if (active == KELVIN) {
         value_text(OUTPUT, k * 100, " K");
-        if (k) amount = (k - 28) * 180 / 32;
+        if (k) amount = (k - 18) * 180 / 82;
     } else if (active == LIGHT) {
         value_text(OUTPUT, pct, "%");
         if (pct) amount = (pct - 10) * 2;
@@ -954,10 +997,10 @@ static void draw_detail(void) {
         show(fill, amount >= 0);
         if (amount >= 0) size(fill, 4 + bound(amount, 0, 180), 3);
     }
-    for (unsigned id = FLASH; id <= KELVIN; id++) {
-        if (id == LED || id == PROP) continue;
-        Obj line = part(id, id == ZOOM ? 1 : 0);
-        if (line) show(line, id == (active == OUTPUT ? FLASH : active));
+    for (unsigned id = ZOOM; id <= KELVIN; id++) {
+        if (id == PROP) continue;
+        Obj line = part(id, id == ZOOM || (id == KELVIN && LED_FLASH) ? 1 : id == LIGHT ? 3 : 0);
+        if (line) show(line, id == active);
     }
 }
 static void outline(unsigned id) {
@@ -990,7 +1033,7 @@ static void edit_flash(int mode, int dir, int pos, int fast) {
     if (visible(slot) != D->group_id) return;
     unsigned m = S->vm[slot];
     if (mode)
-        S->vm[slot] = m == OFF ? TTL : m + 1;
+        S->vm[slot] = m == OFF ? (ttl_group(D->group_id) ? TTL : MANUAL) : m + 1;
     else if (m == MANUAL) {
         if (pos >= 0) {
             int p = ((180 - pos) * limit() + 90) / 180;
@@ -1021,10 +1064,10 @@ static void set_zoom(unsigned i, unsigned mm) {
     else
         D->manual &= ~BIT(i);
     if (!before) {
-        D->camera = B(0x200004bb);
+        D->camera = lens_mm();
         D->primed = 0;
     }
-    queue(i, ZOOM_JOB);
+    if (mm || lens_mm()) queue(i, ZOOM_JOB);
 }
 /* Position 0..180 is absolute. +/- and the encoder move one detent.
  * A tap on an unknown field only selects it. No invented receiver value
@@ -1033,12 +1076,12 @@ static void edit_detail(unsigned id, int dir, int pos, int fast) {
     unsigned i = D->group_id;
     if (i >= 16 || !(S->mask & BIT(i))) return;
     volatile struct lamp *l = &D->group[i];
-    if (id == OUTPUT || id == FLASH) {
-        edit_flash(id == FLASH, dir, pos, fast);
+    if (id == OUTPUT || id == MODE_SWITCH) {
+        edit_flash(id == MODE_SWITCH, dir, pos, fast);
     } else {
         unsigned irq = lock();
-        if (id == LED || id == LIGHT || id == PROP) {
-            if (id == LED)
+        if (id == LED_SWITCH || id == LIGHT || id == PROP) {
+            if (id == LED_SWITCH)
                 l->mode = l->mode >= FIXED ? DARK : FIXED;
             else if (id == PROP)
                 l->mode = l->mode == FOLLOW ? FIXED : FOLLOW;
@@ -1052,15 +1095,16 @@ static void edit_detail(unsigned id, int dir, int pos, int fast) {
             if (!l->pct && l->mode == FIXED) l->pct = 10;
             queue(i, LAMP_JOB);
         } else if (id == KELVIN) {
-            int k = l->cct;
-            l->cct = pos >= 0 ? 28 + (pos * 32 + 90) / 180
-                     : k      ? bound(k + dir * (fast ? 5 : 1), 28, 60)
-                              : 42;
-            queue(i, CCT_JOB);
+            int flash = LED_FLASH, lo = 18, hi = 100;
+            volatile u8 *temperature = flash ? &FLASH_K(i) : &l->cct;
+            int k = *temperature;
+            *temperature = pos >= 0 ? lo + (pos * (hi - lo) + 90) / 180
+                           : k      ? bound(k + dir * (fast ? 5 : 1), lo, hi)
+                                    : flash ? 56 : 42;
+            queue(i, flash ? FLASH_JOB : CCT_JOB);
         } else if (id == ZOOM) {
-            int n = focal_index(l->zoom);
-            n = pos >= 0 ? (pos + 10) / 20 : bound(n + dir, 0, 9);
-            set_zoom(i, stops[n]);
+            unsigned mm = l->zoom ? l->zoom : lens_mm();
+            set_zoom(i, pos >= 0 ? stops[1 + (pos * 8 + 90) / 180] : next_zoom(mm, dir));
         }
         unlock(irq);
     }
@@ -1109,7 +1153,19 @@ static void detail_event(void *e) {
         edit_detail(D->param, dir, -1, code == 6);
         return;
     }
-    if (code != 4) return;
+    /* A tap on the power itself (including TTL compensation or OFF)
+     * replaces the separate mode key. In a secondary field the first
+     * tap only returns to power. Keep short SET for encoder adjustment. */
+    if (id == OUTPUT && D->param == OUTPUT &&
+        ((touch && code == 4) || (!touch && code == 5))) {
+        D->adjust = 0;
+        edit_detail(MODE_SWITCH, 0, -1, 0);
+        if (!touch) outline(id);
+        return;
+    }
+    int switch_key = id == LIGHT || id == ZOOM;
+    int held = switch_key && code == 5 && !touch;
+    if (code != 4 && !held) return;
     if (id == BACK) {
         close_picker(0);
         return;
@@ -1118,9 +1174,32 @@ static void detail_event(void *e) {
         edit_detail(D->param, dir, -1, 0);
         return;
     }
+    /* The whole combined lamp key and the zoom key have one short-tap
+     * action each. Horizontal drags never also activate the switch. */
+    /* With the encoder, short SET enters/exits an existing adjustment.
+     * Long SET toggles without losing a locked setting on re-entry. */
+    unsigned i = D->group_id;
+    int enabled = id == LIGHT ? D->group[i].mode >= FIXED : D->group[i].zoom != 0;
+    if (switch_key && (touch || held || (!D->adjust && !enabled))) {
+        if (id == LIGHT) {
+            D->param = D->group[i].mode >= FIXED ? OUTPUT : LIGHT;
+            edit_detail(LED_SWITCH, 0, -1, 0);
+        } else {
+            int manual = D->group[i].zoom != 0;
+            unsigned irq = lock();
+            unsigned mm = lens_mm();
+            if (manual || mm) set_zoom(i, manual ? 0 : mm);
+            unlock(irq);
+            D->param = manual ? OUTPUT : ZOOM;
+            draw_detail();
+        }
+        D->adjust = D->param == id ? id : 0;
+        if (!touch) outline(id);
+        return;
+    }
     if (value) {
         if (touch) {
-            if (id != OUTPUT) D->param = id == D->param ? OUTPUT : id;
+            D->param = id == D->param ? OUTPUT : id;
             D->adjust = D->param;
         } else {
             if (id != OUTPUT) D->param = id;
@@ -1130,8 +1209,7 @@ static void detail_event(void *e) {
         draw_detail();
         return;
     }
-    if (id == FLASH) D->param = OUTPUT;
-    if ((id == LED || id == PROP) && D->param == LIGHT) D->param = OUTPUT;
+    if (id == PROP && D->param == LIGHT) D->param = OUTPUT;
     edit_detail(id, 0, -1, 0);
 }
 static void open_detail(void *e) {
@@ -1176,16 +1254,17 @@ static void open_detail(void *e) {
         static const struct {
             u16 x;
             u8 y, w, h, pad;
-        } box[] = {{2, 67, 74, 49, 11},    {80, 67, 82, 49, 11},  {166, 67, 152, 49, 18},
-                   {2, 120, 66, 50, 4},    {72, 120, 75, 50, 12}, {151, 120, 65, 50, 13},
-                   {220, 120, 98, 50, 12}, {2, 1, 55, 62, 0},     {59, 1, 202, 62, 9},
+        } box[] = {{2, 67, 119, 49, 11},    {125, 67, 193, 49, 18},
+                   {2, 120, 119, 50, 12},  {125, 120, 78, 50, 13},
+                   {207, 120, 111, 50, 12}, {2, 1, 55, 62, 0},    {59, 1, 202, 62, 9},
                    {263, 1, 55, 62, 0}};
-        unsigned w = box[id].w, pad = box[id].pad;
+        int flash_k = id == KELVIN && LED_FLASH;
+        unsigned w = box[id].w, pad = flash_k ? 19 : box[id].pad;
         Obj b = label(panel);
         if (!b) goto fail;
         clear(b, 0x10 | 0x4000 | 0x8000);
         add(b, 2);
-        style(b, 0x08040c90, id == PROP ? 0x08055248 : 0x0805d5a4);
+        style(b, 0x08040c90, id == PROP || flash_k ? 0x08055248 : 0x0805d5a4);
         style(b, 0x08040c6e, 2);
         style(b, 0x08040b6c, 255);
         style(b, 0x08040c64, 5);
@@ -1196,28 +1275,43 @@ static void open_detail(void *e) {
         align(b, 1, box[id].x, box[id].y);
         listen(b, detail_event, 0, id);
         if (id == BACK) {
-            mark(b, 37, 28, 19, 3, D->mono ? 0xffff : hue(i));
+            mark(b, 59, 28, 19, 3, D->mono ? 0xffff : hue(i));
             for (int k = -3; k <= 3; k++)
-                mark(b, 11 + (k < 0 ? -k : k) * 2, 11 + k * 2, 5, 4, 0xffff);
+                mark(b, 21 + (k < 0 ? -k : k) * 2, 11 + k * 2, 5, 4, 0xffff);
         } else if (id == MINUS || id == PLUS) {
             mark(b, w / 2 - 9, 24, 19, 3, 0xffff);
             if (id == PLUS) mark(b, w / 2 - 1, 16, 3, 19, 0xffff);
         } else if (id == OUTPUT) {
-            mark(b, 9, 43, 184, 3, 0x3186);
-            mark(b, 9, 43, 4, 3, 0xffff);
-        } else if (id == LED) {
-            Obj track = mark(b, 18, 23, 30, 15, 0x5aeb);
-            Obj knob = mark(b, 20, 25, 11, 11, 0xffff);
-            if (track) style(track, 0x08040c64, 8);
-            if (knob) style(knob, 0x08040c64, 6);
+            if (!mark(b, 9, 43, 184, 3, 0x3186) || !mark(b, 9, 43, 4, 3, 0xffff)) goto fail;
+            Obj badge = label(b);
+            if (!badge) goto fail;
+            clear(badge, 2 | 0x10 | 0x4000 | 0x8000);
+            style(badge, 0x08040c90, 0x08053198);
+            style(badge, 0x08040c78, 0xb5b6);
+            align(badge, 1, 10, 9);
+        } else if (id == LIGHT) {
+            /* One 119 x 50 target, with a passive switch and readout. */
+            style(b, 0x08040c46, 45);
+            Obj title = label(b);
+            if (!title) goto fail;
+            clear(title, 2 | 0x10 | 0x4000 | 0x8000);
+            style(title, 0x08040c90, 0x08053198);
+            text(title, "LED");
+            align(title, 1, -35, -7);
+            Obj track = mark(b, -36, 12, 30, 15, 0x5aeb);
+            Obj knob = mark(b, -34, 14, 11, 11, 0xffff);
+            if (!track || !knob) goto fail;
+            style(track, 0x08040c64, 8);
+            style(knob, 0x08040c64, 6);
+            mark(b, 25, 44 - pad, 24, 3, 0xffff);
         } else if (id != PROP) {
-            if (id == ZOOM) {
+            if (id == ZOOM || flash_k) {
                 Obj title = label(b);
                 if (!title) goto fail;
                 clear(title, 2 | 0x10 | 0x4000 | 0x8000);
                 style(title, 0x08040c90, 0x08053198);
                 style(title, 0x08040c78, 0xa514);
-                text(title, "ZOOM");
+                text(title, flash_k ? "FLASH" : "ZOOM");
                 align(title, 2, 0, -17);
             }
             mark(b, w / 2 - 12, 44 - pad, 24, 3, 0xffff);
@@ -1343,15 +1437,21 @@ static void open_picker(int by_dial) {
     }
     S->open = PICKER;
 }
+#include "presets.h"
+#include "preset_ui.h"
+
 static void footer_event(void *e) {
-    if (S->open || ((Obj *)e)[1] != S->footer || !S->footer || S->owner != SCREEN || !TX ||
-        IS_MULTI)
+    Obj obj = ((Obj *)e)[1];
+    if (S->open || !obj || (obj != S->footer && obj != D->preset_key) ||
+        S->owner != SCREEN || !TX || IS_MULTI)
         return;
     unsigned code = ((u8 *)e)[8] & 0x7f;
-    if (code == 7)
-        open_picker(CALL(0x080386c4, Obj, Obj)(e) == PTR(0x20000a5c));
-    else if (code == 14 || code == 15) {
-        colors(S->footer, code == 14 ? 0x343434 : 0x202020, 0xffffff);
+    if (code == 7) {
+        int dial = CALL(0x080386c4, Obj, Obj)(e) == PTR(0x20000a5c);
+        if (obj == D->preset_key) open_presets(dial);
+        else open_picker(dial);
+    } else if (code == 14 || code == 15) {
+        colors(obj, code == 14 ? 0x343434 : 0x202020, 0xffffff);
     }
 }
 void gr_mount(Obj screen) {
@@ -1366,6 +1466,7 @@ void gr_mount(Obj screen) {
     S->owner = screen;
     S->first = 0;
     S->footer = 0;
+    D->preset_key = 0;
     bind_view();
     Obj h = label(UI(0));
     if (!h) return;
@@ -1377,12 +1478,28 @@ void gr_mount(Obj screen) {
     style(h, 0x08040c64, 6);
     colors(h, 0x202020, 0xffffff);
     text(h, "");
-    size(h, 320, PITCH);
+    Obj p = label(UI(0));
+    D->preset_key = p;
+    size(h, p ? 158 : 320, PITCH);
     listen(h, footer_event, 0, 0);
-    for (int i = 0; i < 3; i++) mark(h, 132, 21 + 12 * i, 27, 4, 0xffff);
-    mark(h, 167, 29, 21, 4, 0xffff);
-    mark(h, 176, 21, 4, 20, 0xffff);
-    mark(h, 167, 45, 21, 4, 0xffff);
+    int x = p ? 49 : 132;
+    for (int i = 0; i < 3; i++) mark(h, x, 21 + 12 * i, 27, 4, 0xffff);
+    mark(h, x + 35, 29, 21, 4, 0xffff);
+    mark(h, x + 44, 21, 4, 20, 0xffff);
+    mark(h, x + 35, 45, 21, 4, 0xffff);
+    if (p) {
+        clear(p, 0x10 | 0x4000 | 0x8000);
+        add(p, 2 | 0x400);
+        style(p, 0x08040c5a, chinese() ? 20 : 22);
+        style(p, 0x08040b6c, 255);
+        style(p, 0x08040c64, 6);
+        style(p, 0x08040c6e, 2);
+        colors(p, TILE, WHITE);
+        localized(p, "预设", "Preset", (u32)&card_font, 0x0805d5a4);
+        size(p, 158, PITCH);
+        listen(p, footer_event, 0, 1);
+        if (IS_MULTI) show(p, 0);
+    }
     listen(UI(0), scroll_event, 11, 0);
     /* LV_EVENT_SHORT_CLICKED leaves native drag and long press intact. */
     for (unsigned j = 1; j <= 3; j++) {
@@ -1400,6 +1517,7 @@ void gr_mount(Obj screen) {
 /* The native refresh skips full redraws while only a power value changes.
  * Commit before the incremental comparison too, even if the mode is stable. */
 void gr_tick(void) {
+    if (PREF->borrowed && ROLE != 4) restore_rx_brand();
     if (S->open && !S->guard && S->owner == SCREEN && (!TX || IS_MULTI)) {
         S->guard = 1;
         drop_panel();
@@ -1433,6 +1551,7 @@ void gr_refresh(void) {
     S->was_multi = IS_MULTI;
     if (change) {
         show(S->footer, !IS_MULTI);
+        if (D->preset_key) show(D->preset_key, !IS_MULTI);
         if (!IS_MULTI) project();
     }
     CALL(0x0801a408, void, void)();
@@ -1448,6 +1567,16 @@ static int move(Obj group, int dir) {
     Obj cur = CALL(0x0803936c, Obj, Obj)(group);
     if (!cur) return 0;
     if (S->open) {
+        if (S->open == PRESETS && S->panel) {
+            unsigned id = 0;
+            while (id < PRESET_RING && child(id) != cur) id++;
+            if (id >= PRESET_RING) return 0;
+            unsigned next = D->confirm ? (id == EXIT_PRESETS ? RECALL : EXIT_PRESETS)
+                                      : (id + PRESET_RING + dir) % PRESET_RING;
+            focus(child(next));
+            preset_focus(next);
+            return 1;
+        }
         if (S->open == DETAIL && S->panel) {
             if (D->adjust) {
                 edit_detail(D->adjust, dir, -1, 0);
@@ -1476,7 +1605,14 @@ static int move(Obj group, int dir) {
     }
     if (EDIT) return 0;
     int n = count(S->mask), r = -1;
-    if (cur == S->footer)
+    if ((cur == S->footer || cur == D->preset_key) && D->preset_key &&
+        scroll_y() >= n * PITCH - 1) {
+        if (dir > 0 || cur == D->preset_key) {
+            focus(dir > 0 ? D->preset_key : S->footer);
+            return 1;
+        }
+    }
+    if (cur == S->footer || cur == D->preset_key)
         r = n + 1;
     else if (cur == ROW(0))
         r = 0;
@@ -1505,11 +1641,12 @@ __attribute__((naked)) static void native_next(Obj g __attribute__((unused))) {
 __attribute__((naked)) static void native_prev(Obj g __attribute__((unused))) {
     __asm__ volatile("push {r4,lr}\n mov r4,r0\n ldr r3,=0x0803932d\n bx r3\n .ltorg");
 }
+#include "menu.h"
 void gr_next(Obj g) {
-    if (!move(g, 1)) native_next(g);
+    if (!menu_step(g, 1) && !move(g, 1)) native_next(g);
 }
 void gr_prev(Obj g) {
-    if (!move(g, -1)) native_prev(g);
+    if (!menu_step(g, -1) && !move(g, -1)) native_prev(g);
 }
 
 /* Only a full-screen picker or detail panel can receive the top-edge

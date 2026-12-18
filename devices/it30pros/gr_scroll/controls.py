@@ -8,9 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from unicorn import UC_HOOK_CODE
-from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_ARM_REG_SP
-
+import settings
 from lvgl import (
     DIAL,
     ENTRY,
@@ -25,9 +23,15 @@ from lvgl import (
     Display,
     check,
 )
-import settings
+from unicorn import UC_HOOK_CODE
+from unicorn.arm_const import (
+    UC_ARM_REG_LR,
+    UC_ARM_REG_PC,
+    UC_ARM_REG_PRIMASK,
+    UC_ARM_REG_SP,
+)
 
-BACK, MODE, ZOOM, LED, PERCENT, PROP, CCT, MINUS, VALUE, PLUS = range(10)
+BACK, ZOOM, LIGHT, PROP, CCT, MINUS, VALUE, PLUS = range(8)
 ZOOMS = (0, 24, 28, 35, 50, 70, 80, 105, 135, 200)
 DETAIL = 0x2001FE00
 LENS = 0x200004BB
@@ -63,8 +67,8 @@ def snapshot(d, output, name):
 
 
 class Controller(Display):
-    def __init__(self, image):
-        super().__init__(image)
+    def __init__(self, image, record=None):
+        super().__init__(image, record)
         self.frames = []
         self.controls = []
         self.u.mem_write(0x200003E1, b"\x14")
@@ -117,14 +121,17 @@ class Controller(Display):
         self.origin = self.offset(), self.rd(TX_UI + 4 + 4 * j)
         self.press(x, y)
         panel = self.rd(POPUP)
-        check(panel and self.call(0x0803D9B2, panel) == 11, "No detail page for " + name)
-        self.controls = [self.call(0x0803D98C, panel, i) for i in range(10)]
+        check(panel and self.call(0x0803D9B2, panel) == 9, "No detail page for " + name)
+        self.controls = [self.call(0x0803D98C, panel, i) for i in range(8)]
         check(self.label(BACK).strip() == name, "Details opened for a different group")
         check(self.rd(DIAL, 1) == 0xFF, "Native encoder not suspended")
         self.min_free = min(self.min_free, self.heap()[0])
 
     def label(self, key):
         return self.text(self.controls[key])
+
+    def mode(self):
+        return self.text(self.call(0x0803D98C, self.controls[VALUE], 2))
 
     def key(self, key):
         self.tap(self.controls[key])
@@ -139,11 +146,11 @@ class Controller(Display):
         )
 
     def manual(self):
-        if self.label(MODE) == "OFF":
-            self.key(MODE)
-        if self.label(MODE) == "TTL":
-            self.key(MODE)
-        check(self.label(MODE) == "M", "Cannot enable manual mode")
+        if self.mode() == "OFF":
+            self.key(VALUE)
+        if self.mode() == "TTL":
+            self.key(VALUE)
+        check(self.mode() == "M", "Cannot enable manual mode")
 
     def expect(self, name, *pairs):
         got = extras(self.drain())
@@ -204,7 +211,7 @@ def verify_layout(image, output):
     initial = d.heap()[0]
     d.detail("D", x=22, second=True)
     check(
-        [d.label(k) for k in (MODE, VALUE, ZOOM, PERCENT, CCT)]
+        [d.mode(), d.label(VALUE), d.label(ZOOM), d.label(LIGHT), d.label(CCT)]
         == ["OFF", "OFF", "AUTO", "--%", "-- K"],
         "Unknown fields or initial mode",
     )
@@ -217,21 +224,21 @@ def verify_layout(image, output):
     d.manual()
     d.drag(155, 30, 66, 30, 5)
     check(command("D", 0xBC, 130) in d.drain(), "Wrong 1/8192 radio code")
-    d.key(PERCENT)
+    d.key(LIGHT)
     d.drag(75, 30, 118, 30, 3)
     d.key(CCT)
     d.key(PLUS)
     d.key(ZOOM)
-    d.drag(150, 30, 210, 30, 3)
+    d.drag(150, 30, 200, 30, 3)
     check(
-        [d.label(k) for k in (PERCENT, CCT, ZOOM, VALUE)] == ["35%", "4200 K", "105 mm", "105 mm"],
+        [d.label(k) for k in (LIGHT, CCT, ZOOM, VALUE)] == ["35%", "4200 K", "105 mm", "105 mm"],
         "Shared slider",
     )
     d.u.mem_write(0x200005D0, b"\1")
     check(not d.run_tx(), "Busy transceiver used")
     d.u.mem_write(0x200005D0, b"\0")
     d.expect("D", (0xD3, 1), (0xD6, 0), (0xD1, 35), (0xD8, 42), (0xB2, 105))
-    d.key(ZOOM)
+    d.key(VALUE)
     check(d.label(VALUE) == "1/8192", "Secondary field edited flash power")
     snapshot(d, output, "tx-detail.png")
     d.back()
@@ -252,13 +259,13 @@ def verify_layout(image, output):
         "Unexpected manual or off group in auto zoom",
     )
     d.detail("E")
-    check([d.label(k) for k in (PERCENT, CCT, ZOOM)] == ["--%", "-- K", "AUTO"], "D leaked into E")
+    check([d.label(k) for k in (LIGHT, CCT, ZOOM)] == ["--%", "-- K", "AUTO"], "D leaked into E")
     d.back()
     free = []
     for x in [160, 22] * 4:
         d.detail("D", x)
         check(
-            [d.label(k) for k in (VALUE, PERCENT, CCT, ZOOM)]
+            [d.label(k) for k in (VALUE, LIGHT, CCT, ZOOM)]
             == ["1/8192", "35%", "4200 K", "105 mm"],
             "Detail state lost",
         )
@@ -268,6 +275,12 @@ def verify_layout(image, output):
         max(free[1:]) - min(free[1:]) <= 80 and free[-1] >= initial - 1000,
         f"Detail heap leak {initial} {free}",
     )
+    d.detail("D")
+    d.key(ZOOM)
+    check(d.label(ZOOM) == "AUTO" and d.label(VALUE) == "1/8192", "Stale manual readout")
+    snapshot(d, output, "tx-auto.png")
+    d.expect("D", (0xB2, 80))
+    d.back()
     d.select("ABCEF")
     stopped = d.drain()
     check(
@@ -278,12 +291,12 @@ def verify_layout(image, output):
     d.drain()
     d.detail("D")
     check(
-        [d.label(k) for k in (MODE, PERCENT, CCT, ZOOM)] == ["OFF", "--%", "-- K", "AUTO"],
+        [d.mode(), d.label(LIGHT), d.label(CCT), d.label(ZOOM)] == ["OFF", "--%", "-- K", "AUTO"],
         "Stale parameters after re-add",
     )
     d.back()
     return dict(
-        hit_points=90,
+        hit_points=72,
         press_cycles=len(free),
         min_detail_free=d.min_free,
         final_free=free[-1],
@@ -300,52 +313,55 @@ def verify_fields(image):
     d.detail("1")
     d.manual()
     d.drain()
-    d.key(PERCENT)
-    d.expect("1")
-    for pct in range(10, 101):
+    d.key(LIGHT)
+    d.expect("1", (0xD3, 1), (0xD6, 0), (0xD1, 10))
+    check(d.label(LIGHT) == d.label(VALUE) == "10%", "Light ON did not select FREE")
+    for pct in range(11, 101):
         d.key(PLUS)
-        check(d.label(VALUE) == d.label(PERCENT) == f"{pct}%", f"FREE {pct}")
+        check(d.label(VALUE) == d.label(LIGHT) == f"{pct}%", f"FREE {pct}")
         d.expect("1", (0xD3, 1), (0xD6, 0), (0xD1, pct))
     d.key(PLUS)
-    check(d.label(PERCENT) == "100%", "FREE upper limit")
+    check(d.label(LIGHT) == "100%", "FREE upper limit")
     d.drain()
     d.key(PROP)
     d.expect("1", (0xD3, 1), (0xD6, 1))
     d.key(PROP)
     d.expect("1", (0xD3, 1), (0xD6, 0), (0xD1, 100))
-    d.key(LED)
+    d.key(LIGHT)
     d.expect("1", (0xD3, 0))
-    d.key(LED)
+    d.key(LIGHT)
     d.expect("1", (0xD3, 1), (0xD6, 0), (0xD1, 100))
-    d.drag(130, 140, 74, 140, 4)
+    d.drag(102, 140, 7, 140, 4)
     d.expect("1", (0xD3, 1), (0xD6, 0), (0xD1, 10))
     d.key(CCT)
     d.expect("1")
     d.drag(145, 28, 61, 28, 4)
-    for k in range(28, 61):
-        if k != 28:
+    for k in range(18, 101):
+        if k != 18:
             d.key(PLUS)
         check(d.label(CCT) == d.label(VALUE) == f"{k * 100} K", f"CCT step {k}")
         d.expect("1", (0xD8, k))
     d.key(PLUS)
-    check(d.label(VALUE) == "6000 K", "CCT upper limit")
+    check(d.label(VALUE) == "10000 K", "CCT upper limit")
     d.drain()
     d.key(ZOOM)
-    d.expect("1")
+    d.expect("1", (0xB2, 50))
+    d.drag(145, 28, 61, 28, 4)
     for n in ZOOMS[1:]:
-        d.key(PLUS)
+        if n != 24:
+            d.key(PLUS)
         check(d.label(ZOOM) == d.label(VALUE) == f"{n} mm", f"ZOOM {n}")
         d.expect("1", (0xB2, n))
     d.key(PLUS)
     check(d.label(ZOOM) == "200 mm", "Zoom upper limit")
     d.drain()
-    d.drag(200, 30, 61, 30, 4)
-    check(d.label(ZOOM) == "AUTO", "Missing AUTO detent")
+    d.key(ZOOM)
+    check(d.label(ZOOM) == "AUTO", "AUTO still showing millimeters")
     d.expect("1", (0xB2, 50))
     check(d.run_tx("shoe")[-1] == b"\xa9\x50\xb2\x32", "Broadcast not restored after AUTO")
     d.back()
     return dict(
-        free_steps=91, cct_steps=33, zoom_mm=["AUTO", *ZOOMS[1:]], prop=True, zoom_restore=True
+        free_steps=91, cct_steps=83, zoom_mm=["AUTO", *ZOOMS[1:]], prop=True, zoom_restore=True
     )
 
 
@@ -404,17 +420,15 @@ def verify_power(image):
     check(d.text(den) == "-2.9", "List decimal value lost")
     d.u.mem_write(0x20000F24, b"\0")
     d.detail("D")
-    d.key(MODE)
-    check(
-        d.label(MODE) == "OFF" and command("D", 0xBC, 255) in d.drain(), "OFF sent projected power"
-    )
-    d.key(MODE)
+    d.key(VALUE)
+    check(d.mode() == "OFF" and command("D", 0xBC, 255) in d.drain(), "OFF sent projected power")
+    d.key(VALUE)
     d.drain()
-    check(d.label(MODE) == "TTL" and d.label(VALUE) == "0.0", "TTL compensation initial")
+    check(d.mode() == "TTL" and d.label(VALUE) == "0.0", "TTL compensation initial")
     d.key(PLUS)
     check(d.label(VALUE) == "+0.3", f"TTL step {d.label(VALUE)}")
     check(command("D", 0xBC, 129) not in d.drain(), "Manual code on TTL")
-    d.key(MODE)
+    d.key(VALUE)
     check(d.label(VALUE) == "1/8192+0.1", "Mode cycle lost M")
     d.back()
     d.select("A")
@@ -453,7 +467,7 @@ def verify_navigation(image):
         d.key(PLUS)
         sent = d.drain()
         check(
-            command(name, 0xBC, 130) in sent and command(name, 0xB2, 24) in sent,
+            command(name, 0xBC, 130) in sent and command(name, 0xB2, 70) in sent,
             "Wrong group " + name,
         )
         d.back()
@@ -479,8 +493,11 @@ def verify_navigation(image):
     d.click()
     d.turn(1)
     d.click()
-    check(d.label(ZOOM) == "28 mm" and d.label(VALUE) == "28 mm", "Encoder misrouted")
-    d.expect("D", (0xB2, 28))
+    check(d.label(ZOOM) == "80 mm" and d.label(VALUE) == "80 mm", "Encoder lost saved mm")
+    d.expect("D", (0xB2, 80))
+    d.click(hold=True)
+    check(d.label(ZOOM) == "AUTO", "Long SET did not restore AUTO")
+    d.expect("D", (0xB2, 50))
     d.u.mem_write(0x20000580, b"\2")
     d.update()
     check(
@@ -497,8 +514,65 @@ def verify_navigation(image):
     return dict(groups=GROUPS, encoder=True, multi=True, local_unchanged=True)
 
 
+def verify_power_tap(image):
+    """The large value switches mode only while it actually shows flash output."""
+    d = Controller(image)
+    d.select("AD1")
+    d.drain()
+    d.detail("D")
+    check(d.mode() == d.label(VALUE) == "OFF", "New remote must be disarmed")
+    d.key(VALUE)
+    check(d.mode() == "TTL" and d.label(VALUE) == "0.0", "OFF tap did not enable TTL")
+    d.key(VALUE)
+    d.drag(150, 26, 65, 26, 5)
+    check(d.mode() == "M" and d.label(VALUE) == "1/8192", "Drag toggled flash mode")
+    check(command("D", 0xBC, 130) in d.drain(), "Wrong low power sent")
+    d.key(VALUE)
+    check(d.mode() == "OFF" and command("D", 0xBC, 255) in d.drain(), "Power tap did not turn off")
+    d.key(VALUE)
+    d.key(VALUE)
+    check(d.mode() == "M" and d.label(VALUE) == "1/8192", "Mode cycle lost low power")
+    d.drain()
+    for field in (LIGHT, CCT, ZOOM):
+        d.key(field)
+        d.drain()
+        d.key(VALUE)
+        check(
+            d.mode() == "M" and d.label(VALUE) == "1/8192" and not d.drain(),
+            "Leaving a parameter must not toggle flash mode",
+        )
+    d.press(160, 26, long=True, repeat=True)
+    d.drag(150, 15, 150, 52, 4)
+    check(d.mode() == "M" and not d.drain(), "Hold or vertical drag toggled output")
+    check(d.hit(76, 26) == d.controls[VALUE], "Mode indicator stole power tap")
+    d.press(76, 26)
+    check(d.mode() == "OFF", "Mode mark did not share the power hit area")
+    d.call(0x0803924C, d.controls[VALUE])
+    d.dial()
+    d.click(hold=True)
+    check(d.mode() == "TTL", "Long SET did not switch mode exactly once")
+    d.click()
+    d.turn(1)
+    d.click()
+    check(d.mode() == "TTL" and d.label(VALUE) != "0.0", "Short SET must retain dial editing")
+    d.back()
+    d.detail("1")
+    for expected in ("M", "OFF"):
+        d.key(VALUE)
+        check(d.mode() == expected, "Manual-only cell entered TTL")
+    return dict(
+        power_tap=True,
+        cycle=["OFF", "TTL", "M"],
+        manual_only=True,
+        drag_guard=True,
+        parameter_return=True,
+        encoder=True,
+    )
+
+
 def verify_controls(image, output=None):
     return {
+        "power_tap": verify_power_tap(image),
         "grid": verify_grid(image),
         "single": verify_layout(image, output),
         "fields": verify_fields(image),

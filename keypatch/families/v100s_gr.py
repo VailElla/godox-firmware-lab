@@ -11,7 +11,8 @@ OPTION = {
     "default": False,
     "filename_tag": {True: "grcontrols"},
     "desc": "在主控 Gr 列表上滑到底，点 ☰ ± 选择 A–F 和 1、2、3。点组内数值调功率、"
-    "焦距、造型灯亮度和色温。新增组默认 OFF。仅兼容的外灯可用 1/8192，不改变机顶输出。",
+    "焦距、造型灯亮度和色温。轻点功率切换模式，A–E 支持 TTL。轻点亮度条开关外灯造型灯。"
+    "保留状态栏，快捷键移入设置菜单。新增组默认关闭。仅兼容的外灯可用 1/8192。",
 }
 
 # Each operation replaces one four-byte instruction or one Thumb pointer.
@@ -27,6 +28,10 @@ HOOKS = (
     (0x0803EDA0, "759c0208", "ptr", "gr_encoder"),
     (0x080183B6, "85f04dbc", "b", "gr_deferred"),
     (0x08014C72, "88f0f3bf", "b", "gr_wire"),
+    (0x080BDE3A, "00f013f8", "bl", "gr_sync_e"),
+    (0x080191B6, "581cc3b2", "b", "gr_shoe"),
+    (0x08019920, "99f80a00", "b", "gr_preflash"),
+    (0x08019B14, "681cc5b2", "b", "gr_exposure"),
     (0x08015372, "19f061fe", "bl", "gr_load"),
     (0x0800BF3A, "73f0a9bb", "b", "gr_pack"),
     (0x0800C6F0, "26480570", "b", "gr_reset"),
@@ -46,7 +51,7 @@ def patches() -> list[tuple[int, bytes, bytes, str]]:
     if set(ENTRIES) != {name for _, _, _, name in HOOKS}:
         raise ValueError("V100S Gr 入口与钩子不匹配")
     result = [
-        (START, b"\xff" * len(CODE), CODE, "V100S TX Gr 选组、调光、造型灯和焦距"),
+        (START, b"\xff" * len(CODE), CODE, "V100S TX Gr 选组、A–E TTL、调光、造型灯和焦距"),
         (0x0809F0AE, bytes.fromhex("4ff61861"), _t_movw(1, 0xFD18), "V100S TX Gr 预留 256 字节 CCM"),
     ]
     for address, before, kind, name in HOOKS:

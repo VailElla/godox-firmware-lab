@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """Godox V100 C V1.11 —— 私有密钥（CC2500 16 位硬件同步字）与全功能增强补丁模块。
 
-独立设置菜单行 **KEY（OFF / ON）** 与 **No Optical / 关闭光控（OFF / ON）**（绝不占用原厂 Units 单位菜单）：
+独立设置菜单行 **KEY（OFF / ON）** 与 **No Optical / 关闭光控（OFF / ON）**（绝不占用原版 Units 单位菜单）：
 * ``KEY ON``（RAM ``0x200AADC8 = 1``）-> CC2500 同步字 = 私有 ``KEY ^ (ID & 0x7F)``；
-* ``KEY OFF``（RAM ``0x200AADC8 = 0``，出厂默认）-> 原厂 ``50024 // (ID + 1)``；
-* ``No Optical / 关闭光控 ON`` -> 自动隐藏设置菜单光控行并将光控引闪（S1/S2）强制关闭；``OFF`` 恢复原厂光控。
-原厂 **Units（单位 m/ft）** 100% 保留原始功能；点击即时置 ``prev_id`` @ ``0x20000394`` = 0xFF 刷新同步字并通过 Flash 持久化。
+* ``KEY OFF``（RAM ``0x200AADC8 = 0``，出厂默认）-> 原版 ``50024 // (ID + 1)``；
+* ``No Optical / 关闭光控 ON`` -> 自动隐藏设置菜单光控行并将光控引闪（S1/S2）强制关闭；``OFF`` 恢复原版光控。
+原版 **Units（单位 m/ft）** 100% 保留原始功能；点击即时置 ``prev_id`` @ ``0x20000394`` = 0xFF 刷新同步字并通过 Flash 持久化。
 
 常开核心增强：本机版本号更新为 **``V9.1.2``**；2.4G 组别拓展至 **16 组（A..F, 0..9，4x4 网格，完整字库零豆腐块）**；
 机顶 M / 2.4G 从灯接收 RX / 光控 S1/S2 / 主控发射 TX 全链路支持 ``1/1024..1/1..1.1/1``（含无线协议码 ``0xFE``）。
@@ -24,6 +24,7 @@ if _KEYPATCH_DIR not in sys.path:
 
 import common  # noqa: E402
 from devices import v100_thiery_delta  # noqa: E402
+from families import v100_menu  # noqa: E402
 from families.cm4_v100 import (  # noqa: E402
     BASE,
     ORIG_S1_10,
@@ -41,12 +42,6 @@ from families.cm4_v100 import (  # noqa: E402
     verify_spec,
 )
 
-# 1/1024、主控/从属 16 组与 Direct EV TTL (0xE0..0xE5) 已由 T.hiery V100 RC9 基线原生提供
-_V100_THIERY_OPTIONS = [
-    opt for opt in make_speedlight_options()
-    if opt.get("id") not in ("unlock_1024", "overdrive_11", "native_ttl")
-]
-
 DEVICE = {
     "id": 'v100c',
     "name": 'Godox V100 C',
@@ -63,18 +58,16 @@ DEVICE = {
         "T.hiery (@ggssghatsys-beep) 开发的 V100 RC9 五卡口增强基线（v100-rc9-rtc-standby-test1 · commit 496027f："
         "常规手动低至 1/1024、无线主控/被控全支持 16 组 A–F/0–9、主控界面内存精简与联调/下拉造型灯、短按 SET/实体主页键与退出 ZOOM 选组修复、"
         "装机主控切换/选灯/滑动与快门亮屏优化、Direct EV TTL 0xE0..0xE5 收发）融合本工坊私有密钥 + 三层抗重放 + 独立开关："
-        "设置菜单末尾新增独立 KEY(OFF/ON/ON+AR) 开关(RAM 0x200AADC8)、Anti-Replay(OFF/ON，重放告警红底 ATK) 与 No Optical/关闭光控 开关，100% 保留原厂 Units(m/ft)；"
-        "双同步字点(S1+S2)保留原厂 SCAL/延时 + 独立 EEPROM 0x4F 持久化（与 T.hiery 设置存储零冲突）+ 本机版本 V9.1.2。裸 App 镜像，支持额外生成 G3 V2.0 容器。"
+        "设置菜单提供无线密钥（RAM 0x200AADC8）、抗重放和关闭光控，距离单位仍可独立切换。"
+        "双同步字点(S1+S2)保留原版 SCAL/延时 + 独立 EEPROM 0x4F 持久化（与 T.hiery 设置存储零冲突）+ 本机版本 V9.1.2。裸 App 镜像，支持额外生成 G3 V2.0 容器。"
     ),
-    "options": _V100_THIERY_OPTIONS,
+    "options": v100_menu.options(),
     "usage": {
-        "on": '设置菜单末尾 -> 点击 KEY 开启密钥模式，点击紧邻的 Anti-Replay 开启抗重放（机内显示 AR，重放告警显示红底 ATK；也可点按顶栏 KEY/AR/ATK 胶囊直控或消警）',
+        **v100_menu.usage(),
         "tip": '由 T.hiery (@ggssghatsys-beep) 开发 V100 RC9 功能基线（1/1024、主控/从属 16 组、主控内存精简、联调与造型灯、短按 SET/主页键/ZOOM 修复、快门亮屏与 Direct EV TTL）；本工坊叠加私有密钥 KEY、三层抗重放 Anti-Replay、No Optical 关闭光控与顶栏快捷胶囊',
-        "toggle": '设置菜单 -> KEY (OFF/ON/ON+AR)、Anti-Replay 抗重放 (OFF/ON) 与 No Optical/关闭光控 (OFF/ON)，支持顶栏直点（即时生效）',
         "on_state": 'CC2500 同步字切换为私有 KEY^(ID&0x7F)（S1/S2 双路径）；开启 Anti-Replay 后升级 12B SPECK-64/128 滚动码+32位MAC+白化+8B前导+密钥频偏+重放拦截(收发全支持)，完整保留 T.hiery V100 RC9 全部功能',
-        "off_state": '恢复原厂公式 50024/(ID+1)，正常配合原厂引闪器与无线同步（保留 T.hiery V100 RC9 开发的全部 1/1024、16 组与操控优化）',
-        "indicator": '设置菜单显示 KEY=ON/ON+AR、Anti-Replay=ON，主屏顶栏显示翠绿 KEY / 青底 AR / 红底 ATK 告警胶囊（点击消警；版本显示 V9.1.2）',
-        "side_effect": '无（原厂 Units 单位 m/ft、CH、ID、C.Fn 同步均 100% 保持原厂功能）',
+        "off_state": '恢复原版公式 50024/(ID+1)，正常配合原版引闪器与无线同步（保留 T.hiery V100 RC9 开发的全部 1/1024、16 组与操控优化）',
+        "side_effect": '无（原版 Units 单位 m/ft、CH、ID、C.Fn 同步均 100% 保持原版功能）',
         "persistence": '是（独立持久化至 EEPROM 0x4F 槽，与 T.hiery V100 RC9 参数持久化零冲突；恢复出厂设置自动复位）',
     },
 }

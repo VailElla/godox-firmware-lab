@@ -1,0 +1,284 @@
+"""Exercise Settings with the application's native screen loader, touch, wheel and flash record."""
+
+import itertools
+from pathlib import Path
+
+import settings
+from controls import CCT, PLUS, VALUE, Controller, command
+from lvgl import FOCUS, MASK, TX_SCREEN, check
+
+PAGE, CURRENT, CAPTION, CONTAINER = 0x20000658, 0x200005B3, 0x2000159C, 0x20000728
+LANG, OPT, OPT_RAM, TCM, HIDDEN = 0x20000F21, 0x20000F19, 0x20000605, 0x20000F1A, 0x2001FF59
+FLAGS, DIRTY = 0x2001FF94, 0x200003CF
+SHOOT, PIN, LAMP, TX, RX = range(14, 19)
+IDS = (0, SHOOT, PIN, LAMP, TX, RX, 1, 2, 12, 13, *range(3, 12))
+CN = (
+    ("拍摄模式 · 单拍", "拍摄模式 · 群拍"),
+    ("单触点 · 关", "单触点 · 开"),
+    ("常亮灯管理 · LED常亮灯", "常亮灯管理 · 闪光灯模式"),
+    ("TTL 发射 · 精准线性协议", "TTL 发射 · 标准协议"),
+    ("TTL 接收 · 自动", "TTL 接收 · 仅标准"),
+)
+EN = (
+    ("Shoot: One-Shoot", "Shoot: All-Shoot"),
+    ("Legacy Hot Shoe: OFF", "Legacy Hot Shoe: ON"),
+    ("LED Lamp Mgr: LED", "LED Lamp Mgr: Flash"),
+    ("TTL TX: Linear", "TTL TX: Standard"),
+    ("TTL RX: Auto", "TTL RX: OEM Only"),
+)
+
+
+class Menu(Controller):
+    def byte(self, addr, value=None):
+        if value is not None:
+            self.u.mem_write(addr, bytes([value]))
+        return self.rd(addr, 1)
+
+    def layout(self):
+        # Screen changes destroy the previous object asynchronously.
+        self.screen = self.call(0x08033E40, 0)
+        super().layout()
+
+    def settle_page(self):
+        self.settle()
+        self.screen = self.call(0x08033E40, 0)
+        # Finish the native 300/800 ms transition timers like lv_timer_handler.
+        for offset, flag, fn in ((0x80, 14, 0x08020628), (0x7C, 13, 0x08020618)):
+            if self.byte(PAGE + flag):
+                timer = self.rd(PAGE + offset)
+                check(self.rd(timer + 8) == fn + 1 and self.rd(timer + 16) == 1, "Transition timer")
+                self.call(fn, timer)
+                self.call(0x080441D4, timer)
+        self.settle()
+        self.layout()
+
+    def switch(self, page):
+        self.call(0x08020638, page, 0)
+        self.settle_page()
+        check(self.byte(PAGE + 7) == page, "Page transition failed")
+        if page == 3:
+            check(self.rd(PAGE + 0x48) == self.screen, "Menu is not active")
+        if page == 1:
+            check(self.rd(TX_SCREEN) == self.screen, "Did not return to TX")
+
+    def tile(self, idx):
+        return self.call(0x0803D98C, self.rd(CONTAINER), idx)
+
+    def caption(self):
+        return self.text(self.rd(CAPTION))
+
+    def centered(self, idx):
+        self.settle()
+        obj = self.tile(idx)
+        check(self.rd(CURRENT, 1) == self.rd(PAGE + 5, 1) == idx, f"Tile {idx} logical focus")
+        check(self.call(0x0803936C, self.rd(FOCUS)) == obj, f"Tile {idx} encoder focus")
+        check(self.rect(obj) == (128, 40, 191, 103), f"Tile {idx} position: {self.rect(obj)}")
+        check(self.hit(160, 72) == obj, f"Tile {idx} touch hit")
+        x, y, end, bottom = self.rect(self.rd(CAPTION))
+        check(0 <= x < end < 320 and 103 < y < bottom < 172, "Title clipped: " + self.caption())
+
+    def check_order(self, show_optical, direct=True):
+        check(self.call(0x0803D9B2, self.rd(CONTAINER)) == 20, "Wrong carousel length")
+        order = [i for i in IDS if (i != 1 or show_optical) and (i != TX or direct)]
+        for i in IDS:
+            o = self.tile(i)
+            check(bool(self.byte(o + 0x1C) & 1) == (i not in order), f"Hidden tile {i}")
+        xx = [self.rect(self.tile(i))[0] for i in order]
+        check(all(b - a == 104 for a, b in itertools.pairwise(xx)), "Gap or overlap in Settings")
+        return order
+
+    def goto(self, idx):
+        self.call(0x0803924C, self.tile(idx))
+        self.settle()
+        self.centered(idx)
+
+    def menu_press(self, x=160):
+        self.press(x, 70)
+        self.settle()
+        self.settle()
+
+    def preview(self, directory, name):
+        if directory:
+            directory.mkdir(exist_ok=True, parents=True)
+            self.save_png(directory / ("menu-" + name + ".png"))
+
+
+def verify_storage(stock, image):
+    """Verify all valid flag sets, v1 migration, CRC damage and independent OPT/TCM."""
+    u, old = settings._cpu(image), settings._cpu(stock)
+    valid = corrupt = 0
+    for flags in range(32):
+        if flags & 3 == 3:
+            continue
+        settings._seed(u, 0x389, 0)
+        u.mem_write(settings.MODE, b"\x01" * 4)
+        u.mem_write(FLAGS, bytes([flags]))
+        u.mem_write(settings.KEY_AND_OPT, b"\x02\x01")
+        u.mem_write(OPT, b"\x02\x01")
+        u.mem_write(OPT_RAM, b"\x02")
+        record = settings._pack(u)
+        check((record[0x2D] >> 1) == (0x49 if flags else 0x56), "Settings tag")
+        settings._boot(u, record)
+        check(
+            u.mem_read(FLAGS, 1)[0] == flags and settings._mask(u) == 0x389, "Menu or group drift"
+        )
+        check(
+            u.mem_read(OPT, 2) == b"\x00\x01" and not u.mem_read(OPT_RAM, 1)[0], "OPT changed TCM"
+        )
+        check(u.mem_read(settings.KEY_AND_OPT, 2) == b"\x02\x01", "Lost independent radio settings")
+        settings._boot(old, record)
+        check(
+            old.mem_read(settings.ENABLED, 5) == bytes(v & 1 for v in record[0x29:0x2E]), "Rollback"
+        )
+        settings._run(u, settings.FACTORY)
+        check(not u.mem_read(FLAGS, 1)[0], "Factory reset retained flags")
+        valid += 1
+        if flags == 29:
+            for offset in range(0x29, 0x2E):
+                for bit in range(1, 8 if offset == 0x2D else 7):
+                    bad = bytearray(record)
+                    bad[offset] ^= 1 << bit
+                    settings._boot(u, bytes(bad))
+                    check(
+                        not u.mem_read(FLAGS, 1)[0] and settings._mask(u) == 7,
+                        "Bad options accepted",
+                    )
+                    corrupt += 1
+    settings._seed(u, 0xFFFF, 0)
+    settings._boot(u, settings._pack(u))
+    check(not u.mem_read(FLAGS, 1)[0] and settings._mask(u) == 0x3BF, "V1 mask activated options")
+    return {"option_sets": valid, "bad_records": corrupt, "v1": True, "rollback": True}
+
+
+def verify_menu(image, screens: Path | None = None, direct=True):
+    minimum = 65536
+    traversed = 0
+    for lang, titles in enumerate((CN, EN)):
+        d = Menu(image)
+        d.drain()
+        d.byte(LANG, lang)
+        d.byte(HIDDEN, 1)
+        d.switch(3)
+        order = d.check_order(False, direct)
+        d.centered(0)
+        d.preview(screens, "distance" if not lang else "distance-en")
+        for direction, sequence in ((1, order[1:]), (-1, order[-2::-1])):
+            for i in sequence:
+                d.turn(direction)
+                d.centered(i)
+                if i >= SHOOT:
+                    check(d.caption() == titles[i - SHOOT][0], "Wrong focus caption")
+                traversed += 1
+        d.menu_press(264)
+        d.centered(SHOOT)
+        check(not d.byte(FLAGS), "Side press triggered option")
+        d.drag(214, 70, 108, 70, steps=10, rest=9)
+        d.centered(PIN)
+        d.drag(108, 70, 214, 70, steps=10, rest=9)
+        d.centered(SHOOT)
+        check(not d.byte(FLAGS), "Swipe triggered option")
+        for i, name in enumerate(("shoot", "contact", "lamp", "tx", "rx"), SHOOT):
+            if i not in order:
+                continue
+            d.goto(i)
+            d.byte(DIRTY, 0)
+            key = name + ("-en" if lang else "")
+            d.preview(screens, key)
+            d.menu_press()
+            d.centered(i)
+            check(d.caption() == titles[i - SHOOT][1], "Tap did not toggle: " + key)
+            check(d.byte(FLAGS) == 1 << (i - SHOOT) and d.byte(DIRTY), "Bit alias: " + key)
+            d.preview(screens, key + "-alt")
+            d.click()
+            check(d.caption() == titles[i - SHOOT][0] and not d.byte(FLAGS), "SET toggle: " + key)
+        d.goto(SHOOT)
+        d.click()
+        d.turn(1)
+        d.centered(PIN)
+        d.click()
+        check(d.byte(FLAGS) == 2, "Legacy failed to leave All-Shoot")
+        d.turn(-1)
+        d.centered(SHOOT)
+        d.menu_press()
+        check(d.byte(FLAGS) == 2 and d.caption() not in titles[0], "All-Shoot enabled with Legacy")
+        d.goto(PIN)
+        d.click()
+        for addr, value in ((0x20000580, 2), (0x20000582, 0), (0x200005D0, 0x1A)):
+            before = d.byte(addr)
+            d.byte(addr, value)
+            d.menu_press()
+            check(not d.byte(FLAGS), "Incompatible Legacy selection")
+            d.byte(addr, before)
+        d.goto(13)
+        d.byte(TCM, 1)
+        for j in range(4):
+            d.byte(OPT, 2)
+            d.byte(OPT_RAM, 2)
+            d.click()
+            d.centered(13)
+            d.check_order(j % 2 == 0, direct)
+            check(d.byte(TCM) == 1, "Hidden optical toggle changed TCM")
+            if j % 2:
+                check(not d.byte(OPT) and not d.byte(OPT_RAM), "Photocell still enabled")
+        check(not d.frames, "Radio frame issued by menu")
+        for idx, page in ((0, 4), (2, 4), (7, 4), (11, 7)):
+            d.goto(idx)
+            d.click()
+            d.settle_page()
+            check(d.byte(PAGE + 7) == page, "Wrong native subpage")
+            d.switch(3)
+            d.centered(idx)
+        d.goto(LAMP)
+        d.click()
+        d.goto(SHOOT)
+        d.click()
+        if direct:
+            d.goto(TX)
+            d.click()
+        d.goto(RX)
+        d.click()
+        preserve = d.byte(FLAGS)
+        check(preserve == (29 if direct else 21), "Independent menu switches")
+        for _ in range(4):
+            d.switch(1)
+            minimum = min(minimum, d.heap()[0])
+            d.switch(3)
+            d.centered(RX)
+            check(d.byte(FLAGS) == preserve, "Return to Settings lost options")
+        d.switch(1)
+        record = settings._pack(d.u)
+        boot = Menu(image, record)
+        check(boot.byte(FLAGS) == preserve and boot.rd(MASK, 2) == d.rd(MASK, 2), "Settings reboot")
+        check(boot.byte(HIDDEN) and boot.byte(TCM) == 1, "Boot altered optical or TCM")
+        boot.switch(3)
+        boot.goto(LAMP)
+        check(boot.caption() == titles[2][1], "Language or LED mode lost")
+        boot.switch(1)
+        boot.drain()
+        boot.detail("A")
+        boot.key(CCT)
+        boot.key(PLUS)
+        check(boot.label(VALUE) == "5600 K", "Flash CCT default")
+        check(boot.drain() == [command("A", 0xC3, 56)] * 2, "Flash mode output")
+        boot.preview(screens, "flash-k" + ("-en" if lang else ""))
+        boot.back()
+        boot.switch(3)
+        boot.goto(LAMP)
+        boot.click()
+        boot.switch(1)
+        boot.drain()
+        boot.detail("A")
+        check(boot.label(CCT) == "-- K", "Flash temperature leaked into constant lamp")
+        boot.key(CCT)
+        boot.key(PLUS)
+        check(boot.label(VALUE) == "4200 K", "LED temp default")
+        check(boot.drain() == [command("A", 0xD8, 42)] * 2, "LED mode output")
+    return {
+        "direct": direct,
+        "steps": traversed,
+        "pitch": 104,
+        "languages": 2,
+        "switches": 5 if direct else 4,
+        "min_free": minimum,
+        "camera_required": False,
+    }

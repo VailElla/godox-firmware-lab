@@ -1,29 +1,33 @@
 """Offline TX Gr checks. Simulated peripherals only. No USB or flash access."""
 
 from __future__ import annotations
+
 import argparse
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
-from unicorn import UC_HOOK_CODE
-from unicorn.arm_const import UC_ARM_REG_SP, UC_ARM_REG_PRIMASK
+from controls import verify_controls
 from lvgl import (
-    Display,
-    ENTRY,
-    TX_UI,
-    STATE,
-    MASK,
     DRAFT,
+    ENTRY,
     GROUPS,
-    RADIO_GROUPS,
+    MASK,
     PALETTE,
+    RADIO_GROUPS,
+    STATE,
+    TX_UI,
+    Display,
     check,
     verify_ui,
 )
+from menu import verify_menu, verify_storage
+from presets import verify_presets
 from radio import verify_radio
 from settings import verify_settings
-from controls import verify_controls
+from shoot import verify_protocols
+from unicorn import UC_HOOK_CODE
+from unicorn.arm_const import UC_ARM_REG_PRIMASK, UC_ARM_REG_SP
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "keypatch"))
@@ -62,9 +66,9 @@ def exercise(image):
     for rank in (4, 5, 6):
         j, y = d.show(rank)
         check(d.hit(160, y) == d.rd(TX_UI + 0x64 + j * 28), "Power cell unavailable")
-        for want in (0, 1):
+        for want in (0, 1) if rank <= 5 else (1,):
             d.press(160, y, long=True, repeat=True)
-            check(d.rd(STATE + 0x0F + rank, 1) == want, "OFF to TTL to M")
+            check(d.rd(STATE + 0x0F + rank, 1) == want, "Incorrect Gr mode cycle")
             events = poll()
             check(f"a90{9 + rank:x}b1{want:02x}" in events, "Mode went to the wrong receiver")
         for _ in range(rank - 2):
@@ -151,7 +155,8 @@ def cross_boot(image):
     for rank in [2, 3]:
         j, y = d.show(rank)
         d.press(160, y, True)
-        d.press(160, y, True)
+        if rank == 2:
+            d.press(160, y, True)
         check(d.rd(STATE + 0x60 + j, 1) == 1, "Cannot enable D/F on import")
     record = ts._pack(d.u)
     again = Display(image, record)
@@ -192,22 +197,27 @@ def exercise_all(image):
                 "Unexpected edit at " + str(r),
             )
 
-    for i, n in enumerate("D13"):
+    for n in "F123":
+        check(switch(n) == 1 and not metered(), "Manual only: " + n)
+        check(switch(n) == 2 and not metered(), "Directly back to OFF: " + n)
+    for n in "ABC":
+        check(switch(n) == 2, "Initial M to OFF: " + n)
+    for i, n in enumerate("ADE"):
         check(
-            switch(n) == 0 and metered() == "D13"[: i + 1] and set(metered()) <= set(active()),
+            switch(n) == 0 and metered() == "ADE"[: i + 1] and set(metered()) <= set(active()),
             "TTL group " + n,
         )
-    check(switch("F") == 1 and metered() == active() == "D13", "Fourth TTL request")
-    check(switch("1") == 1 and metered() == "D3", "Release 1")
-    check(switch("E") == 0 and metered() == active() == "DE3", "Acquire E")
+    check(switch("B") == 1 and metered() == active() == "ADE", "Fourth TTL request")
+    check(switch("A") == 1 and metered() == "DE", "Release A")
+    check(switch("C") == 0 and metered() == active() == "CDE", "Acquire C")
     browse(list(range(10)) + list(range(8, -1, -1)))
 
-    for n in "DE3":
+    for n in "CDE":
         check(switch(n) == 1, "Back to M for " + n)
     for rank, n in enumerate(GROUPS, 1):
         i = RADIO_GROUPS.index(n)
         if d.rd(STATE + 16 + i, 1) == 2:
-            check(switch(n, 2) == 1, "Enable " + n)
+            check(switch(n, 1 if n in "F123" else 2) == 1, "Enable " + n)
         check(d.rd(STATE + 16 + i, 1) == 1, "Not manual " + n)
         _, y = d.show(rank)
         old = bytes(d.u.mem_read(STATE + 32, 16))
@@ -217,8 +227,9 @@ def exercise_all(image):
     browse([9, 2, 7, 0, 4, 8, 5, 3, 1, 6, 0])
     return dict(
         touch_threshold_ms=d.long_ms,
-        ttl_slots=["D13", "DE3"],
-        fourth_TTL="F switched to M",
+        ttl_slots=["ADE", "CDE"],
+        manual_only="F123",
+        fourth_TTL="B switched to M",
         scroll_positions=30,
         independent_power_changes=len(GROUPS),
         hardware=False,
@@ -317,6 +328,9 @@ def main():
     parser.add_argument(
         "--matrix", action="store_true", help="Verify all enhancement flag/TX_ID combinations"
     )
+    parser.add_argument(
+        "--v100s", type=Path, help="Compare both TTL directions with V100S V1.06 + RC9"
+    )
     args = parser.parse_args()
     stock = (ROOT / it30pros.DEVICE["image"]).read_bytes()
     original = build_and_check(stock, {})
@@ -331,6 +345,14 @@ def main():
         raise AssertionError("Wrong base accepted")
 
     report = dict(hardware=False, input_rejections=4)
+    report["options"] = verify_storage(stock, image)
+    report["menu"] = verify_menu(image, args.screens)
+    report["protocols"] = verify_protocols(image)
+    if args.v100s is not None:
+        from devices.v100_thiery_delta import apply_v100_baseline
+        from reference_ttl import compare
+
+        report["v100s"] = compare(image, apply_v100_baseline("v100s", args.v100s.read_bytes()))
     report["frames"] = capture(image, args.screens)
     report["controls"] = exercise(image)
     report["radio"] = verify_radio(image, test_button=True)
@@ -339,9 +361,12 @@ def main():
     report["ui"] = verify_ui(image)
     report["all_groups"] = exercise_all(image)
     report["single_group"] = verify_controls(image, args.screens)
+    report["presets"] = verify_presets(image, args.screens)
     if args.matrix:
         import itertools
 
+        without_linear = build_and_check(stock, {"tx_gr_scroll": True, "native_ttl": False})
+        report["menu_without_linear"] = verify_menu(without_linear, direct=False)
         specs = it30pros.DEVICE["options"]
         switches = [
             o["id"] for o in specs if o.get("type", "bool") == "bool" and o["id"] != "tx_gr_scroll"

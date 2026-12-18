@@ -11,13 +11,13 @@
    ``AD300ProII`` / ``AD400ProII`` / ``AD600ProII`` / ``AD600BMII``
    * 私有密钥：两处 88 B CC2500 同步字函数原位改写（``KEY ^ (ID & 0x7F)``）+ 向量槽
      ``vecs[7..10]`` 轮询即时生效 + 屏蔽 Mask 交替漏闪门限；
-   * ``unlock_1024``：复用原厂 ``TTL101`` 101 项出厂校准脉冲表与 ``M91`` 去重代码洞，安全解锁
+   * ``unlock_1024``：复用原版 ``TTL101`` 101 项出厂校准脉冲表与 ``M91`` 去重代码洞，安全解锁
      M 档 ``1/1024``（``0.0``）超低功率输出、``t0.1`` 计算与彩屏显示，同时钳位 PROP 造型灯查表索引；
    * ``overdrive_11``：途径 A 安全满放档 ``1.1/1``（**绝不修改高压目标电压**，独立 1 字节
-     ``OD11_FLAG`` 严格保持 ``1/2+0.9 <-> 1/1 (原厂脉宽与 "1/1") <-> 1.1/1 (1.6× 满放脉宽与 "1.1/1")``，
+     ``OD11_FLAG`` 严格保持 ``1/2+0.9 <-> 1/1 (原版脉宽与 "1/1") <-> 1.1/1 (1.6× 满放脉宽与 "1.1/1")``，
      HSS 模式自动禁止并清零，绝不跳过 ``1/1``）；
    * ``ui_redesign``：彩屏主界面状态栏 ``KEY ON`` 时显示金色零豆腐块 ``KEY`` 指示（``KEY OFF`` 自动隐藏），
-     完整保留前置分组识别色灯 ``FN_FRONT_LED`` 与全部原厂元素；
+     完整保留前置分组识别色灯 ``FN_FRONT_LED`` 与全部原版元素；
    * ``led_flash_mode``：造型灯模式循环扩展为 ``Cont/持续 <-> Inter/闪灭 <-> Flash/闪光``（EEPROM 持久化）：
      空闲自动压至 ``0%`` 保留目标亮度显示，闪光/引闪触发瞬间恢复目标亮度，结束后归 ``0%``。
 
@@ -81,9 +81,9 @@ EXT_RAM_AR_LAST_CTR = EXT_RAM_BASE + 0x20   # 16 B: uint32_t last_ctr[4]（4 槽
 EXT_RAM_AR_CAND_CTR = EXT_RAM_BASE + 0x30   # 16 B: uint32_t cand_ctr[4]（KeeLoq 双帧重同步）
 EXT_RAM_AR_RXBUF = EXT_RAM_BASE + 0x40      # 12 B: 12 字节安全帧 RX/TX 缓冲区
 EXT_RAM_AR_TX_CTR = EXT_RAM_BASE + 0x4C     # 4 B: TX 单调递增 24 位计数器（iT30Pro/iT32）
-EXT_RAM_NTTL = EXT_RAM_BASE + 0x50          # 4 B: 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 状态区 (hdr/wire/mask/eff)
+EXT_RAM_NTTL = EXT_RAM_BASE + 0x50          # 4 B: 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 状态区 (hdr/wire/mask/eff)
 
-# 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 各机型已核验精确挂钩规格
+# 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 各机型已核验精确挂钩规格
 PROII_NTTL_SPECS: dict[str, dict] = {
     "ad300proii": {
         "p1_fn": 0x08017388, "p1_hook": 0x080173A0, "p1_orig8": bytes.fromhex("502801d098426dd1"),
@@ -104,7 +104,7 @@ PROII_NTTL_SPECS: dict[str, dict] = {
         "extra_dedup": ((0x08028DAC, 0x08018ACC, 64),),
     },
     "ad600bmii": {
-        # AD600BM II 为纯手动灯（无 TTL 模式，原厂 case 0xB9 走 default）；安全消费 0xE0..0xE5 记录状态且绝不改动手动功率
+        # AD600BM II 为纯手动灯（无 TTL 模式，原版 case 0xB9 走 default）；安全消费 0xE0..0xE5 记录状态且绝不改动手动功率
         "p1_fn": 0x080168EC, "p1_hook": 0x08016908, "p1_orig8": bytes.fromhex("502801d098427ad1"),
         "p2_fn": 0x08017FF8, "p2_hook": 0x08018014, "p2_orig8": bytes.fromhex("502801d098427ad1"),
         "ttl": 0, "brand": 0, "grp_s": 0x20000F18, "grp_off": 0x0F,
@@ -151,7 +151,7 @@ PROII_OPTIONS = [
         "label": "解锁 1/1024 超低功率",
         "default": True,
         "filename_tag": {False: "no1024"},
-        "desc": "复用原厂 TTL101 出厂校准表，安全解锁 M 档 1/1024 (0.0) 输出、t0.1 与动态缩放彩屏显示并保护 PROP 查表",
+        "desc": "复用原版 TTL101 出厂校准表，安全解锁 M 档 1/1024 (0.0) 输出、t0.1 与动态缩放彩屏显示并保护 PROP 查表",
     },
     {
         "id": "overdrive_11",
@@ -165,7 +165,7 @@ PROII_OPTIONS = [
         "label": "彩屏独立 KEY/AR/ATK 状态徽标",
         "default": True,
         "filename_tag": {False: "noui"},
-        "desc": "主屏状态栏独立渲染金色 KEY / 青色 AR / 红色 ATK 告警徽标，完整保留原厂 Mask 图标与前置分组识别色灯",
+        "desc": "主屏状态栏独立渲染金色 KEY / 青色 AR / 红色 ATK 告警徽标，完整保留原版 Mask 图标与前置分组识别色灯",
     },
     {
         "id": "led_flash_mode",
@@ -206,7 +206,7 @@ IT_OPTIONS = [
         "label": "彩屏独立 KEY/AR/ATK 状态徽标",
         "default": True,
         "filename_tag": {False: "noui"},
-        "desc": "顶部状态栏零豆腐块显示金色 KEY / 青色 AR / 红色 ATK 告警徽标，完整保留原厂 Trigger Dist 引闪距离设置",
+        "desc": "顶部状态栏零豆腐块显示金色 KEY / 青色 AR / 红色 ATK 告警徽标，完整保留原版 Trigger Dist 引闪距离设置",
     },
     {
         "id": "touch_ui",
@@ -1045,12 +1045,12 @@ class ProIIExtSpec:
     mmod_cn_orig: bytes = b""
     mmod_cn_reg: int = 5                      # `ldrb r0, [r?, #4]` 中的基址寄存器
     mmod_cn_str_flash: int = 0                # 固件自带 "闪光\0" VA
-    mmod_cn_str_inter: int = 0                # 原厂 "闪灭\0" VA
-    mmod_cn_str_cont: int = 0                 # 原厂 "持续\0" VA
+    mmod_cn_str_inter: int = 0                # 原版 "闪灭\0" VA
+    mmod_cn_str_cont: int = 0                 # 原版 "持续\0" VA
     mmod_en_va: int = 0
     mmod_en_orig: bytes = b""
-    mmod_en_str_inter: int = 0                # 原厂 "Inter\0" VA
-    mmod_en_str_cont: int = 0                 # 原厂 "Cont\0" VA
+    mmod_en_str_inter: int = 0                # 原版 "Inter\0" VA
+    mmod_en_str_cont: int = 0                 # 原版 "Cont\0" VA
     mtask_fn_va: int = 0
     mtask_gate_va: int = 0
     mtask_gate_orig: bytes = b""
@@ -1124,7 +1124,7 @@ class ProIIExtSpec:
     eep_load_reg: int = 0                    # 存放 eep_buf 指针的寄存器编号
     fac_rst_va: int = 0
     fac_rst_orig4: bytes = b""
-    # 主屏状态栏独立徽标 (保留原厂 Mask 图标)
+    # 主屏状态栏独立徽标 (保留原版 Mask 图标)
     home_create_img_va: int = 0
     href_hook_va: int = 0
     href_orig4: bytes = b""
@@ -1197,7 +1197,7 @@ class X5SubSpec:
     div_va: int                 # __aeabi_uidiv
     write_reg_va: int           # CC2500_WriteReg(reg, val)
     delay_va: int               # delay_us(n)
-    orig_fn_56_hex: str         # 原厂 56 B 同步字函数
+    orig_fn_56_hex: str         # 原版 56 B 同步字函数
     cmp63_va: int               # Flash 加载范围检查 `cmp r1, #0x63`
     cmp63_orig: bytes = b"\x63\x29"
     sub_base: int = 0x08002000
@@ -1205,10 +1205,10 @@ class X5SubSpec:
 
 @dataclass(frozen=True)
 class ITSonyGuardSpec:
-    """索尼 MI 热靴协议防越界钳位与回波保护规格（iT30Pro-S / iT32 / iT32_WZ）。"""
+    """Sony MI 热靴协议防越界钳位与回波保护规格（iT30Pro-S / iT32 / iT32_WZ）。"""
     tx_d1_va: int
     n_groups: int
-    brand_ram: int                  # 0=纯索尼机型(iT30Pro-S); 0x200000BC=iT32/iT32_WZ(仅==3即X5-S生效)
+    brand_ram: int                  # 0=纯Sony机型(iT30Pro-S); 0x200000BC=iT32/iT32_WZ(仅==3即X5-S生效)
     multi_ram: int
     rx_multi_va: int
     rx_multi_orig: bytes
@@ -1379,7 +1379,7 @@ class ITExtSpec:
     aux_cave_size: int = 0
     cl46_loop_sites: tuple[tuple[int, str, str], ...] = ()
     od11_loop_sites: tuple[tuple[int, str, str], ...] = ()
-    # 索尼 MI 热靴防越界钳位与回波保护（iT30Pro-S / iT32 / iT32_WZ）
+    # Sony MI 热靴防越界钳位与回波保护（iT30Pro-S / iT32 / iT32_WZ）
     sony_guard: ITSonyGuardSpec | None = None
     # 可选分段主扩展洞穴（(va, size), ...），用于主 Flash 无单一大块连续 0xFF 时（如 T.hiery iT32 mounted-idle）
     ext_cave_segs: tuple[tuple[int, int], ...] = ()
@@ -1496,8 +1496,8 @@ def build_proii_vt_hook(spec: ProIIStudioSpec) -> bytes:
 def build_it_cave(spec: IT30ProSpec, key: int) -> tuple[bytes, dict[str, int]]:
     """为 iT30Pro / iT32 / iT32R 在 ``spec.cave_addr`` 构造私有密钥代码洞（<= 0xB0 B），返回 ``(blob, addrs)``。
 
-    - 当 ``spec.ext is not None``（iT30Pro / iT32）：读取独立持久化状态字节 ``EXT_RAM_KEY_MODE``，零占用原厂 ``Trigger Dist``；
-    - 当 ``spec.ext is None``（如主 Flash 仅余 180 B 的 iT32R）：读取原厂 ``settings[dist_idx]``（``Trigger Dist`` 0-30m=KEY开 / 1-80m=原厂）。
+    - 当 ``spec.ext is not None``（iT30Pro / iT32）：读取独立持久化状态字节 ``EXT_RAM_KEY_MODE``，零占用原版 ``Trigger Dist``；
+    - 当 ``spec.ext is None``（如主 Flash 仅余 180 B 的 iT32R）：读取原版 ``settings[dist_idx]``（``Trigger Dist`` 0-30m=KEY开 / 1-80m=原版）。
     """
     base = spec.cave_addr
     assert (base & 3) == 0
@@ -1818,7 +1818,7 @@ def _fn_sem_equal(orig_data: bytes, va1: int, va2: int, span: int) -> bool:
 def _emit_boot_zero_init(
     asm: _ThumbAsm, label_name: str = "boot_init", clear_tx16: bool = False
 ) -> None:
-    """清零 EXT_RAM_BASE..EXT_RAM_BASE+0x5F (96 B)（iT30Pro 同时清 TX16_RAM_BASE 共 256 B）后跳回原厂 __main。"""
+    """清零 EXT_RAM_BASE..EXT_RAM_BASE+0x5F (96 B)（iT30Pro 同时清 TX16_RAM_BASE 共 256 B）后跳回原版 __main。"""
     asm.label(label_name)
     if clear_tx16:
         asm.ldr_lit(0, TX16_RAM_BASE)
@@ -2044,7 +2044,7 @@ def _find_it_unhooked_rsb50_sites(pay: bytes | None, ext: ITExtSpec) -> list[tup
 
 
 def _detect_it30_tx16_info(pay: bytes, ext: ITExtSpec) -> dict[str, int] | None:
-    """自动检测 iT30 Pro 主控全 16 组 (A..F, 0..9) 所需的全部原厂地址（含快门/试闪前 0xB2 与 0x50/0xB1/2 同步点）。"""
+    """自动检测 iT30 Pro 主控全 16 组 (A..F, 0..9) 所需的全部原版地址（含快门/试闪前 0xB2 与 0x50/0xB1/2 同步点）。"""
     idx_sp = pay.find(bytes.fromhex("4ff0a90c"))
     idx_m = pay.find(b"Multi\x00\x00\x00Gr\x00")
     if idx_sp == -1 or idx_m == -1:
@@ -2162,7 +2162,7 @@ def _plan_proii_ext(
     syms: dict[str, int] = {}
 
     def orig_at(va: int, n: int) -> bytes:
-        assert orig_data is not None, "需要原厂镜像以校验去重洞原厂字节"
+        assert orig_data is not None, "需要原版镜像以校验去重洞原版字节"
         return orig_data[_off(va):_off(va) + n]
 
     # 规划全部回收代码洞：dedup_fns + extra_dedup_caves + M91 (182B) + LVGL dup_clusters (+544B)
@@ -2242,9 +2242,9 @@ def _plan_proii_ext(
 
     if nttl is not None:
         def u_nttl_rx(a: _ThumbAsm, _s: dict[str, int]) -> None:
-            # 双路径 RF1/RF2 共享原厂 TTL 2.4G RF v1 (0xE0..0xE5) 组过滤+分发子程序
+            # 双路径 RF1/RF2 共享原版 TTL 2.4G RF v1 (0xE0..0xE5) 组过滤+分发子程序
             # 入参: r0=group, r1=key, r2=val, r3=my_group_wire
-            # 出参: r3=0 继续原厂 tbb（0xE5 匹配本灯组时同步置 brand=1 并改写 r1=0xB9 直通原厂 case 0xB9）; r3=1 干净退出
+            # 出参: r3=0 继续原版 tbb（0xE5 匹配本灯组时同步置 brand=1 并改写 r1=0xB9 直通原版 case 0xB9）; r3=1 干净退出
             a.label("nttl_rx_check")
             a.cmp_i(0, nttl_rx.GRP_ALL)
             a.bcc16("eq", "nttl_grp_ok")
@@ -2378,7 +2378,7 @@ def _plan_proii_ext(
             a.movw(3, ext.row15_y)
             a.bl(ext.box_create_va)
             a.mov_r(6, 0)                   # r6 = row15 container
-            # 2) 设置与原厂一致的圆角深灰行样式（默认未选中边框透明）
+            # 2) 设置与原版一致的圆角深灰行样式（默认未选中边框透明）
             a.movw(1, 0x18E3)               # #1D1D1D RGB565
             a.movs(2, 0)
             a.bl(ext.style_bg_col_va)
@@ -2837,7 +2837,7 @@ def _plan_proii_ext(
             a.ldr_lit(2, spec.settings_addr)
             a.ldrb_i(3, 2, spec.mask_off)
             a.cmp_i(3, 2)
-            a.bcc("ne", ext.rf2_read_rx_va)  # mode < 2: 原厂 4B 直通
+            a.bcc("ne", ext.rf2_read_rx_va)  # mode < 2: 原版 4B 直通
             a.push([4, 5, 6, 7], lr=True)
             a.sub_sp(16)                    # [sp+0..7]=blk, [sp+8]=ks_hi, [sp+12]=ks_lo
             a.mov_r(4, 0)                   # r4 = rf2_rx_buf
@@ -3062,7 +3062,7 @@ def _plan_proii_ext(
             a.label("fp_nohss")
             a.ldrb_i(7, 7, 6)
             if u1024 and ext.font_39_va and ext.font_giant_va:
-                # 动态字体缩放：仅 1/1024 分数显示切至 FONT_39（防 4 位分母溢出 320px 屏宽），其余恢复原厂巨型字库
+                # 动态字体缩放：仅 1/1024 分数显示切至 FONT_39（防 4 位分母溢出 320px 屏宽），其余恢复原版巨型字库
                 a.ldr_lit(1, ext.font_giant_va)
                 a.cmp_i(7, 0)
                 a.bcc16("eq", "fp_font_set")
@@ -3350,7 +3350,7 @@ def _plan_proii_ext(
 
     if (ui or ar) and ext.home_create_img_va:
         def u_ui_badge_create(a: _ThumbAsm, _s: dict[str, int]) -> None:
-            # 1) 完整保留原厂 Mask 图标：先转发 5 参调用原厂 create_img，再创建独立状态栏标签 EXT_RAM_TKEY_LBL
+            # 1) 完整保留原版 Mask 图标：先转发 5 参调用原版 create_img，再创建独立状态栏标签 EXT_RAM_TKEY_LBL
             a.label("create_key_badge")
             a.push([4, 5], lr=True)
             a.mov_r(5, 0)                   # 保存 parent
@@ -3358,7 +3358,7 @@ def _plan_proii_ext(
             a.ldr_sp(4, 20)
             a.str_sp(4, 0)
             a.bl(ext.home_create_img_va)
-            a.mov_r(4, 0)                   # r4 = 原厂 Mask 图标对象（原封不动返回）
+            a.mov_r(4, 0)                   # r4 = 原版 Mask 图标对象（原封不动返回）
             a.add_sp(8)
             # 创建独立状态栏徽标（初始隐藏，由 home_badge_refresh 动态排版显示 KEY/AR/ATK）
             a.mov_r(0, 5)
@@ -3372,7 +3372,7 @@ def _plan_proii_ext(
             a.movs(1, 1)
             a.mov_r(0, 5)
             a.bl(ext.lv_obj_add_flag_va)
-            a.mov_r(0, 4)                   # 返回原厂 Mask 对象
+            a.mov_r(0, 4)                   # 返回原版 Mask 对象
             a.pop([4, 5], pc=True)
 
         def u_ui_badge_refresh(a: _ThumbAsm, _s: dict[str, int]) -> None:
@@ -3698,7 +3698,7 @@ def _plan_proii_ext(
             hook8 = t32_bl(hva, syms["nttl_rx_check"]) + b"\x00\x2b" + orig8[6:8]
             patches.append((
                 _off(hva), orig8, hook8,
-                "多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) %s 接收挂钩 @ 0x%08X" % (p_lbl, hva),
+                "多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) %s 接收挂钩 @ 0x%08X" % (p_lbl, hva),
             ))
     # 共享主体内 TTL bias 挂钩
     ttl_hook = t32_bl(ext.dedup_ttl_cmp_va, syms["ttl_bias_helper"]) + _nop_pad(4)
@@ -3988,19 +3988,19 @@ def _plan_proii_ext(
                 "mtask PROP 造型灯功率查表索引钳位 <= 0x5A（保护 1/1024 无越界）",
             ))
 
-    # 5) ui_redesign / anti_replay: 主屏独立状态栏徽标（完整保留原厂 Mask 图标）
+    # 5) ui_redesign / anti_replay: 主屏独立状态栏徽标（完整保留原版 Mask 图标）
     if (ui or ar) and ext.home_create_img_va:
         patches.append((
             _off(ext.home_mask_bl_va),
             ext.home_mask_orig4,
             t32_bl(ext.home_mask_bl_va, syms["create_key_badge"]),
-            "主屏保留原厂 Mask 图标并新增独立 KEY/AR/ATK 状态栏徽标（零豆腐块）",
+            "主屏保留原版 Mask 图标并新增独立 KEY/AR/ATK 状态栏徽标（零豆腐块）",
         ))
         patches.append((
             _off(ext.href_hook_va),
             ext.href_orig4,
             t32_bl(ext.href_hook_va, syms["home_badge_refresh"]),
-            "主屏状态栏动态刷新独立 KEY(金)/AR(青)/ATK(红) 徽标（不遮挡原厂图标）",
+            "主屏状态栏动态刷新独立 KEY(金)/AR(青)/ATK(红) 徽标（不遮挡原版图标）",
         ))
 
     # 6) led_flash_mode: 造型灯闪光模式
@@ -4070,7 +4070,7 @@ def _build_it_sony_guard(
     ext: ITExtSpec,
     sg: ITSonyGuardSpec,
 ) -> tuple[bytes, dict[str, int], list[tuple[int, bytes, bytes, str]]]:
-    """在独立微型代码洞中汇编索尼 MI 热靴 TX 钳位与 RX 回波保护（零影响主洞穴字面量池距离）。"""
+    """在独立微型代码洞中汇编Sony MI 热靴 TX 钳位与 RX 回波保护（零影响主洞穴字面量池距离）。"""
     a = _ThumbAsm(sg_va, end_va, wide_lit=False)
     sg_patches: list[tuple[int, bytes, bytes, str]] = []
 
@@ -4214,7 +4214,7 @@ def _build_it_sony_guard(
         a.strb_i(1, 2, 1)
         a.b(sg.rx_grp_va + len(sg.rx_grp_orig))
 
-    # 4) iT32 / iT32_WZ 多卡口 RX 分支保护（仅 [brand_ram]==3 索尼 X5-S 触发 0x50 回波保护）
+    # 4) iT32 / iT32_WZ 多卡口 RX 分支保护（仅 [brand_ram]==3 Sony X5-S 触发 0x50 回波保护）
     if sg.rx_m_b5_va or sg.rx_m_b3_oncam_va or sg.rx_m_b3_grpa_va:
         # 共享过滤子程序：输入 r0=rx_pwr, r5=m_arr, r1=grp_idx；输出过滤后 r0（其余寄存器全保留）
         a.label("sony_rx_flt_r5_r1")
@@ -4376,71 +4376,71 @@ def _build_it_sony_guard(
     sg_patches.append((
         _off(sg.tx_d1_va), sg.tx_d1_orig6,
         t32_bw(sg.tx_d1_va, sg_syms["cave_sony_tx_clamp"]) + _nop_pad(2),
-        "索尼 MI 热靴 SPI3 TX 钳位：M/Multi 发包 <= 0x50 (1/256) 防机身死机重启（完整保留 TTL FEC）",
+        "Sony MI 热靴 SPI3 TX 钳位：M/Multi 发包 <= 0x50 (1/256) 防机身死机重启（完整保留 TTL FEC）",
     ))
     sg_patches.append((
         _off(sg.rx_multi_va), sg.rx_multi_orig,
         t32_bw(sg.rx_multi_va, sg_syms["cave_sony_rx_multi"]) + _nop_pad(len(sg.rx_multi_orig) - 4),
-        "索尼 RX Multi 回波保护：副控回传 0x50 时保持本机 1/512..1/1024 不回弹",
+        "Sony RX Multi 回波保护：副控回传 0x50 时保持本机 1/512..1/1024 不回弹",
     ))
     if sg.rx_m_store_va:
         sg_patches.append((
             _off(sg.rx_m_store_va), sg.rx_m_store_orig4,
             t32_bw(sg.rx_m_store_va, sg_syms["cave_sony_rx_m_store"]),
-            "索尼 RX 单灯/GrpA M 回波保护：副控回传 0x50 保持本机 0x51..0x64，机身调亮 (<0x50) 立即生效",
+            "Sony RX 单灯/GrpA M 回波保护：副控回传 0x50 保持本机 0x51..0x64，机身调亮 (<0x50) 立即生效",
         ))
     if sg.rx_m_hi_va:
         sg_patches.append((
             _off(sg.rx_m_hi_va), bytes.fromhex("5a20"), bytes.fromhex("1878"),
-            "索尼 RX M 越界保护：>0x5A 改为保持原值 ldrb r0,[r3]（避免强制回写 0x5A）",
+            "Sony RX M 越界保护：>0x5A 改为保持原值 ldrb r0,[r3]（避免强制回写 0x5A）",
         ))
     if sg.rx_grp_va:
         sg_patches.append((
             _off(sg.rx_grp_va), sg.rx_grp_orig,
             t32_bw(sg.rx_grp_va, sg_syms["cave_sony_rx_grp"]) + _nop_pad(len(sg.rx_grp_orig) - 4),
-            "索尼 RX 主控无线分组回波保护：副控回传 0x50 保持本机 0x51..0x64 不回弹",
+            "Sony RX 主控无线分组回波保护：副控回传 0x50 保持本机 0x51..0x64 不回弹",
         ))
     if sg.rx_m_b5_va:
         sg_patches.append((
             _off(sg.rx_m_b5_va), bytes.fromhex("5a2888bf5a2011786854"),
             t32_bw(sg.rx_m_b5_va, sg_syms["cave_sony_rx_m_b5"]) + _nop_pad(6),
-            "索尼 X5-S RX 分支 b5 M 回波保护（0x50 保持 0x51..0x64，非索尼保持原厂）",
+            "Sony X5-S RX 分支 b5 M 回波保护（0x50 保持 0x51..0x64，非Sony保持原版）",
         ))
     if sg.rx_m_b3_oncam_va:
         sg_patches.append((
             _off(sg.rx_m_b3_oncam_va), bytes.fromhex("5a2888bf5a2011786854"),
             t32_bw(sg.rx_m_b3_oncam_va, sg_syms["cave_sony_rx_m_b3_oncam"]) + _nop_pad(6),
-            "索尼 X5-S RX 机顶单灯 M 回波保护（0x50 保持 0x51..0x64，非索尼保持原厂）",
+            "Sony X5-S RX 机顶单灯 M 回波保护（0x50 保持 0x51..0x64，非Sony保持原版）",
         ))
     if sg.rx_m_b3_grpa_va:
         sg_patches.append((
             _off(sg.rx_m_b3_grpa_va), bytes.fromhex("5a2888bf5a206854"),
             t32_bw(sg.rx_m_b3_grpa_va, sg_syms["cave_sony_rx_m_b3_grpa"]) + _nop_pad(4),
-            "索尼 X5-S RX 主控 GrpA M 回波保护（0x50 保持 0x51..0x64，非索尼保持原厂）",
+            "Sony X5-S RX 主控 GrpA M 回波保护（0x50 保持 0x51..0x64，非Sony保持原版）",
         ))
     if sg.rx_grp_chain_va:
         sg_patches.append((
             _off(sg.rx_grp_chain_va), sg.rx_grp_chain_orig4,
             t32_bw(sg.rx_grp_chain_va, sg_syms["cave_sony_rx_grp_chain"]),
-            "索尼 X5-S RX 主控分组 A..D 回波保护（串联 T.hiery PR#3 洞穴，0x50 保持 0x51..0x64）",
+            "Sony X5-S RX 主控分组 A..D 回波保护（串联 T.hiery PR#3 洞穴，0x50 保持 0x51..0x64）",
         ))
     if sg.rx_oncam_chain_va:
         sg_patches.append((
             _off(sg.rx_oncam_chain_va), sg.rx_oncam_chain_orig4,
             t32_bw(sg.rx_oncam_chain_va, sg_syms["cave_sony_rx_oncam_chain"]),
-            "索尼 X5-S RX 单灯回波保护（串联 T.hiery PR#3 洞穴，0x50 保持 0x51..0x64）",
+            "Sony X5-S RX 单灯回波保护（串联 T.hiery PR#3 洞穴，0x50 保持 0x51..0x64）",
         ))
     if sg.rx_grp_raw_va:
         sg_patches.append((
             _off(sg.rx_grp_raw_va), bytes.fromhex("5a2988bf5a2108eb400c8cf80110"),
             t32_bw(sg.rx_grp_raw_va, sg_syms["cave_sony_rx_grp_raw"]) + _nop_pad(10),
-            "索尼 X5-S RX 主控分组 A..D 回波保护（0x50 保持 0x51..0x64，非索尼保持原厂）",
+            "Sony X5-S RX 主控分组 A..D 回波保护（0x50 保持 0x51..0x64，非Sony保持原版）",
         ))
     if sg.rx_oncam_raw_va:
         sg_patches.append((
             _off(sg.rx_oncam_raw_va), bytes.fromhex("5a2888bf5a202870"),
             t32_bw(sg.rx_oncam_raw_va, sg_syms["cave_sony_rx_oncam_raw"]) + _nop_pad(4),
-            "索尼 X5-S RX 单灯回波保护（0x50 保持 0x51..0x64，非索尼保持原厂）",
+            "Sony X5-S RX 单灯回波保护（0x50 保持 0x51..0x64，非Sony保持原版）",
         ))
     return sg_blob, sg_syms, sg_patches
 
@@ -4463,6 +4463,9 @@ def _plan_it_ext(
     tx_id = int(opts.get("tx_id", 0)) & 0x03
     is_it32 = ext.car_n_items < 0
     is_it30pro = (not is_it32) and spec.device_id.startswith("it30pro")
+    # V1.07: the photocell interrupt reads settings[1] (0x0800fa3c).
+    # Keep the Gr menu's hide, boot and restore paths off the TCM byte.
+    optical_index = 1 if opts.get("tx_gr_scroll") and spec.device_id == "it30pros" else 2
     tx16_info = (
         _detect_it30_tx16_info(orig_payload, ext)
         if (is_it30pro and orig_payload is not None and (ui or touch))
@@ -4479,7 +4482,7 @@ def _plan_it_ext(
 
     def orig_at(va: int, n: int) -> bytes:
         if orig_payload is None:
-            raise ValueError("需要原厂 payload 以读取 0x%08X 处 %d B 原厂字节" % (va, n))
+            raise ValueError("需要原版 payload 以读取 0x%08X 处 %d B 原版字节" % (va, n))
         o = _off(va)
         return orig_payload[o:o + n]
 
@@ -4756,7 +4759,7 @@ def _plan_it_ext(
             a.rsb_i(2, 4, 0x64)
             a.cmp_i(3, 0)
             a.bcc16("ne", "fer_1024_dec")
-            # 1/1024 分数：lbl_main 动态缩字至 FONT_33（w("1024")=92px < 原厂 w("512")，绝不超屏宽！）
+            # 1/1024 分数：lbl_main 动态缩字至 FONT_33（w("1024")=92px < 原版 w("512")，绝不超屏宽！）
             a.push([2], lr=False)
             if ext.font_33_va:
                 a.movs(2, 0)
@@ -4861,7 +4864,7 @@ def _plan_it_ext(
         # RF 0xA9 RX 接收 0xFE (1.1/1) 与正常功率清 OD11（钩在 a9_rx_entry + 8，叶安全 B.W）
         if ext.a9_rx_entry_va:
             a.label("cave_a9_rx")
-            a.ldrb_i(3, 3, 0)               # 原厂 displaced: ldrb r3, [r3] (HSS 标志字节)
+            a.ldrb_i(3, 3, 0)               # 原版 displaced: ldrb r3, [r3] (HSS 标志字节)
             a.push([4, 5], lr=False)
             a.ldr_lit(4, EXT_RAM_OD11)
             a.movs(5, 0)                    # 默认 OD11 = 0
@@ -4878,7 +4881,7 @@ def _plan_it_ext(
             a.label("a9r_st")
             a.strb_i(5, 4, 0)
             a.pop([4, 5], pc=False)
-            a.strb_idx(2, 1, 0)             # 原厂 displaced: strb r2, [r1, r0]
+            a.strb_idx(2, 1, 0)             # 原版 displaced: strb r2, [r1, r0]
             a.b(ext.a9_rx_entry_va + 12)
 
         # Master TX send_a9 发送 0xFE (1.1/1)（叶函数！严格 B.W 无 BL！）
@@ -4909,7 +4912,7 @@ def _plan_it_ext(
         a.ldrb_i(4, 4, 0)
         a.bx_lr()
 
-        # 拨轮 16 分组步进核心（r0 = delta: +1 或 -1），rx_grp_ram 严格保持原厂安全范围（零数组越界）
+        # 拨轮 16 分组步进核心（r0 = delta: +1 或 -1），rx_grp_ram 严格保持原版安全范围（零数组越界）
         a.label("cave_grp_dial_dec")
         a.movs(0, 0xFF)
         a.b16("grp_dial_step")
@@ -4948,7 +4951,7 @@ def _plan_it_ext(
 
     # 4) EEPROM 持久化 + 恢复出厂（100% 叶安全 B.W，零占用 Trigger Dist，高半字节兼容 Sony/iT32）
     if ext.eep_pack_tail_va:
-        # eep_pack 尾钩子（叶函数！）: r0=buf, r1=原厂尾字节
+        # eep_pack 尾钩子（叶函数！）: r0=buf, r1=原版尾字节
         a.label("cave_eep_pack_tail")
         a.push([2, 3], lr=False)
         a.ldr_lit(2, EXT_RAM_KEY_MODE)
@@ -4961,7 +4964,7 @@ def _plan_it_ext(
         if ext.eep_slot_nibble:
             a.orr_i(3, 3, 0x08)             # 高半字节魔数 bit7 = 1
             a.lsls_i(3, 3, 4)
-            a.and_i(1, 1, 0x0F)             # 100% 保留原厂低 4 位（Sony/iT32 bit0）
+            a.and_i(1, 1, 0x0F)             # 100% 保留原版低 4 位（Sony/iT32 bit0）
             a.orrs_r(1, 3)
             a.strb_i(1, 0, 0x4F)
         else:
@@ -4994,10 +4997,10 @@ def _plan_it_ext(
             a.label("eu_mask_32")
             a.and_i(1, 1, 0x0F)
             a.pop([2, 3], pc=False)
-            a.strb_i(1, 0, 0x1A)            # 原厂 displaced: strb r1, [r0, #0x1a]
+            a.strb_i(1, 0, 0x1A)            # 原版 displaced: strb r1, [r0, #0x1a]
             a.pop([4, 5, 6], pc=True)
         else:
-            # iT30Pro: r0 = buf，原厂 ldrb.w r0, [r0, #0x4e/#0x4f]（叶函数，绝不破坏 r1..r8/ip）
+            # iT30Pro: r0 = buf，原版 ldrb.w r0, [r0, #0x4e/#0x4f]（叶函数，绝不破坏 r1..r8/ip）
             a.push([1, 2, 3], lr=False)
             a.ldrb_i(1, 0, 0x4F)
             if ext.eep_slot_nibble:
@@ -5041,7 +5044,7 @@ def _plan_it_ext(
             a.ldrb_i(2, 2, 0)
             a.strb_idx(0, 1, 2)
         else:
-            a.strb_i(0, 1, 2)
+            a.strb_i(0, 1, optical_index)
         a.label("elp_ret")
         a.raw(ext.eep_load_pop_orig4)       # pop.w {r4..ip, pc}
 
@@ -5149,7 +5152,7 @@ def _plan_it_ext(
         a.mov_r(2, 6)
         a.movs(3, 0)
         a.bl(ext.lv_obj_align_va)
-        # 根据 OPT_HIDE 隐藏/显示原厂 Photocell 磁贴
+        # 根据 OPT_HIDE 隐藏/显示原版 Photocell 磁贴
         a.ldr_i(0, 4, ext.car_cont_off)
         if is_it32:
             a.ldr_lit(1, ext.photocell_idx_ram)
@@ -5223,7 +5226,7 @@ def _plan_it_ext(
         a.adds_i(2, 1)
         a.cmp_r(0, 2)
         a.bcc16("eq", "ccs_opt")
-        # 若 OPT_HIDE==1，拦截点击原厂 Photocell 磁贴进入子页
+        # 若 OPT_HIDE==1，拦截点击原版 Photocell 磁贴进入子页
         if is_it32:
             a.ldr_lit(2, ext.photocell_idx_ram)
             a.ldrb_i(2, 2, 0)
@@ -5240,7 +5243,7 @@ def _plan_it_ext(
             a.raw(orig_at(ext.car_click_same_va, 4))  # ldrb r1,[r7]; cmp r0, r1 (位置无关)
             a.b(ext.car_click_same_va + 4)
         else:
-            # 解码原厂 4B: `cmp r0, #imm8; beq tgt`（避免拷贝 PC-rel 分支！）
+            # 解码原版 4B: `cmp r0, #imm8; beq tgt`（避免拷贝 PC-rel 分支！）
             o4 = orig_at(ext.car_click_same_va, 4)
             hw0, hw1 = struct.unpack("<HH", o4)
             assert (hw0 & 0xFF00) == 0x2800 and (hw1 & 0xFF00) == 0xD000
@@ -5285,7 +5288,7 @@ def _plan_it_ext(
             a.ldrb_i(3, 3, 0)
             a.strb_idx(2, 1, 3)
         else:
-            a.strb_i(2, 1, 2)
+            a.strb_i(2, 1, optical_index)
         a.label("ccso_vis")
         a.push([0], lr=False)               # 保存新 OPT_HIDE 值
         a.ldr_i(0, 6, ext.car_cont_off)     # click_cb 中 r6 指向 page struct
@@ -5504,7 +5507,7 @@ def _plan_it_ext(
         a.bcc16("eq", "cip_force")
         a.adds_i(0, 0x80)
         a.label("cip_force")
-        a.movs(1, 0xFF)                     # 强制与 cache 不等 -> 原厂立刻调 s2.fn 刷新 SYNC!
+        a.movs(1, 0xFF)                     # 强制与 cache 不等 -> 原版立刻调 s2.fn 刷新 SYNC!
         a.pop([2, 3, 4], pc=True)
         a.label("cip_steady")
         a.ldrb_i(1, spec.poll_base_reg, spec.poll_cache_off)
@@ -5536,7 +5539,7 @@ def _plan_it_ext(
         a.ldrb_i(0, 5, 0x18)
         a.cmp_i(0, 2)
         a.bcc16("eq", "iarx_sec")
-        # 非抗重放: 原厂 4 字节读取
+        # 非抗重放: 原版 4 字节读取
         a.movs(4, 0)
         a.label("iarx_4l")
         a.bl(ext.spi_rx_va)
@@ -5651,7 +5654,7 @@ def _plan_it_ext(
         a.ldrb_i(1, 5, 0x18)
         a.cmp_i(1, 2)
         a.bcc16("eq", "iatx_sec")
-        a.movs(1, 4)                        # 非抗重放: 原厂 4B
+        a.movs(1, 4)                        # 非抗重放: 原版 4B
         a.pop([2, 3, 4, 5, 6, 7], pc=True)
 
         a.label("iatx_sec")
@@ -6098,7 +6101,7 @@ def _plan_it_ext(
             a.bl(lv_is_valid_va)
             a.cmp_i(0, 0)
             a.bcc16("eq", "rt16_next")
-        # 设全十六进制 24px 字体 FONT_MENU24（与原厂 25px M 同高，0..9/A..F 零豆腐块）
+        # 设全十六进制 24px 字体 FONT_MENU24（与原版 25px M 同高，0..9/A..F 零豆腐块）
         card_font_va = ext.font_menu24_va or ext.font_grp20_va
         if card_font_va:
             a.movs(2, 0)
@@ -6199,7 +6202,7 @@ def _plan_it_ext(
         a.label("ttb_bst")
         a.strb_i(5, 4, 0)
 
-        # 3) Load 新页无线槽位回原厂 RAM
+        # 3) Load 新页无线槽位回原版 RAM
         a.movs(7, 0)
         a.label("ttb_ld_lp")
         if tx_is_c:
@@ -6224,7 +6227,7 @@ def _plan_it_ext(
         a.cmp_i(7, tx_n_slots)
         a.bcc16("lo", "ttb_ld_lp")
 
-        # 4) 先刷新原厂主屏卡片内容，再覆写 24px 十六进制组标与居中对齐（防止原厂刷新还原 A/B/C 文字）
+        # 4) 先刷新原版主屏卡片内容，再覆写 24px 十六进制组标与居中对齐（防止原版刷新还原 A/B/C 文字）
         a.bl(tx16_info["tx_refresh_va"])
         a.bl("refresh_tx16_labels")
         a.label("ttb_ret")
@@ -6283,7 +6286,7 @@ def _plan_it_ext(
         for ch in "ABCDEF0123456789":
             a.raw(ch.encode("ascii") + b"\x00")
 
-    # 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收钩子（复用主 0xFF 洞，零触碰热靴区）
+    # 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收钩子（复用主 0xFF 洞，零触碰热靴区）
     it_nttl = None if ext.skip_nttl else IT_NTTL_SPECS.get(spec.device_id)
     if it_nttl is not None:
         a.align(2)
@@ -6536,7 +6539,7 @@ def _plan_it_ext(
             "MENU24->fallback 挂接 28 B 中文回退字库 0x%08X（零豆腐块）" % fb_va,
         ))
 
-    # 索尼 MI 热靴防越界钳位与回波保护（追加于 ext_blob 尾部，4B 对齐，零影响主洞穴字面量池）
+    # Sony MI 热靴防越界钳位与回波保护（追加于 ext_blob 尾部，4B 对齐，零影响主洞穴字面量池）
     if ext.sony_guard is not None:
         sg_pad = ((len(ext_blob) + 3) & ~3) - len(ext_blob)
         sg_va = ext.ext_cave_va + len(ext_blob) + sg_pad
@@ -6563,7 +6566,7 @@ def _plan_it_ext(
         patches.append((
             _off(it_nttl["sub"]), bytes.fromhex("a1f1b000"),
             t32_bw(it_nttl["sub"], syms["cave_nttl_rx"]),
-            "多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收钩子 @ 0x%08X" % it_nttl["sub"],
+            "多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收钩子 @ 0x%08X" % it_nttl["sub"],
         ))
     # Reset_Handler 启动清零 (96 B)
     patches.append((
@@ -6806,7 +6809,7 @@ def _plan_it_ext(
         patches.append((
             _off(ext.eep_unpack_va), ext.eep_unpack_orig4,
             t32_bw(ext.eep_unpack_va, syms["cave_eep_unpack"]),
-            "eeprom_unpack 恢复持久化 KEY_MODE 与 隐藏光控（叶安全 B.W，保留原厂低 4 位）",
+            "eeprom_unpack 恢复持久化 KEY_MODE 与 隐藏光控（叶安全 B.W，保留原版低 4 位）",
         ))
         patches.append((
             _off(ext.eep_load_pop_va), ext.eep_load_pop_orig4,
@@ -7096,7 +7099,7 @@ def _plan_it(
     ))
 
     # 仅在 ext is None（如主 Flash 仅余 180 B 的 iT32R 复用 Trigger Dist）时旁路 PA 衰减，保持满功率发射；
-    # 其余拥有独立 KEY 磁贴的机型 100% 保留原厂 Trigger Dist (0-30m / 1-80m) PA 衰减逻辑！
+    # 其余拥有独立 KEY 磁贴的机型 100% 保留原版 Trigger Dist (0-30m / 1-80m) PA 衰减逻辑！
     if spec.ext is None:
         patches.append((
             _off(spec.pa_cbz_va), ORIG_PA_CBZ, t16_b(spec.pa_cbz_va, spec.pa_cbz_target),
@@ -7151,7 +7154,7 @@ def _apply_patches_to_payload(payload: bytes, patches: list[tuple[int, bytes, by
         actual = bytes(out[foff:foff + len(orig)])
         if actual != orig:
             raise ValueError(
-                "0x%08X (off+0x%05X) 原厂字节不符：期望 %s，实际 %s（固件版本不符或已打过补丁）"
+                "0x%08X (off+0x%05X) 原版字节不符：期望 %s，实际 %s（固件版本不符或已打过补丁）"
                 % (BASE + foff, foff, orig[:12].hex(" "), actual[:12].hex(" "))
             )
         out[foff:foff + len(new)] = new
@@ -7174,7 +7177,7 @@ def apply_spec(
     key: int,
     options: dict | None = None,
 ) -> tuple[bytes, list[dict]]:
-    """统一打补丁入口：校验 key / options / 文件长度 / sha256 / 原厂字节，返回等长补丁镜像。"""
+    """统一打补丁入口：校验 key / options / 文件长度 / sha256 / 原版字节，返回等长补丁镜像。"""
     key = common.validate_key(key)
     norm_opts = common.normalize_options(device_info, options)
 
@@ -7185,7 +7188,7 @@ def apply_spec(
         )
     digest = hashlib.sha256(data).hexdigest()
     if digest != spec.file_sha256:
-        raise ValueError("原厂固件 sha256 不匹配（期望 %s，实际 %s）" % (spec.file_sha256, digest))
+        raise ValueError("原版固件 sha256 不匹配（期望 %s，实际 %s）" % (spec.file_sha256, digest))
 
     if isinstance(spec, ProIIStudioSpec):
         patches, _syms = _plan_proii(spec, key, orig_data=data, opts=norm_opts)
@@ -7195,7 +7198,7 @@ def apply_spec(
 
     cinfo = container.verify(data)
     if not cinfo["ok"]:
-        raise ValueError("原厂 G3 V2.0 容器校验失败: %s" % cinfo["error"])
+        raise ValueError("原版 G3 V2.0 容器校验失败: %s" % cinfo["error"])
     if cinfo["payload"] != spec.payload_size:
         raise ValueError("容器 payload 长度不符（期望 %d，实际 %d）" % (spec.payload_size, cinfo["payload"]))
     if cinfo["name"] != spec.embedded_name:
@@ -7663,7 +7666,7 @@ def _verify_proii_ext(
         want_delta = antireplay.derive_cc2500_freq_delta(key)
         check(
             ((f_plain + want_delta) & 0xFFFFFF) == f_ar and f_ar != f_plain,
-            "Unicorn 抗重放 24 位私钥频偏: CH11 原厂=0x%06X, 抗重放=0x%06X (delta=%+d)"
+            "Unicorn 抗重放 24 位私钥频偏: CH11 原版=0x%06X, 抗重放=0x%06X (delta=%+d)"
             % (f_plain, f_ar, want_delta),
         )
 
@@ -7779,7 +7782,7 @@ def _verify_proii_ext(
         if od11:
             check(
                 p_1_1 == want_1_1 and p_od == want_od11 and (1.5 * want_1_1 <= p_od <= 1.7 * want_1_1),
-                "Unicorn 1.1/1 安全满放脉冲: 1/1 原厂=%d us, 1.1/1=%d us (%.2f×，未升压)"
+                "Unicorn 1.1/1 安全满放脉冲: 1/1 原版=%d us, 1.1/1=%d us (%.2f×，未升压)"
                 % (p_1_1, p_od, p_od / float(want_1_1)),
             )
             # scale_igbt 钳位验证（欠压 Vcap=350 -> 500 补偿）
@@ -7796,7 +7799,7 @@ def _verify_proii_ext(
             sc_od = run_scale(want_od11, 1)
             check(
                 sc_norm == ext.scale_igbt_orig_clamp and sc_od > ext.scale_igbt_orig_clamp and sc_od <= ext.scale_igbt_od_clamp,
-                "Unicorn scale_igbt 动态钳位: 正常=%d us (原厂 %d), 1.1/1=%d us (上限 %d)"
+                "Unicorn scale_igbt 动态钳位: 正常=%d us (原版 %d), 1.1/1=%d us (上限 %d)"
                 % (sc_norm, ext.scale_igbt_orig_clamp, sc_od, ext.scale_igbt_od_clamp),
             )
 
@@ -7886,7 +7889,7 @@ def _verify_proii_ext(
                 and t_dod.get(0x1002) == "10.1"
                 and t_f11.get(0x1001) == "1" and t_f11.get(0x1002) == "1"
                 and ((not ext.font_giant_va) or (not u1024) or f_fod.get(0x1002) == ext.font_giant_va),
-                "Unicorn fmt_power 1.1/1 显示: 1.1/1=%s/%s(小数=%s), 原厂1/1=%s/%s（零豆腐块）"
+                "Unicorn fmt_power 1.1/1 显示: 1.1/1=%s/%s(小数=%s), 原版1/1=%s/%s（零豆腐块）"
                 % (t_fod.get(0x1001), t_fod.get(0x1002), t_dod.get(0x1002), t_f11.get(0x1001), t_f11.get(0x1002)),
             )
             # RF 0xA9 0xFE 遥控接收 + 传统 1/3 档清理 OD11
@@ -7914,12 +7917,12 @@ def _verify_proii_ext(
                     % (a9_fe[0], a9_fe[1], a9_fe_hss[0], a9_fe_hss[1], a9_norm[1]),
                 )
 
-    # 2) ui_redesign / anti_replay 独立主屏徽标验证（完整保留原厂 Mask 图标）
+    # 2) ui_redesign / anti_replay 独立主屏徽标验证（完整保留原版 Mask 图标）
     if (ui or ar) and ext.home_create_img_va:
         u, sent, stk = _make_uc(payload, flash_size=0x00080000)
         sp_c = stk - 16
         u.reg_write(UC_ARM_REG_SP, sp_c)
-        u.mem_write(sp_c, struct.pack("<I", 0x08055555))  # 第 5 参: 原厂 Mask 图标源
+        u.mem_write(sp_c, struct.pack("<I", 0x08055555))  # 第 5 参: 原版 Mask 图标源
         u.reg_write(UC_ARM_REG_R0, 0x20005000)
         u.reg_write(UC_ARM_REG_R1, 3)
         u.reg_write(UC_ARM_REG_R2, (-0x64) & 0xFFFFFFFF)
@@ -7929,7 +7932,7 @@ def _verify_proii_ext(
         def hui(_uc, addr, _sz, _user):
             if addr == ext.home_create_img_va:
                 ui_cap["img_src"] = struct.unpack_from("<I", bytes(_uc.mem_read(_uc.reg_read(UC_ARM_REG_SP), 4)), 0)[0]
-                _uc.reg_write(UC_ARM_REG_R0, 0x2000AAAA)  # 原厂 Mask 对象
+                _uc.reg_write(UC_ARM_REG_R0, 0x2000AAAA)  # 原版 Mask 对象
             elif addr == ext.lv_label_create_va:
                 _uc.reg_write(UC_ARM_REG_R0, 0x20006666)  # 独立状态栏徽标对象
             elif addr == ext.lv_set_text_font_va:
@@ -7983,7 +7986,7 @@ def _verify_proii_ext(
             h_ok = h_ok and (h2 == ("AR", 0x073F, False)) and (ha == ("ATK", 0xF9C6, False))
         check(
             h_ok,
-            "Unicorn 主屏状态栏: 原厂 Mask 100%% 保留(0x%08X) + 独立徽标(OFF隐藏/KEY金/AR青/ATK红)全通过" % ret_mask_obj,
+            "Unicorn 主屏状态栏: 原版 Mask 100%% 保留(0x%08X) + 独立徽标(OFF隐藏/KEY金/AR青/ATK红)全通过" % ret_mask_obj,
         )
 
     # 3) led_flash_mode 完整验证（菜单文本 + mtask 门控 + 触发瞬时恢复目标亮度 + 结束归 0%）
@@ -8063,7 +8066,7 @@ def _verify_proii_ext(
             % (spwm_got[0], want_spwm, supp_after, tgt_after),
         )
 
-    # 4) 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 双路径 RF1/RF2 真机器码验证
+    # 4) 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 双路径 RF1/RF2 真机器码验证
     nttl = PROII_NTTL_SPECS.get(spec.device_id)
     if nttl is not None:
         def run_proii_rx(fn_va: int, grp: int, key_b: int, val_b: int, init_ttl: int = 0x77, init_brand: int = 2) -> tuple[int, int, bytes]:
@@ -8108,7 +8111,7 @@ def _verify_proii_ext(
                     nttl_ok = False
                 if nttl["ttl"] and (tv != eff or bv != nttl_rx.STOCK_BRAND_8EV):
                     nttl_ok = False
-            # (f) 原厂 0xB9 回归兼容（保持原 brand 与 NTTL 状态不动）
+            # (f) 原版 0xB9 回归兼容（保持原 brand 与 NTTL 状态不动）
             for b9v in nttl_rx.TEST_STOCK_B9_VALS:
                 tv, bv, st = run_proii_rx(p_fn, 0x0A, nttl_rx.KEY_STOCK_TTL, b9v, init_brand=2)
                 if st != b"\x00\x00\x00\x00":
@@ -8117,7 +8120,7 @@ def _verify_proii_ext(
                     nttl_ok = False
         check(
             nttl_ok,
-            "Unicorn 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) RF1/RF2 双路径: 6品牌+HSS/遥测/掩码/0xE5(0xB8,0x98,0x58)/0xB9回归全通过%s"
+            "Unicorn 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) RF1/RF2 双路径: 6品牌+HSS/遥测/掩码/0xE5(0xB8,0x98,0x58)/0xB9回归全通过%s"
             % ("" if nttl["ttl"] else "（纯手动灯安全消费）"),
         )
 
@@ -8125,7 +8128,7 @@ def _verify_proii_ext(
     for ava, aorig, adesc in ext.untouched_anchors:
         check(
             payload[_off(ava):_off(ava) + len(aorig)] == aorig,
-            "安全禁改校验 %s (0x%08X): 原厂字节 100%% 未改动" % (adesc, ava),
+            "安全禁改校验 %s (0x%08X): 原版字节 100%% 未改动" % (adesc, ava),
         )
 
 
@@ -8367,7 +8370,7 @@ def _verify_it_ext(
         UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_PC, UC_ARM_REG_LR,
     )
 
-    # 0) 启动零初始化 (96 B) + 版本号 V9.1.2 + 原厂 Trigger Dist (pa_cbz) 未占用
+    # 0) 启动零初始化 (96 B) + 版本号 V9.1.2 + 原版 Trigger Dist (pa_cbz) 未占用
     u, sent, _ = _make_uc(payload)
     u.mem_write(EXT_RAM_BASE, b"\x55" * EXT_RAM_SIZE)
     u.emu_start(syms["boot_init"] | 1, 0x0800C188, count=300)
@@ -8377,7 +8380,7 @@ def _verify_it_ext(
         ven = payload[_off(ext.ver_en_va):_off(ext.ver_en_va) + 17].split(b"\x00", 1)[0].decode("utf-8")
         vcn = payload[_off(ext.ver_cn_va):_off(ext.ver_cn_va) + 22].split(b"\x00", 1)[0].decode("utf-8")
         check(ven == "Version: V9.1.2" and vcn == "固件版本: V9.1.2",
-              "版本号品牌化校验: EN=%r CN=%r（G3 内嵌名保持原厂）" % (ven, vcn))
+              "版本号品牌化校验: EN=%r CN=%r（G3 内嵌名保持原版）" % (ven, vcn))
 
     # 0b) 真实 LVGL 28 B 回退字库 + FONT_33 像素宽度 + FONT_GRP20 字模验证（0 豆腐块！）
     if ext.lv_get_glyph_dsc_va and ext.font_menu24_va:
@@ -8633,7 +8636,7 @@ def _verify_it_ext(
         uc.mem_write(EXT_RAM_KEY_MODE, bytes([2 if ar else 1]))
         uc.mem_write(EXT_RAM_OPT_HIDE, b"\x01")
         uc.reg_write(UC_ARM_REG_R0, eep_buf)
-        uc.reg_write(UC_ARM_REG_R1, 0x01)  # 模拟原厂 bit0 = 1
+        uc.reg_write(UC_ARM_REG_R1, 0x01)  # 模拟原版 bit0 = 1
         uc.reg_write(UC_ARM_REG_LR, st | 1)
         uc.emu_start(ext.eep_pack_tail_va | 1, st, count=300)
         packed_4f = uc.mem_read(eep_buf + 0x4F, 1)[0]
@@ -8655,7 +8658,7 @@ def _verify_it_ext(
         oh_rest = uc.mem_read(EXT_RAM_OPT_HIDE, 1)[0]
         # 验证 eep_load_pop 在 OPT_HIDE=1 时强制关停光控 S1/S2
         uc.mem_write(ext.photocell_ram, b"\x02")
-        pc_off_v = 2
+        pc_off_v = 1 if opts.get("tx_gr_scroll") and spec.device_id == "it30pros" else 2
         if is_it32:
             uc.mem_write(ext.photocell_idx_ram, bytes([pc_off_v]))
         uc.mem_write(spec.settings_addr + pc_off_v, b"\x02")
@@ -8687,7 +8690,7 @@ def _verify_it_ext(
         check(
             km_rest == want_km and oh_rest == 1 and (fac_low == 1 if ext.eep_slot_nibble else True)
             and pc_after_load == (0, 0) and rst_ok,
-            "Unicorn EEPROM 持久化/恢复出厂: buf[4F]=0x%02X -> (KEY=%d, OPT=%d, 原厂位=%d), 关光控=%r, 复位清零=%s"
+            "Unicorn EEPROM 持久化/恢复出厂: buf[4F]=0x%02X -> (KEY=%d, OPT=%d, 原版位=%d), 关光控=%r, 复位清零=%s"
             % (packed_4f, km_rest, oh_rest, fac_low, pc_after_load, rst_ok),
         )
 
@@ -8892,7 +8895,7 @@ def _verify_it_ext(
             t2_cmd = uc.reg_read(UC_ARM_REG_R4) & 0xFF
             t2_fr = bytes(uc.mem_read(t2_ptr, 12))
             unp2 = antireplay.unpack_secure_frame(key, t2_fr, channel=11, rf_id=37)
-            # 非 AR (KEY_MODE=1) 直通 2B 原厂行为
+            # 非 AR (KEY_MODE=1) 直通 2B 原版行为
             uc.mem_write(EXT_RAM_KEY_MODE, b"\x01")
             uc.reg_write(UC_ARM_REG_R5, tx2_buf)
             uc.reg_write(UC_ARM_REG_R6, 0)
@@ -9217,7 +9220,7 @@ def _verify_it_ext(
                     lbl_texts.get(tx_lbl),
                     tuple(lbl_texts.get(card_lbls[tx_slot0 + r]) for r in range(tx_n_slots)),
                 ))
-            # 验证切回 bank 0 后原厂 RAM 中的 M 模式与 0x28 功率完整还原
+            # 验证切回 bank 0 后原版 RAM 中的 M 模式与 0x28 功率完整还原
             restored_mode = uc.mem_read(tx16_info["grp_mode_ram"] + tx_slot0, 1)[0]
             restored_pwr = uc.mem_read(tx16_info["grp_mpwr_ram"] + tx_slot0, 1)[0]
             # 验证 cave_tx16_send_prop 在各 bank 下动态映射到全部 16 线组号 (0x0A..0x0F, 0x00..0x09)
@@ -9360,7 +9363,7 @@ def _verify_it_ext(
                 "Unicorn 全路径 rsb #0x50 查表防下溢钳位 (%d 处含机顶 IGBT 比较器): 1/1024(0x64)->索引0 (零爆大功率)" % len(rsb_syms),
             )
 
-    # 索尼 MI 热靴协议防越界钳位 + 回波保护 Unicorn 全路径验证（iT30Pro-S / iT32 / iT32_WZ）
+    # Sony MI 热靴协议防越界钳位 + 回波保护 Unicorn 全路径验证（iT30Pro-S / iT32 / iT32_WZ）
     sg = ext.sony_guard
     if sg is not None:
         from unicorn import UC_PROT_ALL
@@ -9417,7 +9420,7 @@ def _verify_it_ext(
             and (sg.n_groups < 5 or out_wl[0x16] == 0x50)
             and out_wl[0x17] == ((0xD1 + sum(out_wl[:23])) & 0xFF)
         )
-        # TX 4: 多卡口机型（iT32/iT32_WZ）在非索尼卡口 (brand=1 Canon) 完全直通不钳位
+        # TX 4: 多卡口机型（iT32/iT32_WZ）在非Sony卡口 (brand=1 Canon) 完全直通不钳位
         nonsony_ok = True
         if sg.brand_ram:
             p_ns = bytearray(24)
@@ -9427,7 +9430,7 @@ def _verify_it_ext(
             nonsony_ok = (out_ns[0x0A] == 0x5A and out_ns[0x0E] == 0x64)
         check(
             tx_m_ok and ttl_ok and wl_ok and nonsony_ok,
-            "Unicorn 索尼 MI 热靴 SPI3 TX 钳位: 机顶M=%s, TTL FEC保留=%s, 主控多组(%d组)=%s, 非索尼直通=%s"
+            "Unicorn Sony MI 热靴 SPI3 TX 钳位: 机顶M=%s, TTL FEC保留=%s, 主控多组(%d组)=%s, 非Sony直通=%s"
             % (tx_m_ok, ttl_ok, sg.n_groups, wl_ok, nonsony_ok),
         )
 
@@ -9492,7 +9495,7 @@ def _verify_it_ext(
                     (0x50, 0x64, 3, 0x64),
                     (0x50, 0x5A, 3, 0x5A),
                     (0x32, 0x64, 3, 0x32),
-                    (0x50, 0x64, 1, 0x50),  # 非索尼保持原厂不触发 0x50 保护
+                    (0x50, 0x64, 1, 0x50),  # 非Sony保持原版不触发 0x50 保护
                 ):
                     u, _ = _uc_sony()
                     u.mem_write(sg.brand_ram, bytes([br_v]))
@@ -9513,7 +9516,7 @@ def _verify_it_ext(
                 (0x50, 0x64, 3, 0x64),
                 (0x50, 0x5A, 3, 0x5A),
                 (0x32, 0x64, 3, 0x32),
-                (0x5A, 0x64, 1, 0x64),  # 非索尼 (Canon) 穿透回 T.hiery 0x080A230C 仍保持 0x64
+                (0x5A, 0x64, 1, 0x64),  # 非Sony (Canon) 穿透回 T.hiery 0x080A230C 仍保持 0x64
             ):
                 u, _ = _uc_sony()
                 gbase, gidx = 0x2001D400, 1
@@ -9534,7 +9537,7 @@ def _verify_it_ext(
                 (0x50, 0x64, 3, 0x64),
                 (0x50, 0x5A, 3, 0x5A),
                 (0x32, 0x64, 3, 0x32),
-                (0x5A, 0x64, 1, 0x64),  # 非索尼 (Canon) 穿透回 T.hiery 0x080A2344 仍保持 0x64
+                (0x5A, 0x64, 1, 0x64),  # 非Sony (Canon) 穿透回 T.hiery 0x080A2344 仍保持 0x64
             ):
                 u, _ = _uc_sony()
                 u.mem_write(sg.brand_ram, bytes([br_v]))
@@ -9574,17 +9577,18 @@ def _verify_it_ext(
 
         check(
             rx_mul_ok and rx_m_ok and rx_grp_ok,
-            "Unicorn 索尼 RX 回波保护: Multi=%s, 单灯/分支M=%s, 主控分组=%s (0x50 保持 1/512..1/1024 且机身调亮生效)"
+            "Unicorn Sony RX 回波保护: Multi=%s, 单灯/分支M=%s, 主控分组=%s (0x50 保持 1/512..1/1024 且机身调亮生效)"
             % (rx_mul_ok, rx_m_ok, rx_grp_ok),
         )
 
-    # 9) 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 真机器码验证
+    # 9) 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 真机器码验证
     it_nttl = None if ext.skip_nttl else IT_NTTL_SPECS.get(spec.device_id)
     if it_nttl is not None:
         def run_it_rx(grp: int, key_b: int, val_b: int, init_ttl: int = 0x77, init_brand: int = 2) -> tuple[int, int, int, bytes]:
             u, sent, _ = _make_uc(payload, flash_size=0x00100000)
             if 0x10000000 <= it_nttl["ttl"] < 0x10010000:
                 u.mem_map(0x10000000, 0x00010000)         # STM32F4 CCM RAM (iT32 PR#3 16组表)
+            u.mem_write(it_nttl["rx_s"], b"\x04")          # enter the actual receiver role
             u.mem_write(it_nttl["rx_s"] + 2, b"\x0a")     # 本灯组 wire = 0x0A (Group A)
             u.mem_write(it_nttl["rx_s"] + 7, b"\x00")     # unknown-cmd 告警标志清零
             u.mem_write(it_nttl["cur_g"], b"\x00")        # cur_grp = 0
@@ -9626,7 +9630,7 @@ def _verify_it_ext(
                 nttl_ok = False
         check(
             nttl_ok,
-            "Unicorn 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5): 6品牌+HSS/遥测零错标/掩码/0xE5(0xB8,0x98,0x58)/0xB9回归全通过",
+            "Unicorn 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5): 6品牌+HSS/遥测零错标/掩码/0xE5(0xB8,0x98,0x58)/0xB9回归全通过",
         )
 
 
@@ -9638,7 +9642,7 @@ def verify_spec(
     options: dict | None = None,
     orig_image: bytes | None = None,
 ) -> list[tuple[bool, str]]:
-    """静态检查 + 原厂边界 diff 检查 + Unicorn 2.1.4 真机器码全功能验证。"""
+    """静态检查 + 原版边界 diff 检查 + Unicorn 2.1.4 真机器码全功能验证。"""
     key = common.validate_key(key)
     norm_opts = common.normalize_options(device_info, options)
     res: list[tuple[bool, str]] = []
@@ -9646,7 +9650,7 @@ def verify_spec(
     def check(ok: bool, msg: str) -> None:
         res.append((bool(ok), msg))
 
-    check(len(patched) == spec.file_size, "文件长度 %d B 与原厂完全一致" % len(patched))
+    check(len(patched) == spec.file_size, "文件长度 %d B 与原版完全一致" % len(patched))
 
     orig_file = orig_image if orig_image is not None else _resolve_original(device_info)
     if isinstance(spec, ProIIStudioSpec):
@@ -9673,17 +9677,17 @@ def verify_spec(
         allowed.update(range(foff, foff + len(new)))
     check(all_bytes_ok, "全部 %d 处补丁点静态字节精确匹配（共 %d B 区间）" % (len(patches), len(allowed)))
 
-    # 2) 还原原厂镜像 SHA-256 闭环自证 + 本地原厂镜像逐字节 diff 检查
+    # 2) 还原原版镜像 SHA-256 闭环自证 + 本地原版镜像逐字节 diff 检查
     unpatched = bytearray(payload)
     for foff, orig, _new, _desc in patches:
         unpatched[foff:foff + len(orig)] = orig
     want_pl_sha = spec.file_sha256 if isinstance(spec, ProIIStudioSpec) else spec.payload_sha256
     check(
         hashlib.sha256(unpatched).hexdigest() == want_pl_sha,
-        "还原补丁区后与原厂 payload sha256 完全一致（100%% 可逆无越界改动）",
+        "还原补丁区后与原版 payload sha256 完全一致（100%% 可逆无越界改动）",
     )
     if orig_file is None:
-        check(True, "提示: 本地未放置原厂固件 %s，跳过逐字节 diff 校验" % device_info["image"])
+        check(True, "提示: 本地未放置原版固件 %s，跳过逐字节 diff 校验" % device_info["image"])
     else:
         orig_payload = orig_file if isinstance(spec, ProIIStudioSpec) else orig_file[:spec.payload_size]
         diff = {i for i in range(len(payload)) if payload[i] != orig_payload[i]}
@@ -9745,12 +9749,12 @@ def verify_spec(
             gates_ok = all(_emu_proii_mask_gate(payload, g) == g.target_va for g in spec.mask_gates)
             check(gates_ok, "Unicorn Mask 交替漏闪门限(%d 处): Mask!=0 时无条件直通触发，不跳过闪光" % len(spec.mask_gates))
         else:
-            check(True, "原厂 Mask（蒙版）交替遮罩功能 100% 完整保留（未占用、未屏蔽）")
+            check(True, "原版 Mask（蒙版）交替遮罩功能 100% 完整保留（未占用、未屏蔽）")
 
         _verify_proii_ext(payload, spec, key, norm_opts, syms, check)
         return res
 
-    # iT30Pro / iT32：S1 + S2 + TX/RX 即时生效轮询 + 原厂 PA 保持未改 + (iT32) pogo & 7xX5 + 全功能增强
+    # iT30Pro / iT32：S1 + S2 + TX/RX 即时生效轮询 + 原版 PA 保持未改 + (iT32) pogo & 7xX5 + 全功能增强
     for label, site in (("S1(无线同步)", spec.s1), ("S2(常规同步)", spec.s2)):
         off_ok = True
         for ident in TEST_IDS:
@@ -9776,7 +9780,7 @@ def verify_spec(
         check(on_ok, "Unicorn %s KEY-ON(KEY_MODE=1): ID∈%r -> KEY^(ID&0x7F) 全互异" % (label, TEST_IDS))
 
     early = _emu_it_sync(payload, spec, spec.s1, ident=5, key_mode=1, mode_arg=0)
-    check(early is None, "Unicorn S1(mode=0): 保留原厂早退路径，不误写 CC2500")
+    check(early is None, "Unicorn S1(mode=0): 保留原版早退路径，不误写 CC2500")
 
     want5 = common.ID_NUMERATOR // 6
     want_on5 = common.private_sync(key, 5)
@@ -9800,9 +9804,9 @@ def verify_spec(
         check(payload[_off(spec.pa_cbz_va):_off(spec.pa_cbz_va) + 2] == want_b,
               "Trigger Dist 0-30m PA 衰减旁路校验通过（开启私有密钥时保持满功率发射）")
     else:
-        # 验证原厂 Trigger Dist (pa_cbz_va) 100% 未占用、未改动！
+        # 验证原版 Trigger Dist (pa_cbz_va) 100% 未占用、未改动！
         check(payload[_off(spec.pa_cbz_va):_off(spec.pa_cbz_va) + 2] == ORIG_PA_CBZ,
-              "原厂 Trigger Dist (0-30m / 1-100m / 1-80m) PA 衰减逻辑 100% 原厂保留（零占用）")
+              "原版 Trigger Dist (0-30m / 1-100m / 1-80m) PA 衰减逻辑 100% 原版保留（零占用）")
 
     if spec.pogo_id_va is not None:
         p_off = _emu_it32_pogo(payload, spec, ident=5, key_mode=0)

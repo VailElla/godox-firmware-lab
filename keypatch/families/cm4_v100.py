@@ -8,38 +8,38 @@ Flash 基址 ``0x08008000``（前 32 KB 为厂商 bootloader），CC2500 射频�
 
 * **裸 `.bin`（6 台）**：V100C / V100N / V100S / V100F / V100O、Lux Master
 * **G3 V2.0 容器（6 台）**：V480C / V480N / V480S / V480F / V480O、V1mid N
-  （原厂文件自带 G3 V2.0 尾部 MD5+文件名+魔数；``apply()`` 拆容器、原位打补丁、
+  （原版文件自带 G3 V2.0 尾部 MD5+文件名+魔数；``apply()`` 拆容器、原位打补丁、
   重算 MD5 并封回等长容器，设备元数据声明 ``container_builtin=True``）
 
 六大核心功能（全选项可独立开关，向下兼容）
 ----------------------------------------
 0. **私有同步字密钥（常开，独立菜单槽位，公式 ``KEY ^ (ID & 0x7F)``）**：
-   - **绝不占用原厂功能**：11 台触屏机顶灯 100% 保留原厂 **Units / 单位（m / ft）**，Lux Master 100% 保留原厂 **Auto Off（自动关机）**；
+   - **绝不占用原版功能**：11 台触屏机顶灯 100% 保留原版 **Units / 单位（m / ft）**，Lux Master 100% 保留原版 **Auto Off（自动关机）**；
    - V100×5 / V480×5 / V1mid N：在设置菜单末尾新增独立 **KEY（OFF / ON）** 与 **No Optical / 关闭光控（OFF / ON）** 两行菜单项，
      通过 Flash 打包高位持久化并在恢复出厂设置时自动归零，点击即时置 ``prev_id=0xFF`` 刷新 CC2500 同步字；
    - Lux Master：在设置子菜单第 3 页空闲位置新增独立圆形 **KEY（ON / OFF）** 按钮，通过 Flash 打包高位持久化并在恢复出厂设置时自动归零；
    - 全 12 台本机版本号显示统一更新为 **``V9.1.2``**；
    - 全 12 台 2.4G 组别全面拓展至 **16 组（``A..F, 0..9``，遵循通用 Godox 2.4G 线协议 ``0..9=0x00..0x09, A..F=0x0A..0x0F, ALL=0x50``）**，
-     并修复原厂子集字库缺字问题（零豆腐块）。
+     并修复原版子集字库缺字问题（零豆腐块）。
 1. **``unlock_1024``（默认开启，关闭后缀 ``no1024``）**：
    - 全 12 台安全解锁 **1/512 与 1/1024** 超低功率输出（含机顶 M / 2.4G 从灯接收 RX / 光控 S1/S2 / 主控 TX / Multi 频闪）：
-     * V100×5 / V480×5 / V1mid N 切换至原厂 ROM 标定 101 档 IGBT 脉宽表 ``m101``
+     * V100×5 / V480×5 / V1mid N 切换至原版 ROM 标定 101 档 IGBT 脉宽表 ``m101``
        （V100 最低安全下限 ``34µs``，V480 / V1mid N 最低 ``20µs``），同步对 4 处 81 档 HSS/电压表做
        ``pwr <= 0x50`` 下溢钳位保护，拓展 0.1/0.3/1.0 EV 步进、Multi 步进、触屏进度条/滑块与 2.4G 无线限幅；
-     * Lux Master 在代码洞构造 101 档单调 IGBT 拓展表（最低安全下限 ``20µs``，原 ``1/256..1/1`` 逐字节原厂，
+     * Lux Master 在代码洞构造 101 档单调 IGBT 拓展表（最低安全下限 ``20µs``，原 ``1/256..1/1`` 逐字节原版，
        电压表字段零改动），同步修复 ``0x0800B0C8`` HSS 表下溢保护，拓展旋转编码器/滚轮/无线限幅；
      * M 与 Multi 渲染均用 ``1024 >> ((100 - pwr) // 10)`` 精确显示 ``1/512`` / ``1/1024`` 与小数 ``1.0`` / ``0.0``。
 2. **``overdrive_11``（默认开启，关闭后缀 ``no11``）**：
    - 途径 A 安全满放档 **1.1/1**（**绝不升压**，零电压改动！支持机顶 M + 2.4G 接收引闪 RX ``0xFE`` + 光控 S1/S2 + 主控发射 TX ``0xFE``）：
      * 使用冷启动自动清零（``EXT_INIT_MAGIC=0xA5`` 守卫）的独立 1 字节 ``OD11_FLAG``，
-       严格维持 ``1/2+0.9 <-> 1/1 (原厂脉宽与 "1/1" 显示) <-> 1.1/1 (安全满放脉宽与 "1.1/1" 显示)``，绝不跳过 ``1/1``！
+       严格维持 ``1/2+0.9 <-> 1/1 (原版脉宽与 "1/1" 显示) <-> 1.1/1 (安全满放脉宽与 "1.1/1" 显示)``，绝不跳过 ``1/1``！
      * 仅在 ``OD11_FLAG==1`` 且 Manual ``1/1`` 时拉长 IGBT 满放脉宽（V100/V480/V1midN: ``4500 -> 7200µs``；
-       Lux Master: ``3500 -> 5600µs`` / ``4500 -> 7200µs``）并放宽低压补偿上限至 ``7200µs``（普通档保持原厂 ``5500µs``）；
+       Lux Master: ``3500 -> 5600µs`` / ``4500 -> 7200µs``）并放宽低压补偿上限至 ``7200µs``（普通档保持原版 ``5500µs``）；
      * 每次切换 ``OD11_FLAG`` 立即失效 UI 脏检查缓存，确保 ``1/1 <-> 1.1/1`` 屏幕实时刷新；分数模式显示 ``1.1/1``、小数模式显示 ``11.0``，全字库零豆腐块。
 3. **``ui_redesign``（默认开启，关闭后缀 ``noui``）**：
    - 全 12 台在主屏顶栏空闲区注入高对比度圆角 ``KEY`` 锁定状态徽章（``lv_obj_is_valid`` 安全防悬空指针）：
-     * KEY ON 显示醒目翠绿 ``KEY`` 徽章；KEY OFF（未启用 ``touch_ui`` 时）自动隐藏恢复 100% 原厂界面，
-       完整保留原厂所有顶栏与主卡元素。
+     * KEY ON 显示醒目翠绿 ``KEY`` 徽章；KEY OFF（未启用 ``touch_ui`` 时）自动隐藏恢复 100% 原版界面，
+       完整保留原版所有顶栏与主卡元素。
 4. **``touch_ui``（默认开启，关闭后缀 ``notouch``，适用于 11 台触屏机顶灯 V100×5 / V480×5 / V1mid N）**：
    - 顶栏空闲区提供直接触屏点击的 ``KEY`` 开关胶囊（点击翻转 ``flag_addr`` 并置 ``prev_id=0xFF`` 即时生效）
      与 ``TTL / M / RPT`` 模式切换胶囊（点击循环切换闪光模式并自动清理 ``OD11_FLAG``），全字符经真机字库零豆腐块校验。
@@ -79,7 +79,7 @@ EXT_CAVE_OFFSET = 0x80       # 相对 spec.cave_addr 偏移（0x00..0x7F 留给�
 EXT_INIT_MAGIC = 0xA5
 PERSIST_MAGIC = 0x5A
 OD11_PULSE_SL = 7200         # V100 / V480 / V1mid N: 4500 * 1.6 = 7200us（安全满放，绝不升压）
-OD11_VCOMP_CAP = 7200        # 低压补偿安全上限（OD11=1 时 7200us；OD11=0 保持原厂 5500us = 0x157C）
+OD11_VCOMP_CAP = 7200        # 低压补偿安全上限（OD11=1 时 7200us；OD11=0 保持原版 5500us = 0x157C）
 OD11_PULSE_LM_1 = 5600       # Lux Master Path1: 3500 * 1.6 = 5600us（绝不升压）
 OD11_PULSE_LM_2 = 7200       # Lux Master Path2: 4500 * 1.6 = 7200us（绝不升压）
 LED_FLASH_HOLD_TICKS = 16    # 造型灯闪光曝光保持 tick 数（曝光结束归 0%）
@@ -169,7 +169,7 @@ OPT_OVERDRIVE_11 = {
     "label": "1.1/1 安全满放压榨档（绝不升压，严格保留 1/1）",
     "description": (
         "途径 A 安全满放超频档：绝不修改电容充电高压，使用独立 1 字节 OD11_FLAG 严格维持 "
-        "1/2+0.9 ↔ 1/1(原厂脉宽与 1/1 显示) ↔ 1.1/1(安全满放脉宽与 1.1/1 显示)，绝不跳过 1/1；"
+        "1/2+0.9 ↔ 1/1(原版脉宽与 1/1 显示) ↔ 1.1/1(安全满放脉宽与 1.1/1 显示)，绝不跳过 1/1；"
         "仅在 1.1/1 档拉长 IGBT 满放脉宽约 1.6× 并同步放宽低压补偿上限，分数显示 1.1/1、小数显示 11.0。"
     ),
     "filename_tag": {False: "no11"},
@@ -181,8 +181,8 @@ OPT_UI_REDESIGN = {
     "default": True,
     "label": "主屏顶栏 KEY 锁定徽章与 1/1024・1.1/1 清晰显示",
     "description": (
-        "完整保留原厂全部顶栏与主屏功能元素，在顶栏空白区融入醒目高对比 KEY 状态徽章"
-        "（KEY ON 翠绿高亮显示，KEY OFF 自动恢复原厂洁净界面），经 lv_obj_is_valid 与字库零豆腐块校验。"
+        "完整保留原版全部顶栏与主屏功能元素，在顶栏空白区融入醒目高对比 KEY 状态徽章"
+        "（KEY ON 翠绿高亮显示，KEY OFF 自动恢复原版洁净界面），经 lv_obj_is_valid 与字库零豆腐块校验。"
     ),
     "filename_tag": {False: "noui"},
 }
@@ -206,7 +206,7 @@ OPT_LED_FLASH_MODE = {
     "label": "LED 造型灯闪光模式（空闲 0% 保留亮度・引闪瞬亮・结束归 0%）",
     "description": (
         "为内置 LED 造型灯新增常亮灯闪光模式（顶栏 FL 胶囊直点切换）："
-        "开启后空闲自动压低 DAC 输出至 0% 但完整保留原厂目标亮度档位；热靴/2.4G/光引闪触发瞬间"
+        "开启后空闲自动压低 DAC 输出至 0% 但完整保留原版目标亮度档位；热靴/2.4G/光引闪触发瞬间"
         "恢复目标亮度辅助曝光，曝光结束后自动归 0%。"
     ),
     "filename_tag": {False: "noflash"},
@@ -282,14 +282,14 @@ class FireBlankHook:
 
 @dataclass(frozen=True)
 class SonyGuardSpec:
-    """索尼 MI 热靴协议防越界钳位与回波保护规格（V100-S / V480-S）。
+    """Sony MI 热靴协议防越界钳位与回波保护规格（V100-S / V480-S）。
 
-    索尼内置副控（HVL-F60RM2 能力声明 ``66 2E D0``）原生支持最暗 ``0x50`` (1/256 -> ``0x40 0x20``)。
+    Sony内置副控（HVL-F60RM2 能力声明 ``66 2E D0``）原生支持最暗 ``0x50`` (1/256 -> ``0x40 0x20``)。
     直接经 SPI3 发送 ``0x51..0x64`` (1/512..1/1024) 或 ``0xFF`` (OFF 溢出为 ``0x48 0x2E``)
-    超出索尼协议上限，可导致索尼机身 MI 热靴异常、死机或重启。
+    超出Sony协议上限，可导致Sony机身 MI 热靴异常、死机或重启。
     在 SPI3 组包校验前将 M/Multi 钳位至 ``<= 0x50``（完整保留 TTL FEC），
-    同时在 ``sony_rx_parse`` 收到索尼副控回波 ``0x50`` 时保护本机 ``0x51..0x64`` 不被回弹，
-    且保留从索尼机身菜单向上调亮（``< 0x50``）的双向控制能力。
+    同时在 ``sony_rx_parse`` 收到Sony副控回波 ``0x50`` 时保护本机 ``0x51..0x64`` 不被回弹，
+    且保留从Sony机身菜单向上调亮（``< 0x50``）的双向控制能力。
     """
     tx_d1_va: int
     n_groups: int
@@ -510,7 +510,7 @@ class SpeedlightExtSpec:
     denom_1024_font: int
     # CC2500 三层抗重放精确钩子地址
     ar: AntiReplaySpec | None = None
-    # 索尼 MI 热靴协议防越界钳位与回波保护（仅 Sony 机身机型：V100-S / V480-S）
+    # Sony MI 热靴协议防越界钳位与回波保护（仅 Sony 机身机型：V100-S / V480-S）
     sony_guard: SonyGuardSpec | None = None
     # T.hiery V100 RC9 社区基线融合参数（零冲突串联 unpack、独立持久化字节、跳过已由基线原生实现的 16 组与 Direct EV TTL）
     thiery_unpack_va: int = 0
@@ -1278,6 +1278,7 @@ def _emit_ext_ensure_init(
     ext_sram: int,
     clear_menu_ptrs: bool = False,
     has_ar: bool = False,
+    gr_menu: bool = False,
 ) -> None:
     """公共冷启动 SRAM 守卫：
     - 若 [+3] != 0xA5，清零运行期状态（+0..+15、+0x12，可选 +0x14..+0x33 与抗重放运行态）并置 [+3]=0xA5；
@@ -1298,7 +1299,7 @@ def _emit_ext_ensure_init(
     a.strb_i(1, 0, 0x12)
     a.str_w_i(1, 0, NTTL_OFF_STATE)
     if clear_menu_ptrs:
-        for off_p in range(0x14, AR_OFF_TITLE + 4, 4):
+        for off_p in range(0x14, 0x40 if gr_menu else AR_OFF_TITLE + 4, 4):
             a.str_i(1, 0, off_p)
     if has_ar:
         a.strb_w_i(1, 0, AR_OFF_ATK)
@@ -1330,7 +1331,7 @@ def _emit_ext_ensure_init(
 
 
 def _emit_native_ttl_rx(a: T2Asm, ext_sram: int, nttl: dict[str, int]) -> None:
-    """在扩展代码洞中发射多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收钩子。
+    """在扩展代码洞中发射多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收钩子。
 
     钩子挂在 ``rx_dispatch`` 组过滤之后的 ``sub.w r0, r1, #0xb0`` (4 B)：
     入口 ``r0 = group``（已匹配 ``0x50`` 或本灯 16 组），``r1 = key``，``r2 = val``，``r4 = rx_struct``（严格保留）。
@@ -1340,8 +1341,8 @@ def _emit_native_ttl_rx(a: T2Asm, ext_sram: int, nttl: dict[str, int]) -> None:
     * ``0xE5``:
       - ``group == 0x50``: 预闪组掩码记录至 ``+2``，不覆盖功率，干净跳 ``done``；
       - ``group != 0x50``: 记录 ``eff_b0`` 至 ``+3``，置 ``brand_ram = 1`` (8 units/EV 解码)，
-        直接路由至原厂 ``case 0xB9`` 无截断写入 ``ttl_arr[cur_grp]``（支持 0x00..0xFF 至 1/8192）；
-    * 其余键（含原厂 ``0xB9``）：执行原 ``sub.w r0, r1, #0xb0`` 并跳回 ``sub + 4``，100% 零回归。
+        直接路由至原版 ``case 0xB9`` 无截断写入 ``ttl_arr[cur_grp]``（支持 0x00..0xFF 至 1/8192）；
+    * 其余键（含原版 ``0xB9``）：执行原 ``sub.w r0, r1, #0xb0`` 并跳回 ``sub + 4``，100% 零回归。
     """
     a.label("cave_nttl_rx")
     a.cmp_i(1, nttl_rx.KEY_MIN)
@@ -1708,11 +1709,11 @@ def _emit_ar_core(
     a.label("car1a_take")
     a.bw_abs(ar.rx_1a_beq_tgt)
 
-    # 8) CC2500 RX FIFO 读包钩子：AR_ACTIVE 读 12B 经 SPECK 验签解密；AR_OFF 走 100% 原厂 4B 路径
+    # 8) CC2500 RX FIFO 读包钩子：AR_ACTIVE 读 12B 经 SPECK 验签解密；AR_OFF 走 100% 原版 4B 路径
     a.label("cave_ar_rx_fifo")
     a.bl("ar_is_active")
     a.cbnz(0, "carf_12b")
-    a.bl_abs(ar.rx_cs_wait)             # 原厂路径：执行被顶的 bl cs_wait 并跳回 +4
+    a.bl_abs(ar.rx_cs_wait)             # 原版路径：执行被顶的 bl cs_wait 并跳回 +4
     a.bw_abs(ar.rx_hook_va + 4)
 
     a.label("carf_12b")
@@ -1763,7 +1764,7 @@ def _emit_ar_core(
         a.movw(0, 0x03E8)               # 1000us > 768us (12B+8B前导完整发射)
         a.pop([], pc=True)
         a.label("catd_legacy")
-        a.movw(0, 0x0258)               # 原厂 600us（零影响原厂/普通 KEY 时序）
+        a.movw(0, 0x0258)               # 原版 600us（零影响原版/普通 KEY 时序）
         a.pop([], pc=True)
 
     a.flush_pool()
@@ -1813,7 +1814,7 @@ def _make_ar_patches(
             ar.tx_delay_va,
             ar.tx_delay_orig4,
             _t_bl(ar.tx_delay_va, labels["cave_ar_tx_delay"]),
-            "抗重放 Master TX 空口延时：AR_ACTIVE 扩至 1000us (>768us)，关闭保持原厂 600us",
+            "抗重放 Master TX 空口延时：AR_ACTIVE 扩至 1000us (>768us)，关闭保持原版 600us",
         ))
     return ps
 
@@ -1882,7 +1883,12 @@ def _build_speedlight_ext(
     lut_va = ext.m101_va if u1024 else ext.m81_va
 
     # 0) 冷启动 SRAM 初始化守卫 + UI 脏检查缓存失效辅助函数
-    _emit_ext_ensure_init(a, ext.ext_sram, clear_menu_ptrs=True, has_ar=ar_on)
+    gr_menu = spec.device_id == "v100s" and bool(opts.get("tx_gr_scroll"))
+    if ext.is_v100:
+        from . import v100_menu
+    if gr_menu:
+        from . import v100s_gr_menu
+    _emit_ext_ensure_init(a, ext.ext_sram, clear_menu_ptrs=True, has_ar=ar_on, gr_menu=gr_menu)
 
     a.label("invalidate_prev_m")
     a.push([0, 1])
@@ -2248,7 +2254,7 @@ def _build_speedlight_ext(
         a.ldr_lit(1, ext.denom_big1024_font)
         a.b("mrc_fapply")
         a.label("mrc_frest")
-        # 非 1024（或小数模式）：V100 在 [sl]!=1 恢复 giant denom_font；V480 入口已按 [sl] 恢复原厂字体
+        # 非 1024（或小数模式）：V100 在 [sl]!=1 恢复 giant denom_font；V480 入口已按 [sl] 恢复原版字体
         if ext.is_v100:
             a.mov(2, 10)
             a.cbz(2, "mrc_fgiant")
@@ -2387,8 +2393,18 @@ def _build_speedlight_ext(
     # ------------------------------------------------------------------
     # 4) 顶栏 UI 重构 + 触屏直点切换 KEY / Mode / LED Flash
     # ------------------------------------------------------------------
-    need_topbar = ui or touch or led_fl
+    need_topbar = (ui or touch or led_fl) and not gr_menu
+    if ext.is_v100:
+        v100_menu.emit_cleanup(a, ext, need_topbar, gr_menu, AR_OFF_ROW, AR_OFF_VAL)
+        v100_menu.emit_protocol(a, spec)
+        v100_menu.emit_transition(a, spec)
     if need_topbar:
+        def badge_text(dest, en, cn, tag):
+            if ext.is_v100:
+                v100_menu.localized(a, spec, dest, en, cn, tag)
+            else:
+                a.adr_str(dest, en)
+
         if ext.is_v100:
             key_x, key_y, key_w, key_h = 70, 4, 54, 28
             mode_x, mode_y, mode_w, mode_h = 126, 4, 54, 28
@@ -2415,7 +2431,7 @@ def _build_speedlight_ext(
         a.mov(2, 4)
         a.bl_abs(ext.lv_set_size)
         a.mov(0, 8)
-        a.ldr_lit(1, ext.ui_font)
+        a.ldr_lit(1, v100_menu.SMALL if ext.is_v100 else ext.ui_font)
         a.movs_i(2, 0)
         a.bl_abs(ext.lv_text_font)
         a.mov(0, 8)
@@ -2430,6 +2446,9 @@ def _build_speedlight_ext(
         a.movs_i(1, 255)                # LV_OPA_COVER
         a.movs_i(2, 0)
         a.bl_abs(ext.lv_bg_opa)
+        if ext.is_v100:
+            a.mov(0, 8)
+            v100_menu.on_delete(a, ext, "v100_badge_deleted")
         a.mov(0, 8)
         a.pop_w(0x81F0)                 # pop.w {r4, r5, r6, r7, r8, pc}
 
@@ -2572,7 +2591,7 @@ def _build_speedlight_ext(
                 a.movs_i(2, 0)
                 a.bl_abs(ext.lv_text_color)
                 a.mov(0, 5)
-                a.adr_str(1, "ATK")
+                badge_text(1, "ATK", "告警", "ub_alarm")
                 a.bl_abs(ext.lv_set_text)
                 a.b("upd_key_done")
                 a.label("upd_key_no_atk")
@@ -2596,7 +2615,7 @@ def _build_speedlight_ext(
                 a.movs_i(2, 0)
                 a.bl_abs(ext.lv_text_color)
                 a.mov(0, 5)
-                a.adr_str(1, "AR")
+                badge_text(1, "AR", "防护", "ub_guard")
                 a.bl_abs(ext.lv_set_text)
                 a.b("upd_key_done")
                 a.label("upd_key_plain")
@@ -2609,7 +2628,7 @@ def _build_speedlight_ext(
             a.movs_i(2, 0)
             a.bl_abs(ext.lv_text_color)
             a.mov(0, 5)
-            a.adr_str(1, "KEY")
+            badge_text(1, "KEY", "密钥", "ub_key_on")
             a.bl_abs(ext.lv_set_text)
             a.b("upd_key_done")
 
@@ -2628,7 +2647,7 @@ def _build_speedlight_ext(
                 a.movs_i(2, 0)
                 a.bl_abs(ext.lv_text_color)
                 a.mov(0, 5)
-                a.adr_str(1, "KEY")
+                badge_text(1, "KEY", "密钥", "ub_key_off")
                 a.bl_abs(ext.lv_set_text)
             else:
                 # ui_redesign only -> KEY OFF hides badge (100% factory display!)
@@ -2656,11 +2675,11 @@ def _build_speedlight_ext(
             a.b("um_apply")
             a.label("um_m")
             a.movw(1, COL_AMBER)
-            a.adr_str(6, "M")
+            badge_text(6, "M", "手动", "ub_manual")
             a.b("um_apply")
             a.label("um_rpt")
             a.movw(1, COL_VIOLET)
-            a.adr_str(6, "RPT")
+            badge_text(6, "RPT", "频闪", "ub_repeat")
             a.label("um_apply")
             a.mov(0, 5)
             a.movs_i(2, 0)
@@ -2708,7 +2727,7 @@ def _build_speedlight_ext(
             a.bl_abs(ext.lv_text_color)
             a.label("ul_text")
             a.mov(0, 5)
-            a.adr_str(1, "FL")
+            badge_text(1, "FL", "灯", "ub_led")
             a.bl_abs(ext.lv_set_text)
             a.label("upd_led_done")
 
@@ -2757,7 +2776,8 @@ def _build_speedlight_ext(
             a.movs_i(0, 1)
             a.strb_i(0, 4, 0)
             a.bl("update_badges")
-            a.bl("upd_menu_rows")
+            if not ext.is_v100:
+                a.bl("upd_menu_rows")
             a.label("ckc_ret")
             a.pop([4], pc=True)
 
@@ -2860,7 +2880,7 @@ def _build_speedlight_ext(
         a.ldr_lit(4, ext.ext_sram)
         a.ldrb_i(0, 4, 1)               # LED_FLASH_EN
         a.cbnz(0, "mt_flash_mode")
-        # 常规模式 -> 还原调用者 LR 并继续执行原厂 mod_tick
+        # 常规模式 -> 还原调用者 LR 并继续执行原版 mod_tick
         a.pop_w(0x4030)                 # pop.w {r4, r5, lr}
         a.push_w(0x47F0)                # displaced `push.w {r4, r5, r6, r7, r8, sb, sl, lr}`
         a.bw_abs(ext.mod_tick_va + 4)
@@ -2890,7 +2910,7 @@ def _build_speedlight_ext(
         a.bl("led_dac_off")
         a.pop([4, 5], pc=True)
 
-        # 共享引闪触发处理：input r0 = mod_inter_ram; output r0 = 1(走原厂 INTER blank) / 0(跳过 blank)
+        # 共享引闪触发处理：input r0 = mod_inter_ram; output r0 = 1(走原版 INTER blank) / 0(跳过 blank)
         # 严格保护 r1..r12（防破坏 hook#2 的 r8/sl 等寄存器）
         a.label("shared_fire_led")
         a.push([1, 2, 3, 4], lr=True)
@@ -2907,7 +2927,7 @@ def _build_speedlight_ext(
         a.strb_i(0, 3, 2)               # LED_FLASH_CNT = 16
         a.bl("led_dac_target")
         a.label("sfl_skip_blank")
-        a.movs_i(0, 0)                  # 返回 0 -> 跳过原厂 dac_disable
+        a.movs_i(0, 0)                  # 返回 0 -> 跳过原版 dac_disable
         a.pop([1, 2, 3, 4], pc=True)
 
         a.label("sfl_normal")
@@ -2929,7 +2949,7 @@ def _build_speedlight_ext(
             a.bl("shared_fire_led")
             a.pop_w(0x4002)             # pop.w {r1, lr}（不改标志，还原 caller LR）
             a.cbz(0, f"{lbl}_skip")
-            a.bw_abs(fh.cmp1_va + 4)    # r0 == 1 -> 执行原厂 blank（dac_disable）
+            a.bw_abs(fh.cmp1_va + 4)    # r0 == 1 -> 执行原版 blank（dac_disable）
             a.label(f"{lbl}_skip")
             a.bw_abs(fh.skip_va)
 
@@ -2941,7 +2961,7 @@ def _build_speedlight_ext(
     if ext.thiery_unpack_va:
         # T.hiery V100 RC9 融合模式：完整保留 T.hiery 在 [r0, #flash_last_off] 的原编码，
         # 将本工坊 3 位标志写入独立字节 [r0, #thiery_persist_off]（C/N/F/O 为 0x4F 专属空闲字节；
-        # S 为 0x4E 高 3 位并保留低 5 位原厂枚举），unpack 还原后 B.W 串联进 T.hiery unpack 桩。
+        # S 为 0x4E 高 3 位并保留低 5 位原版枚举），unpack 还原后 B.W 串联进 T.hiery unpack 桩。
         assert ext.thiery_persist_off >= 0
         a.label("cave_pack")
         a.push([2, 3])
@@ -2990,7 +3010,7 @@ def _build_speedlight_ext(
         a.and_i(1, 1, 1)
         a.strb_i(1, 2, 0x11)                   # OPT_HIDE_FLAG
         if ext.thiery_persist_mask_r1_off >= 0:
-            # 恢复原厂 [r1, #thiery_persist_mask_r1_off] 低位值（清掉本工坊高 3 位）
+            # 恢复原版 [r1, #thiery_persist_mask_r1_off] 低位值（清掉本工坊高 3 位）
             a.and_i(3, 3, 0x1F if ar_on else 0x3F)
             a.pop([1])                         # 暂时取回原 r1 (settings_base)
             a.strb_i(3, 1, ext.thiery_persist_mask_r1_off)
@@ -3049,7 +3069,7 @@ def _build_speedlight_ext(
         a.lsrs_i(1, 0, 7)
         a.and_i(1, 1, 1)
         a.strb_i(1, 2, 0x11)                # OPT_HIDE_FLAG
-        a.and_i(0, 0, 0x1F if ar_on else 0x3F)  # 还原原厂低位值
+        a.and_i(0, 0, 0x1F if ar_on else 0x3F)  # 还原原版低位值
         a.b("cupk_magic")
         a.label("cupk_virgin")
         a.movs_i(1, 0)
@@ -3099,7 +3119,7 @@ def _build_speedlight_ext(
     a.ldr_lit(4, ext.ext_sram)
     a.ldrb_i(5, 4, 0x11)                # r5 = OPT_HIDE_FLAG
     a.cbz(5, "aoh_ui")
-    # 关闭光控开启时强制清空原厂光控模式（settings[ph_set_off]=0 & opt_mode_ram=0）
+    # 关闭光控开启时强制清空原版光控模式（settings[ph_set_off]=0 & opt_mode_ram=0）
     a.movs_i(1, 0)
     a.ldr_lit(0, spec.settings_base)
     a.strb_i(1, 0, ext.ph_set_off)
@@ -3158,6 +3178,15 @@ def _build_speedlight_ext(
     a.push([4, 5], lr=True)
     a.bl("ext_ensure_init")
     a.ldr_lit(4, ext.ext_sram)
+    if ext.is_v100:
+        a.ldr_i(5, 4, 0x1C)
+        a.cbz(5, "umr_key_val")
+        a.mov(0, 5)
+        a.bl_abs(ext.lv_is_valid)
+        a.cbz(0, "umr_key_val")
+        a.mov(0, 5)
+        menu_text("KEY", "无线密钥", "umr_key_title")
+        a.label("umr_key_val")
     # 7a) KEY 行值刷新（开启抗重放时同步显示 ON+AR）
     a.ldr_i(5, 4, 0x18)                 # KEY_VAL_PTR
     a.cmp_i(5, 0)
@@ -3166,13 +3195,24 @@ def _build_speedlight_ext(
     a.bl_abs(ext.lv_is_valid)
     a.cmp_i(0, 0)
     a.bcond_w("eq", "umr_ar_val")
+    if ext.is_v100 and ar_on:
+        a.ldrb_w_i(0, 4, AR_OFF_ATK)
+        a.cbz(0, "umr_gr_no_atk")
+        a.mov(0, 5)
+        menu_text("ATK", "告警", "umr_key_alert")
+        a.mov(0, 5)
+        a.movw(1, 0xF800)
+        a.movs_i(2, 0)
+        a.bl_abs(ext.lv_text_color)
+        a.b("umr_ar_val")
+        a.label("umr_gr_no_atk")
     a.ldrb_i(0, 4, 0x10)                # KEY_FLAG
     a.cbz(0, "umr_key_off")
     if ar_on:
         a.ldrb_w_i(0, 4, AR_OFF_FLAG)
         a.cbz(0, "umr_key_plain")
         a.mov(0, 5)
-        menu_text("ON+AR", "开+AR", "umr_key_ar_text")
+        menu_text("ON+AR", "已保护" if ext.is_v100 else "开+AR", "umr_key_ar_text")
         a.mov(0, 5)
         a.movw(1, COL_CYAN)
         a.movs_i(2, 0)
@@ -3232,6 +3272,18 @@ def _build_speedlight_ext(
         a.bcond_w("eq", "umr_opt_ttl")
         a.ldrb_w_i(0, 4, AR_OFF_FLAG)
         a.cbz(0, "umr_ar_off")
+        if ext.is_v100:
+            # Keep the saved preference but show that protection is inactive without KEY.
+            a.ldrb_i(0, 4, 0x10)
+            a.cbnz(0, "umr_ar_active")
+            a.mov(0, 5)
+            menu_text("Paused", "已暂停", "umr_paused")
+            a.mov(0, 5)
+            a.movw(1, COL_AMBER)
+            a.movs_i(2, 0)
+            a.bl_abs(ext.lv_text_color)
+            a.b("umr_opt_ttl")
+            a.label("umr_ar_active")
         a.mov(0, 5)
         menu_text("ON", "开", "umr_ar_on_text")
         a.mov(0, 5)
@@ -3282,12 +3334,14 @@ def _build_speedlight_ext(
     a.bl_abs(ext.lv_text_color)
 
     a.label("umr_opt_apply")
+    if gr_menu:
+        v100s_gr_menu.refresh(a, ext, touch, led_fl, menu_text)
     a.bl("apply_opt_hide")
     a.pop([4, 5], pc=True)
     a.flush_pool()
 
-    def menu_value_font() -> None:
-        a.ldr_lit(1, ext.menu_font)
+    def menu_value_font(face=None) -> None:
+        a.ldr_lit(1, face or ext.menu_font)
         a.movs_i(2, 0)
         a.bl_abs(ext.lv_text_font)
 
@@ -3305,13 +3359,18 @@ def _build_speedlight_ext(
     a.bl_abs(ext.menu_create_row_va)
     a.ldr_w_i(0, 4, off_row)
     a.str_i(0, 5, 0x14)                 # KEY_ROW_PTR
+    if ext.is_v100:
+        v100_menu.on_delete(a, ext, "v100_menu_deleted")
     a.ldr_w_i(0, 4, off_val)
     a.str_i(0, 5, 0x18)                 # KEY_VAL_PTR
-    menu_value_font()
+    menu_value_font(v100_menu.MENU if ext.is_v100 else ext.menu_font)
     a.ldr_w_i(0, 4, off_ttl)
     a.str_i(0, 5, 0x1C)                 # KEY_TTL_PTR
-    a.adr_str(1, "KEY")
-    a.bl_abs(ext.lv_set_text)
+    if ext.is_v100:
+        menu_value_font(v100_menu.MENU)
+    else:
+        a.adr_str(1, "KEY")
+        a.bl_abs(ext.lv_set_text)
     a.ldr_w_i(0, 4, off_ibox)
     a.movw(1, COL_GREEN)
     a.movs_i(2, 0)
@@ -3339,7 +3398,7 @@ def _build_speedlight_ext(
         a.str_w_i(0, 5, AR_OFF_ROW)     # AR_ROW_PTR
         a.ldr_w_i(0, 4, off_val)
         a.str_w_i(0, 5, AR_OFF_VAL)     # AR_VAL_PTR
-        menu_value_font()
+        menu_value_font(v100_menu.MENU if ext.is_v100 else ext.menu_font)
         a.ldr_w_i(0, 4, off_ttl)
         a.str_i(0, 5, AR_OFF_TITLE)
         a.ldr_w_i(0, 4, off_ibox)
@@ -3388,7 +3447,9 @@ def _build_speedlight_ext(
     a.adr_str(1, "S")
     a.bl_abs(ext.lv_set_text)
 
-    a.bl_abs(ext.menu_titles_va)        # 完整执行原厂菜单标题设置
+    if gr_menu:
+        v100s_gr_menu.append(a, ext, touch, led_fl)
+    a.bl_abs(ext.menu_titles_va)        # 完整执行原版菜单标题设置
     a.bl("upd_menu_rows")
     a.pop([4, 5, 6], pc=True)
 
@@ -3414,6 +3475,15 @@ def _build_speedlight_ext(
     a.cmp_r(4, 1)
     a.bcond("ne", "cmc_chk_ar")
     # 点击 KEY 行 -> 翻转 KEY_FLAG + prev_id=0xFF + save_flag=1 + 刷新菜单/顶栏
+    if ext.is_v100 and ar_on:
+        # 在菜单内确认重放告警时不误关 KEY。
+        a.ldrb_w_i(1, 0, AR_OFF_ATK)
+        a.cbz(1, "cmc_gr_no_atk")
+        a.movs_i(1, 0)
+        a.strb_w_i(1, 0, AR_OFF_ATK)
+        a.bl("upd_menu_rows")
+        a.pop_w(0x81F0)
+        a.label("cmc_gr_no_atk")
     a.ldrb_i(1, 0, 0x10)
     a.eor_i(1, 1, 1)
     a.strb_i(1, 0, 0x10)
@@ -3426,7 +3496,9 @@ def _build_speedlight_ext(
     a.movs_i(1, 1)
     a.strb_i(1, 2, 0)
     a.bl("upd_menu_rows")
-    if need_topbar:
+    # V100 Settings and the status strip belong to different screens.
+    # Each refreshes on entry. A valid address can now belong to a new widget.
+    if need_topbar and not ext.is_v100:
         a.bl("update_badges")
     a.pop_w(0x81F0)
 
@@ -3454,7 +3526,7 @@ def _build_speedlight_ext(
         a.movs_i(1, 1)
         a.strb_i(1, 2, 0)
         a.bl("upd_menu_rows")
-        if need_topbar:
+        if need_topbar and not ext.is_v100:
             a.bl("update_badges")
         a.pop_w(0x81F0)
 
@@ -3475,6 +3547,8 @@ def _build_speedlight_ext(
     a.pop_w(0x81F0)
 
     a.label("cmc_chk_ph")
+    if gr_menu:
+        v100s_gr_menu.click(a, ext, touch, led_fl)
     if ext.ph_in_settings:
         a.ldrb_i(1, 0, 0x11)
         a.cbz(1, "cmc_orig")
@@ -3554,7 +3628,7 @@ def _build_speedlight_ext(
 
     a.flush_pool()
 
-    # 8b) 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收引擎
+    # 8b) 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收引擎
     nttl_spec = None if ext.skip_nttl else NATIVE_TTL_RX_SPECS[spec.device_id]
     if nttl_spec is not None:
         _emit_native_ttl_rx(a, ext.ext_sram, nttl_spec)
@@ -3655,7 +3729,7 @@ def _build_speedlight_ext(
     a.mov(0, 7)
     a.adr_str(1, "%c")
     a.bl_abs(ext.lv_set_text_fmt)
-    # 前 5 项同步写回原厂 [r6,#0x88..0x98] & [r6,#0x9C..0xAC] 保持结构体兼容
+    # 前 5 项同步写回原版 [r6,#0x88..0x98] & [r6,#0x9C..0xAC] 保持结构体兼容
     a.cmp_i(4, 5)
     a.bcond("hs", "gpc_next")
     a.lsls_i(0, 4, 2)
@@ -3829,7 +3903,7 @@ def _build_speedlight_ext(
         assert ext.ar is not None
         _emit_ar_core(a, spec, ext.ext_sram, ext.ar, key, is_lux=False, tx_id=0)
 
-    # 11) 索尼 MI 热靴协议防越界钳位（TX <= 0x50，保留 TTL FEC）与回波保护（RX 0x50 不回弹 0x51..0x64）
+    # 11) Sony MI 热靴协议防越界钳位（TX <= 0x50，保留 TTL FEC）与回波保护（RX 0x50 不回弹 0x51..0x64）
     sg = ext.sony_guard
     if sg is not None:
         # 11a) SPI3 TX 24B 组包校验前钳位（入口 r8 == sp，r0..r4 保护压栈）
@@ -3974,6 +4048,8 @@ def _build_speedlight_ext(
     # V100 的 1/1024 由 RC9 自带，设备层固定关闭通用 unlock_1024。
     if ext.thiery_unpack_va:
         patches.extend(_rc9_slider_patches(spec.device_id))
+        if ext.is_v100:
+            patches.extend(v100_menu.patches(spec, labels))
         if spec.device_id == "v100s" and opts.get("tx_gr_scroll"):
             from . import v100s_gr
 
@@ -4009,7 +4085,7 @@ def _build_speedlight_ext(
         ext.menu_append_bl_va,
         ext.menu_append_orig4,
         _t_bl(ext.menu_append_bl_va, labels["cave_menu_append"]),
-        "设置菜单末尾新增独立 KEY 行与 No Optical/关闭光控 行（不占原厂 Units）",
+        "设置菜单末尾新增独立 KEY 行与 No Optical/关闭光控 行（不占原版 Units）",
     ))
     for mc_idx, mc_va in enumerate(ext.menu_val_callers):
         patches.append((
@@ -4082,7 +4158,7 @@ def _build_speedlight_ext(
             ext.grp_hl_fn,
             bytes.fromhex("2de9f047"),
             _t_bw(ext.grp_hl_fn, labels["cave_grp_hl"]),
-            "16 组弹窗高亮刷新：按原厂 16 色表与高对比反白渲染选中组别",
+            "16 组弹窗高亮刷新：按原版 16 色表与高对比反白渲染选中组别",
         ))
         patches.append((
             ext.grp_picker_cb_hook_va,
@@ -4111,33 +4187,33 @@ def _build_speedlight_ext(
             sg.tx_d1_va,
             bytes.fromhex("d1208df81700"),
             _t_bw(sg.tx_d1_va, labels["cave_sony_tx_clamp"]) + NOP_2,
-            "索尼 MI 热靴 SPI3 TX 钳位：M/Multi 发包 <= 0x50 (1/256) 防机身死机重启（完整保留 TTL FEC）",
+            "Sony MI 热靴 SPI3 TX 钳位：M/Multi 发包 <= 0x50 (1/256) 防机身死机重启（完整保留 TTL FEC）",
         ))
         patches.append((
             sg.rx_multi_va,
             bytes.fromhex("b87a5a2888bf5a2004d8e873142838bf142000d2e873"),
             _t_bw(sg.rx_multi_va, labels["cave_sony_rx_multi"]) + NOP_2 * 9,
-            "索尼 RX Multi 回波保护：副控回传 0x50 时保持本机 1/512..1/1024 不回弹",
+            "Sony RX Multi 回波保护：副控回传 0x50 时保持本机 1/512..1/1024 不回弹",
         ))
         if not sg.skip_rx_m_store:
             patches.append((
                 sg.rx_m_store_va,
                 sg.rx_m_store_orig4,
                 _t_bw(sg.rx_m_store_va, labels["cave_sony_rx_m_store"]),
-                "索尼 RX 单灯/GrpA M 回波保护：副控回传 0x50 保持本机 0x51..0x64，机身调亮 (<0x50) 立即生效",
+                "Sony RX 单灯/GrpA M 回波保护：副控回传 0x50 保持本机 0x51..0x64，机身调亮 (<0x50) 立即生效",
             ))
         if sg.rx_m_hi_va != 0:
             patches.append((
                 sg.rx_m_hi_va,
                 bytes.fromhex("5a20"),
                 bytes.fromhex("1878"),
-                "索尼 RX M 越界保护：>0x5A 改为保持原值 ldrb r0,[r3]（避免强制回写 0x5A）",
+                "Sony RX M 越界保护：>0x5A 改为保持原值 ldrb r0,[r3]（避免强制回写 0x5A）",
             ))
         patches.append((
             sg.rx_grp_va,
             sg.rx_grp_orig,
             _t_bw(sg.rx_grp_va, labels["cave_sony_rx_grp"]) + NOP_2 * ((len(sg.rx_grp_orig) - 4) // 2),
-            "索尼 RX 主控无线分组 A..E 回波保护：副控回传 0x50 保持本机 0x51..0x64 不回弹",
+            "Sony RX 主控无线分组 A..E 回波保护：副控回传 0x50 保持本机 0x51..0x64 不回弹",
         ))
 
     if u1024:
@@ -4152,7 +4228,7 @@ def _build_speedlight_ext(
             ext.m_lookup_lit_va,
             struct.pack("<I", ext.m81_va),
             struct.pack("<I", ext.m101_va),
-            "m_lookup 脉宽表指针 m81 -> m101（原厂 101 档 IGBT 表，下限 %dµs）" % ext.min_floor,
+            "m_lookup 脉宽表指针 m81 -> m101（原版 101 档 IGBT 表，下限 %dµs）" % ext.min_floor,
         ))
         patches.append((
             ext.multi_lookup_lit_va,
@@ -4222,13 +4298,13 @@ def _build_speedlight_ext(
             ext.vcomp_va,
             ext.vcomp_orig14,
             _t_bw(ext.vcomp_va, labels["cave_vcomp"]) + NOP_2 * 5,
-            "m_fire 低压补偿上限：OD11=1 放宽至 7200µs，OD11=0 保持原厂 5500µs",
+            "m_fire 低压补偿上限：OD11=1 放宽至 7200µs，OD11=0 保持原版 5500µs",
         ))
         patches.append((
             ext.svcomp_va,
             ext.svcomp_orig14,
             _t_bw(ext.svcomp_va, labels["cave_svcomp"]) + NOP_2 * 5,
-            "shared_vcomp 低压补偿上限：OD11=1 放宽至 7200µs，OD11=0 保持原厂 5500µs",
+            "shared_vcomp 低压补偿上限：OD11=1 放宽至 7200µs，OD11=0 保持原版 5500µs",
         ))
         patches.append((
             ext.m_render_set1_va,
@@ -4240,7 +4316,7 @@ def _build_speedlight_ext(
             ext.m_render_dec10_va,
             ext.m_render_dec10_orig8,
             _t_bl(ext.m_render_dec10_va, labels["mrender_dec10"]) + NOP_2 * 2,
-            "M_render 小数 10 钩子：OD11=1 显示 '11.0'，否则原厂 '10'",
+            "M_render 小数 10 钩子：OD11=1 显示 '11.0'，否则原版 '10'",
         ))
 
     if need_topbar:
@@ -4297,7 +4373,7 @@ def _build_luxmaster_ext(
     a = T2Asm(cave_base)
     max_pwr = 0x64 if u1024 else 0x50
 
-    # 0) 扩展 101 档 IGBT 表（仅 unlock_1024 时嵌入；1/256..1/1 逐字节取自原厂镜像，电压零改动！）
+    # 0) 扩展 101 档 IGBT 表（仅 unlock_1024 时嵌入；1/256..1/1 逐字节取自原版镜像，电压零改动！）
     if u1024:
         orig_m81 = struct.unpack_from("<81H", payload_in, _off(ext.m81_va))
         orig_t2 = struct.unpack_from("<162H", payload_in, _off(ext.t2_va))
@@ -4308,7 +4384,7 @@ def _build_luxmaster_ext(
         a.emit(struct.pack("<101H", *m101_vals))
         a.align(4)
         a.label("lm_t101_tbl")
-        base_volt = orig_t2[0]          # 原厂 285，绝不改动电压！
+        base_volt = orig_t2[0]          # 原版 285，绝不改动电压！
         t101_pairs: list[int] = []
         for p in LM_EXT_LOW20_T2_PULSE:
             t101_pairs.extend((base_volt, p))
@@ -4822,7 +4898,7 @@ def _build_luxmaster_ext(
         a.pop([4, 5], pc=True)
         a.label("lmub_off")
         a.mov(0, 5)
-        a.movs_i(1, 1)                  # add HIDDEN (KEY OFF 恢复原厂显示)
+        a.movs_i(1, 1)                  # add HIDDEN (KEY OFF 恢复原版显示)
         a.bl_abs(ext.lv_add_flag)
         a.label("lmub_done")
         a.pop([4, 5], pc=True)
@@ -4866,7 +4942,7 @@ def _build_luxmaster_ext(
     a.lsrs_i(4, 3, 7)
     a.and_i(4, 4, 1)
     a.strb_i(4, 1, 0x10)                # KEY_FLAG
-    a.and_i(3, 3, 0x3F if ar_on else 0x7F)  # 剥离高位还原原厂 Beep
+    a.and_i(3, 3, 0x3F if ar_on else 0x7F)  # 剥离高位还原原版 Beep
     a.b("lmupk_magic")
     a.label("lmupk_virgin")
     a.movs_i(4, 0)
@@ -5200,7 +5276,7 @@ def _build_luxmaster_ext(
 
     a.flush_pool()
 
-    # 8b) 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收引擎
+    # 8b) 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收引擎
     nttl_spec = NATIVE_TTL_RX_SPECS[spec.device_id]
     _emit_native_ttl_rx(a, ext.ext_sram, nttl_spec)
 
@@ -5458,19 +5534,19 @@ def _build_luxmaster_ext(
             ext.vcomp_va,
             ext.vcomp_orig14,
             _t_bw(ext.vcomp_va, labels["lm_vcomp_cave"]) + NOP_2 * 5,
-            "LM vcomp 低压补偿上限：OD11=1 放宽至 7200µs，OD11=0 保持原厂 5500µs",
+            "LM vcomp 低压补偿上限：OD11=1 放宽至 7200µs，OD11=0 保持原版 5500µs",
         ))
         patches.append((
             ext.m_render_set1_va,
             ext.m_render_set1_orig8,
             _t_bl(ext.m_render_set1_va, labels["lm_mrender_num1"]) + NOP_2 * 2,
-            "LM M_render 分数前缀：OD11=1 显示 ' 1.1/'，否则恢复原厂 '   1/'",
+            "LM M_render 分数前缀：OD11=1 显示 ' 1.1/'，否则恢复原版 '   1/'",
         ))
         patches.append((
             ext.m_render_dec10_va,
             ext.m_render_dec10_orig6,
             _t_bl(ext.m_render_dec10_va, labels["lm_mrender_dec10"]) + NOP_2,
-            "LM M_render 小数 10：OD11=1 显示 '11.0'，否则原厂 '10'",
+            "LM M_render 小数 10：OD11=1 显示 '11.0'，否则原版 '10'",
         ))
 
     if ui:
@@ -5484,7 +5560,7 @@ def _build_luxmaster_ext(
             ext.topbar_upd_va,
             bytes.fromhex("2de9f05f"),
             _t_bw(ext.topbar_upd_va, labels["lm_tu_wrap"]),
-            "LM topbar_upd 包装器：KEY ON 高亮显示 / KEY OFF 隐藏恢复原厂",
+            "LM topbar_upd 包装器：KEY ON 高亮显示 / KEY OFF 隐藏恢复原版",
         ))
 
     return blob, labels, patches
@@ -5503,7 +5579,7 @@ def _find_speedlight_03ev_slider_patches(
     修复：原 unlock_1024 仅放宽了 0.1 EV 步进支路（0x50 -> 0x64），遗漏了出厂默认的 0.3 EV
     触屏滑块支路（仍按 0x18 = 24 步钳位与反转，并按 0x51 刷新黄色进度条），导致拖动功率滑块时
     在 >= 1/4 档位（步骤 >= 24）立即被钳位回 1/1 (0x00) 且进度条停留在 81/101。
-    本函数兼容原厂与已打补丁镜像（幂等），供 apply 与 verify/_unpatch_payload 共用。
+    本函数兼容原版与已打补丁镜像（幂等），供 apply 与 verify/_unpatch_payload 共用。
     """
     seen = {va for va, _, _, _ in ext_sl.imm_patches}
     r18_vas: list[int] = []
@@ -5628,7 +5704,7 @@ def _patch_entries(
         spec.s2.movw,
         spec.s2.orig10,
         build_sync_patch_10(spec.s2, lay["s2"]),
-        "rf_set_sync 同步字计算 10 B -> B.W 0x%08X（保留原厂写 reg4/5 + SCAL + 延时）" % lay["s2"],
+        "rf_set_sync 同步字计算 10 B -> B.W 0x%08X（保留原版写 reg4/5 + SCAL + 延时）" % lay["s2"],
     ))
 
     # 2) S1 (rf_wireless_sync_set) 10 B -> B.W cave_s1 + 3*NOP
@@ -5687,6 +5763,11 @@ def _patch_entries(
     ext_patches: list[tuple[int, bytes, bytes, str]] = []
     if spec.ext_sl is not None:
         ext_blob, ext_labels, ext_patches = _build_speedlight_ext(spec, key, eff_opts)
+        if spec.ext_sl.is_v100:
+            from . import v100_menu
+            assert payload_in is not None
+            gr = spec.device_id == "v100s" and bool(eff_opts.get("tx_gr_scroll"))
+            ext_patches.extend(v100_menu.fonts(spec.ext_sl, payload_in, gr))
         if "ar_cn_font" in ext_labels:
             assert payload_in is not None
             font_va = ext_labels["ar_cn_font"]
@@ -5718,7 +5799,7 @@ def _patch_entries(
             "扩展代码洞 %d B @ 0x%08X（%s）" % (len(ext_blob), ext_va, tag_desc),
         ))
 
-    # 7) 机顶原厂热靴 TTL 协议修复与 Master 0xE0/0xE5 双兼容发射（独立高地址 0xFF 洞，零重叠）
+    # 7) 机顶原版热靴 TTL 协议修复与 Master 0xE0/0xE5 双兼容发射（独立高地址 0xFF 洞，零重叠）
     if eff_opts.get("native_ttl", False) and sl_nttl.is_supported(spec.device_id):
         nttl_entries, nttl_labels = sl_nttl.plan_patches(spec.device_id, BASE)
         entries.extend(nttl_entries)
@@ -5753,14 +5834,14 @@ def apply_spec(
     key: int,
     options: dict | None = None,
 ) -> tuple[bytes, list[dict]]:
-    """对原厂镜像（裸 bin 或 G3 V2.0 容器）执行原位补丁，返回 ``(patched, log)``。"""
+    """对原版镜像（裸 bin 或 G3 V2.0 容器）执行原位补丁，返回 ``(patched, log)``。"""
     key = common.validate_key(key)
     norm_opts = common.normalize_options(device_info, options)
 
     got_sha = hashlib.sha256(data).hexdigest()
     if got_sha != spec.file_sha256:
         raise ValueError(
-            "%s %s 原厂固件 sha256 不匹配（拒绝打补丁）\n  期望 %s\n  实际 %s"
+            "%s %s 原版固件 sha256 不匹配（拒绝打补丁）\n  期望 %s\n  实际 %s"
             % (spec.model, spec.version, spec.file_sha256, got_sha))
 
     payload_in, cinfo = _split_input(spec, data)
@@ -6087,7 +6168,7 @@ def _verify_ar_core(
         if extra_stubs:
             st.extend(extra_stubs)
         u = _uc_create(spec, payload, extra_stubs=st)
-        # 还原 spec.write_reg 处的真补丁指令，让 cave_ar_wreg + 原厂 SPI 循环全程真跑！
+        # 还原 spec.write_reg 处的真补丁指令，让 cave_ar_wreg + 原版 SPI 循环全程真跑！
         o_wr = _off(spec.write_reg)
         u.mem_write(spec.write_reg, payload[o_wr:o_wr + 4])
         return u
@@ -6149,7 +6230,7 @@ def _verify_ar_core(
     seed_ar_state(u_tr, key_on=1, ar_flag=1, applied=0, ch_idx=4, rf_id=37)
     tr_on = capture_wreg_calls(u_tr, spec.write_reg, 0x05, 0x98)
     app_on = u_tr.mem_read(ext_sram + AR_OFF_APPLIED, 1)[0]
-    # 切换 AR_FLAG=0 -> SYNC0 自动恢复原厂 4B/无白化/4B前导/原厂频点
+    # 切换 AR_FLAG=0 -> SYNC0 自动恢复原版 4B/无白化/4B前导/原版频点
     u_tr.mem_write(ext_sram + AR_OFF_FLAG, b"\x00")
     tr_off = capture_wreg_calls(u_tr, spec.write_reg, 0x05, 0x98)
     app_off = u_tr.mem_read(ext_sram + AR_OFF_APPLIED, 1)[0]
@@ -6158,7 +6239,7 @@ def _verify_ar_core(
     want_off = [(0x05, 0x98), (0x06, 4), (0x08, 0x00), (0x13, 0x22),
                 (0x0D, f2_s), (0x0E, f1_s), (0x0F, f0_s)]
     check(tr_on == want_on and app_on == 1 and tr_off == want_off and app_off == 0,
-          "AR SYNC0 原子切换 & 密钥频偏: ON->FREQ(%02X%02X%02X) OFF->原厂(%02X%02X%02X)"
+          "AR SYNC0 原子切换 & 密钥频偏: ON->FREQ(%02X%02X%02X) OFF->原版(%02X%02X%02X)"
           % (f2_ar, f1_ar, f0_ar, f2_s, f1_s, f0_s))
 
     # 3) 封堵 0x1A 1-byte PKTLEN=1 极速盲闪绕过路径
@@ -6181,7 +6262,7 @@ def _verify_ar_core(
     pc_1a_on = run_1a(1)
     pc_1a_off = run_1a(0)
     check(pc_1a_on == ar.rx_1a_va + 6 and pc_1a_off == ar.rx_1a_beq_tgt,
-          "AR 0x1A 1-byte 盲闪封堵: AR=ON 跳过(0x%08X), AR=OFF 保持原厂(0x%08X)" % (pc_1a_on, pc_1a_off))
+          "AR 0x1A 1-byte 盲闪封堵: AR=ON 跳过(0x%08X), AR=OFF 保持原版(0x%08X)" % (pc_1a_on, pc_1a_off))
 
     # 4) 端到端 12B SPECK-64/128 RX FIFO 验签 + 滑动窗 + 重放拦截 + KeeLoq 双帧重同步 + 多机位槽隔离
     u_rx = mk_ar_uc()
@@ -6242,7 +6323,7 @@ def _verify_ar_core(
     f_s2 = antireplay.pack_secure_frame(key, b"\xA9\x0B\xBC\x64", 50, tx_id=2, channel=5, rf_id=37)
     o_s2, a_s2, l_s2, _ = feed_rx_fifo(f_s2)
     last2 = struct.unpack_from("<I", u_rx.mem_read(ext_sram + AR_OFF_LAST_CTR + 8, 4), 0)[0]
-    # 4g) AR=OFF 回退原厂 4B 读取
+    # 4g) AR=OFF 回退原版 4B 读取
     u_rx.mem_write(ext_sram + AR_OFF_FLAG, b"\x00")
     o_leg, _, _, n_leg = feed_rx_fifo(b"\xD5\x09\x11\x22")
 
@@ -6256,7 +6337,7 @@ def _verify_ar_core(
           and o_s2 == b"\xA9\x0B\xBC\x64" and a_s2 == 0 and last2 == 50 and l_s2 == 8001
           and o_leg == b"\xD5\x09\x11\x22" and n_leg == 4,
           "AR SPECK-64/128 RX 全闭环(对标 antireplay.py): 验签(0xD5/0xFE) + 重放拦截(ATK=1) + "
-          "篡改拦截 + 滑动窗(+2000) + KeeLoq双帧重同步(8000/8001) + 4槽隔离 + AR=OFF原厂4B")
+          "篡改拦截 + 滑动窗(+2000) + KeeLoq双帧重同步(8000/8001) + 4槽隔离 + AR=OFF原版4B")
 
     # 5) Master TX 12B SPECK 打包 + 1000us 空口延时验证（仅 11 台带 Master TX 的机顶灯）
     if ar.tx_hook_va != 0:
@@ -6275,7 +6356,7 @@ def _verify_ar_core(
         fr2 = bytes(u_tx.mem_read(ext_sram + AR_OFF_TX_BUF, 12))
         dec2 = antireplay.unpack_secure_frame(key, fr2, channel=5, rf_id=37)
 
-        # 延时验证: AR=ON -> 1000us (0x3E8); AR=OFF -> 原厂 600us (0x258)
+        # 延时验证: AR=ON -> 1000us (0x3E8); AR=OFF -> 原版 600us (0x258)
         u_tx.reg_write(UC_ARM_REG_SP, UC_STACK)
         u_tx.emu_start(ar.tx_delay_va | 1, ar.tx_delay_va + 4, 0, 2000)
         dly_on = u_tx.reg_read(UC_ARM_REG_R0)
@@ -6481,7 +6562,7 @@ def _verify_speedlight_ext(
             u_mul.mem_write(ext.multi_arr_ram, bytes([0x64]))
             u_mul.emu_start(ext.multi_lookup_va | 1, UC_SENTINEL, 0, 2000)
             mul_1024 = u_mul.reg_read(UC_ARM_REG_R0)
-            check(mul_1024 == ext.min_floor, "multi_lookup(1/1024) = %dµs（原厂安全下限）" % mul_1024)
+            check(mul_1024 == ext.min_floor, "multi_lookup(1/1024) = %dµs（原版安全下限）" % mul_1024)
 
             # HSS 81 档表安全钳位验证（pwr=0x64 -> 索引 0 无下溢）
             u_h = _uc_create(spec, payload)
@@ -6508,7 +6589,7 @@ def _verify_speedlight_ext(
             p_std = run_m_lookup(0x00, od_in=0)
             p_od = run_m_lookup(0x00, od_in=1)
             check(p_std == 4500 and p_od == OD11_PULSE_SL,
-                  "OD11 m_lookup: 1/1(OD=0)=%dµs原厂, 1.1/1(OD=1)=%dµs满放" % (p_std, p_od))
+                  "OD11 m_lookup: 1/1(OD=0)=%dµs原版, 1.1/1(OD=1)=%dµs满放" % (p_std, p_od))
 
             # m_fire convergence hook + shared_vcomp
             def run_mfire_hook(od_in: int, pulse_in: int, mode_b: int = 1) -> int:
@@ -6730,7 +6811,12 @@ def _verify_speedlight_ext(
              ext.lv_border_w_va, bw_bytes == bytes.fromhex("13460a463221")))
 
     # 5) 顶栏 UI 重构 + 触屏直点回调 Unicorn 验证
-    if ui or touch or led_fl:
+    gr_menu = spec.device_id == "v100s" and bool(opts.get("tx_gr_scroll"))
+    if gr_menu:
+        check(payload[ext.topbar_create_va - BASE:ext.topbar_create_va - BASE + 4] == bytes.fromhex("2de9f041")
+              and payload[ext.topbar_upd_va - BASE:ext.topbar_upd_va - BASE + 6] == bytes.fromhex("70b5fe4efe4c"),
+              "V100S Gr 使用原版状态栏创建和刷新入口")
+    elif ui or touch or led_fl:
         lv_stubs = [
             ext.lv_is_valid, ext.lv_lbl_create, ext.lv_set_text, ext.lv_set_text_fmt,
             ext.lv_set_pos, ext.lv_set_size, ext.lv_bg_color, ext.lv_bg_opa,
@@ -6746,6 +6832,7 @@ def _verify_speedlight_ext(
         u_tc.mem_write(ext.mode_byte_ram, b"\x01")
         created_objs: list[int] = []
         reg_cbs: list[int] = []
+        delete_cbs = []
         next_obj = [0x2003A100]
 
         def hk_tc(_uc, addr, _sz, _u):
@@ -6759,7 +6846,10 @@ def _verify_speedlight_ext(
             elif addr == ext.lv_is_valid:
                 _uc.reg_write(UC_ARM_REG_R0, 1)
             elif addr == ext.lv_add_event_cb:
-                reg_cbs.append(_uc.reg_read(UC_ARM_REG_R1))
+                if _uc.reg_read(UC_ARM_REG_R2) == 33:
+                    delete_cbs.append((_uc.reg_read(UC_ARM_REG_R0), _uc.reg_read(UC_ARM_REG_R1)))
+                else:
+                    reg_cbs.append(_uc.reg_read(UC_ARM_REG_R1))
 
         u_tc.hook_add(UC_HOOK_CODE, hk_tc)
         u_tc.reg_write(UC_ARM_REG_R0, 0x2003A000)
@@ -6773,9 +6863,13 @@ def _verify_speedlight_ext(
         check(len(created_objs) == want_pills and reg_cbs == want_cbs,
               "topbar_create 实跑: 创建 %d 个顶栏胶囊, 注册触屏回调 %d 个 (精确匹配)"
               % (len(created_objs), len(reg_cbs)))
+        if ext.is_v100:
+            check(delete_cbs == [(obj, labels["v100_badge_deleted"] | 1) for obj in created_objs],
+                  "V100 顶栏对象释放前清除缓存")
 
-        def run_upd(flag_val: int, mode_val: int = 1, led_en: int = 0, led_cnt: int = 0) -> dict:
+        def run_upd(flag_val: int, mode_val: int = 1, led_en: int = 0, led_cnt: int = 0, lang: int = 1) -> dict:
             u = _uc_create(spec, payload, extra_stubs=lv_stubs)
+            u.mem_write(spec.settings_base + ext.lang_off, bytes([lang]))
             u.mem_write(ext.ext_sram, struct.pack(
                 "<BBBBIII", 0, led_en, led_cnt, EXT_INIT_MAGIC,
                 0x2003A001, 0x2003A002, 0x2003A003))
@@ -6811,6 +6905,12 @@ def _verify_speedlight_ext(
 
         st_on = run_upd(spec.flag_on_val, mode_val=1, led_en=1, led_cnt=0)
         st_off = run_upd(0, mode_val=2, led_en=0, led_cnt=0)
+        if ext.is_v100:
+            zh = run_upd(spec.flag_on_val, mode_val=2, lang=0)
+            check((not (ui or touch) or zh.get(0x2003A001, {}).get("text") == "密钥")
+                  and (not touch or zh.get(0x2003A002, {}).get("text") == "频闪")
+                  and (not led_fl or zh.get(0x2003A003, {}).get("text") == "灯"),
+                  "V100 中文顶栏显示与已启用的触屏选项一致")
         if ui or touch:
             k_on = st_on.get(0x2003A001, {})
             k_off = st_off.get(0x2003A001, {})
@@ -6971,7 +7071,7 @@ def _verify_speedlight_ext(
               "LED 闪光模式曝光保持(DAC=%d) -> 曝光结束瞬间归 0%% 并保留目标档位 lvl=%d"
               % (want_dac, r_end["mod_lvl"]))
 
-        # 6d) LED_FLASH_EN == 0（常亮原厂模式）穿透回归：mod_tick 直达原厂 + fire_blank_hook 按 INTER 路由
+        # 6d) LED_FLASH_EN == 0（常亮原版模式）穿透回归：mod_tick 直达原版 + fire_blank_hook 按 INTER 路由
         u_nm = _uc_create(spec, payload, extra_stubs=dac_stubs)
         u_nm.mem_write(ext.ext_sram, bytes([0, 0, 0, EXT_INIT_MAGIC]))
         u_nm.emu_start(ext.mod_tick_va | 1, ext.mod_tick_va + 4, 0, 500)
@@ -7060,7 +7160,7 @@ def _verify_speedlight_ext(
         if ar_on:
             u_pk.mem_write(ext.ext_sram + AR_OFF_FLAG, bytes([1]))
         u_pk.reg_write(UC_ARM_REG_R0, 0x20039100)
-        u_pk.reg_write(UC_ARM_REG_R1, 1)    # 原厂低位值为 1
+        u_pk.reg_write(UC_ARM_REG_R1, 1)    # 原版低位值为 1
         u_pk.emu_start(ext.pack_hook_va | 1, UC_SENTINEL, 0, 500)
         packed_byte = u_pk.mem_read(0x20039100 + ext.flash_last_off, 1)[0]
 
@@ -7140,6 +7240,8 @@ def _verify_speedlight_ext(
         ext.lv_text_font, ext.lv_add_flag, ext.lv_clear_flag, ext.lv_get_child_va,
         ext.menu_create_row_va, ext.menu_titles_va, ext.menu_val_upd_va,
     ]
+    if ext.is_v100:
+        menu_stubs.append(ext.lv_add_event_cb)
     if ext.qt_titles_va:
         menu_stubs.append(ext.qt_titles_va)
     u_ma = _uc_create(spec, payload, extra_stubs=menu_stubs)
@@ -7155,12 +7257,23 @@ def _verify_speedlight_ext(
     off_ilbl = ext.menu_cont_off - 0x0C
     off_ttl = ext.menu_cont_off - 0x08
     off_val = ext.menu_cont_off - 0x04
-    check(not _uc_check_font_glyphs(spec, payload, ext.menu_font, "关闭光控开+AR"),
+    menu_glyphs = "关闭光控开+AR" + ("本机闪光造型灯LEDMTKP" if gr_menu else "")
+    check(not _uc_check_font_glyphs(spec, payload, ext.menu_font, menu_glyphs),
           "设置菜单中文标题和开关值字形齐全")
+    if ext.is_v100:
+        from . import v100_menu
+        required = [(v100_menu.MENU, "无线密钥已保护告警手动频闪跟随暂停"),
+                    (v100_menu.SMALL, "密钥防护告警灯手动频闪色温标准自动接收发送线性保存失败<")]
+        if gr_menu:
+            required.append((v100_menu.POWER, "关闭"))
+        check(all(not _uc_check_font_glyphs(spec, payload, font, chars) for font, chars in required),
+              "V100 增补字形覆盖协议、开关、告警与返回键")
+        v100_menu.verify(spec, payload, labels, gr_menu, check)
     row_seq = [0]
     m_texts: dict[int, str] = {}
     m_fonts: dict[int, int] = {}
     m_flags: dict[int, list[tuple[str, int]]] = {}
+    menu_callbacks = []
 
     def hk_ma(_uc, addr, _sz, _u):
         if addr == UC_SENTINEL:
@@ -7182,6 +7295,8 @@ def _verify_speedlight_ext(
             m_texts[_uc.reg_read(UC_ARM_REG_R0)] = _uc_read_cstr(_uc, _uc.reg_read(UC_ARM_REG_R1))
         elif addr == ext.lv_text_font:
             m_fonts[_uc.reg_read(UC_ARM_REG_R0)] = _uc.reg_read(UC_ARM_REG_R1)
+        elif addr == ext.lv_add_event_cb:
+            menu_callbacks.append(tuple(_uc.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2)))
         elif addr == ext.lv_add_flag:
             m_flags.setdefault(_uc.reg_read(UC_ARM_REG_R0), []).append(("add", _uc.reg_read(UC_ARM_REG_R1)))
         elif addr == ext.lv_clear_flag:
@@ -7190,21 +7305,38 @@ def _verify_speedlight_ext(
     u_ma.hook_add(UC_HOOK_CODE, hk_ma)
     u_ma.emu_start(labels["cave_menu_append"] | 1, 0, 0, 15000)
     key_row_ptr = struct.unpack_from("<I", u_ma.mem_read(ext.ext_sram + 0x14, 4), 0)[0]
+    if ext.is_v100:
+        check(menu_callbacks == [(key_row_ptr, labels["v100_menu_deleted"] | 1, 33)],
+              "V100 菜单对象释放前清除缓存")
     ar_row_ptr = struct.unpack_from("<I", u_ma.mem_read(ext.ext_sram + AR_OFF_ROW, 4), 0)[0] if ar_on else 0
     opt_row_ptr = struct.unpack_from("<I", u_ma.mem_read(ext.ext_sram + 0x20, 4), 0)[0]
     opt_ttl_obj = 0x2003C330 if ar_on else 0x2003C230
+    gr_rows = {}
+    if gr_menu:
+        from . import v100s_gr_menu
+        for slot, *_ in v100s_gr_menu.rows(touch, led_fl):
+            gr_rows[slot] = opt_row_ptr + (len(gr_rows) + 1) * 0x100
 
     def menu_snapshot() -> tuple:
-        state = (m_texts.get(0x2003C140), m_texts.get(opt_ttl_obj), m_texts.get(opt_ttl_obj + 0x10))
+        state = (m_texts.get(0x2003C130), m_texts.get(0x2003C140),
+                 m_texts.get(opt_ttl_obj), m_texts.get(opt_ttl_obj + 0x10))
         if ar_on:
             state += (m_texts.get(0x2003C230), m_texts.get(0x2003C240), m_fonts.get(0x2003C230))
+        for base in gr_rows.values():
+            state += (m_texts.get(base + 0x30), m_texts.get(base + 0x40))
         return state
 
-    en = ("OFF", "No Optical", "OFF")
-    cn = ("关", "关闭光控", "关")
+    en = ("KEY", "OFF", "No Optical", "OFF")
+    cn = ("无线密钥" if ext.is_v100 else "KEY", "关", "关闭光控", "关")
     if ar_on:
         en += ("Anti-Replay", "OFF", ext.menu_font)
         cn += ("抗重放", "关", labels["ar_cn_font"])
+    if gr_menu and touch:
+        en += ("Flash mode", "TTL")
+        cn += ("本机闪光", "TTL")
+    if gr_menu and led_fl:
+        en += ("LED flash", "OFF")
+        cn += ("造型灯闪光", "关")
     snapshots = [menu_snapshot()]
     for lang in (0, 1):
         u_ma.mem_write(spec.settings_base + ext.lang_off, bytes([lang]))
@@ -7212,16 +7344,24 @@ def _verify_speedlight_ext(
         u_ma.reg_write(UC_ARM_REG_LR, UC_SENTINEL | 1)
         u_ma.emu_start(labels["upd_menu_rows"] | 1, 0, 0, 15000)
         snapshots.append(menu_snapshot())
-    want_rows = 3 if ar_on else 2
+    want_rows = (3 if ar_on else 2) + (int(touch) + int(led_fl) if gr_menu else 0)
     want_opt_row = 0x2003C300 if ar_on else 0x2003C200
+    value_fonts = {0x2003C140 + n * 0x100: ext.menu_font for n in range(want_rows)}
+    if ext.is_v100:
+        value_fonts[0x2003C140] = v100_menu.MENU
+        if ar_on:
+            value_fonts[0x2003C240] = v100_menu.MENU
+        if gr_menu and touch:
+            value_fonts[gr_rows[v100s_gr_menu.MODE] + 0x40] = v100_menu.MENU
     check(row_seq[0] == want_rows and key_row_ptr == 0x2003C100 and opt_row_ptr == want_opt_row
           and (not ar_on or ar_row_ptr == 0x2003C200) and m_texts.get(0x2003C130) == "KEY"
           and snapshots == [en, cn, en]
-          and all(m_fonts.get(0x2003C140 + n * 0x100) == ext.menu_font for n in range(want_rows)),
+          and all(m_fonts.get(obj) == face for obj, face in value_fonts.items()),
           "独立设置菜单 %d 行，标题、值与字体英→中→英: %r" % (want_rows, snapshots))
 
     # 点击 KEY 行 & Anti-Replay 行 & OPT 行 & 非新行穿透（验证 Units 未被劫持）
-    def run_menu_click(target_obj: int, init_key: int = 0, init_opt: int = 0, init_ar: int = 0) -> dict:
+    def run_menu_click(target_obj: int, init_key: int = 0, init_opt: int = 0, init_ar: int = 0,
+                       atk: int = 0, mode: int = 0) -> dict:
         u = _uc_create(spec, payload, extra_stubs=menu_stubs)
         u.mem_write(ext.ext_sram, bytes([0, 0, 0, EXT_INIT_MAGIC]))
         u.mem_write(ext.ext_sram + 0x10, struct.pack("<BBBBIIIIIII",
@@ -7230,7 +7370,11 @@ def _verify_speedlight_ext(
                     want_opt_row, want_opt_row + 0x40, want_opt_row + 0x30, 0x2003C900))
         if ar_on:
             u.mem_write(ext.ext_sram + AR_OFF_FLAG, struct.pack("<BBBBII",
-                        init_ar, 1, 0, 0, 0x2003C200, 0x2003C240))
+                        init_ar, atk, 0, 0, 0x2003C200, 0x2003C240))
+        if gr_menu:
+            u.mem_write(ext.mode_byte_ram, bytes([mode]))
+            for slot in gr_rows:
+                u.mem_write(ext.ext_sram + slot, bytes(u_ma.mem_read(ext.ext_sram + slot, 12)))
         u.mem_write(ext.menu_ui_struct + ext.menu_cont_off, struct.pack("<I", 0x2003C000))
         if not ext.ph_in_settings:
             u.mem_write(ext.ph_tile_struct + 0x4C, struct.pack("<I", 0x2003C900))
@@ -7269,6 +7413,8 @@ def _verify_speedlight_ext(
             "opt": u.mem_read(ext.ext_sram + 0x11, 1)[0],
             "ar": u.mem_read(ext.ext_sram + AR_OFF_FLAG, 1)[0] if ar_on else 0,
             "atk": u.mem_read(ext.ext_sram + AR_OFF_ATK, 1)[0] if ar_on else 0,
+            "mode": u.mem_read(ext.mode_byte_ram, 1)[0] if gr_menu else 0,
+            "led": u.mem_read(ext.ext_sram + 1, 1)[0],
             "prev_id": u.mem_read(spec.prev_id_addr, 1)[0],
             "save": u.mem_read(ext.save_flag_addr, 1)[0],
             "ph_set": u.mem_read(spec.settings_base + ext.ph_set_off, 1)[0],
@@ -7283,10 +7429,10 @@ def _verify_speedlight_ext(
     rfact = run_menu_click(0x2003C555, init_key=0, init_opt=0)
     ar_clk_ok = True
     if ar_on:
-        rar = run_menu_click(0x2003C200, init_key=0, init_ar=0)
+        rar = run_menu_click(0x2003C200, init_key=0, init_ar=0, atk=1)
         ar_clk_ok = (rar["ar"] == 1 and rar["key"] == 1 and rar["atk"] == 0
                      and rar["prev_id"] == 0xFF and rar["save"] == 1
-                     and rar["texts"].get(0x2003C140) == "开+AR"
+                     and rar["texts"].get(0x2003C140) == ("已保护" if ext.is_v100 else "开+AR")
                      and rar["texts"].get(0x2003C240) == "开")
     check(rk["key"] == 1 and rk["prev_id"] == 0xFF and rk["save"] == 1 and ar_clk_ok
           and rk["texts"].get(0x2003C140) == "开"
@@ -7294,8 +7440,28 @@ def _verify_speedlight_ext(
           and ro_on["opt"] == 1 and ro_on["save"] == 1 and ro_on["ph_set"] == 0 and ro_on["opt_ram"] == 0 and "hide" in ro_on["ph_act"]
           and ro_off["opt"] == 0 and "show" in ro_off["ph_act"]
           and rfact["pc"] == ext.menu_click_hook_va + 6,
-          "设置菜单点击验证: KEY翻转%s + 光控开关隐藏/恢复(S1/S2归零) + 原厂行穿透无损"
-          % (" + 抗重放开关(联动KEY->开+AR)" if ar_on else ""))
+          "设置菜单点击验证: 密钥翻转%s + 光控隐藏与恢复(S1/S2归零) + 其他行正常响应"
+          % (" + 抗重放联动密钥" if ar_on else ""))
+    if ext.is_v100 and ar_on:
+        ack = run_menu_click(key_row_ptr, init_key=1, init_ar=1, atk=1)
+        check(ack["atk"] == 0 and ack["key"] == ack["ar"] == 1 and ack["save"] == 0
+              and ack["texts"].get(key_row_ptr + 0x40) == "已保护",
+              "V100 设置中点密钥只确认当前告警，保留密钥和抗重放")
+        paused = run_menu_click(key_row_ptr, init_key=1, init_ar=1)
+        check(not paused["key"] and paused["ar"] and paused["texts"].get(ar_row_ptr + 0x40) == "已暂停",
+              "V100 密钥关闭时抗重放显示已暂停，保留开关偏好")
+    if gr_menu and touch:
+        row = gr_rows[v100s_gr_menu.MODE]
+        modes = [run_menu_click(row, mode=0xA0 + n) for n in range(3)]
+        check([x["mode"] for x in modes] == [0xA1, 0xA2, 0xA0]
+              and [x["texts"].get(row + 0x40) for x in modes] == ["手动", "频闪", "TTL"]
+              and all(x["save"] == 1 and not x["led"] for x in modes),
+              "V100S Gr 本机闪光菜单循环切换 TTL/M/RPT，保留高位")
+    if gr_menu and led_fl:
+        row = gr_rows[v100s_gr_menu.LED]
+        led = run_menu_click(row, mode=1)
+        check(led["led"] == 1 and led["mode"] == 1 and led["texts"].get(row + 0x40) == "开",
+              "V100S Gr LED 闪光菜单独立开关")
 
     # 10) 2.4G RF 0xA9 接收引闪 RX (1/1024..1/1..1.1/1=0xFE) 与主控发射 TX 0xFE
     def run_rf_rx(code: int, init_od: int = 0) -> dict:
@@ -7441,7 +7607,7 @@ def _verify_speedlight_ext(
               and (row_x0 + w_ar_row + w_off_val + 12 <= row_w) and (w_atk_pill <= pill_w),
               "AR 字库与防裁剪校验: 0 缺字, Anti-Replay=%dpx(+OFF=%dpx<=%dpx), ATK=%dpx<=%dpx"
               % (w_ar_row, w_off_val, row_w - row_x0, w_atk_pill, pill_w))
-        if ui or touch:
+        if (ui or touch) and not gr_menu:
             ar_ui_stubs = [
                 ext.lv_is_valid, ext.lv_set_text, ext.lv_bg_color, ext.lv_text_color,
                 ext.lv_add_flag, ext.lv_clear_flag, ext.lv_event_get_code,
@@ -7489,11 +7655,12 @@ def _verify_speedlight_ext(
                 u_ac.emu_start(labels["cb_key_click"] | 1, 0, 0, 6000)
                 atk_clr_ok = (u_ac.mem_read(ext.ext_sram + AR_OFF_ATK, 1)[0] == 0
                               and u_ac.mem_read(ext.ext_sram + 0x10, 1)[0] == 1)
-            check(b_ar == ("AR", COL_CYAN) and b_atk == ("ATK", COL_RED) and atk_clr_ok,
+            check(b_ar == ("防护" if ext.is_v100 else "AR", COL_CYAN)
+                  and b_atk == ("告警" if ext.is_v100 else "ATK", COL_RED) and atk_clr_ok,
                   "AR 顶栏状态徽章: AR=%r, ATK告警=%r, 点按消警保留KEY=%s" % (b_ar, b_atk, atk_clr_ok))
         _verify_ar_core(spec, payload, key, ext.ext_sram, ext.ar, labels, check, is_lux=False)
 
-    # 12) 索尼 MI 热靴防越界钳位 + 回波保护 Unicorn 真机器码全路径验证
+    # 12) Sony MI 热靴防越界钳位 + 回波保护 Unicorn 真机器码全路径验证
     sg = ext.sony_guard
     if sg is not None:
         from unicorn.arm_const import UC_ARM_REG_R8, UC_ARM_REG_SP
@@ -7506,7 +7673,7 @@ def _verify_speedlight_ext(
             u.mem_write(ext.mode_byte_ram, bytes([mode_b]))
             u.reg_write(UC_ARM_REG_SP, pkt_sp)
             u.reg_write(UC_ARM_REG_R8, pkt_sp)
-            # 运行 TX 钳位钩子 + 紧随其后的原厂 0xD1 累加校验循环（到 cmp r0,#0x17 后的 bl 发送前）
+            # 运行 TX 钳位钩子 + 紧随其后的原版 0xD1 累加校验循环（到 cmp r0,#0x17 后的 bl 发送前）
             u.emu_start(sg.tx_d1_va | 1, sg.tx_d1_va + 0x1E, 0, 1000)
             return bytes(u.mem_read(pkt_sp, 24))
 
@@ -7542,7 +7709,7 @@ def _verify_speedlight_ext(
             and out_wl[0x17] == ((0xD1 + sum(out_wl[:23])) & 0xFF)
         )
         check(tx_m_ok and ttl_ok and wl_ok,
-              "索尼 MI 热靴 SPI3 TX 钳位: 机顶M(0x5A/0x64/0xFF->0x50)=%s, TTL FEC保留=%s, 主控多组=%s (校验和合法)"
+              "Sony MI 热靴 SPI3 TX 钳位: 机顶M(0x5A/0x64/0xFF->0x50)=%s, TTL FEC保留=%s, 主控多组=%s (校验和合法)"
               % (tx_m_ok, ttl_ok, wl_ok))
 
         # 12d) RX 单灯/GrpA M 回波保护：0x50 保持本机 0x64/0x5A/0x53，0x32 机身调亮立刻生效，0x46->0x50 机身调暗生效
@@ -7594,7 +7761,7 @@ def _verify_speedlight_ext(
                 rx_mul_ok = False
 
         check(rx_m_ok and rx_grp_ok and rx_mul_ok,
-              "索尼 RX 回波保护: 单灯M=%s, 主控分组A..E=%s, Multi=%s (0x50 保持 1/512..1/1024 且机身调亮生效)"
+              "Sony RX 回波保护: 单灯M=%s, 主控分组A..E=%s, Multi=%s (0x50 保持 1/512..1/1024 且机身调亮生效)"
               % (rx_m_ok, rx_grp_ok, rx_mul_ok))
 
 
@@ -7897,7 +8064,7 @@ def _verify_luxmaster_ext(
     u_pk.mem_write(ext.ext_sram + 0x10, bytes([1, 0, 0, PERSIST_MAGIC]))
     if ar_on:
         u_pk.mem_write(ext.ext_sram + AR_OFF_FLAG, bytes([1]))
-    u_pk.mem_write(0x20000CB4, b"\x01")         # 原厂 Beep = 1
+    u_pk.mem_write(0x20000CB4, b"\x01")         # 原版 Beep = 1
     u_pk.reg_write(UC_ARM_REG_R0, 0x20000C24)
     u_pk.reg_write(_LM_LR, 0x08000001)
     u_pk.emu_start(0x08009A58 | 1, 0x08000000, 0, 5000)
@@ -8214,7 +8381,7 @@ def verify_spec(
     else:
         payload = patched
 
-    # 3) 逐点核对补丁字节（注意 Lux Master m81/t2 原厂段未被原位修改，可直接从 payload 读取构造预期表）
+    # 3) 逐点核对补丁字节（注意 Lux Master m81/t2 原版段未被原位修改，可直接从 payload 读取构造预期表）
     entries, ext_labels = _patch_entries(spec, key, norm_opts, payload)
     expected_diff: set[int] = set()
     all_bytes_ok = True
@@ -8232,10 +8399,10 @@ def verify_spec(
           "全部 %d 处补丁点字节逐一匹配%s"
           % (len(entries), "" if all_bytes_ok else " [失败: %s]" % ", ".join(bad_sites[:5])))
 
-    # 4) 还原原厂镜像并校验差异集合 + 原厂 SHA-256 闭环自证
+    # 4) 还原原版镜像并校验差异集合 + 原版 SHA-256 闭环自证
     orig_payload = _unpatch_payload(spec, payload, entries)
     check(hashlib.sha256(orig_payload).hexdigest() == spec.payload_sha256,
-          "还原补丁区后与原厂 payload sha256 完全一致（无任何越界改动）")
+          "还原补丁区后与原版 payload sha256 完全一致（无任何越界改动）")
     actual_diff = {i for i in range(len(payload)) if payload[i] != orig_payload[i]}
     check(actual_diff == expected_diff,
           "payload 差异恰为 %d 字节，全部落在声明补丁区" % len(actual_diff))
@@ -8364,11 +8531,11 @@ def verify_spec(
     elif spec.ext_lm is not None:
         _verify_luxmaster_ext(spec, payload, key, norm_opts, ext_labels, check)
 
-    # 5e) 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 与 0xB9 回归 Unicorn 机器码验证
+    # 5e) 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 与 0xB9 回归 Unicorn 机器码验证
     if not (spec.ext_sl and spec.ext_sl.skip_nttl):
         _verify_native_ttl_rx(spec, payload, check)
 
-    # 5f) 机顶原厂热靴 TTL 缺陷修复与 Master 0xE0/0xB9/0xE5 发射 Unicorn 验证
+    # 5f) 机顶原版热靴 TTL 缺陷修复与 Master 0xE0/0xB9/0xE5 发射 Unicorn 验证
     if sl_nttl.is_supported(spec.device_id) and not (spec.ext_sl and spec.ext_sl.skip_nttl):
         sl_nttl.verify_unicorn(
             spec.device_id, payload, BASE, check,
@@ -8458,7 +8625,7 @@ def _verify_native_ttl_rx(
     check(mask_ok and eff_ok and other_ok,
           "Native TTL 0xE5(0x0A->0xB8/0x98/0x58直通0xB9+brand=1, 0x50掩码保功率, 0x0B组过滤)")
 
-    # (c) 原厂 0xB9 回归测试（100% 原厂行为，不改动 brand_ram 与 NTTL 状态）
+    # (c) 原版 0xB9 回归测试（100% 原版行为，不改动 brand_ram 与 NTTL 状态）
     b9_ok = True
     for v_b9 in nttl_rx.TEST_STOCK_B9_VALS:
         uc_b9 = make_uc(init_ttl=0x11, init_brand=3)
@@ -8468,5 +8635,5 @@ def _verify_native_ttl_rx(
                 or bytes(uc_b9.mem_read(state_va, 4)) != b"\x00\x00\x00\x00"
                 or uc_b9.mem_read(nttl["rx_s"] + 5, 1)[0] != 0):
             b9_ok = False
-    check(b9_ok, "原厂 0xB9 回归测试 (0xC0/0xA0/0x80/0x58 -> ttl_arr[0x%08X+grp], brand保持)"
+    check(b9_ok, "原版 0xB9 回归测试 (0xC0/0xA0/0x80/0x58 -> ttl_arr[0x%08X+grp], brand保持)"
           % nttl["ttl_arr"])

@@ -6,6 +6,7 @@ import argparse
 import sys
 from itertools import product
 from pathlib import Path
+from unittest.mock import patch
 
 from lvgl import BASE, LIST, Board, S
 
@@ -14,6 +15,9 @@ sys.path.insert(0, str(ROOT / "keypatch"))
 
 from families import cm4_v100 as cm
 from families import v100s_gr
+from gestures import verify_modes, verify_tracking
+from metering import verify_metering
+from settings import verify_languages, verify_switches
 
 from devices import v100s
 
@@ -40,7 +44,12 @@ def verify_overlay(stock):
         raise AssertionError("truncated OEM image accepted")
     baseline = build(stock, {})
     assert build(stock, {"tx_gr_scroll": False}) == baseline
-    expected = bytearray(baseline)
+    # Gr also moves the top-bar controls to Settings in the shared assembler.
+    # Isolate this layout so that all overlay instructions still have to match.
+    with patch.object(v100s_gr, "patches", return_value=[]):
+        menu_only, _ = v100s.apply(stock, KEY, OPTIONS)
+    assert menu_only != baseline
+    expected = bytearray(menu_only)
     for address, before, after, note in v100s_gr.patches():
         start = address - BASE
         assert expected[start : start + len(before)] == before, note
@@ -85,7 +94,7 @@ def verify_display(image, screens):
     # loop reach the CC2500 boundary. No synthetic commands are injected.
     q.open(3)
     q.drag(300, 30, 160, 30)
-    q.drag(310, 225, 276, 225)
+    q.drag(310, 225, 179, 225)
     q.tap(431, 315)
     for _ in range(7):
         q.tap(442, 145)
@@ -165,6 +174,59 @@ def verify_steps(image):
                 assert not q.rd(S + 7, 1)
                 assert value <= previous if x2 > x1 else value >= previous
     print("A, E, F: full and compact rows, encoder, 0.1/0.3 EV, +/- and drag across 1/1024 passed")
+
+
+def verify_menu(image, stock, screens):
+    ext = v100s.SPEC.ext_sl
+    ram = ext.ext_sram
+    q = Board(image)
+    # Original status strip, with no leftover touch targets or badge pixels.
+    top = (0, 0, 480, 42)
+    assert q.render().crop(top).tobytes() == Board(stock).render().crop(top).tobytes()
+    for x in (95, 152, 198):
+        q.tap(x, 16)
+    assert q.rd(ram + 0x10, 1) == q.rd(ram + 1, 1) == 0 and q.rd(ext.mode_byte_ram, 1) == 1
+    for n, mode in enumerate((2, 0, 1)):
+        q.wr(0x2000134A, n % 2)
+        q.settle(3, 33)
+        q.call(0x0801D15C, 5, 1)  # Native shortcuts screen
+        q.settle()
+        q.tap(75, 62)
+        q.settle()
+        assert q.rd(0x200005EF, 1) == 3
+        container = q.rd(ext.menu_ui_struct + ext.menu_cont_off)
+        key, local, led = (q.rd(ram + off) for off in (0x14, 4, 0x34))
+        assert all(row in q.children(container) for row in (key, local, led))
+        q.call(0x0803E1B8, container, 3200, 0)
+        q.layout()
+        assert q.rect(local) == (10, 184, 469, 261) and q.rect(led) == (10, 272, 469, 349)
+        if screens and not n:
+            q.render(screens / "tx-settings.png")
+        q.tap(96, 305)
+        assert q.rd(ram + 1, 1) == 1
+        q.tap(425, 305)
+        assert q.rd(ram + 1, 1) == 0
+        q.tap(239, 222)
+        assert q.rd(ext.mode_byte_ram, 1) == mode
+        q.call(0x0803E1B8, container, 0, 0)
+        q.layout()
+        q.call(0x0803E1B8, container, q.rect(key)[1] - 8, 0)
+        q.layout()
+        for value in (1, 0):
+            q.tap(236, q.rect(key)[1] + 36)
+            assert q.rd(ram + 0x10, 1) == value
+        if n == 1:
+            q.wr(0x1000FE82, 1)  # Physical HOME
+            q.poll()
+        else:
+            q.call(0x0801D15C, 1, 1)  # Direct scene change, without the HOME cleanup
+        q.settle()
+        assert q.rd(0x200005EF, 1) == 1 and q.rd(ext.mode_byte_ram, 1) == mode
+        if mode != 2:
+            assert len(q.children(q.rd(LIST))) == 18
+            q.open(4)
+            q.tap(19, 42)
+    print("OEM status pixels, settings rows, LED, KEY, M/RPT/TTL, HOME and direct return passed")
 
 
 def save_record(q):
@@ -279,6 +341,13 @@ def main():
     stock = args.stock.read_bytes()
     image, baseline = verify_overlay(stock)
     verify_display(image, args.screens)
+    verify_tracking(image, args.screens)
+    verify_modes(image, TILES, args.screens)
+    verify_menu(image, stock, args.screens)
+    verify_switches(baseline, gr=False)
+    verify_switches(image, gr=True, screens=args.screens)
+    verify_languages(image, args.screens)
+    verify_metering(image, baseline)
     verify_steps(image)
     verify_settings(image, baseline, stock)
     if args.matrix:

@@ -9,22 +9,46 @@ from __future__ import annotations
 import hashlib
 import struct
 
-from .it30pros_gr_code import CODE, CODE_SHA256, ENTRIES, SLOTS, START
+from .it30pros_gr_code import (
+    ASSET_DATA,
+    ASSET_SHA256,
+    ASSETS,
+    CODE,
+    CODE_SHA256,
+    ENTRIES,
+    SLOTS,
+    START,
+)
 
 OPTION = {
     "id": "tx_gr_scroll",
     "label": "主控 Gr 滑动选组（实验）",
     "default": False,
     "filename_tag": {True: "grscroll"},
-    "desc": "主控 Gr 上滑到底，点 ☰ ± 在九宫格中选择 A–F 和 1–3。轻点组名或功率可调造型灯、色温和焦距。"
-    "启用 1/1024 选项后，兼容外灯的 M 档可调至 1/8192。最多 3 组外灯同时使用 TTL，超出后转为 M。"
-    "新增组默认 OFF。重启后 D–F、数字组和使用 1/1024 以下功率的手动组回到 OFF。",
+    "desc": "主控 Gr 列表底部可选 A–F、1–3，或调用 P1–P4 外灯预设。首次储存、覆盖和删除都需确认。"
+    "单组页轻点上方功率、TTL 补偿或 OFF 切换模式，横滑调节。轻点 LED 开关，横滑调亮度。ZOOM 显示 AUTO，点按锁定当前焦距或恢复自动。"
+    "只有 A–E 可用 TTL，同时最多 3 组。F 和 1–3 仅支持 OFF、M。"
+    "开启 1/1024 后兼容外灯可调至 1/8192。新增组默认 OFF。预设需手动应用，恢复出厂时清空。"
+    "设置页增加拍摄模式、单触点、常亮灯管理和独立 TTL 收发选择。单触点限 M，关闭群拍。",
 }
 
 # Stock bytes, not the output of any particular personal enhancement build.
-# Six hooks replace existing entries below. Keep their original instruction
-# spans (including the two 6-byte sites) for the stock rollback check.
+# Keep each complete original instruction span for the rollback check.
 HOOKS = (
+    (0x0804C8C4, "40214a20", "gr_menu_add", True),
+    (0x0804CA58, "02f00cf9", "gr_menu_layout", True),
+    (0x0804EC74, "3e484049", "gr_menu_title", False),
+    (0x0801F124, "0cbf0b20bde8f081", "gr_menu_match", False),
+    (0x0801F138, "0a2808d0", "gr_menu_action", False),
+    (0x0801F160, "70792870", "gr_menu_done", True),
+    (0x0801B71A, "a1f1b000", "gr_rx_policy", False),
+    (0x0801063A, "b979dff80491", "gr_contact", False),
+    (0x0801D1E2, "99f80000", "gr_camera", False),
+    (0x0801D580, "03f058fa", "gr_shot_modes", True),
+    (0x0801D5F0, "98f80500012802bf9af800000328f3f77dfc", "gr_shot_sync", True),
+    (0x0801D664, "fbf770f8", "gr_shot_multi", True),
+    (0x0801D676, "fbf767f8", "gr_shot_multi", True),
+    (0x0801D6DA, "fbf735f8", "gr_shot_power", True),
     (0x0804CD42, "f9f781fa", "gr_mount", True),
     (0x0804CE8E, "cdf7bbfa", "gr_refresh", True),
     (0x08044B44, "d1f772ff", "gr_tick", True),
@@ -36,6 +60,9 @@ HOOKS = (
     (0x08011094, "07f058fb", "gr_zoom", True),
     (0x08022AC6, "f9f77ff9", "gr_test", True),
     (0x0800E186, "80f84f107047", "gr_pack", False),
+    # Replace the complete native erase + index reset + write(0) sequence.
+    # The explicit factory reset and empty-settings recovery are untouched.
+    (0x08016B2A, "f9f7c5fc2846657006f087ff", "gr_rollover", True),
     (0x08019144, "bde8f09f", "gr_boot_tail", False),
     (0x0800EA04, "bde8f08f", "gr_reset_tail", False),
     # Only the Gr instructions that share literals with other modes.
@@ -90,19 +117,32 @@ VIEW = [
 
 
 def bind_code(spec, symbols: dict[str, int]) -> bytes:
-    """Resolve the variable positions of the four shared routines."""
+    """Resolve variable positions of shared routines in this build."""
     if spec.device_id != "it30pros" or spec.version != "V1.07" or not spec.ext:
         raise ValueError("Gr scroll requires iT30Pro S V1.07")
     ext = spec.ext
     if (
-        START != 0x080A2000
+        ASSETS != 0x0809BB00
+        or not 0 < len(ASSET_DATA) <= ext.ext_cave_va - ASSETS
+        or hashlib.sha256(ASSET_DATA).hexdigest() != ASSET_SHA256
+        or START != 0x080A2000
         or not 0 < len(CODE) <= 0x6000
         or START < ext.ext_cave_va
         or START + len(CODE) > ext.ext_cave_va + ext.ext_cave_size
         or hashlib.sha256(CODE).hexdigest() != CODE_SHA256
     ):
         raise ValueError("Invalid Gr code or flash range")
-    if set(SLOTS) != {"cave_sbar_wrap", "cave_eep_pack_tail", "cave_eep_load_pop", "cave_fac_rst_pop"}:
+    if set(SLOTS) != {
+        "cave_sbar_wrap",
+        "cave_eep_pack_tail",
+        "cave_eep_load_pop",
+        "cave_fac_rst_pop",
+        "cave_car_add_tiles",
+        "cave_car_after_layout",
+        "cave_car_click_same",
+        "cave_car_title",
+        "cave_nttl_rx",
+    }:
         raise ValueError("Unexpected Gr relocation table")
     code = bytearray(CODE)
     for name, offset in SLOTS.items():
@@ -128,6 +168,12 @@ def integrate(spec, patches, symbols):
     replaced = {
         "gr_mount": "cave_sbar_wrap_tx" if "cave_sbar_wrap_tx" in symbols else "cave_sbar_wrap",
         "gr_wire": "cave_tx16_send_prop",
+        "gr_menu_add": "cave_car_add_tiles",
+        "gr_menu_layout": "cave_car_after_layout",
+        "gr_menu_match": "cave_car_click_miss",
+        "gr_menu_action": "cave_car_click_same",
+        "gr_menu_title": "cave_car_title",
+        "gr_rx_policy": "cave_nttl_rx",
         "gr_zoom": "cave_tx16_fire_sync",
         "gr_pack": "cave_eep_pack_tail",
         "gr_boot_tail": "cave_eep_load_pop",
@@ -142,7 +188,7 @@ def integrate(spec, patches, symbols):
         if target % 2 or not START <= target < START + len(code):
             raise ValueError("Invalid Gr entry: " + entry)
         branch = t32_bl if link else t32_bw
-        tail = b"\x00\xbf" if len(old) == 6 else b""
+        tail = b"\x00\xbf" * ((len(old) - 4) // 2)
         row = (offset, old, branch(va, target) + tail, "iT30Pro S TX Gr: " + entry)
         previous = symbols.get(replaced.get(entry))
         if previous is None:
@@ -154,6 +200,23 @@ def integrate(spec, patches, symbols):
             if index is None or result[index][1:3] != (old, branch(va, previous) + tail):
                 raise ValueError("Unexpected Gr hook to replace: " + entry)
             result[index] = row
+    # Max native tile ID was 11, then 13 for KEY/OPT. The spacer is never
+    # a valid focus. Match and replace the precise six-byte clamp.
+    index = by_offset.get(0x0801F1F2 - BASE)
+    if index is None or result[index][1:3] != (
+        bytes.fromhex("0b2c84bf0b20"),
+        bytes.fromhex("0d2c84bf0d20"),
+    ):
+        raise ValueError("Unexpected menu snap clamp")
+    result[index] = (
+        0x0801F1F2 - BASE,
+        result[index][1],
+        bytes.fromhex("122c84bf1220"),
+        "Settings: last real tile",
+    )
+    result.append(
+        (ASSETS - BASE, b"\xff" * len(ASSET_DATA), ASSET_DATA, "iT30Pro S: UI data and fonts")
+    )
     for before, after, sites in VIEW:
         for va in sites:
             result.append(
@@ -165,7 +228,12 @@ def integrate(spec, patches, symbols):
                 )
             )
     result.append(
-        (START - BASE, b"\xff" * len(code), code, "iT30Pro S TX Gr: list, picker and remote controls")
+        (
+            START - BASE,
+            b"\xff" * len(code),
+            code,
+            "iT30Pro S TX Gr: list, picker and remote controls",
+        )
     )
     return result
 
@@ -175,12 +243,13 @@ def verify_slots(payload, check):
     from unicorn import UC_HOOK_CODE
     from unicorn.arm_const import (
         UC_ARM_REG_LR,
+        UC_ARM_REG_PC,
         UC_ARM_REG_R0,
         UC_ARM_REG_R1,
         UC_ARM_REG_R2,
-        UC_ARM_REG_PC,
         UC_ARM_REG_SP,
     )
+
     from .cm4_proii import TX16_RAM_BASE, _make_uc
 
     cpu, end, sp = _make_uc(payload)

@@ -1,11 +1,11 @@
 # keypatch — 固件原位补丁与验证引擎（V9.1.2-r3）
 
-> 本引擎为**非官方、非商业的个人开源互操作研究工具**，不收录、不分发任何原厂固件。刷写第三方修改固件存在变砖、硬件损坏（尤其是高风险 `1.3/1` 娱乐超频档）及失去官方保修的风险，所有后果均由使用者自行承担。动手前请完整阅读 [`../DISCLAIMER.md`](../DISCLAIMER.md) 与 [`../LEGAL.md`](../LEGAL.md)。
+> 本引擎为**非官方、非商业的个人开源互操作研究工具**，不收录、不分发任何原版固件。刷写第三方修改固件存在变砖、硬件损坏（尤其是高风险 `1.3/1` 娱乐超频档）及失去官方保修的风险，所有后果均由使用者自行承担。动手前请完整阅读 [`../DISCLAIMER.md`](../DISCLAIMER.md) 与 [`../LEGAL.md`](../LEGAL.md)。
 
-`keypatch` 为全系 **122 款**神牛闪光灯与引闪器/接收器提供**等长原位字节补丁**与**离线机器码验证**：
-- **不改变原厂固件长度**，自动处理裸 `.bin`、G3 V2.0 容器（MD5 重签）、ST DfuSe `.dfu`（CRC-32 重算）与 G1 `.fri`（Intel HEX/MD5 封装）；
+`keypatch` 为全系 **122 款** Godox 闪光灯与引闪器/接收器提供**等长原位字节补丁**与**离线机器码验证**：
+- **不改变原版固件长度**，自动处理裸 `.bin`、G3 V2.0 容器（MD5 重签）、ST DfuSe `.dfu`（CRC-32 重算）与 G1 `.fri`（Intel HEX/MD5 封装）；
 - **核心能力**：独立菜单 `KEY (OFF / ON / AR)`、三层纵深抗重放（`12B SPECK-64/128` + 硬件白化 + 密钥频偏）、全系 16 分组（`A–F / 0–9`）、`1/1024..1/1..1.1/1` 功率扩展（10 款主力可选实验 `1/8192`，11 款主力可选高风险 `1.3/1` 娱乐超频）、X3 Type-C 手机直连触发、X3 Pro 常亮灯编程等；
-- **原厂固件只读不改**，妥善备份原厂固件即可随时刷回。
+- **原版固件只读不改**，妥善备份原版固件即可随时刷回。
 
 ---
 
@@ -31,11 +31,11 @@
 # 1. 查看已注册设备与原版固件就绪状态
 python keypatch/keypatch.py list
 
-# 2. 查看单台设备详情、原厂 SHA-256、机内开关与可选参数
+# 2. 查看单台设备详情、原版 SHA-256、机内开关与可选参数
 python keypatch/keypatch.py info --device x3c
 python keypatch/keypatch.py info --device ad100proii
 
-# 3. 生成合法 16 位私有密钥（自动避开 100 个原厂同步字与保留字）
+# 3. 生成合法 16 位私有密钥（自动避开 100 个原版同步字与保留字）
 python keypatch/keypatch.py keygen
 python keypatch/keypatch.py keygen --passphrase "你的专属口令"
 
@@ -44,7 +44,7 @@ python keypatch/keypatch.py patch --device x3c --key 0xD798 --verify
 python keypatch/keypatch.py patch --device ad200 --key 0xD798 --verify
 
 # 5. 开启可选高级参数示例
-#    - iT30Pro S 主控 Gr 九宫格选组和单组遥控（默认关闭，配合 1/1024 选项可遥控至 1/8192）
+#    - iT30Pro S 主控 Gr 九宫格、四槽预设和单组遥控（默认关闭，配合 1/1024 选项可遥控至 1/8192）
 python keypatch/keypatch.py patch --device it30pros --key 0xD798 --opt tx_gr_scroll=true --verify
 #    - 独立 128-bit AR 安全密钥（推荐开启抗重放时全套设备共用，彻底杜绝 16-bit 密钥离线穷举）
 python keypatch/keypatch.py patch --device x3c --key 0xD798 --ar-secret "你的独立口令或32位HEX" --verify
@@ -80,5 +80,5 @@ python keypatch/selftest.py --strict --test-options --device ad200 --device ad20
    - **AD600M / AD600BM 一代红线**：仅支持 **Godox G1 可识别的老主板**；若仅 G3 识别（2021 后新主板且官方未公开固件），**严禁刷入任何固件**，否则无法回滚救砖。
 2. **成套同密钥**：参与联动的引闪器与闪光灯必须刷入**同一把 16 位密钥**；开启 `AR` 抗重放时两端需同时切至 `AR` 档。
 3. **通用回滚与救砖**：
-   - 刷机前务必妥善保存官方原厂固件备份；
-   - 常规 Bootloader 救砖：关机后按住机身组合键（如旋转拨轮键 / `MENU` / `MODE` 视机型而定）插 USB 连电脑，待官方升级工具识别 Bootloader 后刷回原厂固件即可。各机型具体细节见对应 `devices/<id>/README.md`。
+   - 刷机前务必妥善保存官方原版固件备份；
+   - 常规 Bootloader 救砖：关机后按住机身组合键（如旋转拨轮键 / `MENU` / `MODE` 视机型而定）插 USB 连电脑，待官方升级工具识别 Bootloader 后刷回原版固件即可。各机型具体细节见对应 `devices/<id>/README.md`。
