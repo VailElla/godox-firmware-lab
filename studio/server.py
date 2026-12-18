@@ -249,6 +249,12 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
             "effect": "支持 Android 悬浮窗 App 通过 Type-C OTG 线亚毫秒级引闪、调功率与开关造型灯；非自定义魔术头包 100% 透传，完全保留官方 G3 固件升级。",
         })
 
+    if "devinfo_batt" in opt_ids:
+        features.append({
+            "name": "设备信息页电池电量行 (Battery: NN%)",
+            "effect": "在原生「设置 -> 设备信息」页 Model / Firmware 两行下方新增一行实时电量，复用原厂 permille 链路换算百分比，整数去抖（仅百分比变化才重绘）；不新增采样、不改电压门限、不改电池图标，原厂电量显示（图标 + 分档）100% 完好保留。",
+        })
+
     if "canon_ttl" in opt_ids:
         features.append({
             "name": "精准线性 TTL 双 MCU 引擎 · Direct EV TTL（机内双协议热切）",

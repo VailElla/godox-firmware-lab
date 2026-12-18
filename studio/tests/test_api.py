@@ -20,6 +20,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -914,6 +915,58 @@ class StudioApiTest(unittest.TestCase):
             self.assertIn("sha256", parsed_bad["error"])
             self.assertIn("expected", parsed_bad)
 
+    def test_upload_readonly_firmware_posix(self):
+        """POSIX：目标固件为只读（0o444）时上传成功且仍可读、可立即构建；替换失败也不得损坏读位。
+
+        回归点：旧实现直接 ``os.chmod(dst, stat.S_IWRITE)``（POSIX 上 = 0o200），把原厂
+        固件改成「只写不可读」。若随后的 ``os.replace`` 失败（磁盘/权限/占用等），
+        固件读位已永久丢失，该设备再也无法构建。
+        """
+        if os.name == "nt":
+            self.skipTest("POSIX 权限位语义测试（Windows 只读属性行为不同）")
+        self._require_ready()
+        device_id = self.ready_ids[0]
+        info = self.devices[device_id]
+        dst = os.path.join(REPO, info["firmware"]["path"].replace("/", os.sep))
+        with open(dst, "rb") as fh:
+            original = fh.read()
+        orig_mode = stat.S_IMODE(os.stat(dst).st_mode)
+        headers = {"Content-Type": "application/octet-stream",
+                   "X-Filename": os.path.basename(dst)}
+        try:
+            # 1) 正常路径：只读固件上传成功，上传后仍可读、带写位，设备立即可用
+            os.chmod(dst, 0o444)
+            status, parsed, _, _ = jrequest(
+                self.port, "/api/firmware/upload?device=" + device_id, "POST",
+                data=original, headers=headers, timeout=60)
+            self.assertEqual(status, 200, parsed)
+            self.assertEqual(parsed["sha256"], info["firmware"]["sha256"])
+            mode = stat.S_IMODE(os.stat(dst).st_mode)
+            self.assertEqual(mode & 0o400, 0o400, "上传后固件丢失属主读位: %o" % mode)
+            self.assertEqual(mode & 0o200, 0o200, "上传后固件缺属主写位: %o" % mode)
+            with open(dst, "rb") as fh:
+                self.assertEqual(fh.read(), original)
+            status, parsed_dev, _, _ = jrequest(self.port, "/api/devices")
+            self.assertEqual(status, 200, parsed_dev)
+            row = next(d for d in parsed_dev["devices"] if d["id"] == device_id)
+            self.assertTrue(row["firmware"]["matches"],
+                            "上传只读固件后设备应仍可读且匹配原厂 sha256")
+            # 2) 替换失败路径：返回 500，但只读固件的读位不得被破坏（旧实现会变 0o200）
+            os.chmod(dst, 0o444)
+            with mock.patch.object(studio_server.os, "replace",
+                                   side_effect=OSError("simulated replace failure")):
+                status, parsed_fail, _, _ = jrequest(
+                    self.port, "/api/firmware/upload?device=" + device_id, "POST",
+                    data=original, headers=headers, timeout=60)
+            self.assertEqual(status, 500, parsed_fail)
+            mode = stat.S_IMODE(os.stat(dst).st_mode)
+            self.assertEqual(mode & 0o400, 0o400,
+                             "替换失败后只读固件丢失读位（被改成只写不可读）: %o" % mode)
+            with open(dst, "rb") as fh:
+                self.assertEqual(fh.read(), original)
+        finally:
+            os.chmod(dst, orig_mode)
+
     # --------------------------------------------------------------- static
     def test_static_index(self):
         status, raw, _ = request(self.port, "/")
@@ -1458,6 +1511,64 @@ class StudioApiTest(unittest.TestCase):
             with self.subTest(device=dev_id, minimum=512):
                 mapped = map_unified_options(self.devices[dev_id], {"min_power": "512"})
                 self.assertEqual(mapped.get("min_power"), "stock" if dev_id in x3_ids else "512")
+
+
+    def test_direct_flash_out_size_expanding_device(self):
+        """直刷分支的长度断言必须对齐 out_size，不能写死原厂长度。
+
+        AD100ProII 的 apply 会把镜像扩容（357004 -> 368640 = out_size），
+        此前 server.py 直刷分支用 `len(patched) != len(src)` 断言，导致该机型
+        走 /api/flasher/direct-flash 恒报 400「补丁异常改变了镜像长度」。
+        这里用 dry_run 走完整链路（不触碰真实硬件），锁住该行为。
+        """
+        info = self.devices.get("ad100proii")
+        if not info or not info["firmware"]["matches"]:
+            self.skipTest("AD100ProII 原厂固件未就位")
+        # 先确认前提：该机型确实是扩容机型，否则本用例测不到东西
+        self.assertNotEqual(info.get("out_size"), info["firmware"]["size"],
+                            "AD100ProII 应为扩容机型，用例前提不成立")
+        status, parsed, _, _ = jrequest(
+            self.port, "/api/flasher/direct-flash", "POST",
+            {"device_id": "ad100proii", "mode": "patch", "key": "0xAE2D",
+             "dry_run": True, "user_confirmed_model": True,
+             "auto_fetch": False, "verify": False},
+            timeout=240)
+        self.assertEqual(status, 200, parsed)
+        fw = parsed.get("firmware") or {}
+        self.assertEqual(fw.get("file_size"), info["out_size"],
+                         "直刷产物长度应等于 out_size，实际 %r" % (fw.get("file_size"),))
+        # 直刷与导出路径必须产出同一份固件（两条路径的断言口径也要一致）。
+        # 这里**不能**写死 sha 魔数：AD100ProII 的补丁内容仍在演进（功率选项；电量行已于 2026-12-14 主线移除，
+        # 完整实现保留在 backup/ad100-pct-incomplete 分支），写死会让本用例在每次合法改动后假红。
+        # 真正要锁的不变量是「两条路径一致」，
+        # 所以走 /api/generate 现算一份当基准来比。
+        status, gen, _, _ = jrequest(
+            self.port, "/api/generate", "POST",
+            {"key": "AE2D", "devices": ["ad100proii"], "verify": False},
+            timeout=240)
+        self.assertEqual(status, 200, gen)
+        files = (gen.get("build") or {}).get("files") or []
+        built = next((b for b in files if b.get("device") == "ad100proii"), None)
+        self.assertIsNotNone(built, "generate 未产出 AD100ProII 条目：%r" % (files,))
+        self.assertEqual(fw.get("sha256"), built.get("sha256"),
+                         "直刷与 /api/generate 必须产出同一份固件")
+        self.assertEqual(built.get("size"), info["out_size"],
+                         "导出路径产物长度也必须等于 out_size")
+
+    def test_direct_flash_preset_option(self):
+        """直刷必须能把 options.preset=false 带到产物名（证明设备增强选项没被丢弃）。"""
+        if "x3s" not in self.ready_ids:
+            self.skipTest("X3-S 原厂固件未就位")
+        status, parsed, _, _ = jrequest(
+            self.port, "/api/flasher/direct-flash", "POST",
+            {"device_id": "x3s", "mode": "patch", "key": "0xAE2D",
+             "dry_run": True, "user_confirmed_model": True,
+             "auto_fetch": False, "verify": False,
+             "options": {"preset": False}},
+            timeout=240)
+        self.assertEqual(status, 200, parsed)
+        fname = (parsed.get("firmware") or {}).get("filename") or ""
+        self.assertIn("nopreset", fname, "关闭预设后产物名应带 nopreset：%r" % (fname,))
 
 
 if __name__ == "__main__":

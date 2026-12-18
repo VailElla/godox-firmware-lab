@@ -48,14 +48,21 @@ python keypatch/keypatch.py patch --device ad200 --key 0xD798 --verify
 python keypatch/keypatch.py patch --device it30pros --key 0xD798 --opt tx_gr_scroll=true --verify
 #    - 独立 128-bit AR 安全密钥（推荐开启抗重放时全套设备共用，彻底杜绝 16-bit 密钥离线穷举）
 python keypatch/keypatch.py patch --device x3c --key 0xD798 --ar-secret "你的独立口令或32位HEX" --verify
-#    - X3 / X3 Pro 原版最低 1/512 对应 stock。X2T / XPro II 的 1/512 对应 512。
+#    - 自定义最低 / 最高功率范围（如回原厂下限 1/512 或选实验档，最高止步原厂 1/1 关闭超频）
+#      X3 / X3 Pro 原版最低 1/512 对应 stock。X2T / XPro II 的 1/512 对应 512。
+#      min_power 可选：stock(1/512 原厂) / 1024(默认) / 2048 / 4096 / 8192(实验·高风险)
 python keypatch/keypatch.py patch --device x3c --key 0xD798 --opt min_power=stock --opt overdrive_level=off --verify
+#    - 8 槽位预设 P1-P8（X3 系列默认开；不想要预设页/快捷栏时关掉，设置菜单回到原厂布局）
+python keypatch/keypatch.py patch --device x3s --key 0xD798 --opt preset=false --verify
 #    - 实验性 1/8192 超低功率（高风险：支持 X3×6 / AD100Pro / AD200Pro / AD200A / AD200ProII 普通 M / AD200 v1；遇黑屏发热立即拔电池断电）
 python keypatch/keypatch.py patch --device ad200 --key 0xD798 --opt unlock_8192=true --verify
 #    - 娱乐超频 1.3/1（高风险：仅作娱乐测试，严禁高频连闪，烧机自负；支持上述机型）
 python keypatch/keypatch.py patch --device ad200 --key 0xD798 --opt overdrive_level=1.3 --verify
 #    - 多机位开启 AR 抗重放时，为副引闪器分配独立 TX_ID (1..3)
 python keypatch/keypatch.py patch --device x3s --key 0xD798 --opt tx_id=1 --verify
+#    - 关闭 X3-S 设备信息页电量行（Battery: NN%）；默认开启，关闭后产物名带 _nobatt 后缀，
+#      且与「该功能从未存在」逐字节一致（注入区全 0xFF、三个挂载点还原原厂字节）
+python keypatch/keypatch.py patch --device x3s --key 0xD798 --opt devinfo_batt=false --verify
 
 # 6. 为同一把密钥批量生成全部已就绪设备的固件
 python keypatch/keypatch.py patch-all --key 0xD798 --verify
