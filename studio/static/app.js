@@ -680,7 +680,6 @@
       els.keyTarget.classList.toggle('is-ready', n > 0);
     }
     updateGroupPicks();
-    syncPowerRangeDOM();
     renderDeviceOptions();
     syncWizardGates();
     syncFlowToWizard();
@@ -855,21 +854,15 @@
       if (maxEl.value !== xp) maxEl.value = xp;
       maxEl.classList.toggle('is-danger', xp === '1.3');
     }
-    var nikonG3Only = state.selected.size === 1 && state.selected.has('v860iin_g3');
     if (badgeEl) {
       // 「原厂」的数值按当前选中机型判定（stockMinLabel）：X3 系 1/512、X2T/XProII 1/256，
       // 多机型混选或无选中时只显示「原厂」，不猜单一数字。
       var minTxt = (mp === 'stock') ? stockMinLabel(Array.from(state.selected)) : ('1/' + mp);
       var maxTxt = xp === 'stock' ? '1/1' : (xp + '/1');
-      if (nikonG3Only) {
-        badgeEl.textContent = '原厂 M 1/128 ~ 1/1';
-        badgeEl.classList.remove('is-danger');
-      } else {
-        badgeEl.textContent = minTxt + ' ~ ' + maxTxt;
-        badgeEl.classList.toggle('is-danger', xp === '1.3' || isExpMin);
-      }
+      badgeEl.textContent = minTxt + ' ~ ' + maxTxt;
+      badgeEl.classList.toggle('is-danger', xp === '1.3' || isExpMin);
     }
-    if (warn8192) warn8192.classList.toggle('hidden', !isExpMin || nikonG3Only);
+    if (warn8192) warn8192.classList.toggle('hidden', !isExpMin);
   }
 
   function setGlobalPowerRange(minP, maxP) {
@@ -1031,7 +1024,6 @@
         var oid = inp.getAttribute('data-opt-id');
         var val = inp.type === 'checkbox' ? !!inp.checked : inp.value;
         setDeviceOptionValue(did, oid, val);
-        if (oid === 'stock_cfn' || oid === 'anti_replay' || oid === 'tx_id') renderFlasherQueue();
         var dev = deviceById(did);
         var opts = normalizeDeviceOptions(dev);
         var hasMap = {};
@@ -4253,17 +4245,10 @@
       caps.push({ text: '1.1/1', cls: 'is-pwr' });
     }
 
-    // 直刷时面板显式选项优先于统一配置，与后端合并顺序一致。
-    var panel = state.deviceOptions[dev.id] || {};
-    var arOn = (panel.anti_replay !== undefined ? panel.anti_replay : u.anti_replay) !== false;
-    if (dev.id === 'v860iin_g3') caps.push({ text: '原厂 M 1/128 ~ 1/1', cls: '' });
-    if (has.stock_cfn && getDeviceOptionValue(dev.id, has.stock_cfn)) {
-      caps.push({ text: '无 KEY 菜单 · 固定 ' + (arOn ? 'AR' : 'ON'), cls: '' });
-    }
     // 抗重放 + TX_ID
-    if (has.anti_replay && arOn) {
+    if (has.anti_replay && u.anti_replay !== false) {
       var secInfo = classifyArSecretLocal(state.arSecret);
-      var arTag = has.tx_id ? ('AR·TX' + (panel.tx_id || u.tx_id || '0')) : 'AR';
+      var arTag = has.tx_id ? ('AR·TX' + (u.tx_id || '0')) : 'AR';
       if (secInfo.level === 'hex128') arTag += '·128b';
       else if (secInfo.level === 'passphrase') arTag += '·口令';
       caps.push({ text: arTag, cls: secInfo.level === 'hex128' ? 'is-pwr' : '' });

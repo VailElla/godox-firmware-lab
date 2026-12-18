@@ -35,8 +35,8 @@ jobs:
       - name: Anti-replay core selftest
         run: python keypatch/antireplay.py
 
-      - name: G3 stock menu and radio isolation
-        run: python keypatch/verify_stock_cfn.py -v
+      - name: G3 C.Fn and manual power regression
+        run: python keypatch/verify_g3_cfn.py -v
 
       - name: Flasher & Studio security tests
         run: python flasher/tests/test_flasher.py -v

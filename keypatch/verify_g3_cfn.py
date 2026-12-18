@@ -1,10 +1,7 @@
 """两款 G3 主板的菜单与功率回归。有原厂镜像时额外执行整机代码，不写出固件。"""
-import hashlib
 import struct
 from pathlib import Path
 import unittest
-from dataclasses import replace
-from unittest.mock import patch
 
 import common
 from devices import ad600bm_g3 as ad, v860iin_g3 as v
@@ -17,103 +14,18 @@ from unicorn.arm_const import (
 KEY = 0x6B21
 
 
-def fixture(module):
-    """用模块已声明的原指令搭建测试桩。其余区域填入哨兵，便于发现越界写。"""
-    spec = module.SPEC
-    buf = bytearray(b"\xa5" * spec.image_size)
-
-    def put(addr, blob):
-        start = addr - spec.base
-        buf[start:start + len(blob)] = blob
-
-    opts = common.normalize_options(module.DEVICE, {"stock_cfn": False})
-    if module is v:
-        put(v._CFN_MAX, bytes.fromhex("01010101010209630101"))
-    for addr, old, _, _ in cm._collect_all_patches(spec, bytes(buf), KEY, opts):
-        put(addr, old)
-
-    # 模拟原厂发包调用者，实际运行生成的 TX/RX 钩子和延时设置。
-    ar = spec.anti_replay
-    if ar.write_fifo_fn:
-        for size in (2, 4):
-            entry = getattr(ar, f"tx_send{size}_entry")
-            call = getattr(ar, f"tx_send{size}_bl_addr")
-            delay = getattr(ar, f"tx_send{size}_delay_addr")
-            a = cm.Asm(entry)
-            a.emit(cm.t_push(1 << 4, lr=True))
-            a.ldr_pc(0, "buf")
-            a.emit(cm.t_movs_imm(1, size))
-            while a.here() < call:
-                a.emit(cm.t_nop())
-            a.bl(ar.write_fifo_fn)
-            while a.here() < delay + 4:
-                a.emit(cm.t_nop())
-            a.bl(spec.delay_us)
-            a.emit(cm.t_pop(1 << 4, pc=True))
-            a.align4()
-            a.label("buf")
-            a.word(ar.tx_buf_addr)
-            put(entry, a.finish())
-    return bytes(buf)
-
-
-class StockCfnTests(unittest.TestCase):
-    def test_defaults_and_names(self):
-        for module, default in ((v, False), (ad, False)):
-            info = module.DEVICE
-            self.assertIs(common.normalize_options(info)["stock_cfn"], default)
-            names = {
-                common.format_out_name(info["out_name"], KEY, info, {"stock_cfn": mode, "anti_replay": ar})
-                for mode in (True, False) for ar in (True, False)
-            }
-            self.assertEqual(len(names), 4)
-            with self.assertRaisesRegex(ValueError, "sha256"):
-                module.apply(fixture(module), KEY)
-
-    def test_radio_only(self):
-        for module in (v, ad):
-            src = fixture(module)
-            spec = module.SPEC
-            allowed = {spec.sync_fn, spec.base + 0x10}
-            # 仅允许已有射频钩子，不能夹带扩展菜单共用的复位、显示或参数表补丁。
-            ar_patches, _ = cm.build_antireplay_patches(spec, src, KEY, {})
-            ar_sites = {addr for addr, *_ in ar_patches}
-            if module is v:
-                ar_sites.add(0x08010CA0)
-            test_spec = replace(spec, device={**spec.device, "sha256": hashlib.sha256(src).hexdigest()})
-            with patch.object(module, "SPEC", test_spec), patch.object(cm, "resolve_image", return_value=""):
-                for ar in (False, True):
-                    for slot in (range(4) if ar and module is v else [0]):
-                        opts = {"stock_cfn": True, "anti_replay": ar}
-                        if module is v:
-                            opts["tx_id"] = str(slot)
-                        with self.subTest(device=module.DEVICE["id"], options=opts):
-                            image, log = module.apply(src, KEY, opts)
-                            self.assertEqual({item["addr"] for item in log}, allowed | (ar_sites if ar else set()))
-                            self.assertEqual(image[0x10], 2 if ar else 1)
-                            for addr, old, _, _ in spec.extra_patches:
-                                start = addr - spec.base
-                                if start != 0x10:
-                                    self.assertEqual(image[start:start+len(old)], old, hex(addr))
-                            table = (0x08016667 if module is v else 0x0800F691) - spec.base
-                            self.assertEqual(image[table-12:table+16], src[table-12:table+16])
-                            checks = module.verify(image, KEY, opts)
-                            self.assertFalse([msg for ok, msg in checks if not ok])
-                            damaged = bytearray(image)
-                            damaged[0x10] = 0
-                            self.assertFalse(all(ok for ok, _ in module.verify(bytes(damaged), KEY, opts)[:3]))
-
+class G3MenuTests(unittest.TestCase):
     def test_menu_private_table_and_version(self):
-        src = fixture(v)
-        spec = replace(v.SPEC, device={**v.DEVICE, "sha256": hashlib.sha256(src).hexdigest()})
-        off = v._CFN_MAX - spec.base
+        spec = v.SPEC
         for ar in (True, False):
-            with patch.object(v, "SPEC", spec):
-                image, _ = v.apply(src, KEY, {"stock_cfn": False, "anti_replay": ar})
-            self.assertEqual(image[off:off+32], src[off:off+32])
+            image = bytearray(spec.image_size)
+            for addr, _, new, _ in v._menu_limits(b"", ar):
+                start = addr - spec.base
+                image[start:start+len(new)] = new
+            image = bytes(image)
             for pool in (0x08005510, 0x0800C0D0, 0x0800EC60):
                 target = struct.unpack_from("<I", image, pool - spec.base)[0] - spec.base
-                self.assertEqual(image[target:target+10], src[off:off+9] + bytes([2 if ar else 1]))
+                self.assertEqual(image[target:target+10], v._STOCK_LIMITS + bytes([2 if ar else 1]))
 
             calls = []
 
@@ -135,10 +47,10 @@ class StockCfnTests(unittest.TestCase):
             (v, ((0x08005130, 2), (0x080043AA, 4)), 0x08005196, 0x08005192, UC_ARM_REG_R3, 9),
             (ad, ((0x08004860, 2),), 0x080048BA, 0x080048A6, UC_ARM_REG_R1, 11),
         ):
-            src = fixture(module)
+            src = bytes(module.SPEC.image_size)
             for ar in (True, False):
                 opts = common.normalize_options(module.DEVICE, {"anti_replay": ar})
-                patches = cm._collect_all_patches(module.SPEC, src, KEY, opts)
+                patches = [*module.SPEC.extra_patches, *module.SPEC.options_builder(b"", opts)]
                 image = bytearray(src)
                 for addr, _, new, _ in patches:
                     for site, size in protected:
@@ -214,7 +126,7 @@ class StockCfnTests(unittest.TestCase):
         for ar in (False, True):
             for slot in (range(4) if ar else [0]):
                 with self.subTest(anti_replay=ar, tx_id=slot):
-                    opts = {"stock_cfn": False, "anti_replay": ar, "tx_id": str(slot)}
+                    opts = {"anti_replay": ar, "tx_id": str(slot)}
                     image, _ = v.apply(src, KEY, opts)
                     checks = v.verify(image, KEY, opts)
                     self.assertTrue(checks)
@@ -222,32 +134,6 @@ class StockCfnTests(unittest.TestCase):
                     # 除专用引用外，包含上限表、相邻常量与频率表的整段尾部必须原样保留。
                     start = v._CFN_MAX - v.SPEC.base
                     self.assertEqual(image[start:], src[start:])
-
-    def test_oem_menu_frames_when_available(self):
-        path = Path(cm.resolve_image(v.SPEC))
-        if not path.is_file():
-            self.skipTest("缺少 V860N2_V2.0.bin，未验证原厂整页画面")
-        src = path.read_bytes()
-        variants = [v.apply(src, KEY, {"stock_cfn": True, "anti_replay": ar})[0] for ar in (False, True)]
-
-        def frame(image, item, edit):
-            mu = cm.run_uc_call(
-                image, 0x08003FF0,
-                ram_init={v._CFN_IDX_ADDR: bytes([item]), 0x2000042F: bytes([edit]),
-                          v._SETTINGS_BASE: bytes([1, 0, 1, 0, 1, 2, 5, 37, 1])},
-                stubs={0x08006278: lambda uc: None, 0x08006984: lambda uc: None},
-            )
-            self.assertEqual(mu.reg_read(UC_ARM_REG_PC), cm.UC_SENTINEL)
-            pixels = bytes(mu.mem_read(0x200007E4, 1920))
-            self.assertTrue(any(pixels))
-            return pixels
-
-        for item in range(9):
-            for edit in (0, 1):
-                with self.subTest(item=item, edit=edit):
-                    expected = frame(src, item, edit)
-                    for image in variants:
-                        self.assertEqual(frame(image, item, edit), expected)
 
     def test_key_row_never_overlays_sv_led_value(self):
         image = bytearray(v.SPEC.image_size)

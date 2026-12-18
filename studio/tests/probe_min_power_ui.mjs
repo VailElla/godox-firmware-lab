@@ -101,7 +101,6 @@ def power_card(did):
 
 print(json.dumps({
     "devices": devs,
-    "g3": [devices.get(d).DEVICE for d in ("v860iin_g3", "ad600bm_g3")],
     "trigger": sorted(trig),
     "x3": sorted(x3),
     "feature": {"x3s": power_card("x3s"), "x2tc": power_card("x2tc")},
@@ -125,10 +124,7 @@ globalThis.window = globalThis;
 // 其余 DOM / localStorage / fetch 调用都在函数体内（由 index.html 的 boot() 触发），
 // 因此这里给最小 stub 即可，不需要真正的 DOM。
 globalThis.location = { search: '', hash: '', href: 'http://127.0.0.1/', pathname: '/' };
-// 只在探针里暴露内部方法，避免改变实际页面的公共接口。
-const instrumented = appSrc.replace('window.StudioApp = {',
-  'window.StudioApp = {flasherEffectiveCapsForDevice, syncPowerRangeDOM,');
-const App = new Function('window', instrumented + '\nreturn window.StudioApp;\n')(globalThis);
+const App = new Function('window', appSrc + '\nreturn window.StudioApp;\n')(globalThis);
 // 用真实 DEVICE 声明填充前端 state，使 deviceById / normalizeDeviceOptions 可用
 App.getState().devices = Object.keys(D.devices).map((k) => D.devices[k]);
 
@@ -214,30 +210,6 @@ for (const id of X3) {
 /* ------------------------------------------- [4] index.html 批量下拉文案 */
 console.log('\n[4] index.html：批量下拉的原厂选项必须是中性文案');
 const html = fs.readFileSync(path.join(STUDIO, 'static', 'index.html'), 'utf8');
-const state = App.getState();
-const prevDocument = globalThis.document;
-const badge = { classList: {remove() {}, toggle() {}} };
-globalThis.document = { getElementById: (id) => id === 'opt-pwr-range-badge' ? badge : null };
-const prevSelection = state.selected;
-state.selected = new Set(['v860iin_g3']);
-App.syncPowerRangeDOM();
-check('V860II-N G3 单选不显示统一扩展功率', badge.textContent === '原厂 M 1/128 ~ 1/1', badge.textContent);
-state.selected.add('x3pros');
-App.syncPowerRangeDOM();
-check('混选恢复统一范围', !badge.textContent.includes('1/128'), badge.textContent);
-state.selected = prevSelection;
-globalThis.document = prevDocument;
-const [nikon, ad600bm] = D.g3;
-const caps = (dev) => App.flasherEffectiveCapsForDevice(dev).map(c => c.text).join(' ');
-check('V860II-N G3 默认原厂范围与机内 KEY', caps(nikon).includes('1/128 ~ 1/1') && !caps(nikon).includes('固定'), caps(nikon));
-check('AD600BM G3 缺省保持菜单', !caps(ad600bm).includes('固定'), caps(ad600bm));
-state.deviceOptions[nikon.id] = {stock_cfn: true};
-check('保留设置页时固定 AR', caps(nikon).includes('固定 AR'), caps(nikon));
-state.deviceOptions[nikon.id] = {stock_cfn: true, anti_replay: false};
-check('机型面板覆盖统一 AR 选项', caps(nikon).includes('固定 ON') && !caps(nikon).includes('AR'), caps(nikon));
-state.deviceOptions[nikon.id] = {stock_cfn: false};
-check('扩展菜单不标记为固定模式', !caps(nikon).includes('固定'), caps(nikon));
-delete state.deviceOptions[nikon.id];
 const stockOptions = (html.match(/<option value="stock">([^<]*)<\/option>/g) || []);
 check('存在 value="stock" 的选项', stockOptions.length > 0, String(stockOptions.length));
 check('批量下拉的 stock 选项文案含「按机型」',

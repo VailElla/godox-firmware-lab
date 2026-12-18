@@ -28,8 +28,6 @@
 >
 > **🔴 主板版本严格区分警告（AD600BM / V860II-N：G1 老主板 vs G3 新主板）**：2021 年后改版主板的 AD600BM（`AD600BM_V1.3.bin`）与 V860II-N（`V860N2_V2.0.bin`）改用 STM32F0 + **Godox G3** 刷写，现已新增专用补丁模块 **`AD600BM (G3)` (`ad600bm_g3`)** 与 **`V860II-N (G3)` (`v860iin_g3`)**！**请严格按电脑识别的协议选包**：G1 识别的老主板选 `.fri` 模块（`ad600m` / `v860iin`），G3 识别的新主板选 G3 `.bin` 模块（`ad600bm_g3` / `v860iin_g3`），**严禁跨代混刷，刷前务必留存同版原厂固件备份**！
 >
-> **V860II-N G3 和 AD600BM G3 旋钮修复**。两款灯默认保留机内 KEY 切换和原厂 M 档功率范围。V860II-N G3 还修复了 KEY 叠印在 APO、LIGHT 上的问题。请从对应的原厂文件重新生成，旧版和修复版都显示 V9.1.2。[验证范围与复测步骤](devices/v860iin_g3/README.md)
->
 > **⚠️ 实验功能特殊提醒（1/4096 & 1/8192 超低功率）**：极短微脉宽（14–75 µs）逼近硬件与灯管起弧极限。若刷入实验固件后出现**黑屏不开机、仅响一声无显示、按键无响应或屏幕背面主板芯片位置异常发热**，请**立即拔出电池彻底断电**（切勿持续通电以防损坏主板），随后改刷 `1/1024` 稳定固件或原厂固件。
 
 ---
@@ -286,7 +284,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 | **AD100/200/300/400/600 ProII & iT 系列** | 15 | AD100ProII、AD200ProII³、AD300/400/600ProII、AD600BMII、iT30Pro 全系、iT32⁴、iT32R⁴ | Cortex-M4 (`.bin` / G3) | 主菜单末尾独立 `KEY` 项（AD100ProII 复用 Delay / iT32R 复用 Trigger Dist） | 三层 AR + 16 组 + 1/1024..1.1/1（AD200ProII 可选 1.3/1）+ 造型灯闪光模式 + 动态缩字 |
 | **V100 / V480 / LuxMaster / V1mid** | 12 | V100 全系、V480 全系、V1midN、LuxMaster | Cortex-M4 (`.bin` / G3) | 独立菜单 `KEY` + 独立 `关闭光控` 开关 | 三层 AR + 16 组 + 1/1024..1.1/1 + NO-OPT + 造型灯闪光模式 |
 | **V1 / V1Pro / V860III 系列** | 16 | V1 全系、V1Pro 全系、V860III 全系 | Cortex-M0 (`.bin`) | C.Fn 末尾独立 `KEY` + 独立 `NO-OPT`（原厂 LIGHT 保留） | 三层 AR + 16 组 + 1/1024..1.1/1 + NO-OPT + TX/RX |
-| **AD400/1200/P2400/AD200A/TT350P/G3 新板** | 7 | AD200 Pro VerA、AD400 Pro、AD1200 Pro、P2400、TT350P、**AD600BM (G3)**、**V860II-N (G3)** | Cortex-M0 (`.bin`) | 两款改版 G3 默认在 C.Fn 切换 KEY，可选保留原厂设置页。其他按机型使用 C.Fn 开关 | 三层 AR（V860II-N G3 支持 Master TX+Slave RX 双端）。两款改版 G3 均保持原厂功率范围，其余依设备选项扩展 |
+| **AD400/1200/P2400/AD200A/TT350P/G3 新板** | 7 | AD200 Pro VerA、AD400 Pro、AD1200 Pro、P2400、TT350P、**AD600BM (G3)**、**V860II-N (G3)** | Cortex-M0 (`.bin`) | C.Fn 末尾独立 `KEY`（原厂 STBY/LIGHT 100% 保留） | 三层 AR（V860II-N G3 支持 Master TX+Slave RX 双端）+ 16 组 + 1/1024..1.1/1（AD200A 可选 1/8192 & 1.3/1）+ TX/RX |
 | **ST DfuSe 系列** | 19 | AD200(v1)、AD600Pro、TT350×5、V350×5、XPro×5、X1T-F/O | Cortex-M0 (`.dfu`) | C.Fn 末尾独立 `KEY` + 机顶闪独立 `oP` 关光控 | 三层 AR + 16 组（X1T 为 A–F+ALL）+ 1/1024..1.1/1（AD200 v1 可选 1/8192 & 1.3/1）+ DFU CRC32 |
 | **G1 老芯片 AVR 系列** | 20 | AD600/M、AD360II、V860II×5、TT685×5、X1T×3、X1R×3 | ATxmega (`.fri`) | C.Fn 独立 `KEY` 项（原厂项完整保留） | SPECK/物理层 AR + 16 组 + 1/1024..1.1/1 + Intel HEX/MD5 |
 

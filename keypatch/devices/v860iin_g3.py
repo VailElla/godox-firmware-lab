@@ -7,7 +7,7 @@
   基址 ``0x08003000``，sha256 ``a77016486670a3c4...``）。
 * 输出保持原位同长度（80,736 B），可直接通过 Godox G3（或 OpenFlash Studio 内置 G3 刷机台）刷入。
 
-默认保留机内 KEY 切换。可选保留原厂设置页，固定 ON / AR。
+核心功能（零占用原厂 C.Fn 项）
 ------------------------------
 1. **独立 C.Fn 第 10 项 `KEY`（索引 `9`，RAM `0x20001039 = settings[9]`）**：
    * 原厂 C.Fn 菜单共 9 项（`0..8`，Page 2 仅含 Row 0 项 8，Row 1 留空）；
@@ -37,7 +37,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
-import common  # noqa: E402
+import antireplay  # noqa: E402
 from families import cm0_flash  # noqa: E402
 
 DEVICE = {
@@ -52,21 +52,25 @@ DEVICE = {
     "out_name": "V860N2_V2.0_key{key:04X}.bin",
     "container_name": "V860N2_V2.0_key{key:04X}_container.bin",
     "notes": (
-        "V860II-N G3 主板 V2.0，默认在第三页 Sv LED 下方增加 KEY。"
-        "保留原厂九项设置和普通 M 档 1/128 至 1/1。支持无线主控和从机。"
+        "V860II-N G3 主板（STM32F0 Cortex-M0，V2.0 -> V9.1.2）："
+        "C.Fn 菜单扩容 9->10 项，Page 3 第 2 行新增独立 KEY 三态开关（RAM 0x20001039，原生 Flash 持久化："
+        "OFF=原厂 50024/(ID+1) / ON=私有 KEY^(ID&0x7F) / AR=12B SPECK-64/128 双端抗重放），"
+        "100% 保留原厂 LIGHT 背光、无线 ID (01..99) 及全部 9 项原厂 C.Fn；"
+        "默认开启 Master TX + Slave RX 双端三层抗重放（滚动码 + 32-bit MAC + 硬件白化 + 8B 前导 + 密钥频偏 + 封堵 0x1A/PKTLEN=1 盲闪）；"
+        "C.Fn 顶栏版本更新为 V9.1.2，恢复出厂自动清零 KEY。"
     ),
     "usage": {
-        "on": "在 C.Fn 第 3 页将 KEY 设为 ON 或 AR，收发两端须匹配密钥、频道、ID 和抗重放模式",
-        "tip": "普通 M 档范围 1/128 至 1/1。旧版若出现设置重叠或功率卡档，请用原厂 V2.0 重新生成",
-        "toggle": "默认在 C.Fn 第 3 页切换 OFF / ON / AR，关闭抗重放时仅有 OFF / ON",
-        "on_state": "ON 为普通私有密钥，AR 为双端抗重放",
-        "off_state": "默认菜单版选择 OFF 可恢复原厂公开通信",
-        "indicator": "默认显示 V9.1.2，勾选保留原厂设置页时显示 Ver 2.0",
-        "side_effect": "勾选保留原厂设置页时，无线模式固定为 ON 或 AR，机内不能切换 KEY",
-        "persistence": "菜单版自动保存 KEY，恢复出厂设置时清为 OFF",
+        "on": "进入 C.Fn 菜单翻至第 3 页第 2 行独立 KEY 项：设为 ON（私有密钥）或 AR（双端三层抗重放）",
+        "tip": "设为 OFF 即无缝切回原厂 50024/(ID+1) 通信；Master TX 与 Slave RX 均支持 AR 抗重放（支持 TX_ID 0..3 多机位）；原厂 LIGHT 背光与全部 9 项 C.Fn 100% 完好",
+        "toggle": "按 C.Fn 进入菜单翻至第 3 页 KEY，旋钮切换 OFF / ON / AR（即时刷新同步字与抗重放物理层）",
+        "on_state": "ON：CC2500 同步字切换为 KEY ^ (ID & 0x7F)；AR：主控发射与从机接收同步启用 12B SPECK-64/128 滚动码 + 32-bit MAC + 白化 + 8B 前导 + 密钥频偏并封堵盲闪",
+        "off_state": "恢复原厂公式 50024/(ID+1) 及 4B 原厂空口帧，完全兼容原厂引闪器与闪光灯",
+        "indicator": "C.Fn 第 3 页独立 KEY 项显示 OFF / ON / AR，顶栏版本显示 V9.1.2",
+        "side_effect": "无（原厂 9 项 C.Fn 功能 100% 保留）",
+        "persistence": "是（原生随 Flash 参数记录掉电保存，开机自动校验，双键 CLEAR 与 C.Fn 复位自动清零）",
     },
     "options": [
-        *cm0_flash.stock_cfn_options(default=False),
+        antireplay.ANTI_REPLAY_OPTION,
         {
             "id": "tx_id",
             "type": "enum",
@@ -586,23 +590,9 @@ SPEC = cm0_flash.Cm0FlashSpec(
 )
 
 
-def _build_spec(options: dict | None):
-    opts = common.normalize_options(DEVICE, options)
-    # 固定 AR 时始终跳过 1B 预装，保留真正发送帧的路径。无需占用中断向量做条件判断。
-    radio = ()
-    if opts["stock_cfn"] and opts["anti_replay"]:
-        radio = ((0x08010CA0, _ORIG_PREARM_BL_4, cm0_flash.t_nop() * 2, "固定 AR 跳过 1B 预装"),)
-    return cm0_flash.with_stock_cfn(SPEC, opts, radio_patches=radio), opts
-
-
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    spec, opts = _build_spec(options)
-    return cm0_flash.apply(spec, data, key, options=opts)
+    return cm0_flash.apply(SPEC, data, key, options=options)
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
-    spec, opts = _build_spec(options)
-    try:
-        return cm0_flash.verify(spec, patched, key, options=opts)
-    except ValueError as exc:
-        return [(False, str(exc))]
+    return cm0_flash.verify(SPEC, patched, key, options=options)

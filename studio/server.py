@@ -193,9 +193,6 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
         }
     ]
 
-    if "stock_cfn" in opt_ids:
-        features[0]["effect"] = "保留原厂设置页时，固件固定使用 ON 或 AR。仅扩展菜单版可以在机内切换 OFF。"
-
     if "anti_replay" in opt_ids or "抗重放" in text or "speck" in low:
         if "物理层" in text and "speck" not in low:
             features.append({
@@ -204,7 +201,7 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
             })
         else:
             features.append({
-                "name": "抗重放 (AR)" if "stock_cfn" in opt_ids else "三层纵深抗重放 (AR 独立开关)",
+                "name": "三层纵深抗重放 (AR 独立开关)",
                 "effect": "12B SPECK-64/128 滚动码 + 32-bit MAC + CC2500 硬件白化 + 密钥频偏(>403.2us 物理阻断 ESP32-S3 重放)，支持 W=4096 滑动窗与 KeeLoq 重同步。",
             })
 

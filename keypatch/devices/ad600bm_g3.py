@@ -35,7 +35,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
-import common  # noqa: E402
+import antireplay  # noqa: E402
 from families import cm0_flash  # noqa: E402
 
 DEVICE = {
@@ -58,17 +58,17 @@ DEVICE = {
         "C.Fn 顶栏版本更新为 V9.1.2，恢复出厂自动清零 KEY。"
     ),
     "usage": {
-        "on": "默认进入 C.Fn 菜单翻至第 4 页第 3 行（RESET 下方）独立 KEY 项：设为 ON（私有密钥）或 AR（三层抗重放）",
-        "tip": "如遇设置页或功率异常，可选保留原厂设置页，此时无 KEY 菜单，启用抗重放固定为 AR，关闭固定为 ON",
+        "on": "进入 C.Fn 菜单翻至第 4 页第 3 行（RESET 下方）独立 KEY 项：设为 ON（私有密钥）或 AR（三层抗重放）",
+        "tip": "设为 OFF 即无缝切回原厂 50024/(ID+1) 通信；原厂 CH/ID (01..99)、LIGHT 背光与全部 11 项 C.Fn 100% 完好",
         "toggle": "按 MENU 进入 C.Fn 翻至第 4 页 KEY，旋钮切换 OFF / ON / AR（即时刷新同步字与抗重放物理层）",
         "on_state": "ON：CC2500 同步字切换为 KEY ^ (ID & 0x7F)；AR：同步启用 12B SPECK-64/128 滚动码 + 32-bit MAC + 白化 + 8B 前导 + 密钥频偏并封堵盲闪",
         "off_state": "恢复原厂公式 50024/(ID+1) 及 4B 原厂空口帧，完全兼容原厂引闪器",
         "indicator": "C.Fn 第 4 页独立 KEY 项显示 OFF / ON / AR，顶栏版本显示 V9.1.2",
-        "side_effect": "保留原厂设置页时，机内不能切换 KEY，恢复公开通信需要重新刷写",
+        "side_effect": "无（原厂 11 项 C.Fn 功能 100% 保留）",
         "persistence": "是（独立保存于 Flash 参数记录字节 +0x29，开机自动校验，RESET 恢复出厂自动清零）",
     },
     "options": [
-        *cm0_flash.stock_cfn_options(default=False),
+        antireplay.ANTI_REPLAY_OPTION,
     ],
 }
 
@@ -559,16 +559,9 @@ SPEC = cm0_flash.Cm0FlashSpec(
 )
 
 
-def _build_spec(options: dict | None):
-    opts = common.normalize_options(DEVICE, options)
-    return cm0_flash.with_stock_cfn(SPEC, opts), opts
-
-
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    spec, opts = _build_spec(options)
-    return cm0_flash.apply(spec, data, key, options=opts)
+    return cm0_flash.apply(SPEC, data, key, options=options)
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
-    spec, opts = _build_spec(options)
-    return cm0_flash.verify(spec, patched, key, options=opts)
+    return cm0_flash.verify(SPEC, patched, key, options=options)

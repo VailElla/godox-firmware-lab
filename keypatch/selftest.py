@@ -145,9 +145,6 @@ def _option_variants(info: dict) -> list[dict]:
             cand[bid] = True
         _try_add(cand)
 
-    if "stock_cfn" in defaults:
-        _try_add({"stock_cfn": not defaults["stock_cfn"], "anti_replay": False})
-
     return variants
 
 
