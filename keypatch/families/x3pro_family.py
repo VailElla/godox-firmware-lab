@@ -73,6 +73,7 @@ FW_VER_BRAND = b"v9.1.2\x00\x00"   # 全家族统一固件版本号（8 B 原位
 class X3ProExtras:
     """5 卡口通用的扩展地址表（全部经 Capstone 反汇编 + Unicorn 实证测定）。"""
     ver_id: str                  # "x3pro_c" / "x3pro_s" / "x3pro_n" / "x3pro_f" / "x3pro_o"
+    scan_rssi_swap: int          # 频道扫描排序时误写截尾和累加器的 mov r7, r2
     # 核心功率 RAM & TouchGFX Unicode::snprintf
     g_groups: int                # 16 组 × 10 B（C/S/N/F=0x20001644, O=0x2000164C）
     g_sys_cfg: int               # 系统配置（[+1]=min_power, [+2]=step, [+9]=language 0=CN/1=EN）
@@ -1965,6 +1966,13 @@ def build_extras_regions(ex: X3ProExtras, orig_image: bytes, base: int,
         for _ in range(pad_nops):
             asm.nop()
         return asm.build()
+
+    # 采样入口已将 r7 清零。交换使用 r1/r2 直接写回，无需把 r2 留在 r7。
+    # 否则最后一次交换的值会额外计入中间 24 项的和，令评分随采样顺序变化。
+    regions.append((
+        ex.scan_rssi_swap, bytes.fromhex("17 46"), bytes.fromhex("00 bf"),
+        "频道扫描 RSSI 排序保留 r7 零初值（mov r7, r2 -> nop）",
+    ))
 
     if ex.ver_addr and ex.ver_orig:
         if ex.ver_ptr_addr and extra_info.get("str_fw_ver"):

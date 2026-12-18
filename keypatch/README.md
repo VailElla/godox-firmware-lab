@@ -21,6 +21,7 @@
 | `ext_8192.py` | 10 款主力 `1/8192` 实验超低功率 & 11 款主力 `1.3/1` 娱乐超频扩展引擎 |
 | `container.py` / `dfuse.py` / `fri.py` | G3 V2.0 容器、ST DfuSe `.dfu` 与 G1 `.fri` 容器编解码 |
 | `selftest.py` | 全系 122 款机型 + 多选项变体严格回归自检 |
+| [`verify_x3pro_scan.py`](verify_x3pro_scan.py) | X3 Pro 五个版本的[频道扫描回归与复现方法](../docs/X3Pro频道扫描.md) |
 
 ---
 
