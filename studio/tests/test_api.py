@@ -381,12 +381,20 @@ class StudioApiTest(unittest.TestCase):
             return next(it for it in data["items"] if it["model"] == "x3c")
 
         # 隔离原厂文件和生成目录，让无固件的 CI 也能覆盖首次下载与缓存命中。
+        spec = x3_usb_trigger.SPECS["x3c"]
+        stock = bytearray(b"\xff" * 1021468)
+        hook = spec.hook_out - x3_usb_trigger.APP_BASE
+        main = spec.main_bl - x3_usb_trigger.APP_BASE
+        stock[hook:hook+6] = x3_usb_trigger.ORIG_HOOK_OUT_BYTES
+        stock[main:main+4] = x3_usb_trigger.encode_bl(spec.main_bl, spec.orig_main_fn)
+        stock = bytes(stock)
+        usb, _ = x3_usb_trigger.apply_patch(stock, "x3c")
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.object(studio_server, "REPO", tmp),
             patch.object(studio_server, "KEYPATCH_DIR", tmp),
-            patch.dict(studio_server._load_device("x3c").DEVICE, sha256=studio_server._sha256(b"stock")),
-            patch.object(x3_usb_trigger, "apply_patch", return_value=(b"usb", {})) as generate,
+            patch.dict(studio_server._load_device("x3c").DEVICE, sha256=studio_server._sha256(stock)),
+            patch.object(x3_usb_trigger, "apply_patch", wraps=x3_usb_trigger.apply_patch) as generate,
         ):
             item = x3c_item()
             self.assertFalse(item["available"])
@@ -399,20 +407,33 @@ class StudioApiTest(unittest.TestCase):
             self.assertEqual(status, 400)
             self.assertIn("SHA-256", error["error"])
             generate.assert_not_called()
-            studio_server.common.write_file(src, b"stock")
+            studio_server.common.write_file(src, stock)
             self.assertFalse(x3c_item()["available"])
             with ThreadPoolExecutor(max_workers=2) as pool:
                 downloads = [pool.submit(request, self.port, url) for _ in range(2)]
                 for download in downloads:
-                    self.assertEqual(download.result()[:2], (200, b"usb"))
+                    self.assertEqual(download.result()[:2], (200, usb))
 
             cached = x3c_item()
             self.assertTrue(cached["available"])
-            self.assertEqual(cached["size"], 3)
-            self.assertEqual(cached["sha256"], studio_server._sha256(b"usb"))
+            self.assertEqual(cached["size"], len(usb))
+            self.assertEqual(cached["sha256"], studio_server._sha256(usb))
             os.remove(src)
-            self.assertEqual(request(self.port, url)[:2], (200, b"usb"))
-            generate.assert_called_once_with(b"stock", "x3c")
+            self.assertEqual(request(self.port, url)[:2], (200, usb))
+            generate.assert_called_once_with(stock, "x3c")
+
+            dst = os.path.join(tmp, "out", "usb_trigger", cached["filename"])
+            for pos in (hook, 0):
+                broken = bytearray(usb)
+                broken[pos] ^= 1
+                studio_server.common.write_file(dst, broken)
+                self.assertFalse(x3c_item()["available"])
+                self.assertEqual(request(self.port, url)[0], 404)
+            studio_server.common.write_file(dst, usb[:100])
+            studio_server.common.write_file(src, stock)
+            self.assertEqual(request(self.port, url)[:2], (200, usb))
+            self.assertEqual(studio_server.common.read_file(dst), usb)
+            self.assertEqual(generate.call_count, 2)
 
     def test_x3_usb_interrupted_write_does_not_publish_partial_image(self):
         import x3_usb_trigger

@@ -964,13 +964,25 @@ def _is_loopback_origin(raw_url: str) -> bool:
 _X3_USB_BUILD_LOCK = threading.Lock()
 
 
+def _read_x3_usb_cache(model: str, path: str) -> bytes | None:
+    import x3_usb_trigger
+
+    try:
+        data = common.read_file(path)
+    except FileNotFoundError:
+        return None
+    expected = _load_device(model).DEVICE.get("sha256")
+    return data if x3_usb_trigger.valid_usb_image(data, model, expected) else None
+
+
 def _x3_usb_image(model: str, src_path: str, dst_path: str) -> bytes:
     """已有成品可独立下载。首次生成时校验实际读入的原厂字节，完整写入后才发布。"""
     import x3_usb_trigger
 
     with _X3_USB_BUILD_LOCK:
-        if os.path.isfile(dst_path):
-            return common.read_file(dst_path)
+        cached = _read_x3_usb_cache(model, dst_path)
+        if cached is not None:
+            return cached
         if not os.path.isfile(src_path):
             raise ApiError(f"缺少 {model} 原厂固件，请先在首页拉取", status=404)
         src = common.read_file(src_path)
@@ -1805,14 +1817,14 @@ class Handler(BaseHTTPRequestHandler):
                 stem = os.path.splitext(os.path.basename(spec.fw_relpath))[0]
                 fname = f"{stem}_usb_trigger.bin"
                 fpath = os.path.join(out_dir, fname)
-                present, size, digest = _cached_file_sha256(fpath)
+                cached = _read_x3_usb_cache(m, fpath)
                 items.append({
                     "model": m,
                     "label": m.upper().replace("X3", "X3-"),
                     "filename": fname,
-                    "available": present,
-                    "size": size or 0,
-                    "sha256": digest or "",
+                    "available": cached is not None,
+                    "size": len(cached) if cached else 0,
+                    "sha256": _sha256(cached) if cached else "",
                     "download": f"/api/x3-usb/download/{quote(m)}",
                 })
             self._send_json({
