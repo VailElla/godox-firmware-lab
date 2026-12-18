@@ -54,6 +54,15 @@ jobs:
         # 这里覆盖设备注册、密钥校验、静态资源、路径穿越防护等逻辑。
         run: python studio/tests/test_api.py -v
 
+      - name: Studio simulator API tests
+        run: python studio/tests/test_sim_api.py -v
+
+      - name: Studio front-end syntax & probes
+        run: |
+          node --check studio/static/app.js
+          node studio/tests/probe_min_power_ui.mjs
+          node studio/tests/probe_usb_reliability.mjs
+
       - name: Studio front-end smoke (server + static)
         run: |
           python studio/server.py --port 18780 &

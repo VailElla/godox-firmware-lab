@@ -180,7 +180,9 @@ class G1Flasher:
             status, poll_ms, state = self.get_status(timeout_ms=max(1, min(5000, int(remaining * 1000))))
             if status == 0 and state in (STATE_DFU_IDLE, STATE_DFU_DNLOAD_IDLE):
                 return
-            if status == 0 and state == STATE_DFU_DNBUSY:
+            # dfuDNLOAD-SYNC(3) 是部分 FLIP bootloader 在 DNLOAD 后的过渡态，
+            # 与 dfuDNBUSY(4) 一样继续轮询，不能误报失败（旧实现只按 bStatus==0 放行）。
+            if status == 0 and state in (STATE_DFU_DNBUSY, STATE_DFU_DNLOAD_SYNC):
                 time.sleep(min(max(0.005, poll_ms / 1000), max(0, deadline - time.monotonic())))
                 continue
             if state == STATE_DFU_ERROR:
@@ -207,8 +209,9 @@ class G1Flasher:
 
             if status == 0 and state in (STATE_DFU_IDLE, STATE_DFU_DNLOAD_IDLE):
                 return
-            # 擦除进行中：bStatus==9 (errUNKNOWN) & bState==4 (dfuDNBUSY) 需继续等待
-            if state == STATE_DFU_DNBUSY and status in (0, 9):
+            # 擦除进行中：bStatus==9 (errUNKNOWN) & bState==4 (dfuDNBUSY) 需继续等待；
+            # 过渡态 dfuDNLOAD-SYNC(3) 同样继续轮询。
+            if state in (STATE_DFU_DNBUSY, STATE_DFU_DNLOAD_SYNC) and status in (0, 9):
                 time.sleep(min(max(poll_sleep, poll_ms / 1000), max(0, deadline - time.monotonic())))
                 continue
             if state == STATE_DFU_ERROR:

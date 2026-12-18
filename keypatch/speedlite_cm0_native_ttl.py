@@ -53,6 +53,8 @@ NATIVE_TTL_OPTION = {
         "Fuji Gen1 暗部 +0.67 EV 跳变、Pentax 同步模式误丢 FEC），"
         "并在主控 Master 模式发射修复后 0xB9 后追加原厂级 0xE0(品牌头) + 0xE5(统一 8 u/EV 能量)，"
         "同时兼容未改机原厂从灯与原生 0xE0..0xE5 从灯。关闭则恢复原厂机顶与 Master 发射行为。"
+        "本项是生成时总开关：机顶灯没有「TTL协议」热切换菜单，默认开启即常驻生效；"
+        "需要回退请关闭本项重新生成。"
     ),
     "filename_tag": {False: "stockttl"},
 }

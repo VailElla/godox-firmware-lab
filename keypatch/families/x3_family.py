@@ -25,7 +25,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace as _dc_replace
-import base64
 import os
 import struct
 import sys
@@ -4468,6 +4467,9 @@ def topbar_reflow_geom(spec: X3Spec) -> dict:
 
     ★ 锚点是常数：batt 冻结、g 单档，故 `ink_left(ic267)` 唯一确定，
       运行期算法退化成「常数 + N 次条件减法」。
+    ★ ic267 在运行期也可能被隐藏（原厂 update 会 clear_flag）；因此不能把它当作
+      必然可见的右锚点。运行期对 ic267 / ic239 / ic138 同样按可见性掩码条件步进，
+      隐藏时从 batt 起点继续向左补位；本函数枚举所有 ≤4 图标子集做构建期校验。
 
     返回：
         gap               唯一档位的公共 ink 间隙
@@ -4504,17 +4506,15 @@ def topbar_reflow_geom(spec: X3Spec) -> dict:
     # 本层只保证「任一子集在单档 g 下都不越界」，不预设哪些组合可达 ——
     # 可达性由原厂 RAM 语义决定，写在 `topbar_visibility_model()` 里并另做断言。
     def ink_of(mask: int) -> dict:
-        ink = {4: anchor}
-        r = anchor
-        for i in (3, 2, 1, 0):
+        ink = {}
+        r = spec.topbar_batt_x
+        for i in (4, 3, 2, 1, 0):
             if mask >> i & 1:
                 r -= gap + geom[i][3]
                 ink[i] = r
         return ink
 
     for mask in range(1, 32):
-        if not (mask >> 4 & 1):        # ic267 必显（右锚点）
-            continue
         ink = ink_of(mask)
         nvis = bin(mask).count("1")
         if nvis > 4:                    # ★ 5 图标属瞬时矛盾态：运行期回退原厂，不在此校验
@@ -4534,8 +4534,8 @@ def topbar_reflow_geom(spec: X3Spec) -> dict:
                 raise ValueError(
                     "顶栏重排几何越界（mask=0b%s）：%s.ink_right=%d > batt 左缘=%d"
                     % (format(mask, "05b"), geom[i][0], right_ink, spec.topbar_batt_x))
-        # G3：ic267 锚点不随可见组合漂移（单档 => 常数）
-        if ink[4] != anchor:
+        # G3：ic267 可见时其 ink 左缘不随可见组合漂移（单档 => 常数）
+        if 4 in ink and ink[4] != anchor:
             raise ValueError("ic267 锚点漂移：%d != %d" % (ink[4], anchor))
         # G4：相邻 ink 间隙**严格等于 g**（核心不变量，逐对校验）
         order = [i for i in range(5) if i in ink]
@@ -4607,11 +4607,11 @@ def _emit_topbar_reflow(a: _Asm, spec: X3Spec) -> None:
         if snap == [reflow_ram]: return                ; 脏检测
         [reflow_ram] = snap
         ink = BATT_X                                   ; 299，递推起点
-        ink -= bw[267]+g; align(ic267, ink - OFS[267])
-        ink -= bw[239]+g; align(ic239, ink - OFS[239])
+        if maskbit(ic267)&snap: ink -= bw[267]+g; align(ic267, ink - OFS[267])
+        if maskbit(ic239)&snap: ink -= bw[239]+g; align(ic239, ink - OFS[239])
         if maskbit(ic204)&snap: ink -= bw[204]+g; align(ic204, ink - OFS[204])
         if maskbit(ic172)&snap: ink -= bw[172]+g; align(ic172, ink - OFS[172])
-        ink -= bw[138]+g; align(ic138, ink - OFS[138])
+        if maskbit(ic138)&snap: ink -= bw[138]+g; align(ic138, ink - OFS[138])
 
     ★★ 为什么直接读对象 flags，而不是读 RAM 影子字节（2026-12-13 修复）：
       旧实现读 create 期的 `[0x200003DC+0xB]` / `[0x2000005A]` 两个字节，问题有三：
@@ -4729,8 +4729,18 @@ def _emit_topbar_reflow(a: _Asm, spec: X3Spec) -> None:
         a.movs(5, base_ink)
     else:
         a.movw(5, base_ink)
+    # ic267 / ic239 也由原厂 update 控制显隐：隐藏时不得保留空洞，必须从 batt 起补位。
+    a.movs(0, bit["ic267"])
+    a.ands(0, 4)
+    a.beq("rf_sk267")
     step("ic267", "267")
+    a.label("rf_sk267")
+
+    a.movs(0, bit["ic239"])
+    a.ands(0, 4)
+    a.beq("rf_sk239")
     step("ic239", "239")
+    a.label("rf_sk239")
 
     a.movs(0, bit["ic204"])
     a.ands(0, 4)
@@ -4744,7 +4754,11 @@ def _emit_topbar_reflow(a: _Asm, spec: X3Spec) -> None:
     step("ic172", "172")
     a.label("rf_sk172")
 
+    a.movs(0, bit["ic138"])
+    a.ands(0, 4)
+    a.beq("rf_sk138")
     step("ic138", "138")
+    a.label("rf_sk138")
 
     a.label("rf_done")
     a.add_sp(4)                                  # 撤销对齐填充
@@ -6409,7 +6423,8 @@ def verify_topbar_reflow_suite(spec: X3Spec, patched: bytes,
     # 四种**稳态可达**组合（原厂 ic138 与 ic172 互斥，见 topbar_reflow_geom 文档）
     #   mask 位序 bit0..bit4 = ic138/ic172/ic204/ic239/ic267
     STEADY = {"隐 ic172": 0b11101, "隐 ic204": 0b11011,
-              "隐两者": 0b11001, "仅 ic138": 0b01001}
+              "隐两者": 0b11001, "仅 ic138": 0b01001,
+              "隐 ic239+ic172": 0b10101, "隐 ic267+ic172": 0b01101}
 
     def inkmap(mask: int) -> dict[int, int]:
         r = batt_x
@@ -6436,13 +6451,18 @@ def verify_topbar_reflow_suite(spec: X3Spec, patched: bytes,
     ok1a = layout(0b11101) == {0: 176, 2: 208, 3: 244, 4: 268}   # 隐 ic172
     ok1b = layout(0b11011) == {0: 181, 1: 213, 3: 244, 4: 268}   # 隐 ic204
     ok1c = layout(0b11001) == {0: 211, 3: 244, 4: 268}           # 隐 ic172+ic204
-    results.append((ok1a and ok1b and ok1c,
+    ok1d = layout(0b10101) == {0: 200, 2: 232, 4: 268}           # 隐 ic239+ic172
+    ok1e = layout(0b01101) == {0: 207, 2: 239, 3: 275}           # 隐 ic267+ic172
+    results.append((ok1a and ok1b and ok1c and ok1d and ok1e,
                     "坐标表（手算真值，gap=%d）：隐 ic172 -> ic138=176/ic204=208；"
-                    "隐 ic204 -> 181/213；隐两者 -> 211；ic239=244/ic267=268 恒（实测 %s / %s / %s）"
+                    "隐 ic204 -> 181/213；隐两者 -> 211；隐 ic239+ic172 -> 200/232/268；"
+                    "隐 ic267+ic172 -> 207/239/275（实测 %s / %s / %s / %s / %s）"
                     % (gap,
                        [layout(0b11101).get(i) for i in (0, 2, 3, 4)],
                        [layout(0b11011).get(i) for i in (0, 1, 3, 4)],
-                       [layout(0b11001).get(i) for i in (0, 3, 4)])))
+                       [layout(0b11001).get(i) for i in (0, 3, 4)],
+                       [layout(0b10101).get(i) for i in (0, 2, 4)],
+                       [layout(0b01101).get(i) for i in (0, 2, 3)])))
 
     # ---- 2) ★ 等值断言（不是不等式）：ic267.ink_right 必须**恰好**等于 batt_x - gap ----
     # 上一版写 `ink_right <= batt_x` 是恒真的（最右可见图标的 ink_right 天然 < batt_x），
@@ -6726,20 +6746,39 @@ def _verify_reflow_unicorn(spec: X3Spec, patched: bytes,
     results.append((okE, "Unicorn batt 冻结：句柄表 +0x1c 哨兵句柄 0x%08X 在 %d 次 align 中零出现"
                     % (BATT_HANDLE, len(st["aligns"]))))
 
-    # ---- F) 句柄失效安全：某槽置 0 -> 跳过、不崩、其余仍重排 ----
-    # ★ 期望值按**手算**给：ic239 不可见 -> 递推跳过其 box_w，ic138 落在 176（同"隐 ic172"）
-    #   但 ic239 本身也不会被 align（句柄=0）。
+    # ---- F) 句柄失效安全：某槽置 0 -> 跳过、不崩、其余按可见集合补位 ----
+    # ★ 期望值按**手算**给：ic239 不可见（句柄=0）时，ic204 直接贴到 ic267 左侧
+    #   （ic204.ink = 268-27-8 = 233 -> x=232；ic138.ink = 233-25-8 = 200），
+    #   不再保留 ic239 的空洞；ic239 本身也不会被 align（句柄=0）。
     set_vis(uc, {"ic172"})
     uc.mem_write(TAB + SLOT["ic239"], b"\x00\x00\x00\x00")
     err = run(uc)
     f = got(uc)
-    okF = (err is None and "ic239" not in f and f.get("ic138") == 176
-           and f.get("ic204") == 208 and f.get("ic267") == 268)
+    okF = (err is None and "ic239" not in f and f.get("ic138") == 200
+           and f.get("ic204") == 232 and f.get("ic267") == 268 and len(st["aligns"]) == 3)
     # 恢复
     uc.mem_write(TAB + SLOT["ic239"], struct.pack("<I", HANDLES["ic239"]))
-    results.append((okF, "Unicorn 句柄失效安全：ic239 槽=0 时跳过、不崩溃，其余按少一个图标重排 "
-                         "（ic138=176/ic204=208/ic267=268，实测 %s）"
+    results.append((okF, "Unicorn 句柄失效安全：ic239 槽=0 时跳过、不崩溃，其余按可见集合补位 "
+                         "（ic138=200/ic204=232/ic267=268，实测 %s）"
                          % (f if err is None else err)))
+
+    # ---- H) 隐藏 ic239（flags=HIDDEN）与 ic172：不得保留 24 px 空洞 ----
+    set_vis(uc, {"ic239", "ic172"})
+    err = run(uc)
+    h = got(uc)
+    okH = (err is None and h == {"ic267": 268, "ic204": 232, "ic138": 200}
+           and len(st["aligns"]) == 3)
+    results.append((okH, "Unicorn 隐 ic239+ic172：ic267=268/ic204=232/ic138=200，无空洞"
+                         "（实测 %s）" % (h if err is None else err)))
+
+    # ---- I) 隐藏 ic267（flags=HIDDEN）：从 batt 起由 ic239 补位，不保留右锚空洞 ----
+    set_vis(uc, {"ic267"})
+    err = run(uc)
+    i_res = got(uc)
+    okI = (err is None and i_res == {"ic239": 275, "ic204": 239, "ic172": 209, "ic138": 177}
+           and len(st["aligns"]) == 4)
+    results.append((okI, "Unicorn 隐 ic267：ic239=275/ic204=239/ic172=209/ic138=177，无空洞"
+                         "（实测 %s）" % (i_res if err is None else err)))
 
     # ---- G) ★ 快照哨兵：重建后（快照=0xFF）首帧必重排 ----
     set_vis(uc, {"ic172"}, force_dirty=True)

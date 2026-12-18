@@ -274,10 +274,32 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
             "effect": "无损兼容全系 Direct EV TTL 引闪器/主控灯发出的 0xE0..0xE5 统一 8 units/EV 线性功率帧，同时 100% 向下兼容原版 0xB9 帧。",
         })
 
+    if "tx_gr_scroll" in opt_ids:
+        gr_opt = next((o for o in opts if isinstance(o, dict) and o.get("id") == "tx_gr_scroll"), {})
+        features.append({
+            "name": str(gr_opt.get("label") or "主控 Gr 滑动选组（实验）").strip(),
+            "effect": str(gr_opt.get("desc") or gr_opt.get("description") or "在 TX → Gr 列表中滑动选组、调用外灯预设并进入单组调节；默认关闭。").strip(),
+        })
+
+    if "group_controls" in opt_ids:
+        gc_opt = next((o for o in opts if isinstance(o, dict) and o.get("id") == "group_controls"), {})
+        features.append({
+            "name": str(gc_opt.get("label") or "单组同屏调节（实验）").strip(),
+            "effect": str(gc_opt.get("desc") or gc_opt.get("description") or "单组页直接调节焦距、造型灯亮度与色温；默认关闭。").strip(),
+        })
+
     if "ui_redesign" in opt_ids or "touch_ui" in opt_ids:
         features.append({
             "name": "界面与字库优化 (V9.1.2)",
             "effect": "新增独立 KEY/AR 状态徽标与防溢屏动态字号（1/1024..1/8192、1.1/1..1.3/1 完整显示零豆腐块），固件版本统一升级为 V9.1.2。",
+        })
+
+    # 机顶灯 / 外拍灯：机内没有「TTL协议」热切换页，精准线性 TTL 由生成时选项决定。
+    # 只有 X3（6 款）/ X3 Pro（5 款）引闪器提供机内标准原版 / 精准线性协议热切换（issue #33/#34）。
+    if kind == "flash" and "native_ttl" in opt_ids and "tx_gr_scroll" not in opt_ids:
+        features.append({
+            "name": "TTL 协议开关说明（本机无独立热切换页）",
+            "effect": "闪光灯机内菜单不提供「TTL协议」切换项；精准线性 TTL 修复由本页选项在生成固件时决定（默认开启即常驻生效）。需要回退原厂行为时，关闭本项重新生成即可。仅 X3 / X3 Pro 引闪器在设置页提供「标准原版 / 精准线性」热切换。",
         })
 
     side_effect = str(usage.get("side_effect") or "").strip()

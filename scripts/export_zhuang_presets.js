@@ -1,7 +1,12 @@
 const fs = require('fs');
 const path = require('path');
 
-const srcDir = 'E:/01-项目库/02-PS插件与AI影像/PS插件-ZHUANG-AI-v4.1.2/ZHUANG-AI-Desktop/renderer/lumina';
+// 本地素材路径不入库：运行前请设置 ZHUANG_AI_LUMINA_DIR 指向 ZHUANG-AI-Desktop/renderer/lumina
+const srcDir = process.env.ZHUANG_AI_LUMINA_DIR;
+if (!srcDir) {
+  console.error('请设置环境变量 ZHUANG_AI_LUMINA_DIR=<...>/ZHUANG-AI-Desktop/renderer/lumina');
+  process.exit(1);
+}
 const dstDir = path.resolve(__dirname, '../android_trigger/app/src/main/assets');
 
 const nb3Path = path.join(srcDir, 'nb3-presets-data.js');

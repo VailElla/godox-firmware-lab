@@ -1830,6 +1830,10 @@ class TestUsbReliability(unittest.TestCase):
         with mock.patch.object(flasher, "get_status", side_effect=[(0, 0, 4), (0, 1, 4), (0, 0, 5)]) as status:
             flasher._wait_dnload_done("写入")
             self.assertEqual(status.call_count, 3)
+        # 过渡态 dfuDNLOAD-SYNC(3) 必须继续等待而不是误报失败
+        with mock.patch.object(flasher, "get_status", side_effect=[(0, 0, 3), (0, 0, 5)]) as status:
+            flasher._wait_dnload_done("写入")
+            self.assertEqual(status.call_count, 2)
         with mock.patch.object(flasher, "get_status", return_value=(0, 60000, 4)):
             with self.assertRaisesRegex(G1ProtocolError, "超时"):
                 flasher._wait_dnload_done("写入", timeout_sec=0.02)
@@ -1852,10 +1856,19 @@ class TestUsbReliability(unittest.TestCase):
         with mock.patch.object(flasher, "get_status", side_effect=[(3, 1, 4), (0, 0, 5)]):
             with self.assertRaisesRegex(G2ProtocolError, "bStatus=3"):
                 flasher._wait_dnload_done("test")
-        with mock.patch.object(flasher, "get_status", side_effect=[(0, 50, 4), (0, 0, 5)]) as status:
-            with self.assertRaisesRegex(G2ProtocolError, "超时"):
-                flasher._wait_dnload_done("test", timeout_sec=0.01)
-            status.assert_called_once()
+        # 使用伪时钟：真实 sleep 在 Windows 上可能提前返回，导致循环在 deadline 内
+        # 拿到第二次 (0, 0, 5) 而误判为成功（曾造成 7 次全量运行 3 次随机失败）。
+        now = [100.0]
+
+        def fake_sleep(sec: float) -> None:
+            now[0] += max(0.02, sec)
+
+        with mock.patch("flasher.proto_g2.time.monotonic", side_effect=lambda: now[0]), \
+                mock.patch("flasher.proto_g2.time.sleep", side_effect=fake_sleep):
+            with mock.patch.object(flasher, "get_status", side_effect=[(0, 50, 4), (0, 0, 5)]) as status:
+                with self.assertRaisesRegex(G2ProtocolError, "超时"):
+                    flasher._wait_dnload_done("test", timeout_sec=0.01)
+                status.assert_called_once()
 
     def test_g2_lost_erase_ack_does_not_repeat_command(self):
         from flasher.proto_g2 import G2Flasher, G2ProtocolError

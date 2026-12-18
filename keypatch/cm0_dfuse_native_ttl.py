@@ -67,7 +67,8 @@ NATIVE_TTL_OPTION = {
     "description": (
         "根治 Canon(去机身偏置+饱和防爆闪) / Sony(+3EV下溢爆闪) / Nikon(ISO>0x60归零+HSS有符号防爆闪) / "
         "Fuji(Gen1暗部+0.67EV跳变) / OM(+3EV爆闪+uxtb溢出黑片) / Pentax(误丢FEC) 真实原厂缺陷；"
-        "并在全部 17 款 XPro/TT350/V350 主控发射 0xE0+0xE5+0xB9、全部 11 款 TT350/V350 从灯原生接收 0xE0..0xE5"
+        "并在全部 17 款 XPro/TT350/V350 主控发射 0xE0+0xE5+0xB9、全部 11 款 TT350/V350 从灯原生接收 0xE0..0xE5。"
+        "本项是生成时总开关，不会新增机内「TTL协议」切换页；关闭即可恢复原厂协议行为。"
     ),
     "filename_tag": {False: "nonttl"},
 }

@@ -43,7 +43,8 @@ const PY = (function resolvePython() {
   for (const c of candidates) {
     try { if (fs.statSync(c).isFile()) return c; } catch (e) { /* 继续找下一个 */ }
   }
-  return 'python3';
+  // Windows 官方安装通常只有 `python`，Linux/macOS 为 `python3`。
+  return process.platform === 'win32' ? 'python' : 'python3';
 })();
 
 let pass = 0;

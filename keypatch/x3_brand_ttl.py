@@ -813,6 +813,18 @@ def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
     elif brand == "om":
         _ldrb_w_hi(a, 3, 11, 3)           # fp[3] = pkt2_raw (bit7 = is_hss)
         a.lsrs_imm(3, 3, 7); a.cmp_imm(3, 0); a.bne("ba_is_hss")
+    elif brand == "sony":
+        # 索尼 MI 热靴与 X3 Pro-S 同源：sync==0x08 的 HSS 回退分支
+        #   hss_aux(fp[17])==1 且 (aux_70(fp[19])==1 || (aux_70==0 && mi_rx9(fp[20])!=0x3C))
+        # 原厂 F0 0x080046C8..0x080046EA 实证；缺此分支时 M 档 + HSS 会被当普通同步，
+        # 不置 HSS 标志也不发预装帧（issue #32）。
+        a.cmp_imm(2, 0x08); a.bne("sony_chk_1a")
+        _ldrb_w_hi(a, 3, 11, 17); a.cmp_imm(3, 1); a.bne("sony_chk_1a")
+        _ldrb_w_hi(a, 3, 11, 19); a.cmp_imm(3, 1); a.beq("ba_is_hss")
+        a.cmp_imm(3, 0); a.bne("sony_chk_1a")
+        _ldrb_w_hi(a, 3, 11, 20); a.cmp_imm(3, 0x3C); a.beq("sony_chk_1a")
+        a.b_w("ba_is_hss")
+        a.label("sony_chk_1a")
     a.cmp_imm(2, 0x1A); a.bne("ba_chk_2nd")
     a.label("ba_is_hss")
     a.movs(6, 1)
@@ -1587,6 +1599,28 @@ def verify_brand_ttl_suite(spec, patched: bytes, ttl_page_id: int = 17) -> list[
         ok_ext = (e5_08.get(0x0A) == 0x96 and e0_08 == [proto_hi | 0x08]
                   and e0_2n == [proto_hi | 0x04] and e1_2n == [0x2D])
         ext_msg = " 松下/OM(0x08防重补+后帘)=%s" % ok_ext
+    elif brand == "sony":
+        # Case 3a: sync=0x08 + hss_aux=1 + aux_70=1 -> 必须识别为 HSS（与 X3 Pro-S 同一回退条件）
+        case_sony_08 = [0x08, 0, 0, 1, 6, 0, 0x12, 0xEE, 0, 0, 0x00, 0x0A, 0x3F, 0, 0, 0x22, 1, 0, 1, 0]
+        _, _, tx_08 = sim_hs(1, case_sony_08, 0xBA)
+        uc, rec = make_main_uc()
+        uc.mem_write(mc["proto_ram"], b"\x01")
+        uc.mem_write(spec.grp_ram, bytes(grp_init))
+        feed_spi1(uc, bytes(tx_08[:-1]))
+        e5_08 = {g: v for (g, k, v) in rec["send_prop"] if k == 0xE5}
+        e0_08 = [v for (g, k, v) in rec["send_prop"] if k == 0xE0]
+        # Case 3b: 反例 aux_70=0 且 mi_rx9=0x3C -> 不满足 HSS 回退条件，必须仍走普通同步
+        case_sony_08n = [0x08, 0, 0, 1, 6, 0, 0x12, 0xEE, 0, 0, 0x00, 0x0A, 0x3F, 0, 0, 0x22, 1, 0, 0, 0x3C]
+        _, _, tx_08n = sim_hs(1, case_sony_08n, 0xBA)
+        uc, rec2 = make_main_uc()
+        uc.mem_write(mc["proto_ram"], b"\x01")
+        uc.mem_write(spec.grp_ram, bytes(grp_init))
+        feed_spi1(uc, bytes(tx_08n[:-1]))
+        e0_08n = [v for (g, k, v) in rec2["send_prop"] if k == 0xE0]
+        e1_08n = [v for (g, k, v) in rec2["send_prop"] if k == 0xE1]
+        ok_ext = (e5_08 == want2 and e0_08 == [proto_hi | 0x01] and rec["prearm"] == 1
+                  and e0_08n == [proto_hi] and e1_08n == [0x3D] and rec2["prearm"] == 0)
+        ext_msg = " Sony(sync=0x08 回退 HSS + 反例)=%s" % ok_ext
     results.append((ok_c1 and ok_c2 and ok_ext,
                     "[主控 M4 %s] 双 MCU 闭环 0xBA -> 0xE0(0x%02X)..0xE5 实测: Normal=%s HSS/爆闪溢出修复=%s%s"
                     % (brand.upper(), proto_hi,
