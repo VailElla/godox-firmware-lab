@@ -21,6 +21,7 @@ import sys
 import time
 import uuid
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -45,6 +46,16 @@ KNOWN_TARGETS: dict[tuple[int, int], tuple[str, str]] = {
 
 class TransportError(RuntimeError):
     """USB 底层打开或收发错误。"""
+
+
+@contextmanager
+def usb_step(label: str):
+    """保留失败的具体 USB 操作及等待时长。写入结果不明时不重发。"""
+    started = time.monotonic()
+    try:
+        yield
+    except (TransportError, OSError) as exc:
+        raise TransportError(f"{label}（耗时 {time.monotonic() - started:.3f}s）：{exc}") from exc
 
 
 @dataclass
@@ -161,6 +172,12 @@ class DfuControlTransport(ABC):
             return ""
         n = min(len(raw), raw[0])
         return raw[2:n].decode("utf-16-le", errors="ignore").rstrip("\x00")
+
+    def checked_dnload(self, request: int, value: int, interface: int, data: bytes, timeout_ms: int) -> int:
+        sent = self.control_out(0x21, request, value, interface, data, timeout_ms=timeout_ms)
+        if sent != len(data):
+            raise TransportError(f"DFU 短写（实际 {sent}/{len(data)} 字节），已停止传输")
+        return sent
 
     def get_dfu_transfer_size(self) -> int:
         """尝试从配置描述符里的 DFU Functional Descriptor (type 0x21) 解析 wTransferSize。"""
@@ -590,7 +607,9 @@ if sys.platform == "win32":
                 wres = _kernel32.WaitForSingleObject(self._ev_write, 3000)
                 if wres != WAIT_OBJECT_0:
                     _kernel32.CancelIo(self._handle)
-                    raise TransportError("HID 写入超时")
+                    # 取消也是异步的，等系统释放 OVERLAPPED 与缓冲区再返回。
+                    _kernel32.GetOverlappedResult(self._handle, ctypes.byref(ov), ctypes.byref(written), True)
+                    raise TransportError("HID 写入超时" if wres == WAIT_TIMEOUT else f"HID 写入等待异常: {wres}")
                 if not _kernel32.GetOverlappedResult(
                     self._handle, ctypes.byref(ov), ctypes.byref(written), False
                 ):
@@ -624,6 +643,7 @@ if sys.platform == "win32":
                     return b""
                 if wres != WAIT_OBJECT_0:
                     _kernel32.CancelIo(self._handle)
+                    _kernel32.GetOverlappedResult(self._handle, ctypes.byref(ov), ctypes.byref(nread), True)
                     raise TransportError(f"HID 等待事件异常: {wres}")
                 if not _kernel32.GetOverlappedResult(
                     self._handle, ctypes.byref(ov), ctypes.byref(nread), False
@@ -1222,25 +1242,47 @@ def _get_pyusb_backend() -> Any:
     return be or libusb1.get_backend()
 
 
+def _pyusb_path(dev: Any) -> str:
+    return f"bus{getattr(dev, 'bus', None)}:addr{getattr(dev, 'address', None)}"
+
+
+def _pyusb_serial(dev: Any) -> str:
+    try:
+        return str(dev.serial_number or "").strip()
+    except (AttributeError, ValueError, OSError, NotImplementedError):
+        return ""
+
+
+def _select_pyusb_device(devices, path: str, serial: str):
+    # VID/PID 只确定引导程序类型。扫描后即使枚举顺序发生变化，也必须使用选中的端点。
+    matches = [d for d in devices if not path or _pyusb_path(d) == path]
+    if serial:
+        matches = [d for d in matches if _pyusb_serial(d) == serial]
+    if len(matches) != 1:
+        raise TransportError("原 USB 设备已断开、发生变化或无法唯一识别，请重新扫描并选择设备")
+    return matches[0]
+
+
 class PyUsbControlTransport(DfuControlTransport):
     """基于可选第三方 `pyusb` (usb.core) 的跨平台 DFU 控制传输。"""
 
-    def __init__(self, vid: int, pid: int, *, interface: int = 0):
+    def __init__(self, vid: int, pid: int, *, interface: int = 0, path: str = "", serial: str = ""):
         try:
             import usb.core  # type: ignore[import-not-found]
             import usb.util  # type: ignore[import-not-found]
         except ImportError as exc:
             raise TransportError("未安装 pyusb") from exc
         backend = _get_pyusb_backend()
-        dev = usb.core.find(idVendor=vid, idProduct=pid, backend=backend) if backend else usb.core.find(idVendor=vid, idProduct=pid)
-        if dev is None:
-            raise TransportError(f"未找到 USB 设备 0x{vid:04X}:0x{pid:04X}")
+        devices = usb.core.find(find_all=True, idVendor=vid, idProduct=pid, backend=backend)
+        dev = _select_pyusb_device(devices, path, serial)
         self._usb_util = usb.util
         self._dev = dev
         self._interface = interface
+        self._detached = False
         try:
             if dev.is_kernel_driver_active(interface):
                 dev.detach_kernel_driver(interface)
+                self._detached = True
         except Exception:
             pass
         try:
@@ -1249,8 +1291,9 @@ class PyUsbControlTransport(DfuControlTransport):
             pass
         try:
             usb.util.claim_interface(dev, interface)
-        except Exception:
-            pass
+        except Exception as exc:
+            self._dispose()
+            raise TransportError(f"无法独占 DFU 接口，请关闭其他升级程序并检查 USB 权限：{exc}") from exc
 
     def control_out(
         self, bm_request_type: int, b_request: int, w_value: int, w_index: int,
@@ -1283,7 +1326,19 @@ class PyUsbControlTransport(DfuControlTransport):
                 self._usb_util.release_interface(self._dev, self._interface)
             except Exception:
                 pass
-            self._dev = None
+            self._dispose()
+
+    def _dispose(self) -> None:
+        dev, self._dev = self._dev, None
+        if self._detached:
+            try:
+                dev.attach_kernel_driver(self._interface)
+            except (OSError, NotImplementedError):
+                pass  # 复位后设备可能已经断开
+        try:
+            self._usb_util.dispose_resources(dev)
+        except OSError:
+            pass
 
 
 class HidApiTransport(HidTransport):
@@ -1625,7 +1680,8 @@ def _scan_windows_devices(*, probe_g3: bool = True, force_probe: bool = False) -
     return devices
 
 
-def _scan_posix_devices(*, probe_g3: bool = True, force_probe: bool = False) -> list[DeviceInfo]:
+def _scan_posix_devices(*, probe_g3: bool = True, force_probe: bool = False,
+                        diagnostics: list[str] | None = None) -> list[DeviceInfo]:
     """Linux / macOS 扫描（基于可选 hidapi 与 pyusb，带探针缓存与硬件描述符提取）。"""
     devices: list[DeviceInfo] = []
     # 1. G3 via hidapi (兼容 cython-hidapi `hid.device` 与 pyhidapi `hid.Device`)
@@ -1698,8 +1754,9 @@ def _scan_posix_devices(*, probe_g3: bool = True, force_probe: bool = False) -> 
                 bcd_device=bcd_ver,
                 hardware_key=f"G3:{G3_VID:04X}:{G3_PID:04X}:{hw_sig}:{norm_p}",
             ))
-    except ImportError:
-        pass
+    except (ImportError, OSError) as exc:
+        if diagnostics is not None:
+            diagnostics.append(f"G3 扫描不可用，请检查 hidapi 和 USB 访问权限（{exc}）")
 
     # 2. G1 / G2 via pyusb (libusb-1.0)
     try:
@@ -1714,7 +1771,8 @@ def _scan_posix_devices(*, probe_g3: bool = True, force_probe: bool = False) -> 
                 else usb.core.find(find_all=True, idVendor=vid, idProduct=pid)
             )
             for dev in found_devs or []:
-                bus_path = f"bus{getattr(dev, 'bus', 0)}:addr{getattr(dev, 'address', 0)}"
+                bus_path = _pyusb_path(dev)
+                serial = _pyusb_serial(dev)
                 prod_str = ""
                 try:
                     prod_str = str(getattr(dev, "product", "") or "").strip()
@@ -1732,18 +1790,21 @@ def _scan_posix_devices(*, probe_g3: bool = True, force_probe: bool = False) -> 
                     driver_message="pyusb/libusb 就绪",
                     mcu_hint=G1_PIDS.get(pid, "STM32"),
                     product_string=prod_str,
-                    hardware_key=f"{proto}:{vid:04X}:{pid:04X}:{bus_path}",
+                    serial_number=serial,
+                    hardware_key=f"{proto}:{vid:04X}:{pid:04X}:{bus_path}" + (f":{serial}" if serial else ""),
                 ))
-    except ImportError:
-        pass
+    except (ImportError, OSError, ValueError) as exc:
+        if diagnostics is not None:
+            diagnostics.append(f"G1/G2 扫描不可用，请检查 pyusb、libusb 和 USB 访问权限（{exc}）")
     return devices
 
 
-def scan_devices(*, probe_g3: bool = True, force_probe: bool = False) -> list[DeviceInfo]:
+def scan_devices(*, probe_g3: bool = True, force_probe: bool = False,
+                 diagnostics: list[str] | None = None) -> list[DeviceInfo]:
     """扫描当前连接至电脑的全部 Godox G1 / G2 / G3 设备。"""
     if sys.platform == "win32":
         return _scan_windows_devices(probe_g3=probe_g3, force_probe=force_probe)
-    return _scan_posix_devices(probe_g3=probe_g3, force_probe=force_probe)
+    return _scan_posix_devices(probe_g3=probe_g3, force_probe=force_probe, diagnostics=diagnostics)
 
 
 def open_device_transport(dev: DeviceInfo) -> HidTransport | DfuControlTransport:
@@ -1764,6 +1825,6 @@ def open_device_transport(dev: DeviceInfo) -> HidTransport | DfuControlTransport
     if dev.backend == "hidapi":
         return HidApiTransport(dev.path)
     if dev.backend == "pyusb":
-        return PyUsbControlTransport(dev.vid, dev.pid)
+        return PyUsbControlTransport(dev.vid, dev.pid, path=dev.path, serial=dev.serial_number)
 
     raise TransportError(f"不支持的传输后端: {dev.backend}")

@@ -23,6 +23,7 @@ import struct
 import time
 from typing import Callable
 
+from flasher import usb_transport
 from flasher.firmware_probe import FirmwareInfo, g3_device_id_matches_firmware
 from flasher.usb_transport import HidTransport
 
@@ -109,6 +110,13 @@ def pad_g3_block(chunk: bytes) -> bytes:
     return chunk + b"\xFF" * (G3_BLOCK_SIZE - len(chunk))
 
 
+def _send_report(transport: HidTransport, data: bytes, label: str) -> None:
+    with usb_transport.usb_step(label):
+        sent = transport.write_report(data)
+        if sent != len(data):
+            raise usb_transport.TransportError(f"HID 短写（实际 {sent}/{len(data)} 字节），已停止传输")
+
+
 def probe_g3_device(
     transport: HidTransport,
     *,
@@ -140,7 +148,7 @@ def probe_g3_device(
         # 首轮连续发送 2 次 A0 探针；重试轮补发 1 次
         send_n = 2 if rnd == 0 else 1
         for _ in range(send_n):
-            transport.write_report(frame)
+            _send_report(transport, frame, "G3 探测 A0")
 
         deadline = time.monotonic() + (per_round_ms / 1000.0)
         while time.monotonic() < deadline:
@@ -194,7 +202,12 @@ class G3Flasher:
                 last_hb = now
                 heartbeat_cb(now - t0)
             rem_ms = max(10, int((deadline - now) * 1000))
-            raw = self.tx.read_report(timeout_ms=min(rem_ms, max(50, int(poll_ms))))
+            try:
+                raw = self.tx.read_report(timeout_ms=min(rem_ms, max(50, int(poll_ms))))
+            except (usb_transport.TransportError, OSError) as exc:
+                raise G3ProtocolError(
+                    f"G3 {step_name} 等待 ACK 时通信中断（已等待 {time.monotonic() - t0:.3f}s）：{exc}"
+                ) from exc
             if not raw:
                 continue
             parsed = parse_g3_response(raw)
@@ -293,13 +306,15 @@ class G3Flasher:
         self._drain_rx()
 
         # 3. 预同步 65B 全 0 报告 + 50ms 延时（对应原厂 state 2 + state 3，兼容慢速大容量 V2.0 Bootloader）
-        self.tx.write_report(bytes(G3_REPORT_SIZE))
+        _send_report(self.tx, bytes(G3_REPORT_SIZE), "G3 预同步")
         time.sleep(0.05)
 
         # 4. cmd=0x00 准备/擦除（state 4 & 5；iT30Pro / iT32 / V100 / X3Pro 等 672~1900 块大容量 Flash 擦除可达 15~40s）
         erase_timeout = max(45.0, 25.0 + total_blocks * 0.03)
         report("erase", 0, total_bytes, f"发送准备/擦除指令 (cmd=0x00，最长等待 {erase_timeout:.0f}s)...")
-        self.tx.write_report(build_g3_frame(G3_CMD_PREPARE))
+        if cancel_check and cancel_check():
+            raise G3ProtocolError("已在擦除前取消")
+        _send_report(self.tx, build_g3_frame(G3_CMD_PREPARE), "G3 准备/擦除")
         self._wait_ack(
             "准备/擦除 (cmd=0x00)",
             timeout_sec=erase_timeout,
@@ -312,10 +327,11 @@ class G3Flasher:
 
         # 5. cmd=0x02 开始写入（state 6 & 7）
         report("erase", 0, total_bytes, "设备擦除完成，发送开始传输指令 (cmd=0x02)...")
-        self.tx.write_report(build_g3_frame(G3_CMD_START))
+        _send_report(self.tx, build_g3_frame(G3_CMD_START), "G3 启动传输")
         self._wait_ack("启动传输 (cmd=0x02)", timeout_sec=12.0, cancel_check=cancel_check)
 
         # 6. 逐 1024B 块发送（state 8 & 9）
+        report("write", 0, total_bytes, f"开始发送 {total_blocks} 块数据")
         sent_bytes = 0
         for blk_idx in range(total_blocks):
             if cancel_check and cancel_check():
@@ -326,11 +342,12 @@ class G3Flasher:
             hdr_frame = build_g3_block_header(blk_idx, total_blocks, block_1024, v2_mode=v2_mode)
 
             # 发块头
-            self.tx.write_report(hdr_frame)
+            block_label = f"G3 第 {blk_idx + 1}/{total_blocks} 块"
+            _send_report(self.tx, hdr_frame, f"{block_label} 块头")
             # 连发 16 包 65B 数据报告
             for sub in range(16):
                 pkt = b"\x00" + block_1024[sub * 64 : (sub + 1) * 64]
-                self.tx.write_report(pkt)
+                _send_report(self.tx, pkt, f"{block_label} 分片 {sub + 1}/16")
 
             # 等该块 ACK
             self._wait_ack(

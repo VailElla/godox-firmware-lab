@@ -144,6 +144,8 @@
     flasher: {
       bound: false,
       scanning: false,
+      starting: false,
+      scanWarnings: [],
       watchUsb: true,
       autoFlash: false,
       watchTimer: null,
@@ -3867,7 +3869,7 @@
 
   function flasherIsJobActive() {
     var j = state.flasher.job;
-    return !!(j && (j.status === 'running' || j.status === 'queued'));
+    return !!state.flasher.starting || !!(j && (j.status === 'running' || j.status === 'queued'));
   }
 
   function isFlasherUnifiedReady() {
@@ -4070,6 +4072,17 @@
         toast('info', '已取消本次自动开刷', '可点击设备卡中的按钮手动刷入，或重新插拔数据线。');
       });
     }
+  }
+
+  function pauseAutoFlash() {
+    cancelFlasherCountdown(false);
+    if (!state.flasher.autoFlash) return;
+    state.flasher.autoFlash = false;
+    var toggle = $('fl-opt-autoflash');
+    if (toggle) toggle.checked = false;
+    saveFlasherPrefs();
+    updateFlasherWatchPill();
+    toast('warning', '自动刷写已暂停', '请先检查连接和任务记录。如需继续，请重新勾选自动刷写。');
   }
 
   function evaluateAutoFlash() {
@@ -4839,6 +4852,7 @@
     }).then(function (res) {
       var devs = (res && res.devices) || [];
       state.flasher.devices = devs;
+      state.flasher.scanWarnings = res.scan_warnings || [];
 
       // 设备拔出后自动解除本次插入的防复刷/跳过锁定
       var presentHw = {};
@@ -4854,7 +4868,8 @@
       renderFlasherDevices();
       renderFlasherQueue();
       renderFlasherCompatibility();
-      evaluateAutoFlash();
+      if (res.busy) cancelFlasherCountdown(false);
+      else evaluateAutoFlash();
       if (showToast) {
         toast(
           devs.length ? 'success' : 'info',
@@ -4865,6 +4880,7 @@
         );
       }
     }).catch(function (err) {
+      cancelFlasherCountdown(false);
       if (showToast) toast('error', '扫描失败', err.message || '');
     }).then(function () {
       state.flasher.scanning = false;
@@ -4880,11 +4896,14 @@
     if (countEl) countEl.textContent = devs.length + ' 台';
     if (!listEl) return;
 
+    var warnings = (state.flasher.scanWarnings || []).map(function (msg) {
+      return '<div class="fl-dev-drv is-warn">' + esc(msg) + '</div>';
+    }).join('');
     if (!devs.length) {
-      listEl.innerHTML =
+      listEl.innerHTML = warnings +
         '<div class="syn-empty">' +
           '<strong>等待 USB 接入</strong>' +
-          '<span>将闪光灯或引闪器进入升级模式连接电脑，将自动识别并匹配对应固件</span>' +
+          '<span>请确认设备处于升级模式，用数据线连接固件升级口。未开始刷写时可翻转 USB-C 插头或换 USB-A 转 C 数据线。</span>' +
         '</div>';
       return;
     }
@@ -4893,7 +4912,7 @@
     var running = flasherIsJobActive();
     var flashedMap = state.flasher.flashedHwKeys || {};
 
-    listEl.innerHTML = devs.map(function (d) {
+    listEl.innerHTML = warnings + devs.map(function (d) {
       var sel = d.id === state.flasher.selectedDeviceId;
       var protoCls = d.protocol === 'G2' ? 'is-g2' : d.protocol === 'G3' ? 'is-g3' : '';
       var protoLabel = d.protocol === 'G3' ? (d.g3_v2 ? 'G3 V2.0' : 'G3 Legacy') : d.protocol;
@@ -5463,31 +5482,29 @@
     if (btnStart) btnStart.disabled = true;
     var startLbl = $('fl-start-label');
     if (startLbl) startLbl.textContent = '实时复核硬件并准备固件…';
+    state.flasher.starting = true;
     apiPost('/api/flasher/direct-flash', body).then(function (res) {
+      state.flasher.starting = false;
       state.flasher.token = res.token || '';
       state.flasher.firmware = res.firmware || null;
-      state.flasher.job = res.job;
       state.flasher.activeFlashTarget = {
         deviceId: res.device_id || devId,
         usbId: usbId,
         hwKey: res.usb_hardware_key || ''
       };
-      updateFlasherWatchPill();
-      renderFlasherJob();
-      renderFlasherDevices();
-      renderFlasherCompatibility();
-      flasherSchedulePoll();
+      flasherApplyJob(res.job);
       if (res.fetched && res.fetched.length) {
         loadDevices().catch(function () {});
       }
     }).catch(function (err) {
-      toast('error', '已拦截 · 无法启动直刷', err.message || '');
-      flasherScanDevices(false, null, true);
-      renderFlasherCompatibility();
+      state.flasher.starting = false;
+      pauseAutoFlash();
+      flasherStartError(err);
     });
   }
 
   function flasherStartJob(userConfirmed) {
+    if (flasherIsJobActive()) return;
     if (state.flasher.sourceMode === 'direct') {
       var resTarget = resolveDirectPrimaryTarget();
       if (resTarget.kind === 'mismatch') {
@@ -5535,68 +5552,101 @@
       dry_run: dryRun,
       force: !!($('fl-opt-force') && $('fl-opt-force').checked)
     };
+    state.flasher.starting = true;
     apiPost('/api/flasher/start', body).then(function (res) {
-      state.flasher.job = res.job;
+      state.flasher.starting = false;
       state.flasher.activeFlashTarget = null;
-      updateFlasherWatchPill();
-      renderFlasherJob();
-      renderFlasherCompatibility();
-      flasherSchedulePoll();
+      flasherApplyJob(res.job);
     }).catch(function (err) {
-      toast('error', '已拦截 · 无法启动刷写', err.message || '');
-      flasherScanDevices(false, null, true);
+      state.flasher.starting = false;
+      pauseAutoFlash();
+      flasherStartError(err);
     });
   }
 
-  function flasherSchedulePoll() {
+  function flasherStartError(err) {
+    if (err.network) {
+      toast('warning', '无法确认任务是否启动', '请勿拔线或重复提交，先检查本地服务和设备状态。');
+    } else {
+      toast('error', '无法启动刷写', err.message || '');
+      flasherScanDevices(false, null, true);
+    }
+    renderFlasherCompatibility();
+  }
+
+  function flasherApplyJob(job) {
+    var first = !state.flasher.job || state.flasher.job.job_id !== job.job_id;
+    state.flasher.job = job;
+    renderFlasherJob();
+    if (job.status === 'running' || job.status === 'queued') {
+      if (first) {
+        updateFlasherWatchPill();
+        renderFlasherDevices();
+        renderFlasherCompatibility();
+      }
+      flasherSchedulePoll();
+    } else {
+      updateFlasherWatchPill();
+      var target = state.flasher.activeFlashTarget;
+      var isDry = !!(job.result && job.result.dry_run);
+      if (job.status === 'done') {
+        if (!isDry && target) {
+          if (target.deviceId && state.flasher.done.indexOf(target.deviceId) === -1) {
+            state.flasher.done.push(target.deviceId);
+          }
+          if (target.hwKey) {
+            state.flasher.flashedHwKeys[target.hwKey] = target.deviceId || 'done';
+          }
+          renderFlasherQueue();
+        }
+        var tDev = target && target.deviceId ? deviceById(target.deviceId) : null;
+        var tName = (tDev && (tDev.model || tDev.name)) || (target && target.deviceId) || '';
+        toast(
+          'success',
+          tName ? (tName + ' 刷写完成') : '刷写完成',
+          isDry ? '演练通过（未写入硬件）' : '请拔线重启设备，并直接接入下一台待刷设备'
+        );
+        renderFlasherDevices();
+        renderFlasherCompatibility();
+        if (!isDry) {
+          setTimeout(function () { flasherScanDevices(false, null, true); }, 650);
+        }
+      } else {
+        pauseAutoFlash();
+        renderFlasherDevices();
+        renderFlasherCompatibility();
+        if (job.status === 'error') {
+          toast('error', '刷写失败', job.error || '');
+        }
+      }
+    }
+  }
+
+  function flasherSchedulePoll(failures) {
+    failures = failures || 0;
     if (state.flasher.pollTimer) clearTimeout(state.flasher.pollTimer);
     var job = state.flasher.job;
     if (!job || (job.status !== 'running' && job.status !== 'queued')) return;
     state.flasher.pollTimer = setTimeout(function () {
       apiGet('/api/flasher/status/' + encodeURIComponent(job.job_id)).then(function (res) {
-        state.flasher.job = res.job;
-        renderFlasherJob();
-        if (res.job.status === 'running' || res.job.status === 'queued') {
-          flasherSchedulePoll();
-        } else {
-          updateFlasherWatchPill();
-          var target = state.flasher.activeFlashTarget;
-          var isDry = !!(res.job.result && res.job.result.dry_run);
-          if (res.job.status === 'done') {
-            if (!isDry && target) {
-              if (target.deviceId && state.flasher.done.indexOf(target.deviceId) === -1) {
-                state.flasher.done.push(target.deviceId);
-              }
-              if (target.hwKey) {
-                state.flasher.flashedHwKeys[target.hwKey] = target.deviceId || 'done';
-              }
-              renderFlasherQueue();
-            }
-            var tDev = target && target.deviceId ? deviceById(target.deviceId) : null;
-            var tName = (tDev && (tDev.model || tDev.name)) || (target && target.deviceId) || '';
-            toast(
-              'success',
-              tName ? (tName + ' 刷写完成') : '刷写完成',
-              isDry ? '演练通过（未写入硬件）' : '请拔线重启设备，并直接接入下一台待刷设备'
-            );
-            renderFlasherDevices();
-            renderFlasherCompatibility();
-            if (!isDry) {
-              setTimeout(function () { flasherScanDevices(false, null, true); }, 650);
-            }
-          } else {
-            renderFlasherDevices();
-            renderFlasherCompatibility();
-            if (res.job.status === 'error') {
-              toast('error', '刷写失败', res.job.error || '');
-            }
-          }
+        if (state.flasher.job !== job) return;
+        if (res && res.job) flasherApplyJob(res.job);
+        else flasherSchedulePoll(failures + 1);
+      }, function (err) {
+        if (state.flasher.job !== job) return;
+        if (err && err.status === 404) {
+          flasherApplyJob(Object.assign({}, job, {
+            status: 'error', error: '服务端已找不到此任务，刷写结果未知。请先核实设备状态。'
+          }));
+          return;
         }
-      }).catch(function () {
-        updateFlasherWatchPill();
-        renderFlasherCompatibility();
+        // HTTP 中断不代表 USB 写入失败。仅重查同一个任务，绝不再次提交刷写请求。
+        if (!failures) {
+          toast('warning', '任务状态暂时不可用', '正在重新查询进度，请勿断开 USB。');
+        }
+        flasherSchedulePoll(failures + 1);
       });
-    }, 240);
+    }, failures ? Math.min(5000, 500 * failures) : 240);
   }
 
   function flasherCancelJob() {

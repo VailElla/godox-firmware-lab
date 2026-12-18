@@ -35,6 +35,7 @@ class FlashProgress:
     percent: float = 0.0
     message: str = ""
     elapsed_sec: float = 0.0
+    failed_stage: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -44,6 +45,7 @@ class FlashProgress:
             "percent": round(self.percent, 1),
             "message": self.message,
             "elapsed_sec": round(self.elapsed_sec, 2),
+            "failed_stage": self.failed_stage,
         }
 
 
@@ -82,24 +84,21 @@ def flash_firmware(
 ) -> dict[str, Any]:
     """统一刷写入口：自动执行兼容性预检并按协议分派给 G1 / G2 / G3 引擎。"""
     t0 = time.monotonic()
+    last = FlashProgress(stage="open", total_bytes=fw.payload_size, message="打开 USB 设备")
 
     def emit_log(msg: str) -> None:
         if log_cb:
             log_cb(msg)
 
     def emit_progress(stage: str, done: int, total: int, msg: str) -> None:
-        pct = _compute_percent(stage, done, total)
+        nonlocal last
+        last = FlashProgress(
+            stage=stage, done_bytes=done, total_bytes=total,
+            percent=_compute_percent(stage, done, total), message=msg,
+            elapsed_sec=time.monotonic() - t0,
+        )
         if progress_cb:
-            progress_cb(
-                FlashProgress(
-                    stage=stage,
-                    done_bytes=done,
-                    total_bytes=total,
-                    percent=pct,
-                    message=msg,
-                    elapsed_sec=time.monotonic() - t0,
-                )
-            )
+            progress_cb(last)
         if stage in ("init", "erase", "reset", "done", "error", "cancelled"):
             emit_log(msg)
 
@@ -133,8 +132,10 @@ def flash_firmware(
 
     # 3. 打开底层传输（若外部已传入 Mock 传输则直接复用且不代为关闭）
     owned_tx = transport is None
-    tx = transport if transport is not None else open_device_transport(dev)
+    tx = transport
     try:
+        if tx is None:
+            tx = open_device_transport(dev)
         if fw.protocol == "G1":
             if not isinstance(tx, DfuControlTransport):
                 raise TransportError("G1 协议需要 USB DFU Control 传输通道")
@@ -173,10 +174,23 @@ def flash_firmware(
             "elapsed_sec": round(time.monotonic() - t0, 2),
         }
     except Exception as exc:
-        emit_progress("error", 0, fw.payload_size, f"刷写失败: {exc}")
+        # 只统计已确认的数据。擦除阶段的计数是扇区数，不能当成已写字节。
+        elapsed = time.monotonic() - t0
+        done = last.done_bytes if last.stage in ("write", "verify", "reset") else 0
+        stage_name = {"open": "打开设备", "init": "初始化", "erase": "擦除",
+                      "write": "写入", "verify": "回读", "reset": "复位"}.get(last.stage, last.stage)
+        message = f"{fw.protocol} {stage_name}阶段（累计 {elapsed:.2f}s）：{exc}"
+        if last.stage in ("write", "verify"):
+            message += f"；本阶段已确认 {done}/{fw.payload_size} 字节"
+        if progress_cb:
+            progress_cb(FlashProgress(
+                stage="error", failed_stage=last.stage, done_bytes=done, total_bytes=fw.payload_size,
+                percent=last.percent, message=message, elapsed_sec=elapsed,
+            ))
+        emit_log(message)
         raise
     finally:
-        if owned_tx:
+        if owned_tx and tx is not None:
             tx.close()
 
 
@@ -215,9 +229,22 @@ class FlasherManager:
         self._lock = threading.Lock()
         self._jobs: dict[str, FlashJob] = {}
         self._active_job_id: str | None = None
+        self._last_scan: list[DeviceInfo] = []
+        self.scan_warnings: list[str] = []
 
-    def list_devices(self, *, probe_g3: bool = True, force_probe: bool = False) -> list[DeviceInfo]:
-        return scan_devices(probe_g3=probe_g3, force_probe=force_probe)
+    def list_devices(self, *, probe_g3: bool = True, force_probe: bool = False,
+                     allow_cached: bool = True) -> list[DeviceInfo]:
+        # 扫描和任务启动共用锁，防止另一个浏览器标签页在传输中抢读 HID 应答。
+        with self._lock:
+            if self._active_job_id:
+                if not allow_cached:
+                    raise RuntimeError("正在刷写，请等待当前任务结束后再启动新任务")
+                return list(self._last_scan)
+            warnings: list[str] = []
+            devices = scan_devices(probe_g3=probe_g3, force_probe=force_probe, diagnostics=warnings)
+            self._last_scan = list(devices)
+            self.scan_warnings = warnings
+            return devices
 
     def inspect_bytes(self, data: bytes, filename: str) -> FirmwareInfo:
         return inspect_firmware(data, filename=filename)
@@ -290,9 +317,10 @@ class FlasherManager:
                     job.status = "done"
             except Exception as exc:
                 with self._lock:
-                    job.error = str(exc)
+                    job.error = job.progress.message if job.progress.stage == "error" else str(exc)
                     job.status = "cancelled" if job._cancel_event.is_set() else "error"
-                    job.logs.append(f"[{time.strftime('%H:%M:%S')}] [错误] {exc}")
+                    if job.progress.stage != "error":
+                        job.logs.append(f"[{time.strftime('%H:%M:%S')}] [错误] {exc}")
             finally:
                 with self._lock:
                     if self._active_job_id == job.job_id:

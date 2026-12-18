@@ -1173,6 +1173,12 @@ class Handler(BaseHTTPRequestHandler):
         mgr = self.server.get_flasher_manager()  # type: ignore[attr-defined]
         builds_dir = self.server.builds_dir  # type: ignore[attr-defined]
 
+        def scan_for_flash():
+            try:
+                return mgr.list_devices(probe_g3=True, force_probe=True, allow_cached=False)
+            except RuntimeError as exc:
+                raise ApiError(str(exc), status=409) from exc
+
         if method == "GET" and path == "/api/flasher/devices":
             probe_q = (query.get("probe") or ["1"])[0]
             probe_g3 = probe_q not in ("0", "false", "False")
@@ -1181,6 +1187,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({
                 "ok": True,
                 "devices": [d.to_dict() for d in devs],
+                "scan_warnings": mgr.scan_warnings,
             })
             return
 
@@ -1218,6 +1225,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "busy": busy,
                 "devices": enriched,
+                "scan_warnings": mgr.scan_warnings,
             })
             return
 
@@ -1331,7 +1339,7 @@ class Handler(BaseHTTPRequestHandler):
                 devs = self.server.get_remembered_flasher_devices()  # type: ignore[attr-defined]
             else:
                 # 实机刷写前强制实时重新探测 USB（禁用陈旧缓存，杜绝换线错刷与 V2.0 误降级）
-                devs = mgr.list_devices(probe_g3=True, force_probe=True)
+                devs = scan_for_flash()
                 self.server.remember_flasher_devices(devs)  # type: ignore[attr-defined]
 
             target_dev = next((d for d in devs if d.id == usb_dev_id), None) if usb_dev_id else None
@@ -1416,7 +1424,7 @@ class Handler(BaseHTTPRequestHandler):
             if dry_run:
                 devs_now = self.server.get_remembered_flasher_devices()  # type: ignore[attr-defined]
             else:
-                devs_now = mgr.list_devices(probe_g3=True, force_probe=True)
+                devs_now = scan_for_flash()
                 self.server.remember_flasher_devices(devs_now)  # type: ignore[attr-defined]
 
             # 若未显式指定 device_id：仅允许硬件自报唯一核验 (hardware_exact) 或已显式人工确认的 queue_exact

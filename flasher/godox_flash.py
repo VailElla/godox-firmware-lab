@@ -32,13 +32,16 @@ from flasher.usb_transport import DeviceInfo, scan_devices  # noqa: E402
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
-    devices = scan_devices(probe_g3=not args.no_probe)
+    warnings: list[str] = []
+    devices = scan_devices(probe_g3=not args.no_probe, diagnostics=warnings)
+    for warning in warnings:
+        print(f"[注意] {warning}", file=sys.stderr)
     if args.json:
         print(json.dumps([d.to_dict() for d in devices], ensure_ascii=False, indent=2))
         return 0
     if not devices:
         print("未检测到任何处于升级模式的 Godox G1 / G2 / G3 设备。")
-        print("提示：请确认设备已按说明书进入升级模式并通过数据线直连电脑。")
+        print("请确认设备已进入升级模式，并使用支持数据传输的线连接升级口。未开始刷写时可尝试翻转 USB-C 插头或换 USB-A 转 C 数据线。")
         return 1
     print(f"检测到 {len(devices)} 台神牛刷机设备：")
     for d in devices:
