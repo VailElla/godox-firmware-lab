@@ -163,17 +163,18 @@ def _safe_target_path(image_path: str, expected_filename: str = "") -> str:
     if not image_path or ".." in image_path.replace("\\", "/").split("/"):
         raise ValueError("非法的固件路径: %r" % image_path)
     joined = image_path if os.path.isabs(image_path) else os.path.join(REPO, image_path)
-    abs_dst = os.path.realpath(os.path.normpath(joined))
+    # 读取会跟随最后一层链接，原子替换则写入链接本身所在的目录。两处都要检查。
+    dst = os.path.join(os.path.realpath(os.path.dirname(joined)), os.path.basename(joined))
     abs_repo = os.path.realpath(REPO)
     abs_devices = os.path.realpath(os.path.join(REPO, "devices"))
-    if os.path.commonpath([abs_repo, abs_dst]) != abs_repo:
-        raise ValueError("固件目标路径越界仓库目录: %s" % image_path)
-    if os.path.commonpath([abs_devices, abs_dst]) != abs_devices:
-        raise ValueError("固件目标路径必须位于 devices/ 下: %s" % image_path)
-    if expected_filename and os.path.basename(abs_dst) != expected_filename:
-        raise ValueError("固件文件名与预期不一致: %s != %s" % (os.path.basename(abs_dst), expected_filename))
-    # 校验时解析全部链接，替换时只解析父目录，避免改写最后一层链接指向的另一份镜像。
-    return os.path.join(os.path.realpath(os.path.dirname(joined)), os.path.basename(joined))
+    for path in (dst, os.path.realpath(dst)):
+        if os.path.commonpath([abs_repo, path]) != abs_repo:
+            raise ValueError("固件目标路径越界仓库目录: %s" % image_path)
+        if os.path.commonpath([abs_devices, path]) != abs_devices:
+            raise ValueError("固件目标路径必须位于 devices/ 下: %s" % image_path)
+    if expected_filename and os.path.basename(dst) != expected_filename:
+        raise ValueError("固件文件名与预期不一致: %s != %s" % (os.path.basename(dst), expected_filename))
+    return dst
 
 
 def _sha256_hex(data: bytes) -> str:

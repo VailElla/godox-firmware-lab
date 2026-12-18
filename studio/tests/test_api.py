@@ -133,6 +133,46 @@ class ExportValidationTest(unittest.TestCase):
             self.assertEqual(studio_server.g3_container.verify(data)["name"], name)
             self.assertEqual(data, (self.root / name).read_bytes())
 
+    def test_g1_g2_and_builtin_images_keep_their_original_format(self):
+        import keypatch as cli
+        mobile_path = os.path.join(REPO, "android_trigger", "app", "src", "main", "python")
+        with mock.patch.object(sys, "path", [mobile_path, *sys.path]):
+            import mobile_studio_api as mobile
+
+        for ext in (".dfu", ".fri", ".bin"):
+            with self.subTest(ext=ext):
+                self.info.update(out_name="Test_{key:04X}" + ext, container_builtin=ext == ".bin")
+                build = studio_server.api_generate(self.payload, str(self.root))
+                entry, = build["files"]
+                self.assertEqual(entry["extra_files"], [])
+                self.assertTrue(entry["warnings"])
+                with mock.patch.object(cli, "_load", return_value=self.mod):
+                    _, dst = cli._patch_one("test", "6B21", str(self.root), True, quiet=True, do_container=True)
+                self.assertFalse((self.root / "Test_6B21_container.bin").exists())
+                with mock.patch.object(mobile, "_load_device", return_value=self.mod):
+                    result = mobile.generate_firmware("test", bytes(64), 0x6B21, make_container=True)
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["filename"], Path(dst).name)
+                self.assertEqual(result["bytes"], Path(dst).read_bytes())
+
+    def test_selftest_rejects_empty_checks_for_default_and_variant(self):
+        import selftest
+
+        self.mod.apply = lambda raw, key, options=None: (b"x" * len(raw), [])
+        for empty_variant in (False, True):
+            self.mod.verify = lambda raw, key, options=None: (
+                [] if options["low"] == empty_variant else [(True, "OK")])
+            dst = self.root / str(empty_variant)
+            with mock.patch.object(selftest.devs, "load", return_value=self.mod), \
+                    mock.patch.object(selftest, "lead_cross_check", return_value=[]), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as log:
+                code = selftest.main(["--strict", "--test-options", "--device", "ad200",
+                                      "--key", "6B21", "--out", str(dst)])
+            self.assertEqual(code, 1, log.getvalue())
+            self.assertIn("未返回验证结果", log.getvalue())
+            self.assertEqual([p.name for p in dst.iterdir()],
+                             ["Test_6B21.bin" if empty_variant else "Test_6B21_8192.bin"])
+
     def test_failed_or_empty_verification_does_not_publish(self):
         import keypatch as cli
 
@@ -178,6 +218,24 @@ class ExportValidationTest(unittest.TestCase):
             self.assertEqual(fetcher.get_sources()["test"]["version"], "2")
 
     @unittest.skipIf(os.name == "nt", "Windows 创建符号链接需要额外权限")
+    def test_fetch_checks_both_the_read_and_replacement_paths(self):
+        fetcher = studio_server.fw_fetcher
+        devices = self.root / "devices"
+        devices.mkdir()
+        original = devices / "stock.bin"
+        original.write_bytes(b"original")
+        with mock.patch.object(fetcher, "REPO", str(self.root)):
+            local = devices / "image.bin"
+            local.symlink_to(original)
+            self.assertEqual(Path(fetcher._safe_target_path(str(local), "image.bin")), local.resolve().parent / local.name)
+            outside = self.root / "other.bin"
+            outside.symlink_to(original)
+            external = devices / "external.bin"
+            external.symlink_to(self.root / "original.bin")
+            for invalid in (outside, external):
+                with self.assertRaises(ValueError):
+                    fetcher._safe_target_path(str(invalid))
+
     def test_upload_preserves_link_target_and_failed_replace_preserves_mode(self):
         original = Path(self.info["image"])
         original.chmod(0o444)
@@ -455,11 +513,32 @@ class StudioApiTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(raw.endswith(bytes.fromhex("aa55669977882233")))
 
+    def test_dry_run_never_substitutes_a_virtual_device_for_an_ambiguous_or_missing_target(self):
+        from flasher.usb_transport import DeviceInfo
+        from flasher.firmware_probe import inspect_firmware
+
+        fw = inspect_firmware(bytes(256), filename="example.bin")
+        token = self.httpd.store_flasher_firmware(fw, "test")
+        devs = [DeviceInfo(name, "G3", 0x0483, 0x572B, "mock", "mock://" + name, name)
+                for name in ("left", "right")]
+        with mock.patch.object(self.httpd, "get_remembered_flasher_devices", return_value=devs):
+            for params, expected in (({}, 409), ({"usb_device_id": "gone"}, 400)):
+                status, parsed, _, _ = jrequest(self.port, "/api/flasher/start", "POST",
+                                                {"token": token, "dry_run": True, **params})
+                self.assertEqual(status, expected, parsed)
+            for field in ("force", "user_confirmed_model"):
+                status, parsed, _, _ = jrequest(self.port, "/api/flasher/start", "POST",
+                                                {"token": token, "dry_run": True, field: "false"})
+                self.assertEqual(status, 400, parsed)
+                self.assertIn(field, parsed["error"])
+
     def test_malformed_options_return_400_before_fetch_or_flash(self):
         for route, params in (
             ("/api/generate", {"devices": ["ad200"], "options": {"ad200": []}}),
             ("/api/flasher/direct-flash", {"device_id": "ad200", "options": 3}),
             ("/api/flasher/direct-flash", {"device_id": "ad200", "unified_config": "bad"}),
+            ("/api/flasher/direct-flash", {"device_id": "ad200", "unified_config": {"max_power": "bad"}}),
+            ("/api/flasher/direct-flash", {"device_id": "ad200", "unified_config": {"anti_replay": "false"}}),
         ):
             with self.subTest(route=route, params=params):
                 status, parsed, _, _ = jrequest(self.port, route, "POST", {

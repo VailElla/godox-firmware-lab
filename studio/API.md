@@ -101,7 +101,7 @@ sha256 与原厂不符（HTTP 400）：
 | `key` | 同 validate 的文本（十六进制 / 十进制 / 口令） |
 | `devices` | 要生成的设备 id 数组，至少 1 个 |
 | `verify` | 是否执行离线验证（Unicorn 调用级 + 静态检查），默认 `true` |
-| `container` | 是否额外打包 G3 V2.0 备用容器，默认 `false`。已含容器的镜像不会重复封装 |
+| `container` | 是否额外打包 G3 V2.0 备用容器，默认 `false`。仅对 G3 裸 `.bin` 生效，已含容器的镜像及 G1 `.fri`、G2 `.dfu` 保留原格式 |
 | `options` | 按所选设备 ID 分组的 JSON 对象。每个值也是对象，例如 `{"x3pros":{"min_power":"stock"}}`。参数错误返回 HTTP 400 |
 | `auto_fetch` | 缺少原厂文件时是否自动拉取，默认 `true` |
 

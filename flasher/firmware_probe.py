@@ -653,7 +653,7 @@ def check_compatibility(
         dev_id = (getattr(dev, "g3_device_id", "") or "").strip()
 
         if dev_is_v2:
-            if not dev_id and not force:
+            if not dev_id:
                 reasons.append("G3 V2.0 设备未返回有效型号 ID，请重新扫描设备")
             elif expected_g3_v2 is False and not force:
                 reasons.append(

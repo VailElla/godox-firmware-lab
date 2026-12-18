@@ -623,6 +623,39 @@ def _apply_patch(mod, src: bytes, key: int, options: dict | None, ar_secret: str
     return patched, log, norm
 
 
+def _select_flash_target(devices, usb_id: str, protocol: str):
+    """仅在未指定目标且无同协议设备时允许上层构造虚拟设备。"""
+    if usb_id:
+        target = next((d for d in devices if d.id == usb_id), None)
+        if target is None:
+            raise ApiError("未检测到指定的 USB 设备，请重新扫描并选择目标设备")
+        return target
+    matched = [d for d in devices if d.protocol == protocol]
+    if len(matched) > 1:
+        raise ApiError(f"当前同时连接了 {len(matched)} 台 {protocol} USB 设备，请明确选定目标设备", status=409)
+    return matched[0] if matched else None
+
+
+def _validate_flash_flags(body: dict) -> None:
+    # 字符串 "false" 在 Python 中为真，不能把它当作用户已确认型号或已开启强制刷写。
+    for name in ("force", "user_confirmed_model", "verify", "dry_run"):
+        if name in body and not isinstance(body[name], bool):
+            raise ApiError(f"{name} 必须是 JSON 布尔值")
+
+
+def _validate_unified_config(cfg: dict) -> None:
+    for name in ("power_ext", "anti_replay", "touch_ui", "led_suite", "usb_trigger"):
+        if name in cfg and not isinstance(cfg[name], bool):
+            raise ApiError(f"unified_config.{name} 必须是 JSON 布尔值")
+    for name, allowed in (
+        ("min_power", ("stock", "512", "1024", "2048", "4096", "8192")),
+        ("max_power", ("stock", "1.1", "1.3")),
+        ("tx_id", ("0", "1", "2", "3")),
+    ):
+        if name in cfg and str(cfg[name]).strip().lower() not in allowed:
+            raise ApiError(f"unified_config.{name} 取值非法，可选值为 {', '.join(allowed)}")
+
+
 def api_generate(payload: dict, builds_dir: str) -> dict:
     key = _parse_key(payload.get("key"))
     ar_secret = antireplay.normalize_ar_secret(payload.get("ar_secret"))
@@ -729,10 +762,8 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
                         raise ApiError(err_msg, device=device_id, verify=verify_results)
 
                 common.write_file(os.path.join(build_dir, fname), patched)
-                if want_container and info.get("container_builtin"):
-                    # 该设备原厂固件本身就是 G3 V2.0 容器（如 X2T-C）：apply() 已就地
-                    # 重算 MD5，再包一层会把容器 footer 当 payload 刷进 Flash，必须跳过。
-                    warnings.append("固件本身即 G3 V2.0 容器，已内嵌容器信息（无需再打包容器）")
+                if want_container and cname is None:
+                    warnings.append("仅 G3 裸 .bin 固件需要备用容器，已保留原格式")
                 elif want_container:
                     cdata = g3_container.build(patched, cname)
                     common.write_file(os.path.join(build_dir, cname), cdata)
@@ -1290,12 +1321,13 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 raise ApiError("缺少固件标识（token 或 build_id + filename）")
 
-            verify = bool(body.get("verify", False))
-            force = bool(body.get("force", False))
-            dry_run = bool(body.get("dry_run", False))
+            _validate_flash_flags(body)
+            verify = body.get("verify", False)
+            force = body.get("force", False)
+            dry_run = body.get("dry_run", False)
             usb_dev_id = (body.get("usb_device_id") or "").strip()
             expected_hw_key = (body.get("expected_hardware_key") or "").strip()
-            user_confirmed = bool(body.get("user_confirmed_model", False))
+            user_confirmed = body.get("user_confirmed_model", False)
 
             if dry_run:
                 devs = self.server.get_remembered_flasher_devices()  # type: ignore[attr-defined]
@@ -1304,11 +1336,7 @@ class Handler(BaseHTTPRequestHandler):
                 devs = mgr.list_devices(probe_g3=True, force_probe=True)
                 self.server.remember_flasher_devices(devs)  # type: ignore[attr-defined]
 
-            target_dev = next((d for d in devs if d.id == usb_dev_id), None) if usb_dev_id else None
-            if target_dev is None and not usb_dev_id:
-                matched = [d for d in devs if d.protocol == fw.protocol]
-                if len(matched) == 1:
-                    target_dev = matched[0]
+            target_dev = _select_flash_target(devs, usb_dev_id, fw.protocol)
             if target_dev is None:
                 if dry_run:
                     target_dev = DeviceInfo(
@@ -1367,18 +1395,21 @@ class Handler(BaseHTTPRequestHandler):
             if mode not in ("patch", "stock"):
                 raise ApiError("mode 必须为 patch 或 stock")
 
-            verify = bool(body.get("verify", False))
-            force = bool(body.get("force", False))
-            dry_run = bool(body.get("dry_run", False))
+            _validate_flash_flags(body)
+            verify = body.get("verify", False)
+            force = body.get("force", False)
+            dry_run = body.get("dry_run", False)
             auto_fetch = True if body.get("auto_fetch", True) is None else bool(body.get("auto_fetch", True))
             usb_dev_id = (body.get("usb_device_id") or "").strip()
             expected_hw_key = (body.get("expected_hardware_key") or "").strip()
-            user_confirmed = bool(body.get("user_confirmed_model", False))
+            user_confirmed = body.get("user_confirmed_model", False)
             explicit_opts = body.get("options")
             unified_cfg = body.get("unified_config")
             for name, value in (("options", explicit_opts), ("unified_config", unified_cfg)):
                 if value is not None and not isinstance(value, dict):
                     raise ApiError(f"{name} 必须是 JSON 对象")
+            if unified_cfg:
+                _validate_unified_config(unified_cfg)
             queue_ids = [str(x) for x in (body.get("queue") or []) if x]
             done_ids = [str(x) for x in (body.get("done") or []) if x]
 
@@ -1478,17 +1509,7 @@ class Handler(BaseHTTPRequestHandler):
             # 同步缓存一份 token 以便用户刷完需要打包 V2.0 容器或复刷
             token = self.server.store_flasher_firmware(fw, f"direct:{device_id}:{mode}")  # type: ignore[attr-defined]
 
-            target_dev = next((d for d in devs_now if d.id == usb_dev_id), None) if usb_dev_id else None
-            if target_dev is None and not usb_dev_id:
-                matched = [d for d in devs_now if d.protocol == fw.protocol]
-                if len(matched) == 1:
-                    target_dev = matched[0]
-                elif len(matched) > 1 and not dry_run:
-                    raise ApiError(
-                        f"当前同时连接了 {len(matched)} 台 {fw.protocol} USB 设备，请在左侧明确选定目标设备防误刷！",
-                        status=409,
-                    )
-
+            target_dev = _select_flash_target(devs_now, usb_dev_id, fw.protocol)
             if target_dev is None:
                 if dry_run:
                     target_dev = DeviceInfo(

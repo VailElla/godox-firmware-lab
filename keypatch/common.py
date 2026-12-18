@@ -316,7 +316,7 @@ def format_out_name(template: str, key: int, device_info: dict | None = None,
 
 
 def format_output_names(info: dict, key: int, opts: dict | None = None,
-                        ar_fingerprint: str = "") -> tuple[str, str]:
+                        ar_fingerprint: str = "") -> tuple[str, str | None]:
     """CLI、Studio 与移动端共用的镜像和备用容器文件名，选项和 AR 指纹各追加一次。"""
     def render(template: str) -> str:
         name = os.path.basename(format_out_name(template, key, info, opts))
@@ -326,6 +326,9 @@ def format_output_names(info: dict, key: int, opts: dict | None = None,
         return f"{stem}_s{ar_fingerprint}{ext or '.bin'}"
 
     name = render(info.get("out_name") or "%s_key{key:04X}.bin" % info["id"])
+    # G1 / G2 使用各自的封装，不能再追加 G3 的尾部。
+    if not name.lower().endswith(".bin") or info.get("container_builtin"):
+        return name, None
     if info.get("container_name"):
         return name, render(info["container_name"])
     stem, ext = os.path.splitext(name)

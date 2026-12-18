@@ -207,8 +207,8 @@ def generate_firmware(
     out_fname = fname
     warning = ""
     if make_container:
-        if info.get("container_builtin"):
-            warning = "固件本身已是 G3 V2.0 容器（已自动重算容器 MD5，无需重复封装）"
+        if cname is None:
+            warning = "仅 G3 裸 .bin 固件需要备用容器，已保留原格式"
         else:
             out_bytes = g3_container.build(out_bytes, cname)
             out_fname = cname

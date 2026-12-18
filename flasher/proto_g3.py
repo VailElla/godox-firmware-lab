@@ -242,7 +242,7 @@ class G3Flasher:
                 f"硬件实时复核失败：预期为 G3 V2.0 设备 ('{expected_id or '未知'}')，"
                 "但开刷前 A0 握手未收到 V2.0 响应。已拒绝降级按 Legacy 写入以防变砖，请重新插拔数据线！"
             )
-        if live_v2 and not live_id and (expected_id or not force):
+        if live_v2 and not live_id:
             raise G3ProtocolError("G3 V2.0 实时握手未返回有效型号 ID，已中止刷写，请重新扫描设备。")
         if live_v2 and expected_id and live_id.lower() != expected_id.lower():
             raise G3ProtocolError(

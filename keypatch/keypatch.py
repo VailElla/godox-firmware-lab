@@ -192,12 +192,9 @@ def _patch_one(device_id: str, key_text: str, out_dir: str,
         print("   输出     : %s  (%d 字节, sha256 %s)"
               % (_rel(dst), len(patched), common.sha256_hex(patched)[:16] + "…"))
     if do_container:
-        if info.get("container_builtin"):
-            # 该设备的原厂文件本身就是 G3 V2.0 容器（如 X2T-C）：apply() 已就地重算 MD5，
-            # 再包一层会把容器 footer 当 payload 刷进 Flash，所以明确跳过。
+        if cname is None:
             if not quiet:
-                print("   容器备用 : 跳过（%s 的固件本身已是 G3 V2.0 容器，"
-                      "apply() 已重算 MD5，无需二次打包）" % device_id)
+                print("   容器备用 : 跳过（仅适用于 G3 裸 .bin 固件）")
         else:
             # G3 V2.0 容器备用件（仅少数 V2.0/A1 设备需要；内嵌文件名必须含设备 ID，
             # 如 AD100Pro / AD200Pro / X3C，由设备模块的 container_name 模板给出）

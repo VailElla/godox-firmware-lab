@@ -1610,7 +1610,12 @@ class TestAntiBrickSafetyInterlocks(unittest.TestCase):
         embedded = "iT30ProSiT30SV480S_V1.07.bin"
         fw = inspect_firmware(pack_g3_v2_container(bytes(64), embedded), filename="iT30ProS_V1.07.bin")
         unnamed = DeviceInfo("mock", "G3", 0x0483, 0x572B, "mock", "mock://g3", "G3 V2", g3_v2=True)
-        self.assertFalse(check_compatibility(fw, unnamed)["compatible"])
+        for force in (False, True):
+            self.assertFalse(check_compatibility(fw, unnamed, force=force)["compatible"])
+            tx = MockG3HidDevice(v2_mode=True, device_id="")
+            with self.assertRaisesRegex(G3ProtocolError, "型号 ID"):
+                G3Flasher(tx).flash(fw, v2_mode=True, force=force)
+            self.assertFalse(tx.prepared)
         # 上一次扫描遗留了正确的 A1，但新连接的设备型号不同，或新的 A1 没有型号。
         for actual, stale in (("V480S", True), ("", False)):
             with self.subTest(actual=actual, stale=stale):
