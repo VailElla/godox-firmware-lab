@@ -5619,14 +5619,12 @@
   function flasherPackV2() {
     var fw = state.flasher.firmware;
     if (!fw || !state.flasher.token) return;
-    var dev = flasherSelectedDevice();
-    var suggested = (dev && dev.g3_device_id && fw.filename.indexOf(dev.g3_device_id) === -1)
-      ? (dev.g3_device_id + '_' + fw.filename)
-      : fw.filename;
+    // 重新封装时保留原嵌入名，不能用当前插入的设备给另一份固件改型号。
+    var suggested = fw.g3_container_name || fw.filename;
     fetch('/api/flasher/pack-v2', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: state.flasher.token, embed_name: suggested })
+      body: JSON.stringify({ token: state.flasher.token })
     }).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.blob();

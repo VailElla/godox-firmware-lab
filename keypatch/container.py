@@ -54,6 +54,8 @@ def build(raw: bytes, name: str) -> bytes:
     if not isinstance(raw, (bytes, bytearray)):
         raise ValueError("raw 必须是 bytes")
     raw = bytes(raw)
+    if not raw:
+        raise ValueError("raw 不能为空")
     if not name:
         raise ValueError("name 不能为空（且必须包含设备 ID 字符串）")
     n = name.encode("utf-8")
@@ -86,7 +88,7 @@ def verify(data: bytes) -> dict:
         return {"ok": False, "total": total, "payload": 0, "name": "",
                 "md5": "", "error": "缺少 8 字节魔数 aa55669977882233（不是 V2.0 容器）"}
     name_len = int.from_bytes(data[-10:-8], "little")
-    if name_len == 0 or name_len > total - _FOOTER_MIN:
+    if name_len == 0 or name_len >= total - _FOOTER_MIN:
         return {"ok": False, "total": total, "payload": 0, "name": "",
                 "md5": "", "error": "内嵌文件名长度非法：L=%d" % name_len}
     name_bytes = data[-10 - name_len:-10]

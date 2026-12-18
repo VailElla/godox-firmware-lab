@@ -1257,10 +1257,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError("固件缓存已过期，请重新载入固件", status=404)
             if fw.protocol != "G3":
                 raise ApiError(f"仅 G3 固件支持封装 V2.0 容器（当前为 {fw.protocol}）")
-            embed_name = (body.get("embed_name") or fw.filename or "firmware.bin").strip()
+            if not fw.valid:
+                raise ApiError("固件校验失败：" + "；".join(fw.errors))
+            embed_name = (body.get("embed_name") or fw.g3_container_name or fw.filename or "firmware.bin").strip()
             if not embed_name:
                 raise ApiError("容器内嵌文件名不能为空")
-            packed = pack_g3_v2_container(fw.payload, embed_name)
+            try:
+                packed = pack_g3_v2_container(fw.payload, embed_name)
+            except ValueError as exc:
+                raise ApiError(str(exc)) from exc
             dl_name = os.path.splitext(os.path.basename(embed_name))[0] + "_v2_container.bin"
             self._send_bytes(packed, "application/octet-stream", 200, dl_name)
             return

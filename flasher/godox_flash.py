@@ -180,10 +180,13 @@ def _cmd_flash(args: argparse.Namespace) -> int:
 
 def _cmd_pack_v2(args: argparse.Namespace) -> int:
     fw = inspect_firmware(args.input)
+    if not fw.valid:
+        print("[错误] 固件校验失败：" + "；".join(fw.errors))
+        return 1
     if fw.protocol != "G3":
         print(f"[错误] 仅 G3 固件支持封装 V2.0 容器，当前文件协议为 {fw.protocol}")
         return 1
-    embed_name = args.name or Path(args.input).name
+    embed_name = args.name or fw.g3_container_name or fw.filename
     out_bytes = pack_g3_v2_container(fw.payload, embed_name)
     out_path = Path(args.output)
     out_path.write_bytes(out_bytes)

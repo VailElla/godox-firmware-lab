@@ -147,8 +147,10 @@ def unpack_g3_v2_container(data: bytes | bytearray) -> dict[str, Any] | None:
     抛出 ValueError。
     """
     raw = bytes(data)
-    if len(raw) < 10 or raw[-8:] != G3_CONTAINER_MAGIC:
+    if not raw.endswith(G3_CONTAINER_MAGIC):
         return None
+    if len(raw) < 10:
+        raise ValueError("G3 V2.0 容器尾部不完整")
 
     name_len = struct.unpack_from("<H", raw, len(raw) - 10)[0]
     footer_len = name_len + 26
@@ -185,6 +187,8 @@ def unpack_g3_v2_container(data: bytes | bytearray) -> dict[str, Any] | None:
 def pack_g3_v2_container(payload: bytes | bytearray, name: str) -> bytes:
     """将裸 G3 固件 payload 封装为官方 Godox G3 V2.0 容器。"""
     body = bytes(payload)
+    if not body:
+        raise ValueError("G3 V2.0 容器的固件内容不能为空")
     name_bytes = name.encode("utf-8")
     if not (1 <= len(name_bytes) <= 0xFFFF):
         raise ValueError("容器文件名长度必须在 1..65535 字节之间")
@@ -192,16 +196,23 @@ def pack_g3_v2_container(payload: bytes | bytearray, name: str) -> bytes:
     return body + md5 + name_bytes + struct.pack("<H", len(name_bytes)) + G3_CONTAINER_MAGIC
 
 
-def _check_arm_cortex_m_vectors(payload: bytes) -> tuple[bool, int | None, int | None]:
-    """检查裸二进制前 8 字节是否符合 ARM Cortex-M（STM32/AT32/GD32）向量表特征。"""
+def _arm_vector_info(payload: bytes) -> tuple[int | None, int | None, int | None]:
+    """按 Cortex-M 向量表推断应用基址并返回 SP、Reset_Handler。"""
     if len(payload) < 16:
-        return False, None, None
-    sp, reset = struct.unpack_from("<II", payload, 0)
+        return None, None, None
+    sp, reset, nmi, fault = struct.unpack_from("<IIII", payload, 0)
+    # X3 Pro 五个卡口的初始 SP 均为 0x20270000，复位入口在向量表之后约 64 KiB。
+    # 同时核对三个 Thumb 入口及镜像范围，不能把复位入口所在页当作应用基址。
+    if sp == 0x20270000:
+        base = 0x08020000
+        limit = min(base + len(payload), 0x08040000)
+        if all(0x08030000 <= addr < limit and addr & 1 for addr in (reset, nmi, fault)):
+            return base, sp, reset
     # 典型 MCU SRAM: 0x20000000..0x20200000（4 字节对齐）或 CCMRAM 0x10000000..0x10020000
     sp_ok = ((0x20000000 <= sp <= 0x20200000) or (0x10000000 <= sp <= 0x10040000)) and (sp & 3) == 0
     # 典型 Flash Reset_Handler: 0x08000000..0x08400000（Thumb 模式 bit0 == 1）
     reset_ok = (0x08000000 <= reset <= 0x08400000) and (reset & 1) == 1
-    return bool(sp_ok and reset_ok), sp, reset
+    return (reset & ~0x3FF) if sp_ok and reset_ok else None, sp, reset
 
 
 def _guess_model_from_filename(filename: str) -> str:
@@ -375,7 +386,7 @@ def inspect_firmware(
         )
 
     # 3. 检测 G3 V2.0 容器 (.bin 尾部带 AA55669977882233)
-    if len(raw) >= 10 and raw[-8:] == G3_CONTAINER_MAGIC:
+    if raw.endswith(G3_CONTAINER_MAGIC):
         try:
             cinfo = unpack_g3_v2_container(raw)
         except ValueError as exc:
@@ -399,7 +410,8 @@ def inspect_firmware(
             )
 
         assert cinfo is not None
-        vec_ok, sp, reset = _check_arm_cortex_m_vectors(cinfo["payload"])
+        base, sp, reset = _arm_vector_info(cinfo["payload"])
+        vec_ok = base is not None
         warnings = []
         if not vec_ok:
             warnings.append("容器 payload 头部非标准 Cortex-M 向量表（部分加密/自定义引导机型属正常现象）")
@@ -417,7 +429,7 @@ def inspect_firmware(
             expected_vid=0x0483,
             expected_pid=0x572B,
             target_mcu="STM32 / AT32 (G3 V2.0 HID)",
-            base_addr=(reset & ~0x3FF) if (vec_ok and reset) else None,
+            base_addr=base,
             g3_container_name=cinfo["name"],
             g3_is_v2_container=True,
             arm_vector_ok=vec_ok,
@@ -430,7 +442,8 @@ def inspect_firmware(
         )
 
     # 4. 检测 G3 裸 .bin
-    vec_ok, sp, reset = _check_arm_cortex_m_vectors(raw)
+    base, sp, reset = _arm_vector_info(raw)
+    vec_ok = base is not None
     warnings = []
     errors = []
     valid = True
@@ -461,7 +474,7 @@ def inspect_firmware(
         expected_vid=0x0483,
         expected_pid=0x572B,
         target_mcu="STM32 / AT32 (G3 HID)",
-        base_addr=(reset & ~0x3FF) if (vec_ok and reset) else None,
+        base_addr=base,
         g3_is_v2_container=False,
         arm_vector_ok=vec_ok,
         arm_initial_sp=sp,

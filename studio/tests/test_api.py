@@ -205,6 +205,20 @@ class StudioApiTest(unittest.TestCase):
                 checks = mod.verify(b"\x00" * 8, 0x6B21)
                 self.assertTrue(any(not ok for ok, _ in checks))
 
+    def test_repack_preserves_embedded_model_and_rejects_bad_md5(self):
+        from flasher.firmware_probe import pack_g3_v2_container
+        packed = pack_g3_v2_container(b"firmware", "iT30ProSiT30SV480S_V1.07.bin")
+        for data, expected_status in ((packed, 200), (b"\xff" + packed[1:], 400)):
+            status, inspected, _, _ = jrequest(
+                self.port, "/api/flasher/inspect", "POST", data=data,
+                headers={"Content-Type": "application/octet-stream", "X-Filename": "renamed.bin"})
+            self.assertEqual(status, 200)
+            status, _, raw, _ = jrequest(self.port, "/api/flasher/pack-v2", "POST",
+                                         {"token": inspected["token"]})
+            self.assertEqual(status, expected_status)
+            if status == 200:
+                self.assertEqual(raw, packed)
+
     def test_ad200_extended_power_verification(self):
         """两种硬件版均需按原厂镜像校验选项、配对密钥及补丁范围。"""
         target_ids = [i for i in ("ad200", "ad200a") if i in self.ready_ids]

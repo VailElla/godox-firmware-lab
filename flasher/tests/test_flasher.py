@@ -486,6 +486,40 @@ class TestFirmwareProbeAndSafety(unittest.TestCase):
                 self.assertEqual(cli_main(["flash", str(path), "--dry-run"]), 0)
             self.assertNotIn("已刷入", output.getvalue())
 
+    def test_x3pro_vector_layout_and_application_base(self) -> None:
+        payload = struct.pack("<IIII", 0x20270000, 0x0803139D, 0x0803022D, 0x08030231)
+        payload = payload.ljust(0x12000, b"\x00")
+        for data in (payload, pack_g3_v2_container(payload, "X3ProS_V1.11.bin")):
+            info = inspect_firmware(data)
+            self.assertTrue(info.arm_vector_ok)
+            self.assertEqual(info.base_addr, 0x08020000)
+        # 相同的 SP 不能单独作为判据。
+        self.assertFalse(inspect_firmware(payload[:128]).arm_vector_ok)
+        self.assertFalse(inspect_firmware(payload[:8] + b"\x00" * 8 + payload[16:]).arm_vector_ok)
+
+    def test_bad_g3_container_cannot_be_repacked(self) -> None:
+        import container
+
+        name = "iT30ProS_V1.07.bin"
+        with self.assertRaises(ValueError):
+            pack_g3_v2_container(b"", name)
+        with self.assertRaises(ValueError):
+            container.build(b"", name)
+        packed = pack_g3_v2_container(b"firmware", name)
+        bad = b"\xff" + packed[1:]
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            src = Path(tmp) / name
+            dst = Path(tmp) / "output.bin"
+            for data in (b"", bad, packed[-8:]):
+                src.write_bytes(data)
+                self.assertFalse(inspect_firmware(src).valid)
+                self.assertNotEqual(cli_main(["pack-v2", str(src), str(dst)]), 0)
+                self.assertFalse(dst.exists())
+            renamed = Path(tmp) / "renamed.bin"
+            renamed.write_bytes(packed)
+            self.assertEqual(cli_main(["pack-v2", str(renamed), str(dst)]), 0)
+            self.assertEqual(dst.read_bytes(), packed)
+
     def test_zip_requires_one_unambiguous_firmware(self) -> None:
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
