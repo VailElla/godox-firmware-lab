@@ -133,11 +133,12 @@ def verify_one_version(V: Verifier, spec: lp.X3ProLedSpec, orig: bytes, patched:
             f"{vid}: 注入代码尾部 0x{syms['INJ_END']:08X}..0x081EBFFF 保持全 0xFF")
 
     md = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
-    code_end = syms["PRESET_TABLE"]
-    code_bytes = patched[lp.INJ_BASE - lp.FLASH_BASE : code_end - lp.FLASH_BASE]
-    decoded_len = sum(i.size for i in md.disasm(code_bytes, lp.INJ_BASE))
-    V.check(decoded_len == len(code_bytes),
-            f"{vid}: Capstone 100% 完整解码全部注入指令 ({decoded_len}/{len(code_bytes)} B)")
+    ranges = lp.engine_code_ranges(syms)
+    code_size = sum(end - start for start, end in ranges)
+    decoded_len = sum(ins.size for start, end in ranges
+                      for ins in md.disasm(patched[start - lp.FLASH_BASE:end - lp.FLASH_BASE], start))
+    V.check(decoded_len == code_size,
+            f"{vid}: Capstone 100% 完整解码全部注入指令 ({decoded_len}/{code_size} B)")
 
     # ------------------------------------------------------------------
     # 组 B: 模块 1 —— Bug #1 5 组边界值 Unicorn 实测

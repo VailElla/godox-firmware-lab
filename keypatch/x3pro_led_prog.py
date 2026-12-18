@@ -20,7 +20,7 @@
 7 大核心模块：
   1. 原厂 Bug #1 修复（52B 通用蹦床 @ 0x081D0000，含无符号 `(focus-1) <= 15` 护栏）
   2. 原厂 Bug #2 + 全量同步孪生 Bug 修复（Multi LED CCT 增量 2 处 4B + 全量 1 处 2B）
-  3. 1800K–10000K (`0x12..0x64`) 全色温量程解锁 + 滑条 `/82` 除数修复（含 `lampdetail` `sdiv / 82`）
+  3. 1800K–10000K (`0x12..0x64`) 全色温量程解锁 + 滑条 `/82` 除数修复，S 版造型灯拖动按渲染尺度换算
   4. `HOOK_BLE_DISP` 统一增强（S/N/F/O 回移植 `0xA0[18..19]` & `0xA1[16..17]` + 全 5 版 `0xF0 0xB0..0xBF` ISR 快速入队）
   5. 零延迟快门/TEST 捕获链 `Hook_RF_Send2B`（先发 `RF_Tx2B_HW` 兼容 `keypatch`，过滤 `0x09/0x0A/0x21` 屏蔽预闪 `0x19/0x1A/0x29`，20ms 消抖，2.4G 脉冲 + 脉宽到期自动回暗 + USART2 `0xF0 0xB8` CRC8 广播）
   6. 16 步灯光编程时间轴引擎 `Hook_Main5msTick`（冷启动魔数 `0x58334C50` `"X3LP"`，4 套开箱即用预设，5ms 步进，2.4G + USART2 `0xF0 0xBA` 广播，支持 `0xB0..0xB6` 全部控制与 `0xF0 0xB9` 状态回报）
@@ -607,6 +607,10 @@ class Thumb2Asm:
         assert 0 <= rd <= 7 and 0 <= rn <= 7 and 0 <= rm <= 7
         self.emit(_h(0x1800 | (rm << 6) | (rn << 3) | rd))
 
+    def subs_reg(self, rd: int, rn: int, rm: int) -> None:
+        assert 0 <= rd <= 7 and 0 <= rn <= 7 and 0 <= rm <= 7
+        self.emit(_h(0x1A00 | (rm << 6) | (rn << 3) | rd))
+
     def lsls_imm(self, rd: int, rm: int, imm5: int) -> None:
         assert 0 <= rd <= 7 and 0 <= rm <= 7 and 0 <= imm5 <= 31
         self.emit(_h(0x0000 | (imm5 << 6) | (rm << 3) | rd))
@@ -792,6 +796,10 @@ class Thumb2Asm:
 
     def mul(self, rd: int, rn: int, rm: int) -> None:
         self.emit(_hh(0xFB00 | (rn & 0xF), 0xF000 | ((rd & 0xF) << 8) | (rm & 0xF)))
+
+    def udiv(self, rd: int, rn: int, rm: int) -> None:
+        assert 0 <= rd <= 12 and 0 <= rn <= 12 and 0 <= rm <= 12
+        self.emit(_hh(0xFBB0 | rn, 0xF0F0 | (rd << 8) | rm))
 
     # --- 分支指令 ----------------------------------------------------------
     def b_short(self, target) -> None:
@@ -1029,6 +1037,158 @@ def build_bug1_trampoline(tramp_va: int, exit_va: int, max_minus_1: int = 0x63) 
     body += Thumb2Asm.enc_bw(tramp_va + done_pos, exit_va)
     assert len(body) == 52
     return bytes(body)
+
+
+# S V1.11。只动造型灯字段 8，保留字段 9 的 LED 闪光、亮度、点击和拨轮路径。
+_S_MODELING_DRAG = (
+    (0x0807D970, "04f11403", "cct_detail_start", "详情页起拖"),
+    (0x0807DA6E, "baf10a0f", "cct_detail_move", "FREE 色温"),
+    (0x0807DA98, "baf10a0f", "cct_detail_move", "PROP 色温"),
+    (0x08084190, "09f11409", "cct_group_start", "分组页起拖"),
+    (0x08084320, "0a220099", "cct_group_move", "分组页色温"),
+)
+
+
+def _emit_s_modeling_drag(a: Thumb2Asm, spec: X3ProLedSpec) -> None:
+    """沿用 TouchGFX 的相对拖动和手势锁。原有视图中的 X 锚点保留不足一档的位移。"""
+    # 两个 DragEvent 入口均已保存 LR 和 r4-r11。只有未锁定的手势才经过 start。
+    # 详情页原厂选择行的条件见 0x0807DA0E。当前组、开关、模式对应原厂
+    # getParam(0x16)、getGroup(g,4/5)，不在此处写组数据。
+    a.label("cct_detail_start")
+    a.mov32(0, spec.g_ui_focus_grp)
+    a.ldrb(0, 0)
+    a.subs_imm8(0, 1)
+    a.cmp_imm(0, 15)
+    a.bhi_w("cct_detail_stock")
+    a.movs(1, 10)
+    a.mul(0, 0, 1)
+    a.mov32(1, spec.g_groups)
+    a.add_reg(1, 0)
+    a.ldrb(0, 1, 4)
+    a.tst_imm8(0, 0x80)
+    a.beq_w("cct_detail_stock")
+    a.ldrb(0, 1, 5)
+    a.cmp_imm(0, 0)
+    a.subw(1, 9, 461)                 # FREE，y=461..559
+    a.beq_w("cct_detail_row")
+    a.subw(1, 9, 311)                 # PROP，y=311..409
+    a.label("cct_detail_row")
+    a.cmp_imm(1, 98)
+    a.bhi_w("cct_detail_stock")
+    a.mov(1, 4)                       # dx
+    a.mov(2, 9)
+    a.subs_reg(2, 7, 2)               # dy
+    a.bl("cct_horizontal")
+    a.bls_w("cct_detail_vertical")
+    a.movs(3, 1)
+    a.strb_w(3, 6, 0x990)
+    a.b_w(0x0807D98A)                 # 同一次事件立刻处理，沿用原厂 presenter
+    a.label("cct_detail_vertical")
+    a.b_w(0x0807D9F6)
+    a.label("cct_detail_stock")
+    a.addw(3, 4, 20)                  # 被覆盖的原厂指令
+    a.b_w(0x0807D974)
+
+    # 分组页已通过焦点组和锁定状态检查。只提前识别原有 0x16 卡片色温行。
+    a.label("cct_group_start")
+    a.ldrb_w(2, 5, 0x3DB)
+    a.cmp_imm(2, 0x16)
+    a.bne_w("cct_group_stock")
+    a.ldrh_w(2, 5, 0x3D0)
+    a.subw(2, 2, 401)
+    a.cmp_imm(2, 108)
+    a.bhi_w("cct_group_stock")
+    a.mov(1, 9)
+    a.mov(2, 11)
+    a.bl("cct_horizontal")
+    a.bls_w("cct_group_vertical")
+    a.movs(2, 1)
+    a.strb_w(2, 5, 0x3DC)
+    a.b_w(0x080841F4)
+    a.label("cct_group_vertical")
+    a.b_w(0x080841E0)
+    a.label("cct_group_stock")
+    a.addw(9, 9, 20)
+    a.b_w(0x08084194)
+
+    # 返回 HI 当且仅当 |dx| > max(3, |dy|)。防止轻触抖动触发滑动或抢占纵向手势。
+    a.label("cct_horizontal")
+    for reg, label in ((1, "cct_abs_x"), (2, "cct_abs_y")):
+        a.emit(_h(0xB200 | (reg << 3) | reg))  # sxth
+        a.cmp_imm(reg, 0)
+        a.bcond_w("bge", label)
+        a.emit(_h(0x4240 | (reg << 3) | reg))  # rsbs reg, reg, #0
+        a.label(label)
+    a.cmp_imm(2, 3)
+    a.bhs_w("cct_axis")
+    a.movs(2, 3)
+    a.label("cct_axis")
+    a.cmp_reg(1, 2)
+    a.bx_lr()
+
+    # 原厂写入后会把当前触点存入视图，先扣除尚未消耗的像素。未换档时只更新锚点。
+    a.label("cct_detail_move")
+    a.cmp_imm(7, 15)                  # 拖动过程中焦点组可能失效
+    a.bhi_w("cct_detail_exit")
+    a.mov(1, 10)
+    a.bl("cct_pixels")
+    a.add_reg(8, 2)                   # ADD T2 不改变 Z
+    a.beq_w("cct_detail_hold")
+    a.mov(1, 7)
+    a.b_w(0x0807DA88)                 # setGroup(g, 8, value)，再刷新
+    a.label("cct_detail_hold")
+    a.strh_w(8, 6, 0x98C)
+    a.label("cct_detail_exit")
+    a.b_w(0x0807D980)
+
+    a.label("cct_group_move")
+    a.cmp_imm(6, 15)
+    a.bhi_w("cct_group_exit")
+    a.ldr_w(1, 13)                    # [sp] = 有符号 dx
+    a.bl("cct_pixels")
+    a.add_reg(10, 2)
+    a.beq_w("cct_group_hold")
+    a.mov(1, 6)
+    a.b_w(0x08084340)
+    a.label("cct_group_hold")
+    a.b_w(0x0808418A)
+    a.label("cct_group_exit")
+    a.b_w(0x08083F48)
+
+    # r0=当前百 K，r1=有符号 dx。返回 r3=新百 K，r2=锚点修正，Z=未换档。
+    # 渲染 x=floor((k-18)*396/82)。将目标像素中心 x+0.5 反算到最近的档位，
+    # 所以偏置为 (396+82)/2。先限幅，滑到尽头后反向不必消耗越界的距离。
+    a.label("cct_pixels")
+    a.movw(2, 396)
+    a.movw(12, 82)
+    a.subw(3, 0, 18)
+    a.cmp_imm(3, 0)
+    a.bcond_w("bge", "cct_old_min")
+    a.movs(3, 0)
+    a.label("cct_old_min")
+    a.cmp_imm(3, 82)
+    a.bls_w("cct_old_valid")
+    a.movs(3, 82)
+    a.label("cct_old_valid")
+    a.mul(3, 3, 2)
+    a.udiv(3, 3, 12)
+    a.adds_reg(1, 1, 3)
+    a.bcond_w("bpl", "cct_min")
+    a.movs(1, 0)
+    a.label("cct_min")
+    a.cmp_reg(1, 2)
+    a.bls_w("cct_max")
+    a.mov(1, 2)
+    a.label("cct_max")
+    a.mul(3, 1, 12)
+    a.adds_imm8(3, (396 + 82) // 2)
+    a.udiv(3, 3, 2)
+    a.mul(2, 3, 2)
+    a.udiv(2, 2, 12)
+    a.subs_reg(2, 2, 1)
+    a.adds_imm8(3, 18)
+    a.cmp_reg(3, 0)
+    a.bx_lr()
 
 
 # ===========================================================================
@@ -2168,6 +2328,10 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.emit(_build_presets_blob())
     a.align(4, pad_byte=0xFF)
 
+    if spec.ver_id == "x3pro_s":
+        # 追加在常量表后面，既有引擎、预设内容和引用地址全部不变。
+        _emit_s_modeling_drag(a, spec)
+
     code = a.build()
     if INJ_BASE + len(code) > INJ_LIMIT:
         raise ValueError("注入代码 %dB 超出 96KB 安全上限" % len(code))
@@ -2176,6 +2340,14 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     symbols["INJ_END"] = INJ_BASE + len(code)
     symbols["INJ_SIZE"] = len(code)
     return code, symbols
+
+
+def engine_code_ranges(symbols: Dict[str, int]) -> List[Tuple[int, int]]:
+    """跳过预设数据，仅反汇编注入的可执行指令。"""
+    ranges = [(INJ_BASE, symbols["PRESET_TABLE"])]
+    if "cct_detail_start" in symbols:
+        ranges.append((symbols["cct_detail_start"], symbols["INJ_END"]))
+    return ranges
 
 
 # ===========================================================================
@@ -2217,6 +2389,11 @@ def build_patch_plan(spec: X3ProLedSpec) -> Tuple[List[Tuple[int, bytes, bytes, 
     # 3) 模块 3: 1800K–10000K 全量程解锁 + 滑条除数修复
     for va, orig_hex, new_hex, desc in spec.cct_patches:
         patches.append((va, bytes.fromhex(orig_hex), bytes.fromhex(new_hex), "模块3 CCT: " + desc))
+
+    if spec.ver_id == "x3pro_s":
+        for va, orig_hex, label, desc in _S_MODELING_DRAG:
+            patches.append((va, bytes.fromhex(orig_hex), Thumb2Asm.enc_bw(va, syms[label]),
+                            "模块3 造型灯色温拖动: " + desc))
 
     # 4) 模块 4: HOOK_BLE_DISP (6B: B.W Hook_BLE_Dispatch + NOP)
     patches.append((
@@ -2390,13 +2567,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.dump_disasm:
             from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB
             md = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
-            inj = patched[INJ_BASE - FLASH_BASE : meta["symbols"]["PRESET_TABLE"] - FLASH_BASE]
             rev_syms = {v: k for k, v in meta["symbols"].items() if isinstance(v, int)}
             print(f"    --- Capstone Disassembly ({vid}) ---")
-            for ins in md.disasm(inj, INJ_BASE):
-                if ins.address in rev_syms:
-                    print(f"    <{rev_syms[ins.address]}>:")
-                print(f"      0x{ins.address:08X}: {ins.bytes.hex():<10s} {ins.mnemonic:<8s} {ins.op_str}")
+            for start, end in engine_code_ranges(meta["symbols"]):
+                for ins in md.disasm(patched[start - FLASH_BASE:end - FLASH_BASE], start):
+                    if ins.address in rev_syms:
+                        print(f"    <{rev_syms[ins.address]}>:")
+                    print(f"      0x{ins.address:08X}: {ins.bytes.hex():<10s} {ins.mnemonic:<8s} {ins.op_str}")
 
     return 0
 

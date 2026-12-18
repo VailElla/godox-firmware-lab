@@ -19,6 +19,7 @@
 4. led_flash_mode : LED 造型灯/常亮灯新增闪光模式（Cont/Inter/Flash，持续/闪灭/闪光）：
                     空闲自动压至 0% 输出并保留目标亮度显示，双路引闪触发瞬间恢复目标亮度曝光，
                     闪光结束后立即归 0%。
+两路无线接收均支持 X3 Pro 的造型灯色温命令 0xD8，独立于 led_flash_mode 和功率选项。
 
 固件运行基址为真实 STM32 Flash 基址 BASE = 0x0800C000（文件长度不变 387,248 B）：
     0x08019226 (off 0x0D226) -> 0x08067F1A (off 0x5BF1A): @PriestessVFTS 原版 34 B 同步字分支（读 +0x0E）
@@ -83,6 +84,7 @@ KEY_FLAG_ADDR = SETTINGS_ADDR + MODE_OFFSET
 KEY_FLAG_ON_VALUE = MODE_THRESHOLD
 
 RAM_MODE_FLAGS = 0x20000004
+RAM_MOD_CCT = 0x20000009                 # 造型灯色温索引 0..32，显示 (索引 + 28) × 100 K
 RAM_MOD_MODE = 0x2000000A
 RAM_M_POWER = 0x20000010
 RAM_MENU_EDIT = 0x20000016
@@ -136,6 +138,15 @@ RF1_RX_FN = 0x08016930
 RF1_RX_HOOK = 0x08016934
 RF2_RX_FN = 0x08017994
 RF2_RX_HOOK = 0x08017998
+
+# V1.05 的两份 A9 分发表止于 D7。两路 D3 开关处理使用相同的寄存器和栈帧，
+# 让 RF2 共用 RF1 的 D3 分支，腾出其余 66 B 处理 D8，不移动原厂跳表或字面量。
+RF1_MOD_SWITCH = 0x08016CBA
+RF2_MOD_SWITCH = 0x08017D44
+RF2_MOD_SWITCH_END = 0x08017D8A
+RF_DEFAULT_SITES = (0x08016DAC, 0x08017E1A)
+RF2_RX_TAIL = 0x08017E1E
+RAM_RF_UNKNOWN = 0x2000014C
 
 # 固件内已核验功能与 LVGL API 地址
 FN_GET_T01 = 0x0800FE40
@@ -425,6 +436,8 @@ ORIG_SITES = {
     0x080325EC: bytes.fromhex("f6f79bf8"),
     0x08016934: bytes.fromhex("502803d0fa4b1b789842"),
     0x08017998: bytes.fromhex("502803d0fb4b1b789842"),
+    RF_DEFAULT_SITES[0]: bytes.fromhex("04484be7"),
+    RF_DEFAULT_SITES[1]: bytes.fromhex("8ef80460"),
 }
 
 DEVICE = {
@@ -441,7 +454,7 @@ DEVICE = {
     "notes": (
         "主菜单新增第 16 项独立 KEY / KEY模式三态开关（关 / 开 / 抗重放，+0x0E 持久化，原厂 Mask 蒙版完整保留）；"
         "支持普通私钥同步字 KEY^(ID&0x7F) 与 12B SPECK-64/128 滚动码+白化+密钥频偏+ATK 告警抗重放，版本号 V9.1.2，"
-        "本机 M / 接收引闪 RX / S1/S2 全程 1/1024(动态缩字防溢出)..1.1/1 与 RF 0xFE。（作者：@PriestessVFTS）"
+        "支持 X3 Pro 遥控双色温造型灯（2800–6000 K）。本机 M / 接收引闪 RX / S1/S2 全程 1/1024(动态缩字防溢出)..1.1/1 与 RF 0xFE。（作者：@PriestessVFTS）"
     ),
     "options": [
         antireplay.ANTI_REPLAY_OPTION,
@@ -1022,6 +1035,46 @@ def _emit_clr_od11(a: _ThumbAsm, r_tmp: int = 2, r_base: int = 3) -> None:
     a.mov32(r_base, 0x20000000)
     a.movs(r_tmp, 0)
     a.strb_i(r_tmp, r_base, OD11_FLAG_ADDR - 0x20000000)
+
+
+def _modeling_cct_patches() -> list[tuple[int, bytes, str]]:
+    """在原有分组、抗重放和原生 TTL 处理之后接收 A9 <组> D8 <百 K>。"""
+    a = _ThumbAsm(RF2_MOD_SWITCH, RF2_MOD_SWITCH_END)
+    a.b(RF1_MOD_SWITCH)
+    a.label("dispatch")
+    # RF1/RF2 进入 default 时 r1=命令-0xB0，r2=值，r6=1，r11=&mode_flags。
+    # 两路尾部同样检查 r4 指向的标志并恢复 r4-r12、pc。
+    a.cmp_i(1, 0xD8 - 0xB0)
+    a.bcc16("eq", "cct")
+    a.strb_i(6, 11, RAM_RF_UNKNOWN - RAM_MODE_FLAGS)
+    a.b16(RF2_RX_TAIL)
+    a.label("cct")
+    # 只更新原厂 mtask 使用双色温输出的灯头。旧灯头、非法帧均不改色温。
+    a.ldrb_i(0, 11, RAM_HEAD_SUB - RAM_MODE_FLAGS)
+    a.subs_i(0, 6)
+    a.cmp_i(0, 1)
+    a.bcc16("hi", RF2_RX_TAIL)
+    a.cmp_i(2, 18)
+    a.bcc16("lo", RF2_RX_TAIL)
+    a.cmp_i(2, 100)
+    a.bcc16("hi", RF2_RX_TAIL)
+    # X3 Pro 增强版可选 1800..10000 K。映射到本机 2800..6000 K，
+    # 不改变开关、FREE/PROP、亮度或闪光参数，下一次 mtask 自行应用。
+    a.subs_i(2, 28)
+    a.bcc16("hs", "upper")
+    a.movs(2, 0)
+    a.label("upper")
+    a.cmp_i(2, 32)
+    a.bcc16("ls", "store")
+    a.movs(2, 32)
+    a.label("store")
+    a.strb_i(2, 11, RAM_MOD_CCT - RAM_MODE_FLAGS)
+    a.b16(RF2_RX_TAIL)
+    code, labels = a.build()
+    patches = [(RF2_MOD_SWITCH, code, "共用原厂 D3 开关处理，接收双色温造型灯 D8 指令")]
+    for i, va in enumerate(RF_DEFAULT_SITES, 1):
+        patches.append((va, _t_b_w(va, labels["dispatch"]), f"RF{i} 造型灯色温 0xD8 分发"))
+    return patches
 
 
 def _build_all_patches(key: int, opts: dict) -> tuple[list[tuple[int, bytes, str]], dict]:
@@ -2526,6 +2579,7 @@ def _build_all_patches(key: int, opts: dict) -> tuple[list[tuple[int, bytes, str
             "多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) %s 接收挂钩 @ 0x%08X" % (p_lbl, hva),
         ))
 
+    resolved.extend(_modeling_cct_patches())
     return resolved, meta
 
 
@@ -2554,6 +2608,16 @@ def _check(data: bytes, patches: list[tuple[int, bytes, str]]) -> None:
             orig_slice = ORIG_SITES[va][:len(new_b)]
             if len(orig_slice) == len(new_b) and data[off:off + len(new_b)] != orig_slice:
                 raise ValueError("0x%08X 处原厂字节不符（%s）" % (va, desc))
+        elif va == RF2_MOD_SWITCH:
+            # 两份开关代码仅 PC 相对寻址和跳转位移不同。锁定完整分支和边界。
+            size = RF2_MOD_SWITCH_END - RF2_MOD_SWITCH
+            for site, digest in (
+                (RF1_MOD_SWITCH, "cd84712de1c224e6839c26be5bbc1287279fef0519526cf74c3176dca22b5a7b"),
+                (RF2_MOD_SWITCH, "0f87a48a30518f65d7db2e2aef54d985133a724293f43773eed77da671af8223"),
+            ):
+                start = _off(site)
+                if len(new_b) > size or hashlib.sha256(data[start:start + size]).hexdigest() != digest:
+                    raise ValueError("原厂造型灯开关分支不匹配或空间不足")
         elif va == EXTRA_CAVE_ADDR:
             if data[off:off + len(new_b)] != b"\xff" * len(new_b):
                 raise ValueError("上代码洞 0x%08X 非全 0xFF，放弃写入" % va)
@@ -3524,6 +3588,48 @@ def _query_led_flash_mode(patched: bytes, target_pct: int = 75) -> dict:
     }
 
 
+def _verify_modeling_cct(patched: bytes, check) -> None:
+    """从两路完整的 A9 分组入口执行，包含 D3 的关闭、暂存和恢复。"""
+    from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_SP
+
+    for entry in (RF1_RX_FN, RF2_RX_FN):
+        uc, sent = _make_uc(patched)
+        uc.mem_write(RAM_RF_GROUP, b"\x0a")
+        uc.mem_write(RAM_MOD_PCT, b"\x2d")
+        uc.mem_write(RAM_RF_UNKNOWN, b"\x00")
+        uc.mem_write(0x20000042, b"\x00")
+
+        def receive(cmd: int, value: int, group: int = 10) -> bool:
+            _call(uc, sent, entry, {0: group, 1: cmd, 2: value})
+            return uc.reg_read(UC_ARM_REG_PC) == sent and uc.reg_read(UC_ARM_REG_SP) == 0x1000E000
+
+        def cct(wire: int, expected: int, group: int = 10) -> bool:
+            # 检查整个原厂状态区，防止 D8 意外改动亮度、模式、功率或未知指令标志。
+            before = uc.mem_read(0x20000000, 0x708)
+            before[RAM_MOD_CCT - 0x20000000] = expected
+            return receive(0xD8, wire, group) and uc.mem_read(0x20000000, 0x708) == before
+
+        tag = f"造型灯 RF @0x{entry:08X}"
+        for head, sub in ((1, 6), (3, 7)):
+            uc.mem_write(RAM_HEAD_TYPE, bytes([head]))
+            uc.mem_write(RAM_HEAD_SUB, bytes([sub]))
+            for mode in (1, 2):
+                uc.mem_write(RAM_MOD_MODE, bytes([mode]))
+                check(all(cct(k, k - 28) for k in range(28, 61))
+                      and cct(18, 0) and cct(100, 32) and cct(42, 14, 0x50)
+                      and cct(60, 14, 11) and cct(17, 14) and cct(101, 14) and cct(255, 14),
+                      f"{tag} 灯头 {sub} 模式 {mode}，33 档、限幅、广播、异组和非法值")
+                check(receive(0xD3, 0) and uc.mem_read(RAM_MOD_MODE, 1)[0] == 0
+                      and cct(32, 4) and receive(0xD3, 1)
+                      and uc.mem_read(RAM_MOD_MODE, 1)[0] == mode
+                      and uc.mem_read(RAM_MOD_PCT, 1)[0] == 45 and uc.mem_read(RAM_MOD_CCT, 1)[0] == 4,
+                      f"{tag} 灯头 {sub} D3 关灯时调温不点亮，重新开启恢复模式 {mode} 和亮度")
+        uc.mem_write(RAM_HEAD_SUB, b"\x03")
+        uc.mem_write(RAM_MOD_CCT, b"\x0c")
+        check(cct(60, 12) and receive(0xD9, 40) and uc.mem_read(RAM_RF_UNKNOWN, 1)[0] == 1,
+              f"{tag} 旧灯头忽略 D8，其他未知命令沿用原厂处理")
+
+
 def verify(patched: bytes, key: int, full: bool = True, options: dict | None = None):
     """静态检查 + Unicorn 2.1.4 全链路真实机器码验证（无 Unicorn 时自动降级）。"""
     key = common.validate_key(key)
@@ -3842,7 +3948,8 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
             )
         check(hk_ok, "主屏顶部独立 KEY/AR/ATK 徽标（不占用 Mask）: %r" % (hk,))
 
-    # 5. led_flash_mode Unicorn 全生命周期验证
+    # 5. 遥控色温不依赖可选的造型灯闪光模式。
+    _verify_modeling_cct(patched, check)
     if led_flash_mode:
         lf = _query_led_flash_mode(patched, target_pct=75)
         want_ccr1 = 0xD4 + (75 * 0x314) // 100

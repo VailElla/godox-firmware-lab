@@ -32,6 +32,11 @@ jobs:
       - name: Device registry
         run: python keypatch/keypatch.py list
 
+      - name: AD200 Pro II and X3 Pro S modeling lamp color temperature
+        run: |
+          python keypatch/verify_ad200proii_cct.py -v
+          python keypatch/verify_x3pro_cct.py -v
+
       - name: Anti-replay core selftest
         run: python keypatch/antireplay.py
 
