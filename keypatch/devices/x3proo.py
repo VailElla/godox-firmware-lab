@@ -117,6 +117,7 @@ SPEC = x3pro_family.X3ProSpec(
         g_groups=0x2000164C,
         g_sys_cfg=0x2000174C,
         default_lang_store=0x0802410C,
+        preset_apply=0x0802BC30,
         snprintf_fn=0x0809EB72,
         font4_glist=0x0814BABC,
         font4_glist_lit=0x080397EC,

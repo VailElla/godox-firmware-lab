@@ -75,8 +75,9 @@ class X3ProExtras:
     ver_id: str                  # "x3pro_c" / "x3pro_s" / "x3pro_n" / "x3pro_f" / "x3pro_o"
     # 核心功率 RAM & TouchGFX Unicode::snprintf
     g_groups: int                # 16 组 × 10 B（C/S/N/F=0x20001644, O=0x2000164C）
-    g_sys_cfg: int               # 系统配置（[+1]=min_power, [+2]=step, [+9]=language 0=CN/1=EN）
+    g_sys_cfg: int               # 系统配置（[+1]=min_power, [+2]=step, [+3]=亮度, [+9]=language 0=CN/1=EN）
     default_lang_store: int      # 初始化 g_sys_cfg[8:10] 的 strh.w，不经过存档读取路径
+    preset_apply: int            # 将 0..7 号预设复制到当前拍摄设置，r0=槽位
     snprintf_fn: int             # touchgfx::Unicode::snprintf
     # 主屏 TopBar KEY 锁定指示（Font[4] + unique 'CH' tid + vt[47] tail）
     font4_glist: int
@@ -1937,6 +1938,16 @@ def build_extras_blob(ex: X3ProExtras, orig_image: bytes, base: int,
         a.emit(ext_f4)
         info["font4_meta"] = (f4_gl, f4_gd, f4_n)
 
+    # 应用预设时 r8 装有 [0..3]。拆开原厂整字写入，保留 [3] 屏幕亮度。
+    # 此后 r8 不再用到，返回前原厂 pop.w 恢复它。B.W 往返不占用仍在使用的 lr。
+    if len(a.buf) % 2:
+        a.emit(b"\xff")
+    info["inj_preset_settings"] = a.here()
+    a.strh_w_imm12(8, 1, 0)                  # [0..1] 显示格式和最低功率
+    a.emit(bytes.fromhex("4fea1848"))          # lsr.w r8, r8, #16
+    a.strb_w_imm12(8, 1, 2)                  # [2] 步进
+    a.b_w(ex.preset_apply + 0x8E)
+
     blob = a.build()
     for k in (
         "inj_tg_get", "inj_topbar_key", "inj_tick_key_badge",
@@ -1972,6 +1983,14 @@ def build_extras_regions(ex: X3ProExtras, orig_image: bytes, base: int,
     regions.append((
         ex.default_lang_store, bytes.fromhex("a1f808c0"), bytes.fromhex("a1f80830"),
         "X3 Pro 初始/恢复出厂语言默认中文，保留已保存的语言设置",
+    ))
+    # 只修改应用预设的两条写指令，正常开机读档与预设数据布局均不变。
+    # str.w r8,[r1] → 仅写 [0..2]，strh r6,[r1,#8] → strb，保留 [9] 语言。
+    preset_store = ex.preset_apply + 0x8A
+    regions.append((
+        preset_store, bytes.fromhex("c1f800800e81"),
+        _bw(preset_store, extra_info["inj_preset_settings"]) + bytes.fromhex("0e72"),
+        "读取预设时保留当前系统语言和屏幕亮度，拍摄设置照常恢复",
     ))
 
     if ex.ver_addr and ex.ver_orig:
@@ -6293,12 +6312,37 @@ def check_power_ext_common(patched: bytes, base: int, ex: X3ProExtras,
     assert bytes(uc.mem_read(unpack, 2)) == b"\x1c\x4b"
     saved = struct.unpack("<I", uc.mem_read(((unpack + 4) & ~3) + 0x70, 4))[0] + 0xB5
     restored = []
-    for lang in (1, 0, 0xFF):
+    for lang, brightness in ((1, 0), (0, 100), (0xFF, 0xFF)):
+        uc.mem_write(saved + 3, bytes([brightness]))
         uc.mem_write(saved + 9, bytes([lang]))
+        uc.mem_write(ex.g_sys_cfg, b"\xa5" * 10)
         _call(unpack, 0xB5, ex.g_sys_cfg)
-        restored.append(uc.mem_read(ex.g_sys_cfg + 9, 1)[0])
-    out.append((default_ok and restored == [1, 0, 0],
-                "X3 Pro 初始化默认中文，开机恢复英文/中文/无效值: %r" % restored))
+        restored.append((uc.mem_read(ex.g_sys_cfg + 9, 1)[0], uc.mem_read(ex.g_sys_cfg + 3, 1)[0]))
+    out.append((default_ok and restored == [(1, 0), (0, 100), (0, 50)],
+                "X3 Pro 初始化默认中文，开机恢复语言和亮度（英文/中文/无效值）: %r" % restored))
+
+    # 八个 12 B 系统配置槽紧邻 g_sys_cfg 之前。用相反语言逐槽执行原厂应用函数，
+    # 同时核对相邻字节和全部 16 组的功率，防止只跳过整个预设复制。
+    preset_ok = 0
+    for slot in range(8):
+        slot_cfg = ex.g_sys_cfg - (8 - slot) * 12
+        slot_groups = ex.g_groups - (8 - slot) * 160
+        for lang, brightness in ((0, 100), (1, 0)):
+            cfg = bytes([1, 80, 1, 50, 0, 1, 2, 0, 1, 1 - lang])
+            uc.mem_write(slot_cfg, cfg)
+            uc.mem_write(ex.g_sys_cfg, b"\xa5" * 11)
+            uc.mem_write(ex.g_sys_cfg + 3, bytes([brightness]))
+            uc.mem_write(ex.g_sys_cfg + 9, bytes([lang]))
+            powers = bytes(10 + slot + idx + 20 * lang for idx in range(16))
+            for idx, power in enumerate(powers):
+                uc.mem_write(slot_groups + 10 * idx + 1, bytes([power]))
+            _call(ex.preset_apply, slot)
+            expected = cfg[:3] + bytes([brightness]) + cfg[4:9] + bytes([lang, 0xA5])
+            preset_ok += int(uc.reg_read(UC_ARM_REG_PC) == sentinel
+                             and uc.mem_read(ex.g_sys_cfg, 11) == expected
+                             and uc.mem_read(slot_cfg, 10) == cfg
+                             and uc.mem_read(ex.g_groups, 160)[1::10] == powers)
+    out.append((preset_ok == 16, "预设 P1..P8 保留当前语言与亮度、恢复分组与拍摄设置: %d/16" % preset_ok))
 
     def _read_u16(va: int) -> str:
         raw = bytes(uc.mem_read(va, 24))

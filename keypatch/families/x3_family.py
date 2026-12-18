@@ -127,6 +127,7 @@ class X3Spec:
     keyscan_long1_cmp: int
     keyscan_long2_cmp: int
     read_key: int
+    reset_settings: int           # 原厂系统默认值初始化函数，+0x7E 写系统语言
     # 相机热靴快门预装 1B 0xD5 旁路修复（全 6 款 X3 均有此路径）
     hotshoe_fire: int = 0
     hotshoe_prearm: int = 0
@@ -3781,7 +3782,7 @@ def _ext_ui_patched_regions(
     overdrive_en: bool = True,
     min_stops: int = 4,
 ) -> list[tuple[int, bytes, bytes, str]]:
-    """返回主屏状态栏 KEY 徽章与自定义最低/最高功率范围补丁点清单。"""
+    """返回默认语言、主屏状态栏 KEY 徽章与自定义最低/最高功率范围补丁点清单。"""
     if not spec.has_ext_ui:
         return []
     ext_code, lo = build_ext_ui_injection(
@@ -3825,6 +3826,9 @@ def _ext_ui_patched_regions(
     asm_bcs.emit(b"\x00\xbf")
 
     regions = [
+        # 原厂初始化的 r0=1，r2=0。只切换写语言的源寄存器，保留其他默认值和正常读档。
+        (spec.reset_settings + 0x7E, bytes.fromhex("0870"), bytes.fromhex("0a70"),
+         "X3 初始化/恢复出厂默认中文，已保存的语言仍由原厂读档函数恢复"),
         (spec.topbar_hook_bw - 4, bytes.fromhex("bde8ff5f"), mk_bw(spec.topbar_hook_bw - 4, lo["hook_topbar_create"]),
          "topbar_create_pop(0x%08X): B.W -> 从 r11(fp) 创建主屏 KEY 徽章后弹栈尾调 topbar_update" % (spec.topbar_hook_bw - 4)),
         (spec.topbar_update_pop, spec.topbar_update_pop_orig, mk_bw(spec.topbar_update_pop, lo["hook_topbar_update"]),
@@ -4623,6 +4627,33 @@ def _uc_led_env(spec: X3Spec, image: bytes, key_on: int = 0, ident: int = 5,
     uc.hook_add(UC_HOOK_CODE, hook)
     uc.reg_write(UC_ARM_REG_CPSR, 0x01000000)
     return uc, state
+
+
+def verify_language_settings(spec: X3Spec, patched: bytes) -> tuple[bool, str]:
+    """分别执行默认值初始化和整段开机存档加载，检查语言与相邻设置。"""
+    from unicorn.arm_const import UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR
+
+    uc, _ = _uc_led_env(spec, patched, lang=0xFF)
+
+    def run(fn: int) -> int:
+        uc.reg_write(UC_ARM_REG_SP, UC_STACK)
+        uc.reg_write(UC_ARM_REG_LR, UC_SENTINEL | 1)
+        uc.reg_write(UC_ARM_REG_CPSR, 0x01000000)
+        uc.emu_start(fn | 1, 0, count=10000)
+        if uc.reg_read(UC_ARM_REG_PC) != UC_SENTINEL:
+            return -1
+        return uc.mem_read(spec.ui_busy_ram + 3, 1)[0]
+
+    default_lang = run(spec.reset_settings)
+    default_ok = (default_lang == 0 and uc.mem_read(spec.channel_ram, 1)[0] == 21
+                  and uc.mem_read(spec.ui_busy_ram + 1, 2) == bytes([0x80, 0x80]))
+    restored = []
+    for saved in (1, 0, 0xFF):
+        uc.mem_write(spec.save_shadow_ram + 0x7C, bytes([saved]))
+        uc.mem_write(spec.ui_busy_ram + 3, b"\xa5")
+        restored.append(run(spec.boot_clamp_fn))
+    return (default_ok and restored == [1, 0, 0],
+            "X3 默认语言=%d，开机恢复英文/中文/空白存档=%r" % (default_lang, restored))
 
 
 def verify_touch_ui_suite(spec: X3Spec, orig: bytes, patched: bytes, key: int,
@@ -6642,6 +6673,8 @@ def verify(spec: X3Spec, patched: bytes, key: int,
         x3_bttl = _load_x3_brand_ttl()
         ttl_pg_id = LED_PAGE_ID + int(led_mgr) + int(touch_ui) + int(has_pr)
         results.extend(x3_bttl.verify_brand_ttl_suite(spec, patched, ttl_page_id=ttl_pg_id))
+
+    results.append(verify_language_settings(spec, patched))
 
     # 5o) 设备信息页版本标识 v9.1.2 验证
     if spec.has_version_brand:

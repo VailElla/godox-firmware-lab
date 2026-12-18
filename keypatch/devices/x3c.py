@@ -172,6 +172,7 @@ UI_SPEC = x3_family.X3Spec(
     minpwr_sel_bl_orig=bytes.fromhex("1bf0fcff"),
     min_power_cb=0x08016034,
     step_cb=0x080160B8,
+    reset_settings=0x080073F0,
     boot_clamp_fn=0x08026390,
     boot_clamp_pwr=0x08026430,
     boot_clamp_step=0x0802653C,
@@ -3349,5 +3350,6 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
         cttl_pg_id = x3_family.LED_PAGE_ID + int(led_mgr) + int(touch_ui) + int(has_pr)
         results.extend(x3c_canon_ttl.verify_canon_ttl_suite(
             UI_SPEC, orig, patched, key, canon_ttl_page_id=cttl_pg_id))
+    results.append(x3_family.verify_language_settings(UI_SPEC, patched))
     results.extend(x3_family.verify_version_brand(UI_SPEC, patched))
     return results

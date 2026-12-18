@@ -140,6 +140,7 @@ SPEC = x3_family.X3Spec(
     minpwr_sel_bl_orig=bytes.fromhex("1cf002f8"),
     min_power_cb=0x08015F70,
     step_cb=0x08015FF4,
+    reset_settings=0x08007420,
     boot_clamp_fn=0x080262D8,
     boot_clamp_pwr=0x08026378,
     boot_clamp_step=0x08026484,
