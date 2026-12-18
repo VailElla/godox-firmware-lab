@@ -12,6 +12,10 @@
 """
 from __future__ import annotations
 
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
 import io
 import json
 import os
@@ -24,9 +28,6 @@ import unittest
 import urllib.error
 import urllib.request
 import zipfile
-from pathlib import Path
-from types import SimpleNamespace
-from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUDIO = os.path.dirname(HERE)

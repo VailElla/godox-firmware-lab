@@ -64,6 +64,35 @@ def http_req(port, path, method="GET", obj=None, timeout=60):
     return status, parsed, raw, hdrs
 
 
+class SimRadioModeTest(unittest.TestCase):
+    def test_speedlite_test_fire_follows_radio_mode_and_tx_id(self):
+        from sim.manager import SimError, StudioSimManager
+
+        mgr = StudioSimManager()
+        self.addCleanup(mgr.close)
+        mgr.add_node({"device_id": "it30pros", "node_id": "master", "options": {"tx_id": "3"}})
+        mgr.add_node({"device_id": "ad200a", "node_id": "receiver"})
+        for node_id in ("master", "receiver"):
+            mgr.update_node_config(node_id, {"anti_replay": True, "key_enabled": True})
+        local = mgr.node_action("master", "test_fire")
+        self.assertFalse(local["frames"])
+        self.assertEqual(local["node"]["flash_count"], 1)
+        with self.assertRaises(SimError):
+            mgr.node_action("master", "shutter_fire")
+        mgr.update_node_config("master", {"wireless_mode": "TX"})
+        for tx_id in (3, 1):
+            if tx_id == 1:
+                mgr.update_node_config("master", {"options": {"tx_id": "1"}})
+            fired = mgr.node_action("master", "test_fire")
+            self.assertEqual(len(fired["frames"]), 1)
+            self.assertEqual(fired["frames"][0]["ar_tx_id"], tx_id)
+        receiver = next(n for n in fired["nodes"] if n["node_id"] == "receiver")
+        self.assertEqual(receiver["flash_count"], 2)
+        self.assertFalse(mgr.node_action("master", "test_flash")["frames"])
+        mgr.update_node_config("master", {"wireless_mode": "OPT_TX"})
+        self.assertFalse(mgr.node_action("master", "test_fire")["frames"])
+
+
 class SimLazyInitTest(unittest.TestCase):
     """独立验证：未请求 /api/sim/* 时 sim_manager 保持 None（零启动成本）。"""
 

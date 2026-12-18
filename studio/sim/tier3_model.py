@@ -263,7 +263,7 @@ class BaseSimNode:
         wireless_mode: str | None = None,
         hide_optical: bool = False,
         anti_replay: bool = False,
-        tx_id: int = 0,
+        tx_id: int | None = None,
         beeper: bool = True,
         modeling_lamp: bool = False,
         muted: bool = False,
@@ -308,7 +308,8 @@ class BaseSimNode:
         self.key = int(key) & 0xFFFF
         self.key_enabled = bool(key_enabled) if self.firmware_mode == "patched" else False
         self.anti_replay = bool(anti_replay) if self.firmware_mode == "patched" else False
-        self.tx_id = int(tx_id) & 0x03
+        self.options = dict(options) if isinstance(options, dict) else {}
+        self.tx_id = int(self.options.get("tx_id", 0) if tx_id is None else tx_id) & 0x03
         self._ar_tx = antireplay.AntiReplayTransmitter(key16=self.key, tx_id=self.tx_id)
         self._ar_rx = antireplay.AntiReplayReceiver(key16=self.key)
         self.channel = protocol.clamp_channel(channel)
@@ -351,7 +352,6 @@ class BaseSimNode:
         self.led_last_restore_dim: int = 0
         self._sync_led_live_dim()
         self.muted = bool(muted)
-        self.options = dict(options) if isinstance(options, dict) else {}
         self.fallback_reason = fallback_reason
 
         self.sync_word = protocol.encode_public_sync(self.rf_id)
@@ -668,6 +668,8 @@ class BaseSimNode:
             acts.insert(0, "touch_cycle_mode")
             acts.insert(0, "touch_key_mode")
         if self.is_speedlite:
+            if self.wireless_mode == "TX":
+                acts.extend(("test_fire", "shutter_fire", "hss_fire", "preflash", "multi_fire"))
             acts.insert(0, "set_hide_optical")
             acts.insert(0, "toggle_hide_optical")
             acts.insert(0, "cycle_sync_mode")
@@ -701,8 +703,11 @@ class BaseSimNode:
                     rebuild_needed = True
             if "anti_replay" in cfg and cfg["anti_replay"] is not None:
                 self.anti_replay = bool(cfg["anti_replay"]) if self.firmware_mode == "patched" else False
-            if "tx_id" in cfg and cfg["tx_id"] is not None:
-                self.tx_id = int(cfg["tx_id"]) & 0x03
+            tx_id = cfg.get("tx_id")
+            if tx_id is None and isinstance(cfg.get("options"), dict):
+                tx_id = cfg["options"].get("tx_id")
+            if tx_id is not None:
+                self.tx_id = int(tx_id) & 0x03
                 self._ar_tx.tx_id = self.tx_id
             if "atk_alarm" in cfg and cfg["atk_alarm"] is not None:
                 if not bool(cfg["atk_alarm"]):
@@ -925,7 +930,10 @@ class BaseSimNode:
 
         with self._lock:
             if act in _FIRE_CMDS:
-                if self.kind != "trigger" and act in ("test_fire", "test"):
+                # 热靴灯只有 2.4G TX 模式可以引闪其他节点，test_flash 始终仅本机试闪。
+                if self.wireless_mode != "TX":
+                    if act not in ("test_fire", "test"):
+                        raise ValueError("无线引闪需要 2.4G TX 模式")
                     self.flash_count += 1
                     result["flash_count"] = self.flash_count
                     if self.led_flash_mode:
