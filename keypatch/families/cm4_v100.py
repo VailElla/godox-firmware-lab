@@ -1883,7 +1883,7 @@ def _build_speedlight_ext(
     lut_va = ext.m101_va if u1024 else ext.m81_va
 
     # 0) 冷启动 SRAM 初始化守卫 + UI 脏检查缓存失效辅助函数
-    gr_menu = spec.device_id == "v100s" and bool(opts.get("tx_gr_scroll"))
+    gr_menu = ext.is_v100 and bool(opts.get("tx_gr_scroll"))
     if ext.is_v100:
         from . import v100_menu
     if gr_menu:
@@ -4050,10 +4050,10 @@ def _build_speedlight_ext(
         patches.extend(_rc9_slider_patches(spec.device_id))
         if ext.is_v100:
             patches.extend(v100_menu.patches(spec, labels))
-        if spec.device_id == "v100s" and opts.get("tx_gr_scroll"):
+        if gr_menu:
             from . import v100s_gr
 
-            patches.extend(v100s_gr.patches())
+            patches.extend(v100s_gr.patches(spec.device_id))
 
     # A) 常开核心：版本号 V9.1.2 + Flash 持久化 + 独立 KEY/关闭光控菜单 + RF 0xA9 RX + 16 组
     for v_idx, v_va in enumerate(ext.ver_sites):
@@ -5766,7 +5766,7 @@ def _patch_entries(
         if spec.ext_sl.is_v100:
             from . import v100_menu
             assert payload_in is not None
-            gr = spec.device_id == "v100s" and bool(eff_opts.get("tx_gr_scroll"))
+            gr = bool(eff_opts.get("tx_gr_scroll"))
             ext_patches.extend(v100_menu.fonts(spec.ext_sl, payload_in, gr))
         if "ar_cn_font" in ext_labels:
             assert payload_in is not None
@@ -6811,11 +6811,11 @@ def _verify_speedlight_ext(
              ext.lv_border_w_va, bw_bytes == bytes.fromhex("13460a463221")))
 
     # 5) 顶栏 UI 重构 + 触屏直点回调 Unicorn 验证
-    gr_menu = spec.device_id == "v100s" and bool(opts.get("tx_gr_scroll"))
+    gr_menu = ext.is_v100 and bool(opts.get("tx_gr_scroll"))
     if gr_menu:
         check(payload[ext.topbar_create_va - BASE:ext.topbar_create_va - BASE + 4] == bytes.fromhex("2de9f041")
               and payload[ext.topbar_upd_va - BASE:ext.topbar_upd_va - BASE + 6] == bytes.fromhex("70b5fe4efe4c"),
-              "V100S Gr 使用原版状态栏创建和刷新入口")
+              "V100 Gr 使用原版状态栏创建和刷新入口")
     elif ui or touch or led_fl:
         lv_stubs = [
             ext.lv_is_valid, ext.lv_lbl_create, ext.lv_set_text, ext.lv_set_text_fmt,
@@ -7456,12 +7456,12 @@ def _verify_speedlight_ext(
         check([x["mode"] for x in modes] == [0xA1, 0xA2, 0xA0]
               and [x["texts"].get(row + 0x40) for x in modes] == ["手动", "频闪", "TTL"]
               and all(x["save"] == 1 and not x["led"] for x in modes),
-              "V100S Gr 本机闪光菜单循环切换 TTL/M/RPT，保留高位")
+              "V100 Gr 本机闪光菜单循环切换 TTL/M/RPT，保留高位")
     if gr_menu and led_fl:
         row = gr_rows[v100s_gr_menu.LED]
         led = run_menu_click(row, mode=1)
         check(led["led"] == 1 and led["mode"] == 1 and led["texts"].get(row + 0x40) == "开",
-              "V100S Gr LED 闪光菜单独立开关")
+              "V100 Gr LED 闪光菜单独立开关")
 
     # 10) 2.4G RF 0xA9 接收引闪 RX (1/1024..1/1..1.1/1=0xFE) 与主控发射 TX 0xFE
     def run_rf_rx(code: int, init_od: int = 0) -> dict:

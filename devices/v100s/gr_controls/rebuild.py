@@ -5,11 +5,18 @@ from __future__ import annotations
 import argparse
 import hashlib
 import subprocess
+import sys
 import tempfile
 import textwrap
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "keypatch")]
+from control_build import variant
+from families.v100_gr_hooks import HOOKS
+from targets import DEVICES, SYMBOLS, profile
+
 SOURCE = HERE / "groups.c"
 MODULE = HERE.parents[2] / "keypatch/families/v100s_gr_code.py"
 START = 0x080C2000
@@ -25,7 +32,15 @@ LINKER = f"""SECTIONS {{
 }}"""
 
 
-def generate(directory: Path) -> str:
+def compile_groups(directory: Path, name):
+    hw = profile(name)
+    constants = {f"K_{key.upper()}": getattr(hw, key) for key in SYMBOLS}
+    constants.update({f"MOUNT_{d[-1].upper()}": int(d == name) for d in DEVICES})
+    constants.update(FIRST_ROW=hw.first_row, NATIVE_COUNT=hw.native_count,
+                     SHOE_ID={"v100n": 2, "v100f": 5, "v100o": 4}.get(name, 0))
+    (directory / "layout.h").write_text(
+        "".join(f"#define {key} {value:#x}\n" for key, value in constants.items()), encoding="ascii"
+    )
     linker = directory / "gr.ld"
     elf = directory / "gr.elf"
     binary = directory / "gr.bin"
@@ -46,6 +61,8 @@ def generate(directory: Path) -> str:
             "-fno-stack-protector",
             "-nostdlib",
             "-Wl,--build-id=none",
+            "-I",
+            directory,
             "-T",
             linker,
             SOURCE,
@@ -64,7 +81,20 @@ def generate(directory: Path) -> str:
     code = binary.read_bytes()
     if not entries or not 0 < len(code) <= END - START:
         raise ValueError("Invalid overlay")
-    source = SOURCE.read_text(encoding="utf-8").encode("utf-8")
+    if set(entries) != {row[-1] for row in HOOKS[name]}:
+        raise ValueError(f"Wrong {name} entry set: {entries.keys()}")
+    return entries, code
+
+
+def generate(directory: Path) -> str:
+    entries, code = compile_groups(directory, "v100s")
+    variants = []
+    for name in DEVICES:
+        if name != "v100s":
+            symbols, other = compile_groups(directory, name)
+            variants.extend(variant(name, symbols, code, other))
+    source = b"".join((HERE / filename).read_text(encoding="utf-8").encode("utf-8")
+                      for filename in ("groups.c", "metering.h", "targets.py"))
     rows = [
         '"""Thumb code generated from devices/v100s/gr_controls/groups.c with rebuild.py.',
         "",
@@ -81,6 +111,10 @@ def generate(directory: Path) -> str:
         "CODE = bytes.fromhex(",
         *(f'    "{line}"' for line in textwrap.wrap(code.hex(), 96)),
         ")",
+        "",
+        "VARIANTS = {",
+        *variants,
+        "}",
         "",
     ]
     return "\n".join(rows)

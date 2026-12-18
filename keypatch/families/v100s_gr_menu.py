@@ -1,4 +1,4 @@
-"""Full-size settings rows for V100S with the Gr overlay enabled.
+"""Full-size settings rows for all V100 mounts with the Gr overlay enabled.
 
 The status bar has no custom children. The first row reuses the previous
 three badge pointers (+4..+0f), the second the gap after AR_OFF_TITLE

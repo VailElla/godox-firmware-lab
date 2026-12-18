@@ -2,7 +2,7 @@
 """Godox X3 Pro 全 5 版（C/S/N/F/O）常亮灯控制 + 16 步灯光编程 + 闪光同步 原位补丁引擎。
 
 严格按照红队架构决议书 `work/ble_roundtable/agent6_redteam_arch/DECISION.md`
-与全 5 版原厂固件一手反汇编实证施工：
+与全 5 版原版固件一手反汇编实证施工：
   - 支持全部 5 个官方 X3 Pro 固件：
       * x3pro_c: X3pro_C_v1.22_app.bin (1,941,020 B)
       * x3pro_s: X3pro_S_v1.11_app.bin (1,931,868 B)
@@ -10,17 +10,17 @@
       * x3pro_f: X3pro_F_v1.08_app.bin (1,935,892 B)
       * x3pro_o: X3pro_O_v1.08_app.bin (1,931,404 B)
   - 注入代码严格锁死在 Flash `0x081D0000..0x081E7FFF`（全 5 版 100% 0xFF 且 0 引用），
-    绝不触碰 `keypatch` 专属区 (`0x081C0000..0x081CA800`) 与原厂配置/Preset/热靴区 (`0x081EC000..EOF`)；
+    绝不触碰 `keypatch` 专属区 (`0x081C0000..0x081CA800`) 与原版配置/Preset/热靴区 (`0x081EC000..EOF`)；
   - 引擎运行状态严格锁死在 SRAM `0x20180000..0x2018FFFF`；
   - 无缝支持两种输入：
-      1) 原厂固件直接原位打补丁；
+      1) 原版固件直接原位打补丁；
       2) 叠加在已打过 `keypatch/devices/x3pro*.py` 私有密钥补丁的镜像之上（零字节冲突，四合一！）；
   - 支持 `--container` 调用 `keypatch/container.py` 生成官方 Godox G3 V2.0 刷写容器包。
 
 7 大核心模块：
-  1. 原厂 Bug #1 修复（52B 通用蹦床 @ 0x081D0000，含无符号 `(focus-1) <= 15` 护栏）
-  2. 原厂 Bug #2 + 全量同步孪生 Bug 修复（Multi LED CCT 增量 2 处 4B + 全量 1 处 2B）
-  3. 1800K–10000K (`0x12..0x64`) 全色温量程解锁 + 滑条 `/82` 除数修复，S 版造型灯拖动按渲染尺度换算
+  1. 原版 Bug #1 修复（52B 通用蹦床 @ 0x081D0000，含无符号 `(focus-1) <= 15` 护栏）
+  2. 原版 Bug #2 + 全量同步孪生 Bug 修复（Multi LED CCT 增量 2 处 4B + 全量 1 处 2B）
+  3. 1800K–10000K (`0x12..0x64`) 全色温量程解锁 + 滑条 `/82` 除数修复，各版本造型灯拖动按渲染尺度换算
   4. `HOOK_BLE_DISP` 统一增强（S/N/F/O 回移植 `0xA0[18..19]` & `0xA1[16..17]` + 全 5 版 `0xF0 0xB0..0xBF` ISR 快速入队）
   5. 零延迟快门/TEST 捕获链 `Hook_RF_Send2B`（先发 `RF_Tx2B_HW` 兼容 `keypatch`，过滤 `0x09/0x0A/0x21` 屏蔽预闪 `0x19/0x1A/0x29`，20ms 消抖，2.4G 脉冲 + 脉宽到期自动回暗 + USART2 `0xF0 0xB8` CRC8 广播）
   6. 16 步灯光编程时间轴引擎 `Hook_Main5msTick`（冷启动魔数 `0x58334C50` `"X3LP"`，4 套开箱即用预设，5ms 步进，2.4G + USART2 `0xF0 0xBA` 广播，支持 `0xB0..0xB6` 全部控制与 `0xF0 0xB9` 状态回报）
@@ -49,7 +49,7 @@ import container  # noqa: E402
 FLASH_BASE = 0x08020000
 INJ_BASE = 0x081D0000
 INJ_LIMIT = 0x081E8000          # 96 KB 注入代码上限 (0x081D0000..0x081E7FFF)
-FREE_CHECK_END = 0x081E8000     # 0x081D0000..0x081E7FFF 必须全 0xFF（0x081E8000..0x081EBFFF 归原厂 TTL 协议引擎）
+FREE_CHECK_END = 0x081E8000     # 0x081D0000..0x081E7FFF 必须全 0xFF（0x081E8000..0x081EBFFF 归原版 TTL 协议引擎）
 PROTECTED_TAIL_VA = 0x081EC000  # 0x081EC000..EOF (配置页/Preset/热靴子MCU) 绝对禁止改动
 
 EXT_RAM_BASE = 0x20180000
@@ -130,7 +130,7 @@ SOFF_FX_SUB     = 0x0C
 
 
 def crc8_maxim(data: bytes) -> int:
-    """标准 CRC-8/MAXIM-DOW（反射多项式 0x8C，初值 0x00，与原厂 256B 查找表 100% 一致）。"""
+    """标准 CRC-8/MAXIM-DOW（反射多项式 0x8C，初值 0x00，与原版 256B 查找表 100% 一致）。"""
     crc = 0
     for b in data:
         crc ^= b
@@ -502,7 +502,7 @@ def resolve_ver_id(name: str) -> str:
 
 
 def find_official_firmware(spec: X3ProLedSpec, root: str = _ROOT) -> str:
-    """自动从 devices/<id>/firmware/ 或 work/godox_official_fw/extracted/X3Pro*/ 查找原厂镜像。"""
+    """自动从 devices/<id>/firmware/ 或 work/godox_official_fw/extracted/X3Pro*/ 查找原版镜像。"""
     candidates = [
         os.path.join(root, "devices", spec.device_dir, "firmware", spec.filename),
         os.path.join(root, "work", "godox_official_fw", "extracted", spec.extracted_dir, spec.filename),
@@ -510,7 +510,7 @@ def find_official_firmware(spec: X3ProLedSpec, root: str = _ROOT) -> str:
     for p in candidates:
         if os.path.isfile(p):
             return p
-    raise FileNotFoundError("找不到 %s 原厂固件，已检查: %s" % (spec.ver_id, candidates))
+    raise FileNotFoundError("找不到 %s 原版固件，已检查: %s" % (spec.ver_id, candidates))
 
 
 # ===========================================================================
@@ -1039,18 +1039,43 @@ def build_bug1_trampoline(tramp_va: int, exit_va: int, max_minus_1: int = 0x63) 
     return bytes(body)
 
 
-# S V1.11。只动造型灯字段 8，保留字段 9 的 LED 闪光、亮度、点击和拨轮路径。
-_S_MODELING_DRAG = (
-    (0x0807D970, "04f11403", "cct_detail_start", "详情页起拖"),
-    (0x0807DA6E, "baf10a0f", "cct_detail_move", "FREE 色温"),
-    (0x0807DA98, "baf10a0f", "cct_detail_move", "PROP 色温"),
-    (0x08084190, "09f11409", "cct_group_start", "分组页起拖"),
-    (0x08084320, "0a220099", "cct_group_move", "分组页色温"),
-)
+@dataclasses.dataclass(frozen=True)
+class _DragLayout:
+    """TouchGFX 详情页、分组页及对应的指令边界。"""
+    detail: int
+    start: int
+    dispatch: int
+    vertical: int
+    move: int
+    exit: int
+    state: int  # 相对 r5；触点 Y 在 state - 12，卡片在 state - 1
+    stacked_dx: bool = False  # S 从 [sp] 取有符号位移，其余在 r8
+
+    def hooks(self):
+        return (
+            (self.detail, "04f11403", "cct_detail_start", "详情页起拖"),
+            (self.detail + 0xFE, "baf10a0f", "cct_detail_move", "FREE 色温"),
+            (self.detail + 0x128, "baf10a0f", "cct_detail_move", "PROP 色温"),
+            (self.start, "09f11409" if self.stacked_dx else "0bf1140b", "cct_group_start", "分组页起拖"),
+            (self.move, "0a220099" if self.stacked_dx else "0a22b8f1090f", "cct_group_move", "分组页色温"),
+        )
 
 
-def _emit_s_modeling_drag(a: Thumb2Asm, spec: X3ProLedSpec) -> None:
+# Detail uses the same instruction sequence in all five builds. Screen1_1View
+# has three layouts and two register allocations. Keep its native dispatch,
+# release and vertical gesture paths, changing only modeling field 8.
+_DRAG = {
+    "x3pro_s": _DragLayout(0x0807D970, 0x08084190, 0x080841F4, 0x080841E0, 0x08084320, 0x08083F48, 0x3DC, True),
+    "x3pro_c": _DragLayout(0x0807FBA4, 0x08086646, 0x0808683E, 0x0808682C, 0x0808691C, 0x0808662E, 0x11C),
+    "x3pro_n": _DragLayout(0x0807DB30, 0x080842CE, 0x080844CA, 0x080844B8, 0x080845A8, 0x080842B6, 0x3DC),
+    "x3pro_f": _DragLayout(0x0807D850, 0x08083E8E, 0x0808408A, 0x08084078, 0x08084168, 0x08083E76, 0x3CC),
+    "x3pro_o": _DragLayout(0x0807D8B4, 0x08083EA6, 0x080840A2, 0x08084090, 0x08084180, 0x08083E8E, 0x3DC),
+}
+
+
+def _emit_modeling_drag(a: Thumb2Asm, spec: X3ProLedSpec) -> None:
     """沿用 TouchGFX 的相对拖动和手势锁。原有视图中的 X 锚点保留不足一档的位移。"""
+    layout = _DRAG[spec.ver_id]
     # 两个 DragEvent 入口均已保存 LR 和 r4-r11。只有未锁定的手势才经过 start。
     # 详情页原版选择行的条件见 0x0807DA0E。当前组、开关、模式对应原版
     # getParam(0x16)、getGroup(g,4/5)，不在此处写组数据。
@@ -1082,34 +1107,35 @@ def _emit_s_modeling_drag(a: Thumb2Asm, spec: X3ProLedSpec) -> None:
     a.bls_w("cct_detail_vertical")
     a.movs(3, 1)
     a.strb_w(3, 6, 0x990)
-    a.b_w(0x0807D98A)                 # 同一次事件立刻处理，沿用原版 presenter
+    a.b_w(layout.detail + 0x1A)                 # 同一次事件立刻处理，沿用原版 presenter
     a.label("cct_detail_vertical")
-    a.b_w(0x0807D9F6)
+    a.b_w(layout.detail + 0x86)
     a.label("cct_detail_stock")
     a.addw(3, 4, 20)                  # 被覆盖的原版指令
-    a.b_w(0x0807D974)
+    a.b_w(layout.detail + 4)
 
     # 分组页已通过焦点组和锁定状态检查。只提前识别原有 0x16 卡片色温行。
     a.label("cct_group_start")
-    a.ldrb_w(2, 5, 0x3DB)
+    a.ldrb_w(2, 5, layout.state - 1)
     a.cmp_imm(2, 0x16)
     a.bne_w("cct_group_stock")
-    a.ldrh_w(2, 5, 0x3D0)
+    a.ldrh_w(2, 5, layout.state - 12)
     a.subw(2, 2, 401)
     a.cmp_imm(2, 108)
     a.bhi_w("cct_group_stock")
-    a.mov(1, 9)
-    a.mov(2, 11)
+    a.mov(1, 9 if layout.stacked_dx else 8)
+    a.mov(2, 11 if layout.stacked_dx else 9)
     a.bl("cct_horizontal")
     a.bls_w("cct_group_vertical")
     a.movs(2, 1)
-    a.strb_w(2, 5, 0x3DC)
-    a.b_w(0x080841F4)
+    a.strb_w(2, 5, layout.state)
+    a.b_w(layout.dispatch)
     a.label("cct_group_vertical")
-    a.b_w(0x080841E0)
+    a.b_w(layout.vertical)
     a.label("cct_group_stock")
-    a.addw(9, 9, 20)
-    a.b_w(0x08084194)
+    reg = 9 if layout.stacked_dx else 11
+    a.addw(reg, reg, 20)
+    a.b_w(layout.start + 4)
 
     # 返回 HI 当且仅当 |dx| > max(3, |dy|)。防止轻触抖动触发滑动或抢占纵向手势。
     a.label("cct_horizontal")
@@ -1135,25 +1161,28 @@ def _emit_s_modeling_drag(a: Thumb2Asm, spec: X3ProLedSpec) -> None:
     a.add_reg(8, 2)                   # ADD T2 不改变 Z
     a.beq_w("cct_detail_hold")
     a.mov(1, 7)
-    a.b_w(0x0807DA88)                 # setGroup(g, 8, value)，再刷新
+    a.b_w(layout.detail + 0x118)                 # setGroup(g, 8, value)，再刷新
     a.label("cct_detail_hold")
     a.strh_w(8, 6, 0x98C)
     a.label("cct_detail_exit")
-    a.b_w(0x0807D980)
+    a.b_w(layout.detail + 0x10)
 
     a.label("cct_group_move")
     a.cmp_imm(6, 15)
     a.bhi_w("cct_group_exit")
-    a.ldr_w(1, 13)                    # [sp] = 有符号 dx
+    if layout.stacked_dx:
+        a.ldr_w(1, 13)
+    else:
+        a.mov(1, 8)
     a.bl("cct_pixels")
     a.add_reg(10, 2)
     a.beq_w("cct_group_hold")
     a.mov(1, 6)
-    a.b_w(0x08084340)
+    a.b_w(layout.move + 0x20)
     a.label("cct_group_hold")
-    a.b_w(0x0808418A)
+    a.b_w(0x0808418A if layout.stacked_dx else layout.move + 0x2A)
     a.label("cct_group_exit")
-    a.b_w(0x08083F48)
+    a.b_w(layout.exit)
 
     # r0=当前百 K，r1=有符号 dx。返回 r3=新百 K，r2=锚点修正，Z=未换档。
     # 渲染 x=floor((k-18)*396/82)。将目标像素中心 x+0.5 反算到最近的档位，
@@ -1408,7 +1437,7 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     # -----------------------------------------------------------------------
     a.label("Hook_Main5msTick")
     a.push_w(0x41F0)                    # push.w {r4,r5,r6,r7,r8,lr} (24B, 8B对齐)
-    a.bl(spec.rf_tx_scheduler)          # 1. 首行恢复原厂 RF_TxScheduler!
+    a.bl(spec.rf_tx_scheduler)          # 1. 首行恢复原版 RF_TxScheduler!
     a.mov32(4, EXT_RAM_BASE)            # r4 全局指向 EXT_RAM_BASE
     # 2. 冷启动一次性初始化检查
     a.ldr(0, 4, OFF_MAGIC)
@@ -1540,7 +1569,7 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.strb(1, 5, 2)                     # [2] = len
     # 计算 CRC-8/MAXIM-DOW over tx_buf[0 .. len+2]
     a.adds_imm3(6, 1, 3)                # r6 = 3 + len (CRC 输入字节数)
-    a.mov32(7, spec.crc8_table)         # r7 = 原厂 256B CRC8 表
+    a.mov32(7, spec.crc8_table)         # r7 = 原版 256B CRC8 表
     a.movs(0, 0)                        # crc = 0
     a.movs(2, 0)                        # i = 0
     a.label("su_crc_loop")
@@ -1568,7 +1597,7 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
 
     # -----------------------------------------------------------------------
     # 子函数: Send_24G_Led(r0=gid, r1=power_on, r2=dim, r3=cct, r4=EXT_RAM_BASE)
-    # 通过原厂 RF_QueueFrame 发送 0xA9 <gid> 0xD3/0xD1/0xD8/0xC3 (自动兼容 keypatch TX4!)
+    # 通过原版 RF_QueueFrame 发送 0xA9 <gid> 0xD3/0xD1/0xD8/0xC3 (自动兼容 keypatch TX4!)
     # -----------------------------------------------------------------------
     a.label("Send_24G_Led")
     a.push_w(0x41F0)                    # push.w {r4, r5, r6, r7, r8, lr} (24B, 8B 对齐)
@@ -1805,7 +1834,7 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.label("b1_cct_hi_ok")
     a.strb(3, 4, OFF_CUR_CCT)
     a.ldrb(3, 5, 5); a.strb(3, 4, OFF_CUR_MODE)
-    # 若包含神牛 2.4G (bit0): 立即发 2.4G 帧
+    # 若包含Godox 2.4G (bit0): 立即发 2.4G 帧
     a.ldrb(0, 4, OFF_CUR_BRAND_ID)
     a.tst_imm8(0, 0x01)
     a.beq_w("b1_check_uart")
@@ -2328,9 +2357,8 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.emit(_build_presets_blob())
     a.align(4, pad_byte=0xFF)
 
-    if spec.ver_id == "x3pro_s":
-        # 追加在常量表后面，既有引擎、预设内容和引用地址全部不变。
-        _emit_s_modeling_drag(a, spec)
+    # 追加在常量表后面，既有引擎、预设内容和引用地址全部不变。
+    _emit_modeling_drag(a, spec)
 
     code = a.build()
     if INJ_BASE + len(code) > INJ_LIMIT:
@@ -2390,10 +2418,10 @@ def build_patch_plan(spec: X3ProLedSpec) -> Tuple[List[Tuple[int, bytes, bytes, 
     for va, orig_hex, new_hex, desc in spec.cct_patches:
         patches.append((va, bytes.fromhex(orig_hex), bytes.fromhex(new_hex), "模块3 CCT: " + desc))
 
-    if spec.ver_id == "x3pro_s":
-        for va, orig_hex, label, desc in _S_MODELING_DRAG:
-            patches.append((va, bytes.fromhex(orig_hex), Thumb2Asm.enc_bw(va, syms[label]),
-                            "模块3 造型灯色温拖动: " + desc))
+    for va, orig_hex, label, desc in _DRAG[spec.ver_id].hooks():
+        before = bytes.fromhex(orig_hex)
+        after = Thumb2Asm.enc_bw(va, syms[label]) + b"\x00\xbf" * ((len(before) - 4) // 2)
+        patches.append((va, before, after, "模块3 造型灯色温拖动: " + desc))
 
     # 4) 模块 4: HOOK_BLE_DISP (6B: B.W Hook_BLE_Dispatch + NOP)
     patches.append((
@@ -2431,7 +2459,7 @@ def build_patch_plan(spec: X3ProLedSpec) -> Tuple[List[Tuple[int, bytes, bytes, 
 
 
 def apply_led_prog(data: bytes, ver_id: str) -> Tuple[bytes, Dict]:
-    """对原厂固件或已打 keypatch 私有密钥补丁的固件执行原位补丁。
+    """对原版固件或已打 keypatch 私有密钥补丁的固件执行原位补丁。
 
     返回 (patched_bytes, metadata)。长度与输入分毫不差。
     """

@@ -1,4 +1,4 @@
-"""Run complete Sony MI packets and the legacy input interrupt in Unicorn.
+"""Run complete camera packets and the legacy input interrupt in Unicorn.
 
 Only external clock, physical firing primitives and SPI/radio I/O are
 replaced. This is a protocol test. It does not characterize output or lag.
@@ -9,6 +9,8 @@ import struct
 from controls import CCT, PLUS, VALUE, command
 from lvgl import GROUPS, STATE, check
 from menu import FLAGS, LAMP, PIN, SHOOT, Menu
+from speedlite_cm4_native_ttl import SPEEDLITE_NATIVE_TTL_SPECS, expected_eff_b0
+from targets import hw
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import (
     UC_ARM_REG_LR,
@@ -18,20 +20,21 @@ from unicorn.arm_const import (
     UC_ARM_REG_SP,
 )
 
-RADIO = 0x200003D8
-SLOT = 0x200005C1
-TTL_VALUE = 0x200005D1
-BRAND = 0x20000609
-MODE = 0x20000580
-SHOE = 0x200004B0
-SHOT = 0x200005D0
-READY = 0x200005CA
+TTL_SPEC = SPEEDLITE_NATIVE_TTL_SPECS[hw.device]
+RADIO = hw.role
+SLOT = hw.rx_slot
+TTL_VALUE = hw.ttl
+BRAND = hw.brand
+MODE = hw.shoe_mode
+SHOE = hw.shoe
+SHOT = hw.shot
+READY = hw.ready
 RX_STATE = 0x2001FF90
 ALL, CONTACT, FLASH, STANDARD, OEM_ONLY = (1, 2, 4, 8, 16)
-SPI = 0x0801CE34
-RX_ENTRY = 0x0801B70C
-CONTACT_IRQ = 0x0800FACC
-LOCAL_M = 0x08016134
+SPI = hw.spi
+RX_ENTRY = hw.receive
+CONTACT_IRQ = hw.interrupt
+LOCAL_M = hw.local_m
 
 
 def linear(value):
@@ -50,28 +53,28 @@ class Camera(Menu):
         self.u.mem_write(0x40020010, bytes(4))
         self.byte(READY, 1)
         for addr in (
-            0x0804DF90,
-            0x0804DF94,
-            0x08011E40,
+            hw.write_byte,
+            hw.spi_ready,
+            hw.io,
             LOCAL_M,
-            0x0800F968,
-            0x08017654,
-            0x0800DA80,
-            0x0800D914,
+            hw.trigger,
+            hw.pulse,
+            hw.digital,
         ):
-            self.u.hook_add(UC_HOOK_CODE, self.hardware, begin=addr, end=addr)
+            if addr is not None:
+                self.u.hook_add(UC_HOOK_CODE, self.hardware, begin=addr, end=addr)
         self.drain()
 
     def hardware(self, u, pc, _size, _ctx):
-        if pc == 0x0804DF94:
+        if pc == hw.spi_ready:
             u.reg_write(UC_ARM_REG_R0, 1)  # simulated hardware ready
-        elif pc not in (0x0804DF90, 0x08011E40):
+        elif pc not in (hw.write_byte, hw.io):
             self.local.append(pc)
         u.reg_write(UC_ARM_REG_PC, u.reg_read(UC_ARM_REG_LR))
 
     def result(self):
         check(
-            self.u.reg_read(UC_ARM_REG_SP) == 0x2001F478
+            self.u.reg_read(UC_ARM_REG_SP) == hw.stack
             and not self.u.reg_read(UC_ARM_REG_PRIMASK),
             "Unbalanced input path",
         )
@@ -83,7 +86,7 @@ class Camera(Menu):
         check(not self.frames, "RF traffic outside the shot")
         for value in [*body, (sum(body) + int(good)) & 255]:
             self.call(SPI, value)
-        check(self.byte(SHOE + 0x19) == 0, "Incomplete MI packet")
+        check(self.byte(SHOE + 0x19) == 0, "Incomplete hot-shoe packet")
         return self.result()
 
     def prepare(self, hss=0, *, gains=(48, 64, 80, 96), good=True, third=0):
@@ -95,8 +98,19 @@ class Camera(Menu):
         return self.result(), self.local[:]
 
     def arm(self):
-        for idx in range(3):
-            self.byte(0x20000E66 + 6 * idx, 0x80)
+        for idx in range(hw.first, 4):
+            self.byte(hw.metered + 6 * (idx - 1), 0x80)
+
+    def preflash(self, sample):
+        # N addresses three separate slots. C, F, O and L use B1, with
+        # O carrying an extra byte. S uses B2 with a broadcast address.
+        if hw.device == "it30pron":
+            return [frame for j in (1, 2, 3) for frame in self.packet([0xB2, j, sample])]
+        if hw.device == "it30pros":
+            return self.packet([0xB2, 0x50, sample])
+        if hw.device == "it30proo":
+            return self.packet([0xB1, sample, 48])
+        return self.packet([0xB1, sample if hw.first else 0x50])
 
 
 def verify_contact(image):
@@ -115,20 +129,25 @@ def verify_contact(image):
         check(d.mode() == mode, "TTL available in single-contact mode")
     d.back()
     d.drain()
+    if not hw.first:
+        # C's own head is linked to A only when Sender Flash is enabled.
+        d.byte(0x200005B3, 0)
+        check(d.edge() == ([b"\xd5\x09"], []), "C ignored Sender Flash OFF")
+        d.byte(0x200005B3, 1)
     # Both contact states of an attached dedicated adapter. The legacy
     # choice is local; it must not overwrite the camera's actual state.
     for signal in (0, 1):
         d.byte(SHOE + 6, signal)
-        d.byte(0x2000056B, 1)
-        check(not d.packet([0xB2, 0x50, 64]) and not d.prepare(1), "Digital flash while Legacy")
+        d.byte(hw.sync_type, 1)
+        check(not d.preflash(64) and not d.prepare(1), "Digital flash while Legacy")
         check(d.byte(SHOT) == 0, "A digital packet armed legacy HSS")
         check(d.edge() == ([b"\xd5\x09"], [LOCAL_M]), "More or fewer than one M/trigger dispatch")
         check(d.byte(SHOE + 6) == signal, "Legacy overwrote shoe type")
     guards = (
         (READY, 0),
         (READY, 2),
-        (0x200005F8, 1),
-        (0x200005F2, 1),
+        (hw.blocking, 1),
+        (hw.busy, 1),
         (MODE, 2),
         (MODE + 2, 0),
         (SHOT, 0x1A),
@@ -149,18 +168,75 @@ def verify_contact(image):
     d.byte(RADIO, 3)
     d.byte(SHOE + 6, 0)
     d.byte(FLAGS, 0)
-    d.byte(0x2000056B, 1)
-    check(d.edge() == ([], [0x0800DA80]), "Digital contact route failed to resume")
+    d.byte(hw.sync_type, 1)
+    check(d.edge() == ([], [hw.digital] if hw.first else []), "Digital contact route failed to resume")
+    if not hw.first:
+        d.byte(FLAGS, CONTACT)
+        d.select("BCD")
+        d.drain()
+        check(d.edge() == ([b"\xd5\x09"], []), "B fired the built-in head")
+        d.select("A")
+        d.drain()
+        d.detail("A")
+        d.manual()
+        d.drag(150, 30, 60, 30, 4)
+        d.back()
+        d.drain()
+        check(d.edge() == ([b"\xd5\x09"], []), "Remote proxy fired the built-in head")
     return {"digital_ignored": True, "edge_cases": len(guards) + 5, "original_route": True}
+
+
+def verify_sender_flash(image):
+    """C uses two local dispatchers. The contact path is covered above.
+    Run the dedicated dispatch from its prologue up to the pulse routines.
+    """
+    d = Camera(image)
+    manual, mute = 0x0800D8A8, 0x0800DC58
+    for addr in (manual, mute, 0x0800D664, 0x0800DA88):
+        d.u.hook_add(UC_HOOK_CODE, d.hardware, begin=addr, end=addr)
+
+    def check_route(armed):
+        for switch in (0, 1):
+            d.byte(0x200005B3, switch)
+            d.byte(READY, 1)
+            d.byte(SHOT, 0)
+            d.local.clear()
+            d.call(0x0800DB1C)
+            check(not d.result(), "Local dispatch changed the radio queue")
+            check(d.local == [manual if armed and switch else mute], "Wrong C local flash route")
+            check(d.byte(0x200005B3) == switch, "Sender Flash setting changed")
+
+    check_route(True)
+    d.select("BCD")
+    d.drain()
+    check_route(False)
+    d.select("A")
+    d.drain()
+    d.detail("A")
+    d.manual()
+    d.drag(150, 30, 60, 30, 4)
+    d.back()
+    check(command("A", 0xBC, 130) in d.drain(), "A did not receive 1/8192")
+    check_route(False)
+    d.detail("A")
+    d.drag(60, 30, 150, 30, 4)
+    d.back()
+    d.drain()
+    check_route(True)
+    return {"dispatches": 8}
 
 
 def verify_shoot(image):
     d = Camera(image)
     off = b"\xa9\x50\xb4\x02"
     d.byte(SHOE + 5, 0)
-    d.u.mem_write(0x2000058D, b"\x20\x32\x46")
+    d.u.mem_write(hw.power + hw.first, bytes((32, 50, 70, 48)[:hw.slots]))
     check(not d.prepare(good=False), "Invalid camera checksum")
-    check(d.prepare() == [b"\xa9\x50\xb3\x00", off], "One-Shoot resent M settings")
+    brand = bytes((0xA9, 0x50, 0xC0, hw.camera))
+    prefix = [] if hw.device == "it30pros" else [brand]
+    if hw.camera in (1, 2):
+        prefix.append(b"\xa9\x50\xb6\x00")
+    check(d.prepare() == [*prefix, b"\xa9\x50\xb3\x00", off], "One-Shoot resent M settings")
     d.byte(SHOT, 0)
     d.switch(3)
     d.goto(SHOOT)
@@ -170,10 +246,10 @@ def verify_shoot(image):
     repeated = []
     for _ in range(2):
         packets = d.prepare()
-        for name in "ABC":
+        for name in hw.default_groups:
             check(
                 command(name, 0xB1, 1) in packets
-                and command(name, 0xBC, d.byte(0x2000058D + "ABC".index(name))) in packets,
+                and command(name, 0xBC, d.byte(hw.power + hw.first + hw.default_groups.index(name))) in packets,
                 "Incomplete All-Shoot snapshot",
             )
         check(packets[-1] == off, "Shot before sync")
@@ -182,7 +258,8 @@ def verify_shoot(image):
     check(repeated[0] == repeated[1], "All-Shoot reused previous photographer's cached parameters")
     d.select(GROUPS)
     d.drain()
-    for name in "ADE":
+    metered = "ADE" if hw.first else "ABDE"
+    for name in metered:
         d.detail(name)
         if d.mode() == "M":
             d.key(VALUE)
@@ -196,24 +273,28 @@ def verify_shoot(image):
         d.back()
     d.drain()
     d.arm()
-    check(d.rd(STATE + 0x5C, 2) == 0x19, "A/D/E must own three independent slots")
+    mask = sum(1 << GROUPS.index(name) for name in metered)
+    check(d.rd(STATE + 0x5C, 2) == mask, "Metered groups lack native slots")
     shots = 0
     for tx in (ALL, ALL | STANDARD):
         for rx in (0, OEM_ONLY):
             d.byte(FLAGS, tx | rx)
             for hss in (0, 1):
                 for sample in (0, 16, 48, 127, 224, 255):
-                    prep = d.packet([0xB2, 0x50, sample])
+                    prep = d.preflash(sample)
                     check(not any(f[2] == 0xE5 for f in prep), "Broadcast E5 would be a mask")
-                    check(
-                        sum(f[2] == 0xE0 for f in prep)
-                        == int(not (tx & STANDARD) and sample < 128),
-                        "Wrong preflash header",
-                    )
+                    if hw.device == "it30pron":
+                        check(prep == [command(m, 0xB4, 1) for m in metered], "N preflash routing")
+                    else:
+                        check([f[1] for f in prep if f[2:] == b"\xb1\0"]
+                              == [command(m, 0, 0)[1] for m in metered], "Preflash groups")
+                    direct = hw.camera not in (1, 2) and (hw.camera != 3 or sample < 128)
+                    check(sum(f[2] == 0xE0 for f in prep) == int(direct and not tx & STANDARD),
+                          "Wrong preflash header")
                     frames = d.prepare(hss, gains=(48, sample, 80, 96), third=12)
                     check(frames[-1] == off, "Mixed exposure missing sync")
-                    check(frames.count(b"\xa9\x50\xc0\x03") == 1, "Camera brand count")
-                    for name in "ADE":
+                    check(frames.count(brand) == 1, "Camera brand count")
+                    for name in metered:
                         group = command(name, 0, 0)[1]
                         subset = [f[2:] for f in frames if f[1] == group]
                         keys = [f[0] for f in subset]
@@ -223,8 +304,8 @@ def verify_shoot(image):
                         )
                         check(subset[0] == b"\xb1\x00", "TTL set to manual")
                         if not tx & STANDARD:
-                            check(subset[-1][1] == linear(subset[1][1]), "Linear TTL rounding")
-                    for name in "BCF123":
+                            check(subset[-1][1] == expected_eff_b0(TTL_SPEC.brand, subset[1][1], hss), "Linear TTL rounding")
+                    for name in (set(GROUPS) - set(metered)):
                         idx = command(name, 0, 0)[1]
                         packets = [f[2:] for f in frames if f[1] == idx]
                         check(
@@ -240,19 +321,22 @@ def verify_shoot(image):
                             )
                     check(
                         [f[3] for f in frames if f[2] == 0xE0]
-                        == ([] if tx & STANDARD else [0x20 + hss] * 3),
+                        == ([] if tx & STANDARD else [TTL_SPEC.proto_hi + hss] * hw.slots),
                         "Protocol header count or HSS bit",
                     )
                     check(not d.local, "Preparation fired the local head")
                     d.byte(SHOT, 0)
                     shots += 1
     d.byte(MODE, 2)
-    d.u.mem_write(0x200005C3, b"\1\0\1")
-    d.u.mem_write(0x20000568, b"\x14\x18")
-    d.byte(0x20000598, 40)
+    d.u.mem_write(hw.enabled + hw.first, bytes((1, 0, 1, 1)[:hw.slots]))
+    d.u.mem_write(hw.timing, b"\x14\x18" if hw.first else b"\x14\x00\x18")
+    d.byte(hw.multi, 40)
     d.byte(FLAGS, ALL)
     frames = d.prepare()
-    for item in ("a950b102", "a950be14", "a950bf18", "a90abd28", "a90bbdff", "a90cbd28"):
+    multi = ["a950b102", "a950be14", "a950bf18", "a90abd28", "a90bbdff", "a90cbd28"]
+    if not hw.first:
+        multi.append("a90dbd28")
+    for item in multi:
         check(frames.count(bytes.fromhex(item)) == 1, "Multi group replay: " + item)
     d.byte(SHOT, 0)
     d.byte(FLAGS, 0)
@@ -262,9 +346,9 @@ def verify_shoot(image):
     check(not d.prepare(), "RX sent TX group data")
     return {
         "mixed_shots": shots,
-        "independent_ttl": "ADE",
+        "independent_ttl": metered,
         "repeats": 2,
-        "manual": "BCF3",
+        "manual": "BCF3" if hw.first else "CF3",
         "muted": "12",
         "multi": True,
         "standard": True,
@@ -285,7 +369,7 @@ def verify_rx(image):
     for wire in range(16):
         eligible = 10 <= wire <= 14
         d.byte(RADIO + 2, wire)
-        slot = wire - 9 if 10 <= wire <= 13 else 1
+        slot = wire - 10 + hw.first if 10 <= wire <= 13 else hw.first
         d.byte(SLOT, slot)
         for auto in (False, True):
             for standard_tx in (False, True):
@@ -355,9 +439,12 @@ def verify_flash_cct(image):
 
 
 def verify_protocols(image):
-    return {
+    report = {
         "shoot": verify_shoot(image),
         "pin": verify_contact(image),
         "rx": verify_rx(image),
         "flash_cct": verify_flash_cct(image),
     }
+    if not hw.first:
+        report["sender_flash"] = verify_sender_flash(image)
+    return report

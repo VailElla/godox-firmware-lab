@@ -2,7 +2,7 @@
 """Godox X3 Pro-C（Canon 卡口）引闪器 V1.22 —— 私有密钥 + 独立 KEY Mode + 抗重放 + 常亮灯专业引擎 + 精准线性 TTL 双 MCU 补丁模块。
 
 基于 `keypatch/families/x3pro_family.py` 与 `keypatch/x3pro_native_ttl.py`：
-- 100% 保留原厂「引闪距离 / Trigger Dist」（0-30m / 1-100m 与原厂 PA 功率控制）；
+- 100% 保留原版「引闪距离 / Trigger Dist」（0-30m / 1-100m 与原版 PA 功率控制）；
 - 设置页新增独立第 15 项「锁频模式 / KEY Mode」（cid=17, y=1422）与独立第 16 项「TTL协议 / TTL Protocol」（cid=18, y=1522, spacer=1614），
   KEY 页提供 KEY ON / KEY OFF 与独立「抗重放:关/开 (Anti-Replay: OFF/ON)」开关（持久化存于 0x20000E14..0x20000E17），
   TTL 页提供「标准原版协议 / 精准线性协议 (Stock TTL / Direct EV TTL)」实时切换（持久化存于 0x20000E11 并异步热推 0xA0）；
@@ -22,7 +22,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
-from families import x3pro_family  # noqa: E402
+from families import x3pro_family, x3pros_group  # noqa: E402
 
 SPEC = x3pro_family.X3ProSpec(
     device_id="x3pro",
@@ -253,7 +253,7 @@ SPEC = x3pro_family.X3ProSpec(
     ),
 )
 
-DEVICE = x3pro_family.make_device_dict(SPEC)
+DEVICE = x3pros_group.device_dict(SPEC)
 
 # 兼容 verify_x3pro_led_prog.py 外部常量引用
 BASE = SPEC.base
@@ -268,8 +268,8 @@ RADIO_WAKE = SPEC.radio_wake
 
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    return x3pro_family.apply(SPEC, data, key, options=options)
+    return x3pros_group.apply_device(SPEC, DEVICE, data, key, options)
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
-    return x3pro_family.verify(SPEC, patched, key, options=options)
+    return x3pros_group.verify_device(SPEC, DEVICE, patched, key, options)

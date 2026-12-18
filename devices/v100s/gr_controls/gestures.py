@@ -1,7 +1,12 @@
 """Regression paths using LVGL touch samples, not direct calls into the overlay."""
 
 from lvgl import Board, S
-from metering import E_FEC, FEC, MANUAL, MODE, OFF, TTL
+from metering import E_FEC, MANUAL, OFF, TTL
+from targets import hw
+
+
+def fec(count):
+    return (round(count * 8 / 3) if hw.device == "v100c" else 2 * count) & 255
 
 
 def hold(q, x, y):
@@ -22,7 +27,7 @@ def verify_tracking(image, screens):
 
     def values():
         return (
-            q.rd(remote + 3, 1) or q.rd(0x20000522, 1),
+            q.rd(remote + 3, 1) or q.rd(hw.power + 1, 1),
             q.call(0x080BCDA4, 1),
             q.rd(remote + 1, 1),
             q.rd(remote + 2, 1),
@@ -50,7 +55,7 @@ def verify_tracking(image, screens):
         q.input(479, 0, 1)
         q.input(479, 0, 0)
         expected[row] = start + sign * steps
-        assert values() == tuple(expected) and q.rd(MODE + 1, 1) == MANUAL
+        assert values() == tuple(expected) and q.rd(hw.mode + 1, 1) == MANUAL
         assert q.rd(S + 7, 1) == 2
         assert all(frame.startswith("a90b") for frame in q.sync(4))
     assert bytes(q.u.mem_read(remote + 6, 6 * 14)) == initial
@@ -59,7 +64,7 @@ def verify_tracking(image, screens):
     # trigger a repeat or a tap on release, even when held stationary.
     q.drag(260, 45, 258, 245)
     q.drag(238, 230, 241, 22)
-    assert q.rd(MODE + 1, 1) == MANUAL and q.rd(remote, 1) == 2
+    assert q.rd(hw.mode + 1, 1) == MANUAL and q.rd(remote, 1) == 2
     q.input(238, 230, 1)
     q.input(179, 328, 1)
     q.sync(3)
@@ -116,7 +121,7 @@ def verify_modes(image, tiles, screens):
     q.tap(420, 300)
     q.sync(20)
     for i in tiles:
-        addr = MODE + i if i < 5 else 0x1000FF88 + i - 5
+        addr = hw.mode + i if i < 5 else 0x1000FF88 + i - 5
         radio = f"a9{(i + 10) % 16:02x}"
         q.open(i)
         if q.rd(addr, 1) == OFF:
@@ -140,12 +145,12 @@ def verify_modes(image, tiles, screens):
                 frames = q.sync(4)
                 assert all(f.startswith(radio) for f in frames)
                 assert radio + ("b100", "bc82", "bcff")[target] in frames, (i, action, target, frames)
-                if i < 4:
-                    assert q.rd(0x20000557 + i, 1) == (target != OFF)
-                    assert bool(q.rd(0x2000042A, 1) & (2 << i)) == (target != OFF)
+                if i < hw.native_count:
+                    assert q.rd(hw.enabled + i, 1) == (target != OFF)
+                    assert bool(q.rd(hw.active_mask, 1) & (1 << (i + hw.first_row))) == (target != OFF)
                 if i == 4 and target == TTL and action == "tap":
                     q.tap(437, 43)
-                    assert q.rd(E_FEC, 1) == 254
+                    assert q.rd(hw.fec + 4 if not hw.first_row else E_FEC, 1) == fec(-1)
                     if screens:
                         q.render(screens / "tx-ttl.png")
                         q.tap(21, 47)
@@ -158,34 +163,34 @@ def verify_modes(image, tiles, screens):
         q.open(i)
         q.tap(70, 145)
         q.tap(70, 145)
-        fec = FEC + i if i < 4 else E_FEC
+        fec_addr = hw.fec + i if i < hw.native_count else E_FEC
         q.input(243, 40, 1)
         for j in range(19):
             x = 161 + round(j * 233 / 18)
             q.input(x, 260, 1)
-            assert q.rd(fec, 1) == (18 - 2 * j) & 255
+            assert q.rd(fec_addr, 1) == fec(9 - j)
         q.input(278, 45, 1)
         q.input(278, 45, 0)
-        assert q.rd(fec, 1) == 0
+        assert q.rd(fec_addr, 1) == 0
         q.tap(28, 41)
         y = q.rect(q.row(i))[1] + 40
         q.tap(433, y)
-        assert q.rd(fec, 1) == 254
+        assert q.rd(fec_addr, 1) == fec(-1)
         q.tap(90, y)
-        assert q.rd(fec, 1) == 0
+        assert q.rd(fec_addr, 1) == 0
         q.wheel(0, True)
         q.wheel(0, False)
-        q.call(0x08010976)
+        q.call(hw.less)
         q.poll()
-        assert q.rd(fec, 1) == 254
-        q.call(0x0800C068)
+        assert q.rd(fec_addr, 1) == fec(-1)
+        q.call(hw.more)
         q.poll()
-        assert q.rd(fec, 1) == 0
+        assert q.rd(fec_addr, 1) == 0
         q.wheel(0, True)
         q.wheel(0, False)
-        if i == 4:
+        if i == 4 and hw.first_row:
             q.drag(240, y, 350, y)
-            assert q.rd(fec, 1) == 246
+            assert q.rd(fec_addr, 1) == 246
             q.drag(350, y, 240, y)
-            assert q.rd(fec, 1) == 0
+            assert q.rd(fec_addr, 1) == 0
     print("Main and detail mode cycles, power recall, A-E FEC, F/1/2/3 M/OFF and radio isolation passed")

@@ -1,11 +1,14 @@
-"""Optional in-place controls for X3 Pro S V1.11, installed after the other layers."""
+"""Optional in-place controls for the five X3 Pro mounts, installed after the other layers."""
 
 from __future__ import annotations
 
 import hashlib
 import struct
 
-from .x3pro_family import _Asm
+import common
+from . import x3pro_family
+from .control_code import expand
+from .x3pro_layout import LAYOUTS
 
 OPTION = {
     "id": "group_controls",
@@ -17,41 +20,39 @@ OPTION = {
 }
 
 BASE = 0x08020000
-SIZE = 1_931_868
+SIZE = LAYOUTS["x3pros"].size
 START = 0x081E0000
 END = 0x081E8000
 
 # The native tick entry is shared with the preset wrapper. Intercept its
 # prologue, leaving both patched timer slots and their call chains intact.
-HOOKS = (
-    (0x080B95A4, "2d470808", "ptr", "ui_setup"),
-    (0x080B9618, "155d0808", "ptr", "ui_group"),
-    (0x080B95B0, "bd4e0808", "ptr", "ui_click"),
-    (0x080B95B4, "8d3e0808", "ptr", "ui_drag"),
-    (0x08085678, "2de9f84f", "b", "ui_tick"),
-    (0x08027356, "0ff2080c", "b", "ui_press"),
-    (0x08028872, "684b1a78", "b", "ui_next"),
-    (0x0802921E, "1a78002a", "b", "ui_prev"),
-)
+HOOKS = LAYOUTS["x3pros"].hooks()
 
 
-def patches() -> list[tuple[int, bytes, bytes, str]]:
+def patches(device_id="x3pros") -> list[tuple[int, bytes, bytes, str]]:
     from . import x3pros_group_code as module
 
+    if device_id not in LAYOUTS:
+        raise ValueError(f"Unknown X3 Pro layout: {device_id}")
+    hooks = LAYOUTS[device_id].hooks()
     code, entries = module.CODE, module.ENTRIES
     if (module.START != START or not 0 < len(code) <= END - START
-            or hashlib.sha256(code).hexdigest() != module.CODE_SHA256
-            or set(entries) != {name for _, _, _, name in HOOKS}):
-        raise ValueError("X3 Pro S 单组调节模块与入口不匹配")
+            or hashlib.sha256(code).hexdigest() != module.CODE_SHA256):
+        raise ValueError("X3 Pro 单组调节模块校验失败")
+    if device_id != "x3pros":
+        entries, digest, packed = module.VARIANTS[device_id]
+        code = expand(code, packed, digest, END - START)
+    if set(entries) != {name for _, _, _, name in hooks}:
+        raise ValueError("X3 Pro 单组调节模块与入口不匹配")
     result = [(START, b"\xff" * len(code), code, "单组同屏调节")]
-    for address, before, kind, name in HOOKS:
+    for address, before, kind, name in hooks:
         target = entries[name]
         if target & 1 or not START <= target < START + len(code):
             raise ValueError(f"单组调节入口地址无效 {name}")
         if kind == "ptr":
             replacement = struct.pack("<I", target | 1)
         elif kind == "b":
-            branch = _Asm(address)
+            branch = x3pro_family._Asm(address)
             branch.b_w(target)
             replacement = branch.build()
         else:
@@ -60,27 +61,27 @@ def patches() -> list[tuple[int, bytes, bytes, str]]:
     return result
 
 
-def apply(image: bytes, log: list[dict]) -> bytes:
-    """The caller has already verified the exact S image and base options."""
-    if len(image) != SIZE:
-        raise ValueError("X3 Pro S 单组调节镜像大小不符")
+def apply(image: bytes, log: list[dict], device_id="x3pros") -> bytes:
+    """The caller has already verified the exact image and base options."""
+    if len(image) != LAYOUTS[device_id].size:
+        raise ValueError("X3 Pro 单组调节镜像大小不符")
     buf = bytearray(image)
-    for address, before, after, name in patches():
+    for address, before, after, name in patches(device_id):
         offset = address - BASE
         if len(before) != len(after) or buf[offset:offset + len(before)] != before:
-            raise ValueError(f"X3 Pro S 单组调节地址冲突 0x{address:08X} ({name})")
+            raise ValueError(f"X3 Pro 单组调节地址冲突 0x{address:08X} ({name})")
         buf[offset:offset + len(before)] = after
         log.append({
             "addr": address, "offset": offset, "before": before[:4].hex(" "),
-            "after": after[:4].hex(" "), "desc": f"X3 Pro S 单组调节 {name}",
+            "after": after[:4].hex(" "), "desc": f"X3 Pro 单组调节 {name}",
         })
     return bytes(buf)
 
 
-def verify_and_restore(image: bytes, enabled: bool | None) -> tuple[bytes, list[tuple[bool, str]]]:
+def verify_and_restore(image: bytes, enabled: bool | None, device_id="x3pros") -> tuple[bytes, list[tuple[bool, str]]]:
     """Check every byte before removing this layer for the base verifier."""
-    if len(image) != SIZE:
-        return image, [(False, "X3 Pro S 固件长度不符")]
+    if len(image) != LAYOUTS[device_id].size:
+        return image, [(False, "X3 Pro 固件长度不符")]
     detected = image[START - BASE:START - BASE + 4] != b"\xff" * 4
     if enabled is None:
         enabled = detected
@@ -88,10 +89,35 @@ def verify_and_restore(image: bytes, enabled: bool | None) -> tuple[bytes, list[
         return image, [(False, "检测到未指定的单组调节模块")] if detected else []
     checks = []
     buf = bytearray(image)
-    for address, before, after, name in patches():
+    for address, before, after, name in patches(device_id):
         offset = address - BASE
         valid = image[offset:offset + len(after)] == after
-        checks.append((valid, f"X3 Pro S 单组调节 0x{address:08X} {name}"))
+        checks.append((valid, f"X3 Pro 单组调节 0x{address:08X} {name}"))
         if valid:
             buf[offset:offset + len(before)] = before
     return bytes(buf), checks
+
+
+def device_dict(spec):
+    device = x3pro_family.make_device_dict(spec)
+    if LAYOUTS[spec.device_id].size != spec.image_size:
+        raise ValueError("X3 Pro 单组调节版本不匹配")
+    return {**device, "options": [*device["options"], OPTION]}
+
+
+def apply_device(spec, device, data, key, options):
+    opts = common.normalize_options(device, options)
+    enabled = opts.pop("group_controls")
+    patched, log = x3pro_family.apply(spec, data, key, options=opts)
+    if enabled:
+        patched = apply(patched, log, spec.device_id)
+    return patched, log
+
+
+def verify_device(spec, device, patched, key, options):
+    opts = common.normalize_options(device, options) if options is not None else None
+    enabled = opts.pop("group_controls") if opts is not None else None
+    base, checks = verify_and_restore(patched, enabled, spec.device_id)
+    if not all(ok for ok, _ in checks):
+        return checks
+    return checks + x3pro_family.verify(spec, base, key, options=opts)

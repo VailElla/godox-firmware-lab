@@ -5,7 +5,19 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from importlib import import_module
 from pathlib import Path
+
+from targets import DEVICES, hw, select_device
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "keypatch"))
+
+# Each process runs one board. Select it before importing its address constants.
+device_parser = argparse.ArgumentParser(add_help=False)
+device_parser.add_argument("--device", choices=DEVICES, default="it30pros")
+if __name__ == "__main__":
+    select_device(device_parser.parse_known_args()[0].device)
 
 from controls import verify_controls
 from lvgl import (
@@ -29,42 +41,46 @@ from shoot import verify_protocols
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_PRIMASK, UC_ARM_REG_SP
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "keypatch"))
-from devices import it30pros  # noqa: E402
+device = import_module("devices." + hw.device)
 
 
 def exercise(image):
     d = Display(image)
     # An already configured radio on synthetic CH 21. The firmware regularly
     # checks the cached radio channel (the physical transceiver is absent).
-    d.u.mem_write(0x200003E1, b"\x14")
-    d.u.mem_write(0x200003ED, b"\x03")
+    d.u.mem_write(hw.cache, b"\x14")
+    d.u.mem_write(hw.last_role, b"\x03")
     frames = []
 
     def capture(u, pc, size, data):
-        frames.append(bytes(u.mem_read(0x2000040B, 4)).hex())
+        frames.append(bytes(u.mem_read(hw.buf, 4)).hex())
 
-    d.u.hook_add(UC_HOOK_CODE, capture, begin=0x080231DC, end=0x080231DC)
+    d.u.hook_add(UC_HOOK_CODE, capture, begin=hw.fifo, end=hw.fifo)
 
     def poll():
         check(not frames, "Unexpected direct radio access from an LVGL callback")
-        d.call(0x0801BF14)
-        check(d.u.reg_read(UC_ARM_REG_SP) == 0x2001F478, "TX tail stack imbalance")
+        d.call(hw.poll)
+        check(d.u.reg_read(UC_ARM_REG_SP) == hw.stack, "TX tail stack imbalance")
         check(d.u.reg_read(UC_ARM_REG_PRIMASK) == 0, "UI left interrupts disabled")
         result = frames[:]
         frames.clear()
         return result
 
+    if not hw.first:
+        # Give the fourth slot the same starting power as a newly added group.
+        d.u.mem_write(hw.power + 3, b"\x46")
+        d.select("ABC")
+        poll()
     d.select("ABCDEF")
-    d.u.mem_write(0x200005D0, b"\1")
+    d.u.mem_write(hw.poll_block, b"\1")
     check(not poll() and d.rd(STATE + 0x58, 1) == 1, "Busy guard")
-    d.u.mem_write(0x200005D0, b"\0")
+    d.u.mem_write(hw.poll_block, b"\0")
     initial = poll()
     check(all("a90" + i + "bcff" in initial for i in "def"), "New groups must be OFF")
     check(not poll(), "Unexpected repeated idle TX")
+    manual = []
     for rank in (4, 5, 6):
-        j, y = d.show(rank)
+        j, y = d.show(rank + hw.first - 1)
         check(d.hit(160, y) == d.rd(TX_UI + 0x64 + j * 28), "Power cell unavailable")
         for want in (0, 1) if rank <= 5 else (1,):
             d.press(160, y, long=True, repeat=True)
@@ -75,8 +91,9 @@ def exercise(image):
             d.press(294, y)
         check(d.rd(STATE + 0x1F + rank, 1) == 72 - rank, "Incorrect manual power")
         live = poll()
+        manual.extend(live)
     check(
-        set(("a90dbc44", "a90ebc43", "a90fbc42")) <= set(live),
+        {"a90dbc44", "a90ebc43", "a90fbc42"} <= set(manual),
         "D, E and F must have independent powers",
     )
     before = d.live()
@@ -97,39 +114,39 @@ def exercise(image):
     check(d.rd(STATE + 0x13, 1) == 2 and d.rd(STATE + 0x15, 1) == 1, "D must stay off on re-add")
     check(d.rd(STATE + 0x25, 1) == 66, "F changed on re-add")
     poll()
-    _, y = d.show(6)
+    _, y = d.show(5 + hw.first)
     d.drag(150, y, 210, y, 8)
     slide = d.rd(STATE + 0x25, 1)
     check(slide != 66 and d.rd(STATE + 0x24, 1) == 67, "Horizontal power slider failed")
     check(f"a90fbc{slide:02x}" in poll(), "Slider edited a different group")
-    # Shrink and expand across the 3-slot boundary, including migration of F.
+    # Shrink and expand across the native slot boundary, including migration of F.
     d.select("ADF")
     shifted = poll()
     check(
         {"a90dbcff", f"a90fbc{slide:02x}", "a90ebcff"} <= set(shifted),
         "Wrong active addresses after shrinking",
     )
-    check(d.rd(0x2000058F, 1) == slide, "Native slot 3 must follow F")
+    check(d.rd(hw.power + hw.first + 2, 1) == slide, "Third native slot must follow F")
     d.select("AF")
     check(
-        d.rd(0x2000058E, 1) == slide and d.rd(0x20000583, 1) == 1, "F did not follow its own power"
+        d.rd(hw.power + hw.first + 1, 1) == slide and d.rd(hw.mode + hw.first + 1, 1) == 1, "F did not follow its own power"
     )
     poll()
     d.select("ABCDEF")
     poll()
-    d.u.mem_write(0x20000580, b"\x02")
+    d.u.mem_write(hw.shoe_mode, b"\x02")
     d.update()
     check(
-        d.call(0x0803EA90, d.rd(ENTRY), 1) and d.call(0x0803EA90, d.rd(TX_UI), 1),
+        d.call(hw.has_flag, d.rd(ENTRY), 1) and d.call(hw.has_flag, d.rd(TX_UI), 1),
         "Picker covers Multi",
     )
-    d.u.mem_write(0x20000580, b"\x01")
+    d.u.mem_write(hw.shoe_mode, b"\x01")
     d.update()
     d.scroll_bottom()
     check(d.hit(154, 132) == d.rd(ENTRY) and d.rows() == "F", "Return from Multi failed")
     check(d.rd(STATE + 0x25, 1) == slide, "Power corrupted on return from Multi")
     return dict(
-        manual_updates=live,
+        manual_updates=manual,
         after_removing_D=after,
         after_shrinking=shifted,
         horizontal_slider=slide,
@@ -147,24 +164,25 @@ def cross_boot(image):
     ts._seed(u, 0x3F, 1)
     d = Display(image, ts._pack(u))
     check(
-        d.rows() == "MA" and d.rd(MASK, 2) == 63, "Saved settings did not boot into six-group list"
+        d.rows() == (hw.local + "AB")[:2] and d.rd(MASK, 2) == 63, "Saved settings did not boot into six-group list"
     )
-    d.scroll(213)
-    check(d.rows() == "CD" and d.rd(STATE + 0x13, 1) == 2, "D not restored OFF")
+    d.scroll(71 * (2 + hw.first))
+    check(d.rows() == "CD" and d.rd(STATE + 0x10 + hw.slots, 1) == 2, "Extra group not OFF")
     d.select("ADF")
     for rank in [2, 3]:
-        j, y = d.show(rank)
-        d.press(160, y, True)
-        if rank == 2:
+        j, y = d.show(rank + hw.first - 1)
+        for _ in range(2):
+            if d.rd(STATE + 0x60 + j, 1) == 1:
+                break
             d.press(160, y, True)
         check(d.rd(STATE + 0x60 + j, 1) == 1, "Cannot enable D/F on import")
     record = ts._pack(d.u)
     again = Display(image, record)
-    check(again.rows() == "MA" and again.rd(MASK, 2) == 41, "Realistic reboot lost ADF")
-    again.scroll(142)
+    check(again.rows() == (hw.local + "AD")[:2] and again.rd(MASK, 2) == 41, "Realistic reboot lost ADF")
+    again.scroll((1 + hw.first) * 71)
     check(
-        again.rows() == "DF" and bytes(again.u.mem_read(0x20000583, 2)) == b"\x02\x02",
-        "Power cycle activated D/F",
+        again.rows() == "DF" and bytes(again.u.mem_read(hw.mode + hw.first + 1, 2)) == bytes([2 if hw.first else 1, 2]),
+        "Power cycle restored the wrong native or extra group",
     )
     return dict(previous="ABCDEF", updated="ADF", rebooted="ADF", extras_default_off=True)
 
@@ -181,7 +199,7 @@ def exercise_all(image):
 
     def switch(name, count=1):
         index = RADIO_GROUPS.index(name)
-        slot, y = d.show(GROUPS.index(name) + 1)
+        slot, y = d.show(GROUPS.index(name) + hw.first)
         for _ in range(count):
             d.press(160, y, True)
         mode = d.rd(STATE + 0x60 + slot, 1)
@@ -193,44 +211,48 @@ def exercise_all(image):
         for r in ranks:
             d.scroll(71 * r)
             check(
-                d.rows() == ("M" + GROUPS)[r : r + 2] and d.live() == before,
+                d.rows() == (hw.local + GROUPS)[r : r + 2] and d.live() == before,
                 "Unexpected edit at " + str(r),
             )
 
     for n in "F123":
         check(switch(n) == 1 and not metered(), "Manual only: " + n)
         check(switch(n) == 2 and not metered(), "Directly back to OFF: " + n)
-    for n in "ABC":
+    for n in hw.default_groups:
         check(switch(n) == 2, "Initial M to OFF: " + n)
-    for i, n in enumerate("ADE"):
+    first_set, next_set = ("ADE", "CDE") if hw.first else ("ABDE", "BCDE")
+    overflow = "B" if hw.first else "C"
+    for i, n in enumerate(first_set):
         check(
-            switch(n) == 0 and metered() == "ADE"[: i + 1] and set(metered()) <= set(active()),
+            switch(n) == 0 and metered() == first_set[: i + 1] and set(metered()) <= set(active()),
             "TTL group " + n,
         )
-    check(switch("B") == 1 and metered() == active() == "ADE", "Fourth TTL request")
-    check(switch("A") == 1 and metered() == "DE", "Release A")
-    check(switch("C") == 0 and metered() == active() == "CDE", "Acquire C")
-    browse(list(range(10)) + list(range(8, -1, -1)))
+    check(switch(overflow) == 1 and metered() == active() == first_set, "Excess TTL request")
+    check(switch("A") == 1 and metered() == first_set[1:], "Release A")
+    if not hw.first:
+        check(switch("C") == 2, "C from M to OFF")
+    check(switch("C") == 0 and metered() == active() == next_set, "Acquire C")
+    browse(list(range(9 + hw.first)) + list(range(7 + hw.first, -1, -1)))
 
-    for n in "CDE":
+    for n in next_set:
         check(switch(n) == 1, "Back to M for " + n)
     for rank, n in enumerate(GROUPS, 1):
         i = RADIO_GROUPS.index(n)
         if d.rd(STATE + 16 + i, 1) == 2:
             check(switch(n, 1 if n in "F123" else 2) == 1, "Enable " + n)
         check(d.rd(STATE + 16 + i, 1) == 1, "Not manual " + n)
-        _, y = d.show(rank)
+        _, y = d.show(rank + hw.first - 1)
         old = bytes(d.u.mem_read(STATE + 32, 16))
         d.press(292 if old[i] else 68, y)
         new = bytes(d.u.mem_read(STATE + 32, 16))
         check([k for k in range(16) if old[k] != new[k]] == [i], "Power edit leaked from " + n)
-    browse([9, 2, 7, 0, 4, 8, 5, 3, 1, 6, 0])
+    browse([8 + hw.first, 2, 7, 0, 4, 8, 5, 3, 1, 6, 0])
     return dict(
         touch_threshold_ms=d.long_ms,
-        ttl_slots=["ADE", "CDE"],
+        ttl_slots=[first_set, next_set],
         manual_only="F123",
-        fourth_TTL="B switched to M",
-        scroll_positions=30,
+        excess_TTL=overflow + " switched to M",
+        scroll_positions=28 + 2 * hw.first,
         independent_power_changes=len(GROUPS),
         hardware=False,
     )
@@ -248,29 +270,29 @@ def capture(im, output):
     d.scroll(0)
     snapshot("tx-screen.png")
     b = d.open()
-    for j in (3, 4, 5):
+    for j in range(hw.slots, 6):
         d.tap(b[j])
-    check(d.rd(MASK, 2) == 7 and d.rd(DRAFT, 2) == 63 and d.text(b[PALETTE]) == "6/9", "Draft six")
+    check(d.rd(MASK, 2) == hw.initial and d.rd(DRAFT, 2) == 63 and d.text(b[PALETTE]) == "6/9", "Draft six")
     snapshot("tx-select.png")
     d.tap(b[3])
     snapshot("tx-no-d.png")
-    check(d.rd(MASK, 2) == 7 and d.rd(DRAFT, 2) == 55 and d.text(b[PALETTE]) == "5/9", "Draft five")
+    check(d.rd(MASK, 2) == hw.initial and d.rd(DRAFT, 2) == 55 and d.text(b[PALETTE]) == "5/9", "Draft five")
     d.tap(b[PALETTE])
     snapshot("tx-mono.png")
     d.tap(b[PALETTE])
     d.tap(b[3])
     d.close(b, save=True)
     check(
-        d.rd(MASK, 2) == 63 and all(d.rd(STATE + 16 + i, 1) == 2 for i in (3, 4, 5)),
+        d.rd(MASK, 2) == 63 and all(d.rd(STATE + 16 + i, 1) == 2 for i in range(hw.slots, 6)),
         "Group state after OK",
     )
     d.snap()
-    d.scroll(213)
+    d.scroll(71 * (2 + hw.first))
     snapshot("tx-cd.png")
     d.scroll_bottom()
     snapshot("tx-footer.png")
     d.settle()
-    d.call(0x803924C, d.rd(ENTRY))
+    d.call(hw.focus, d.rd(ENTRY))
     d.click()
     d.turn(1)
     d.turn(1)
@@ -298,9 +320,11 @@ def capture(im, output):
     # Compare RGB pixels, independent of the local PNG encoder or metadata.
     for name in ("tx-footer.png", "tx-select.png"):
         with Image.open(Path(__file__).with_name(name)) as example:
+            # C's Sender Flash icon is specific to its native status bar.
+            rect = (0, 24 if not hw.first and name == "tx-footer.png" else 0, 320, 172)
             check(
                 example.size == frames[name].size
-                and example.convert("RGB").tobytes() == frames[name].convert("RGB").tobytes(),
+                and example.convert("RGB").crop(rect).tobytes() == frames[name].crop(rect).tobytes(),
                 "LCD example changed: " + name,
             )
     if output is not None:
@@ -315,15 +339,15 @@ def capture(im, output):
 def build_and_check(stock, opts):
     # A public test fixture used by the other regression suites as well.
     key = 0xD798
-    data, _ = it30pros.apply(stock, key, options=opts)
-    results = it30pros.verify(data, key, options=opts)
+    data, _ = device.apply(stock, key, options=opts)
+    results = device.verify(data, key, options=opts)
     errors = [message for ok, message in results if not ok]
     check(not errors, f"Failed {opts}: {errors}")
     return data
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, parents=[device_parser])
     parser.add_argument("--screens", type=Path, help="Export the native LCD previews")
     parser.add_argument(
         "--matrix", action="store_true", help="Verify all enhancement flag/TX_ID combinations"
@@ -332,19 +356,19 @@ def main():
         "--v100s", type=Path, help="Compare both TTL directions with V100S V1.06 + RC9"
     )
     args = parser.parse_args()
-    stock = (ROOT / it30pros.DEVICE["image"]).read_bytes()
+    stock = (ROOT / device.DEVICE["image"]).read_bytes()
     original = build_and_check(stock, {})
     check(original == build_and_check(stock, {"tx_gr_scroll": False}), "The default changed")
     image = build_and_check(stock, {"tx_gr_scroll": True})
     check(len(image) == len(stock) and image != original, "Selector missing")
     for wrong in (image, original, stock[:-1], bytes(len(stock))):
         try:
-            it30pros.apply(wrong, 0xD798, options={"tx_gr_scroll": True})
+            device.apply(wrong, 0xD798, options={"tx_gr_scroll": True})
         except ValueError:
             continue
         raise AssertionError("Wrong base accepted")
 
-    report = dict(hardware=False, input_rejections=4)
+    report = dict(device=hw.device, hardware=False, input_rejections=4)
     report["options"] = verify_storage(stock, image)
     report["menu"] = verify_menu(image, args.screens)
     report["protocols"] = verify_protocols(image)
@@ -367,7 +391,7 @@ def main():
 
         without_linear = build_and_check(stock, {"tx_gr_scroll": True, "native_ttl": False})
         report["menu_without_linear"] = verify_menu(without_linear, direct=False)
-        specs = it30pros.DEVICE["options"]
+        specs = device.DEVICE["options"]
         switches = [
             o["id"] for o in specs if o.get("type", "bool") == "bool" and o["id"] != "tx_gr_scroll"
         ]
