@@ -371,20 +371,13 @@ def _freeze_options(options: dict | None) -> tuple:
 def _call_apply_with_options(mod, raw: bytes, key: int, options: dict | None = None):
     """兼容调用 mod.apply(raw, key[, options=...])：若模块支持 options 或关键字参数则透传。"""
     apply_fn = mod.apply
-    if options and isinstance(options, dict):
-        try:
-            sig = inspect.signature(apply_fn)
-            params = sig.parameters
-            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-            if "options" in params or has_varkw:
-                return apply_fn(raw, key, options=options)
-            # 兼容某些旧模块（如 x3s(data, key, mode=...) / ad200(data, key, full=...)）
-            extra_kw = {k: v for k, v in options.items() if k in params}
-            if extra_kw:
-                return apply_fn(raw, key, **extra_kw)
-        except (TypeError, ValueError):
-            pass
-    return apply_fn(raw, key)
+    if not options:
+        return apply_fn(raw, key)
+    params = inspect.signature(apply_fn).parameters
+    if "options" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return apply_fn(raw, key, options=options)
+    # 旧模块直接声明 mode、full 等形参。非法组合和补丁异常必须原样传回。
+    return apply_fn(raw, key, **options)
 
 
 def _load_optional_keypatch_mod(name: str):

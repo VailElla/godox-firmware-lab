@@ -312,6 +312,23 @@ def format_out_name(template: str, key: int, device_info: dict | None = None,
     return "%s_%s%s" % (stem, "_".join(tags), ext or ".bin")
 
 
+def format_output_names(info: dict, key: int, opts: dict | None = None,
+                        ar_fingerprint: str = "") -> tuple[str, str]:
+    """CLI、Studio 与移动端共用的镜像和备用容器文件名，选项和 AR 指纹各追加一次。"""
+    def render(template: str) -> str:
+        name = os.path.basename(format_out_name(template, key, info, opts))
+        if not ar_fingerprint:
+            return name
+        stem, ext = os.path.splitext(name)
+        return f"{stem}_s{ar_fingerprint}{ext or '.bin'}"
+
+    name = render(info.get("out_name") or "%s_key{key:04X}.bin" % info["id"])
+    if info.get("container_name"):
+        return name, render(info["container_name"])
+    stem, ext = os.path.splitext(name)
+    return name, f"{stem}_container{ext or '.bin'}"
+
+
 def call_with_options(fn, *args, options: dict | None = None):
     """兼容调用 2 参数旧模块与 3 参数新模块（apply / verify）。
 

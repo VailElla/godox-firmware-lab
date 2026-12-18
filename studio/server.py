@@ -13,7 +13,6 @@ API 契约见同目录 API.md。
 from __future__ import annotations
 
 import argparse
-import inspect
 import json
 import os
 import shutil
@@ -97,15 +96,6 @@ def _key_obj(key: int) -> dict:
         "sync1": "0x%02X" % (key >> 8),
         "sync0": "0x%02X" % (key & 0xFF),
     }
-
-
-def _append_ar_tag(fname: str, ar_secret: str) -> str:
-    sec_meta = antireplay.classify_ar_secret(ar_secret)
-    fp = sec_meta.get("fingerprint") or ""
-    if not fp:
-        return fname
-    stem, ext = os.path.splitext(fname)
-    return "%s_s%s%s" % (stem, fp, ext or ".bin")
 
 
 def _suggest_key(bad: int | None) -> int:
@@ -616,17 +606,20 @@ def _build_zip(build_dir: str, build_id: str) -> str:
     return zip_path
 
 
-def _call_with_options(fn, *args, dev_options=None):
-    """兼容调用 mod.apply / mod.verify：仅当调用方传入 options 且函数支持时透传。"""
-    if isinstance(dev_options, dict) and dev_options:
-        try:
-            params = inspect.signature(fn).parameters
-            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-            if "options" in params or has_varkw:
-                return fn(*args, options=dev_options)
-        except (TypeError, ValueError):
-            pass
-    return fn(*args)
+def _apply_patch(mod, src: bytes, key: int, options: dict | None, ar_secret: str):
+    """批量导出与内存直刷共用同一次选项校验，不以默认值重试失败的构建。"""
+    info = mod.DEVICE
+    try:
+        norm = common.normalize_options(info, options)
+        with antireplay.ar_secret_context(ar_secret):
+            patched, log = common.call_with_options(mod.apply, src, key, options=norm or None)
+    except (common.PatchError, ValueError) as exc:
+        raise ApiError(str(exc)) from exc
+    out_size = info.get("out_size", len(src))
+    if len(patched) != out_size:
+        raise ApiError("%s 输出固件长度 %d 与期望 %d 不符（原厂 %d）"
+                       % (info["id"], len(patched), out_size, len(src)))
+    return patched, log, norm
 
 
 def api_generate(payload: dict, builds_dir: str) -> dict:
@@ -636,6 +629,8 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
     device_ids = payload.get("devices") or []
     if not isinstance(device_ids, list) or not device_ids:
         raise ApiError("请至少选择一台设备")
+    if any(not isinstance(d, str) for d in device_ids):
+        raise ApiError("devices 必须是设备 ID 字符串列表")
     do_verify = bool(payload.get("verify", True))
     want_container = bool(payload.get("container", False))
     raw_auto_fetch = payload.get("auto_fetch", True)
@@ -643,6 +638,9 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
     options_map = payload.get("options")
     if options_map is not None and not isinstance(options_map, dict):
         raise ApiError("options 必须是 JSON 对象（按 device_id 分组）")
+    for device_id, opts in (options_map or {}).items():
+        if not isinstance(opts, dict) or device_id not in device_ids:
+            raise ApiError("options 中的 %s 必须对应所选设备并使用 JSON 对象" % device_id)
     if want_container and g3_container is None:
         raise ApiError("容器模块不可用（keypatch/container.py 缺失）")
 
@@ -702,66 +700,42 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
                 expected = info.get("sha256")
                 if expected and _sha256(src) != expected:
                     raise ApiError("%s 的原厂固件 sha256 不匹配，拒绝打补丁" % device_id)
-                dev_opts = (options_map or {}).get(device_id) if isinstance(options_map, dict) else None
-                try:
-                    with antireplay.ar_secret_context(ar_secret):
-                        patched, patch_log = _call_with_options(mod.apply, src, key, dev_options=dev_opts)
-                except (common.PatchError, ValueError) as exc:
-                    raise ApiError(str(exc), status=400)
-                out_size = info.get("out_size", len(src))
-                if len(patched) != out_size:
-                    raise ApiError("%s 输出固件长度 %d 与期望 %d 不符（原厂 %d）"
-                                   % (device_id, len(patched), out_size, len(src)))
-                tpl = info.get("out_name", "%s_key{key:04X}.bin" % device_id)
-                if hasattr(common, "format_out_name") and hasattr(common, "normalize_options"):
-                    try:
-                        norm_opts = common.normalize_options(info, dev_opts)
-                        fname = common.format_out_name(tpl, key, info, norm_opts)
-                    except (common.PatchError, ValueError):
-                        fname = tpl.format(key=key)
-                else:
-                    fname = tpl.format(key=key)
-                fname = os.path.basename(_append_ar_tag(fname, ar_secret))
-                dst_path = os.path.join(build_dir, fname)
-                common.write_file(dst_path, patched)
-
+                patched, patch_log, norm_opts = _apply_patch(
+                    mod, src, key, (options_map or {}).get(device_id), ar_secret
+                )
+                fname, cname = common.format_output_names(info, key, norm_opts, ar_security["fingerprint"])
                 extra_files = []
                 verify_results = []
                 warnings = []
+                if do_verify:
+                    verifier = getattr(mod, "verify", None)
+                    if verifier is None:
+                        raise ApiError("%s 未提供 verify()，已中止导出" % device_id)
+                    try:
+                        with antireplay.ar_secret_context(ar_secret):
+                            verify_results = _normalize_verify(
+                                common.call_with_options(verifier, patched, key, options=norm_opts or None)
+                            )
+                    except Exception as exc:  # noqa: BLE001
+                        verify_results = [{"ok": False, "msg": "验证执行失败: %s" % exc}]
+                    if not verify_results or not all(v["ok"] for v in verify_results):
+                        first_bad = next((v.get("msg") for v in verify_results if not v.get("ok") and v.get("msg")), "")
+                        err_msg = (
+                            "%s 离线验证失败，已中止导出（%s）" % (device_id, first_bad)
+                            if first_bad else
+                            "%s 离线验证失败，已中止导出" % device_id
+                        )
+                        raise ApiError(err_msg, device=device_id, verify=verify_results)
+
+                common.write_file(os.path.join(build_dir, fname), patched)
                 if want_container and info.get("container_builtin"):
                     # 该设备原厂固件本身就是 G3 V2.0 容器（如 X2T-C）：apply() 已就地
                     # 重算 MD5，再包一层会把容器 footer 当 payload 刷进 Flash，必须跳过。
                     warnings.append("固件本身即 G3 V2.0 容器，已内嵌容器信息（无需再打包容器）")
                 elif want_container:
-                    cname = info.get("container_name") or (
-                        (fname[:-4] if fname.lower().endswith(".bin") else fname) + "_container.bin")
-                    cname = os.path.basename(_append_ar_tag(cname.format(key=key), ar_secret))
                     cdata = g3_container.build(patched, cname)
                     common.write_file(os.path.join(build_dir, cname), cdata)
                     extra_files.append(cname)
-
-                if do_verify:
-                    verifier = getattr(mod, "verify", None)
-                    if verifier is None:
-                        warnings.append("设备模块未提供 verify()，跳过离线验证")
-                    else:
-                        try:
-                            with antireplay.ar_secret_context(ar_secret):
-                                verify_results = _normalize_verify(
-                                    _call_with_options(verifier, patched, key, dev_options=dev_opts)
-                                )
-                        except Exception as exc:  # noqa: BLE001
-                            verify_results = [{"ok": False, "msg": "验证执行失败: %s" % exc}]
-                        if verify_results and not all(v["ok"] for v in verify_results):
-                            first_bad = next((v.get("msg") for v in verify_results if not v.get("ok") and v.get("msg")), "")
-                            err_msg = (
-                                "%s 离线验证失败，已中止导出（%s）" % (device_id, first_bad)
-                                if first_bad else
-                                "%s 离线验证失败，已中止导出" % device_id
-                            )
-                            raise ApiError(err_msg, device=device_id, verify=verify_results)
-                    if not verify_results and not warnings:
-                        warnings.append("未产生验证结果")
 
                 files.append({
                     "device": device_id,
@@ -1407,8 +1381,11 @@ class Handler(BaseHTTPRequestHandler):
             usb_dev_id = (body.get("usb_device_id") or "").strip()
             expected_hw_key = (body.get("expected_hardware_key") or "").strip()
             user_confirmed = bool(body.get("user_confirmed_model", False))
-            explicit_opts = body.get("options") if isinstance(body.get("options"), dict) else None
-            unified_cfg = body.get("unified_config") if isinstance(body.get("unified_config"), dict) else None
+            explicit_opts = body.get("options")
+            unified_cfg = body.get("unified_config")
+            for name, value in (("options", explicit_opts), ("unified_config", unified_cfg)):
+                if value is not None and not isinstance(value, dict):
+                    raise ApiError(f"{name} 必须是 JSON 对象")
             queue_ids = [str(x) for x in (body.get("queue") or []) if x]
             done_ids = [str(x) for x in (body.get("done") or []) if x]
 
@@ -1497,33 +1474,8 @@ class Handler(BaseHTTPRequestHandler):
                     raw_ar_sec = unified_cfg.get("ar_secret")
                 ar_secret = antireplay.normalize_ar_secret(raw_ar_sec)
                 ar_security = antireplay.classify_ar_secret(ar_secret)
-                try:
-                    with antireplay.ar_secret_context(ar_secret):
-                        patched, _patch_log = _call_with_options(mod.apply, src, key_val, dev_options=dev_opts)
-                except (common.PatchError, ValueError) as exc:
-                    raise ApiError(str(exc), status=400)
-                # 断言必须对齐该机型的声明输出长度 out_size，而不是原厂长度：
-                # 多数机型是原位补丁（out_size == len(src)），但 AD100ProII 的 apply 会
-                # 把镜像扩容（357004 -> 368640）写入追加段。此前这里写死 len(src)，
-                # 导致 AD100ProII 走直刷恒报「补丁异常改变了镜像长度」。
-                # /api/generate 用的是 out_size，两条路径必须一致。
-                out_size = info.get("out_size", len(src))
-                if len(patched) != out_size:
-                    raise ApiError(
-                        f"{device_id} 补丁异常改变了镜像长度（原厂 {len(src)} -> 实际 {len(patched)}，"
-                        f"期望 {out_size}）"
-                    )
-                out_bytes = patched
-                tpl = info.get("out_name", "%s_key{key:04X}.bin" % device_id)
-                if hasattr(common, "format_out_name") and hasattr(common, "normalize_options"):
-                    try:
-                        norm_opts = common.normalize_options(info, dev_opts)
-                        fname = common.format_out_name(tpl, key_val, info, norm_opts)
-                    except (common.PatchError, ValueError):
-                        fname = tpl.format(key=key_val)
-                else:
-                    fname = tpl.format(key=key_val)
-                fname = os.path.basename(_append_ar_tag(fname, ar_secret))
+                out_bytes, _, norm_opts = _apply_patch(mod, src, key_val, dev_opts, ar_secret)
+                fname, _ = common.format_output_names(info, key_val, norm_opts, ar_security["fingerprint"])
                 key_meta = _key_obj(key_val)
 
             fw = inspect_firmware(out_bytes, filename=fname)

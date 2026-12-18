@@ -24,6 +24,9 @@ import unittest
 import urllib.error
 import urllib.request
 import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUDIO = os.path.dirname(HERE)
@@ -62,6 +65,89 @@ def jrequest(port, path, method="GET", obj=None, data=None, headers=None, timeou
     except (ValueError, UnicodeDecodeError):
         parsed = None
     return status, parsed, raw, hdrs_out
+
+
+class ExportValidationTest(unittest.TestCase):
+    """用小型假镜像测试导出流程，CI 无需携带原厂固件。"""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        src = self.root / "original.bin"
+        src.write_bytes(b"\x00" * 64)
+        self.info = {
+            "id": "test", "image": str(src), "out_name": "Test_{key:04X}.bin",
+            "container_name": "Test_{key:04X}_container.bin",
+            "options": [{"id": "low", "type": "bool", "default": False,
+                         "filename_tag": {True: "8192"}}],
+        }
+        self.mod = SimpleNamespace(
+            DEVICE=self.info,
+            apply=lambda raw, key, options=None: (raw, []),
+            verify=lambda raw, key, options=None: [(True, "OK")],
+        )
+        self.payload = {"key": "6B21", "devices": ["test"], "container": True,
+                        "options": {"test": {"low": True}}, "ar_secret": "test passphrase"}
+        rows = [{"id": "test", "firmware": {"matches": True}}]
+        for name, result in [("_device_rows", rows), ("_load_device", self.mod)]:
+            patcher = mock.patch.object(studio_server, name, return_value=result)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_invalid_options_never_retry_with_defaults(self):
+        calls = []
+
+        def apply(raw, key, options=None):
+            calls.append(options)
+            if options:
+                raise ValueError("invalid combination")
+            return raw, []
+
+        self.mod.apply = apply
+        with self.assertRaisesRegex(studio_server.ApiError, "invalid combination"):
+            studio_server.api_generate(self.payload, str(self.root))
+        self.assertEqual(calls, [{"low": True}])
+        self.assertEqual([p.name for p in self.root.iterdir()], ["original.bin"])
+        from sim.firmware_store import _call_apply_with_options
+        with self.assertRaisesRegex(ValueError, "invalid combination"):
+            _call_apply_with_options(self.mod, b"test", 0x6B21, {"low": True})
+        self.assertEqual(len(calls), 2)
+
+    def test_container_matches_cli_and_keeps_one_option_and_secret_tag(self):
+        import keypatch as cli
+
+        for template in ("Test_{key:04X}_container.bin", None):
+            self.info["container_name"] = template
+            manifest = studio_server.api_generate(self.payload, str(self.root))
+            file = manifest["files"][0]
+            name, = file["extra_files"]
+            self.assertEqual(name.count("_8192"), 1)
+            self.assertEqual(name.count("_s"), 1)
+            with mock.patch.object(cli, "_load", return_value=self.mod):
+                cli._patch_one("test", "6B21", str(self.root), False, quiet=True,
+                               do_container=True, options={"low": True}, ar_secret=self.payload["ar_secret"])
+            data = (self.root / manifest["id"] / name).read_bytes()
+            self.assertEqual(studio_server.g3_container.verify(data)["name"], name)
+            self.assertEqual(data, (self.root / name).read_bytes())
+
+    def test_failed_or_empty_verification_does_not_publish(self):
+        import keypatch as cli
+
+        self.payload.pop("ar_secret")
+        self.payload.pop("options")
+        existing = self.root / "Test_6B21.bin"
+        for checks in ([], [(False, "verification failed")]):
+            existing.write_bytes(b"previous good build")
+            self.mod.verify = mock.Mock(return_value=checks)
+            with mock.patch.object(cli, "_load", return_value=self.mod):
+                with self.assertRaises(studio_server.common.PatchError):
+                    cli._patch_one("test", "6B21", str(self.root), True, quiet=True, do_container=True)
+            self.assertEqual(existing.read_bytes(), b"previous good build")
+            self.assertFalse((self.root / "Test_6B21_container.bin").exists())
+            with self.assertRaises(studio_server.ApiError):
+                studio_server.api_generate(self.payload, str(self.root))
+            self.assertFalse(any(p.is_dir() for p in self.root.iterdir()))
 
 
 class StudioApiTest(unittest.TestCase):
@@ -305,6 +391,18 @@ class StudioApiTest(unittest.TestCase):
                                  % (parsed["build"]["id"], entry["extra_files"][0]))
         self.assertEqual(status, 200)
         self.assertTrue(raw.endswith(bytes.fromhex("aa55669977882233")))
+
+    def test_malformed_options_return_400_before_fetch_or_flash(self):
+        for route, params in (
+            ("/api/generate", {"devices": ["ad200"], "options": {"ad200": []}}),
+            ("/api/flasher/direct-flash", {"device_id": "ad200", "options": 3}),
+            ("/api/flasher/direct-flash", {"device_id": "ad200", "unified_config": "bad"}),
+        ):
+            with self.subTest(route=route, params=params):
+                status, parsed, _, _ = jrequest(self.port, route, "POST", {
+                    "key": "6B21", "auto_fetch": False, "dry_run": True, **params})
+                self.assertEqual(status, 400, parsed)
+                self.assertRegex(parsed["error"], "options|unified_config")
 
     def test_generate_rejects_bad_input(self):
         self._require_ready()
