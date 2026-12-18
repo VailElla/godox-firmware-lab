@@ -867,23 +867,9 @@ def api_upload(device_id: str, body: bytes, filename: str = "") -> dict:
     dst = _resolve(info.get("image", ""))
     if not dst:
         raise ApiError("设备模块未声明 image 路径")
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    tmp = dst + ".uploading"
     try:
-        with open(tmp, "wb") as fh:
-            fh.write(body)
-        # 原厂固件在磁盘上可能是只读属性（-ar---），Windows 下会导致 os.replace 失败
-        if os.path.exists(dst):
-            try:
-                os.chmod(dst, stat.S_IWRITE)
-            except OSError:
-                pass
-        os.replace(tmp, dst)
+        fw_fetcher.atomic_write_firmware(dst, body, expected or actual)
     except OSError as exc:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
         raise ApiError("写入固件失败: %s" % exc, status=500)
     return {
         "ok": True,

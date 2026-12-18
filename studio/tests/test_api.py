@@ -149,6 +149,27 @@ class ExportValidationTest(unittest.TestCase):
                 studio_server.api_generate(self.payload, str(self.root))
             self.assertFalse(any(p.is_dir() for p in self.root.iterdir()))
 
+    @unittest.skipIf(os.name == "nt", "Windows 创建符号链接需要额外权限")
+    def test_upload_preserves_link_target_and_failed_replace_preserves_mode(self):
+        original = Path(self.info["image"])
+        original.chmod(0o444)
+        link = self.root / "linked.bin"
+        link.symlink_to(original)
+        self.info["image"] = str(link)
+        data = b"new image"
+        self.info["sha256"] = studio_server.common.sha256_hex(data)
+        studio_server.api_upload("test", data)
+        self.assertEqual(original.stat().st_mode & 0o777, 0o444)
+        self.assertEqual(original.read_bytes(), b"\x00" * 64)
+        self.assertEqual(link.read_bytes(), data)
+        self.assertFalse(link.is_symlink())
+        self.info["image"] = str(original)
+        with mock.patch.object(os, "replace", side_effect=PermissionError("read-only")):
+            with self.assertRaises(studio_server.ApiError):
+                studio_server.api_upload("test", data)
+        self.assertEqual(original.stat().st_mode & 0o777, 0o444)
+        self.assertEqual(set(self.root.iterdir()), {link, original})
+
 
 class StudioApiTest(unittest.TestCase):
     @classmethod

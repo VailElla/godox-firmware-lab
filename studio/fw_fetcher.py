@@ -168,7 +168,8 @@ def _safe_target_path(image_path: str, expected_filename: str = "") -> str:
         raise ValueError("固件目标路径必须位于 devices/ 下: %s" % image_path)
     if expected_filename and os.path.basename(abs_dst) != expected_filename:
         raise ValueError("固件文件名与预期不一致: %s != %s" % (os.path.basename(abs_dst), expected_filename))
-    return abs_dst
+    # 校验时解析全部链接，替换时只解析父目录，避免改写最后一层链接指向的另一份镜像。
+    return os.path.join(os.path.realpath(os.path.dirname(joined)), os.path.basename(joined))
 
 
 def _sha256_hex(data: bytes) -> str:
@@ -422,7 +423,7 @@ def _detect_rar_extractors() -> list[tuple[str, str]]:
     # 兜底确认（已有，不需要新增）：_extract_matching_payload 解压后调用
     # _scan_dir_for_sha256，逐文件比对期望 sha256；解不全时找不到目标文件会抛
     # 「压缩包内未找到 sha256=...」，不会把残缺固件写进 devices/*/firmware/
-    # （再由 _atomic_write_firmware 二次校验）。即「解出文件不全」= 明确失败，不会被误判成功。
+    # （再由 atomic_write_firmware 二次校验）。即「解出文件不全」= 明确失败，不会被误判成功。
     if sys.platform == "darwin":
         priority = {"unar": 0, "7z": 1, "rar": 2}
         head = sorted((x for x in found if x[0] in priority), key=lambda x: priority[x[0]])
@@ -901,29 +902,37 @@ def _crawl_fallback_urls(
 # --------------------------------------------------------------------------- #
 # 原子安装与拉取主流程
 # --------------------------------------------------------------------------- #
-def _atomic_write_firmware(dst_path: str, data: bytes, expected_sha256: str) -> None:
+def atomic_write_firmware(dst_path: str, data: bytes, expected_sha256: str) -> None:
     actual = _sha256_hex(data)
     if actual != expected_sha256:
         raise ValueError("拒绝写入未通过校验的固件（got=%s, expected=%s）" % (actual[:12], expected_sha256[:12]))
     dst_dir = os.path.dirname(dst_path)
     os.makedirs(dst_dir, exist_ok=True)
-    tmp_path = "%s.fetching.%d.%d" % (dst_path, os.getpid(), threading.get_ident())
+    fd, tmp_path = tempfile.mkstemp(dir=dst_dir, prefix=".firmware-")
     try:
-        with open(tmp_path, "wb") as fh:
+        with os.fdopen(fd, "wb") as fh:
             fh.write(data)
-            fh.flush()
-        if os.path.exists(dst_path):
+        try:
+            os.replace(tmp_path, dst_path)
+        except PermissionError:
+            # 仅 Windows 的只读文件需要临时清除只读属性。POSIX 替换不需要
+            # 修改旧文件权限，直接 chmod 还会跟随符号链接修改原件。
+            if os.name != "nt":
+                raise
+            mode = os.lstat(dst_path).st_mode
+            if not stat.S_ISREG(mode) or mode & stat.S_IWRITE:
+                raise
+            os.chmod(dst_path, mode | stat.S_IWRITE)
             try:
-                os.chmod(dst_path, stat.S_IWRITE)
+                os.replace(tmp_path, dst_path)
             except OSError:
-                pass
-        os.replace(tmp_path, dst_path)
+                os.chmod(dst_path, mode)
+                raise
     finally:
-        if os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
+        try:
+            os.remove(tmp_path)
+        except FileNotFoundError:
+            pass
 
 
 def fetch_one(
@@ -989,7 +998,7 @@ def fetch_one(
                     payload, member = _extract_matching_payload(
                         dl_path, orig_name, expected_sha, expected_fn, tmp_dir, depth=0
                     )
-                    _atomic_write_firmware(dst_path, payload, expected_sha)
+                    atomic_write_firmware(dst_path, payload, expected_sha)
                     return {
                         "ok": True,
                         "device": device_id,
@@ -1020,7 +1029,7 @@ def fetch_one(
                         payload, member = _extract_matching_payload(
                             dl_path, orig_name, expected_sha, expected_fn, tmp_dir, depth=0
                         )
-                        _atomic_write_firmware(dst_path, payload, expected_sha)
+                        atomic_write_firmware(dst_path, payload, expected_sha)
                         return {
                             "ok": True,
                             "device": device_id,
