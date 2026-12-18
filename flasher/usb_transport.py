@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wt
+import hashlib
 import os
 import re
 import struct
@@ -1242,6 +1243,12 @@ def _get_pyusb_backend() -> Any:
     return be or libusb1.get_backend()
 
 
+def _scan_id(protocol: str, vid: int, pid: int, path: str, serial: str) -> str:
+    # scan 和 flash 会分别枚举。序号会随其它设备插拔而改变，不能用作刷写目标。
+    identity = f"{vid:04X}:{pid:04X}\0{path}\0{serial}".encode("utf-8")
+    return f"{protocol.lower()}:{hashlib.sha256(identity).hexdigest()[:20]}"
+
+
 def _pyusb_path(dev: Any) -> str:
     return f"bus{getattr(dev, 'bus', None)}:addr{getattr(dev, 'address', None)}"
 
@@ -1475,7 +1482,7 @@ def _scan_windows_devices(*, probe_g3: bool = True, force_probe: bool = False) -
         )
         hw_sig = f"v2={int(g3_v2)}:{g3_dev_id or prod_str}:{serial_str}:{bcd_ver:04X}"
         devices.append(DeviceInfo(
-            id=f"g3:{len(devices)}",
+            id=_scan_id("G3", G3_VID, G3_PID, norm_p, serial_str),
             protocol="G3",
             vid=G3_VID,
             pid=G3_PID,
@@ -1652,7 +1659,7 @@ def _scan_windows_devices(*, probe_g3: bool = True, force_probe: bool = False) -
                     else f"{proto}:{vid:04X}:{pid:04X}:{norm_dev_p}"
                 )
                 devices.append(DeviceInfo(
-                    id=f"{proto.lower()}:{len(devices)}",
+                    id=_scan_id(proto, vid, pid, norm_dev_p, g2_serial),
                     protocol=proto,
                     vid=vid,
                     pid=pid,
@@ -1736,7 +1743,7 @@ def _scan_posix_devices(*, probe_g3: bool = True, force_probe: bool = False,
             )
             hw_sig = f"v2={int(g3_v2)}:{g3_id or prod_str}:{serial_str}:{bcd_ver:04X}"
             devices.append(DeviceInfo(
-                id=f"g3:{len(devices)}",
+                id=_scan_id("G3", G3_VID, G3_PID, path_str, serial_str),
                 protocol="G3",
                 vid=G3_VID,
                 pid=G3_PID,
@@ -1779,7 +1786,7 @@ def _scan_posix_devices(*, probe_g3: bool = True, force_probe: bool = False,
                 except Exception:
                     pass
                 devices.append(DeviceInfo(
-                    id=f"{proto.lower()}:{len(devices)}",
+                    id=_scan_id(proto, vid, pid, bus_path, serial),
                     protocol=proto,
                     vid=vid,
                     pid=pid,

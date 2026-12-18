@@ -164,27 +164,19 @@ class G1Flasher:
 
     def select_memory_unit(self, unit: int = 0) -> None:
         self.dnload(build_xmega_select_memory_unit(unit))
-        status, _poll, state = self.get_status()
-        if status != 0:
-            if state == STATE_DFU_ERROR:
-                self.clr_status()
-            raise G1ProtocolError(f"选择 Flash 存储单元失败（status={status}, state={state}）")
+        self._wait_dnload_done("选择 Flash 存储单元")
 
     def select_page(self, page: int) -> None:
         self.dnload(build_xmega_select_page(page))
-        status, _poll, state = self.get_status()
-        if status != 0:
-            if state == STATE_DFU_ERROR:
-                self.clr_status()
-            raise G1ProtocolError(f"切换 64KB 页 {page} 失败（status={status}, state={state}）")
+        self._wait_dnload_done(f"切换 64KB 页 {page}")
 
-    def _wait_write_done(self, addr: int, timeout_sec: float = 15.0) -> None:
+    def _wait_dnload_done(self, action: str, timeout_sec: float = 15.0) -> None:
         # 部分设备会连续返回 BUSY，不能将 status=0 当作已写入。
         deadline = time.monotonic() + timeout_sec
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise G1ProtocolError(f"G1 写入 0x{addr:05X} 等待就绪超时")
+                raise G1ProtocolError(f"G1 {action} 等待就绪超时")
             status, poll_ms, state = self.get_status(timeout_ms=max(1, min(5000, int(remaining * 1000))))
             if status == 0 and state in (STATE_DFU_IDLE, STATE_DFU_DNLOAD_IDLE):
                 return
@@ -193,7 +185,7 @@ class G1Flasher:
                 continue
             if state == STATE_DFU_ERROR:
                 self.clr_status()
-            raise G1ProtocolError(f"写入地址 0x{addr:05X} 失败（bStatus={status}, bState={state}）")
+            raise G1ProtocolError(f"{action} 失败（bStatus={status}, bState={state}）")
 
     def erase_chip(self, *, timeout_sec: float = 20.0, poll_sleep: float = 0.1) -> None:
         """执行全片擦除并轮询至完成。"""
@@ -287,7 +279,7 @@ class G1Flasher:
             pkt = build_xmega_flash_packet(offset_16, chunk)
             with usb_step(f"G1 写入第 {block_count + 1} 块，地址 0x{abs_addr:05X}"):
                 self.dnload(pkt)
-                self._wait_write_done(abs_addr)
+                self._wait_dnload_done(f"写入地址 0x{abs_addr:05X}")
 
             written += chunk_len
             block_count += 1

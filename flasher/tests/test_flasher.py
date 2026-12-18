@@ -1529,6 +1529,25 @@ class TestUsbReliability(unittest.TestCase):
                 result = flash_firmware(fw, dev, transport=tx, verify=True)
                 self.assertEqual(result["bytes_written"], fw.payload_size)
 
+    def test_scan_id_survives_reordering_but_not_replacement(self):
+        from types import SimpleNamespace
+        from flasher import usb_transport as usb
+        from flasher.godox_flash import _pick_device
+
+        a = SimpleNamespace(bus=1, address=2, serial_number="a")
+        b = SimpleNamespace(bus=1, address=3, serial_number="b")
+        devices = [a, b]
+        core = mock.Mock()
+        core.find.side_effect = lambda **kw: devices if kw["idProduct"] == usb.G2_PID else []
+        modules = {"hid": None, "usb": SimpleNamespace(core=core), "usb.core": core}
+        with mock.patch.dict(sys.modules, modules), mock.patch.object(usb, "_get_pyusb_backend", return_value=None):
+            selected = usb._scan_posix_devices()[1].id
+            devices.reverse()
+            self.assertEqual(_pick_device(usb._scan_posix_devices(), selected, "G2").serial_number, "b")
+            b.serial_number = "replacement"
+            with self.assertRaises(RuntimeError):
+                _pick_device(usb._scan_posix_devices(), selected, "G2")
+
     def test_pyusb_reopens_selected_device_only(self):
         from types import SimpleNamespace
         from flasher import usb_transport as usb
@@ -1578,13 +1597,34 @@ class TestUsbReliability(unittest.TestCase):
 
         flasher = G1Flasher(MockG1XmegaDevice())
         with mock.patch.object(flasher, "get_status", side_effect=[(0, 0, 4), (0, 1, 4), (0, 0, 5)]) as status:
-            flasher._wait_write_done(0)
+            flasher._wait_dnload_done("写入")
             self.assertEqual(status.call_count, 3)
         with mock.patch.object(flasher, "get_status", return_value=(0, 60000, 4)):
             with self.assertRaisesRegex(G1ProtocolError, "超时"):
-                flasher._wait_write_done(0, timeout_sec=0.02)
+                flasher._wait_dnload_done("写入", timeout_sec=0.02)
             with self.assertRaisesRegex(G1ProtocolError, "超时"):
                 flasher.erase_chip(timeout_sec=0.02)
+
+    def test_g1_waits_for_memory_and_page_selection(self):
+        from flasher.proto_g1 import G1Flasher
+
+        flasher = G1Flasher(MockG1XmegaDevice())
+        for select in (flasher.select_memory_unit, flasher.select_page):
+            with mock.patch.object(flasher, "get_status", side_effect=[(0, 1, 4), (0, 0, 5)]) as status:
+                select(0)
+                self.assertEqual(status.call_count, 2)
+
+    def test_g2_busy_does_not_hide_error_or_outlast_deadline(self):
+        from flasher.proto_g2 import G2Flasher, G2ProtocolError
+
+        flasher = G2Flasher(MockG2Stm32DfuSeDevice())
+        with mock.patch.object(flasher, "get_status", side_effect=[(3, 1, 4), (0, 0, 5)]):
+            with self.assertRaisesRegex(G2ProtocolError, "bStatus=3"):
+                flasher._wait_dnload_done("test")
+        with mock.patch.object(flasher, "get_status", side_effect=[(0, 50, 4), (0, 0, 5)]) as status:
+            with self.assertRaisesRegex(G2ProtocolError, "超时"):
+                flasher._wait_dnload_done("test", timeout_sec=0.01)
+            status.assert_called_once()
 
     def test_g2_lost_erase_ack_does_not_repeat_command(self):
         from flasher.proto_g2 import G2Flasher, G2ProtocolError

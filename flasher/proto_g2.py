@@ -245,8 +245,11 @@ class G2Flasher:
         min_wait = max(0.005, min_poll_ms / 1000.0)
         transient_errs = 0
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise G2ProtocolError(f"G2 {action_desc} 超时")
             try:
-                status, poll_ms, state = self.get_status(timeout_ms=5000)
+                status, poll_ms, state = self.get_status(timeout_ms=max(1, min(5000, int(remaining * 1000))))
                 transient_errs = 0
             except TransportError as exc:
                 transient_errs += 1
@@ -255,12 +258,7 @@ class G2Flasher:
                         f"G2 {action_desc} 等待设备响应超时（{exc}）。"
                         "请检查是否已拆下电池、换 USB-A 转 C 数据线插后置 USB 2.0 口或使用 Zadig 切至 WinUSB。"
                     ) from exc
-                time.sleep(0.1)
-                continue
-            if state == STATE_DFU_DNBUSY:
-                if time.monotonic() > deadline:
-                    raise G2ProtocolError(f"G2 {action_desc} 超时")
-                time.sleep(max(min_wait, min(poll_ms, 5000) / 1000.0))
+                time.sleep(min(0.1, max(0, deadline - time.monotonic())))
                 continue
             if status != 0 or state == STATE_DFU_ERROR:
                 self.clr_status()
@@ -269,9 +267,8 @@ class G2Flasher:
                 )
             if state in (STATE_DFU_DNLOAD_IDLE, STATE_DFU_IDLE):
                 return
-            if time.monotonic() > deadline:
-                raise G2ProtocolError(f"G2 {action_desc} 状态异常（state={state}）")
-            time.sleep(0.01)
+            delay = max(min_wait, poll_ms / 1000.0) if state == STATE_DFU_DNBUSY else 0.01
+            time.sleep(min(delay, max(0, deadline - time.monotonic())))
 
     def set_address_pointer(self, addr: int) -> None:
         cmd = struct.pack("<BI", DFUSE_CMD_SET_ADDRESS, addr & 0xFFFFFFFF)

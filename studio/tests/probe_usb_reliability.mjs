@@ -50,6 +50,34 @@ ui.flasherStartJob(true);
 ui.flasherRunDirect();
 flasher.starting = false;
 
+// DOM click 传入的事件不能代替用户确认，确认期间切换设备或文件也不能沿用旧授权。
+let confirm, submitted;
+let selected = { id: 'g2:a', protocol: 'G2', hardware_key: 'a' };
+Object.assign(flasher, { sourceMode: 'file', token: 'file1', firmware: { protocol: 'G2' } });
+const originalPost = ui.apiPost;
+Object.assign(ui, {
+  $: () => ({ checked: false }), fmtSize: () => '1 KiB',
+  flasherSelectedDevice: () => selected,
+  openFlasherConfirmModal: (_, callback) => { confirm = callback; },
+  apiPost: (_, body) => { submitted = body; return new Promise(() => {}); }
+});
+ui.flasherStartJob({ type: 'click' });
+assert.equal(submitted, undefined);
+selected = { ...selected, id: 'g2:b', hardware_key: 'b' };
+confirm();
+assert.equal(submitted, undefined);
+ui.flasherStartJob();
+flasher.token = 'file2';
+confirm();
+assert.equal(submitted, undefined);
+ui.flasherStartJob();
+confirm();
+assert.equal(submitted.user_confirmed_model, true);
+assert.equal(submitted.usb_device_id, 'g2:b');
+flasher.starting = false;
+ui.apiPost = originalPost;
+ui.$ = () => toggle;
+
 const running = { job_id: 'flash1', status: 'running' };
 replies.push(new Error('offline'), new Error('offline'), running, { ...running, status: 'error' });
 ui.flasherApplyJob(running);
@@ -82,6 +110,11 @@ for (const status of ['error', 'cancelled']) {
 }
 flasher.autoFlash = true;
 flasher.activeFlashTarget = { deviceId: 'x3s', hwKey: 'usb1' };
+flasher.skippedAutoHwKeys = {};
+ui.flasherApplyJob({ job_id: 'dry', status: 'done', result: { dry_run: true } });
+assert.equal(flasher.skippedAutoHwKeys.usb1, true);
+assert.deepEqual(flasher.done, []);
+assert.equal(flasher.flashedHwKeys.usb1, undefined);
 ui.flasherApplyJob({ job_id: 'ok', status: 'done' });
 assert.equal(flasher.autoFlash, true);
 assert.equal(flasher.flashedHwKeys.usb1, 'x3s');

@@ -4767,7 +4767,7 @@
     });
 
     var btnStart = $('btn-fl-start');
-    if (btnStart) btnStart.addEventListener('click', flasherStartJob);
+    if (btnStart) btnStart.addEventListener('click', function () { flasherStartJob(); });
 
     var btnCancel = $('btn-fl-cancel');
     if (btnCancel) btnCancel.addEventListener('click', flasherCancelJob);
@@ -5468,7 +5468,7 @@
       ar_secret: state.flasher.directKind === 'patch' ? (state.arSecret || '') : '',
       usb_device_id: usbId,
       expected_hardware_key: (usbDev && usbDev.hardware_key) || '',
-      user_confirmed_model: !!userConfirmed,
+      user_confirmed_model: userConfirmed === true,
       unified_config: state.flasher.directKind === 'patch' ? Object.assign({}, state.flasher.unified) : undefined,
       queue: state.flasher.queue || [],
       done: state.flasher.done || [],
@@ -5524,7 +5524,12 @@
     var dryRun = !!($('fl-opt-dryrun') && $('fl-opt-dryrun').checked);
     var hwVerifiedFile = !!(dev && dev.protocol === 'G3' && dev.g3_v2 && dev.g3_device_id);
 
-    if (!dryRun && !hwVerifiedFile && !userConfirmed) {
+    if (!dryRun && !dev) {
+      toast('warning', '未选中 USB 设备', '请重新扫描并选择目标设备。');
+      return;
+    }
+    if (!dryRun && !hwVerifiedFile && userConfirmed !== true) {
+      var token = state.flasher.token;
       openFlasherConfirmModal(
         {
           usbDev: dev,
@@ -5537,6 +5542,12 @@
           ]
         },
         function () {
+          var current = flasherSelectedDevice();
+          if (!current || current.id !== dev.id || current.hardware_key !== dev.hardware_key ||
+              state.flasher.token !== token || state.flasher.sourceMode !== 'file') {
+            toast('warning', '固件或目标已变更', '请重新选择并核对。');
+            return;
+          }
           flasherStartJob(true);
         }
       );
@@ -5547,7 +5558,7 @@
       token: state.flasher.token,
       usb_device_id: dev ? dev.id : '',
       expected_hardware_key: (dev && dev.hardware_key) || '',
-      user_confirmed_model: !!userConfirmed,
+      user_confirmed_model: userConfirmed === true,
       verify: !!($('fl-opt-verify') && $('fl-opt-verify').checked),
       dry_run: dryRun,
       force: !!($('fl-opt-force') && $('fl-opt-force').checked)
@@ -5590,6 +5601,10 @@
       var target = state.flasher.activeFlashTarget;
       var isDry = !!(job.result && job.result.dry_run);
       if (job.status === 'done') {
+        // 自动演练也只执行一次。保留手动刷写入口，不把演练计入已刷队列。
+        if (isDry && target && target.hwKey) {
+          state.flasher.skippedAutoHwKeys[target.hwKey] = true;
+        }
         if (!isDry && target) {
           if (target.deviceId && state.flasher.done.indexOf(target.deviceId) === -1) {
             state.flasher.done.push(target.deviceId);
