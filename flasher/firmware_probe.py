@@ -505,7 +505,7 @@ def extract_model_stem(name: str) -> str:
     base = re.sub(r"\.(bin|dfu|fri|zip)$", "", base, flags=re.IGNORECASE)
     # 剥离常见补丁/版本/构建后缀（保留型号与卡口字母及 Z01/Z02 硬件版本）
     cut = re.split(
-        r"(?:[_\-\s]+(?:v\d[\d._]*|rf\d+v\d[\d._]*|key[0-9a-f]{1,4}|app|container|mask|stock|patched|s[0-9a-f]{6,}|ar|wz)\b|[\u4e00-\u9fff])",
+        r"(?:[_\-\s]+(?:v\d[\d._]*|rf\d+v\d[\d._]*|key[0-9a-f]{1,4}|app|container|mask|stock|patched|s[0-9a-f]{6,}|ar|wz)(?=$|[_\-\s])|[\u4e00-\u9fff])",
         base,
         maxsplit=1,
         flags=re.IGNORECASE,

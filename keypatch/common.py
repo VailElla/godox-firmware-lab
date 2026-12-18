@@ -315,6 +315,26 @@ def format_out_name(template: str, key: int, device_info: dict | None = None,
     return "%s_%s%s" % (stem, "_".join(tags), ext or ".bin")
 
 
+def validate_patch_output(info: dict, src: bytes, patched: bytes) -> None:
+    """所有生成路径都检查长度及原生 G3 容器，不依赖可选的离线模拟器。"""
+    expected = info.get("out_size", len(src))
+    if len(patched) != expected:
+        raise PatchError("%s 输出固件长度 %d 与期望 %d 不符（原厂 %d）"
+                         % (info["id"], len(patched), expected, len(src)))
+    if not info.get("container_builtin") or not info["image"].lower().endswith(".bin"):
+        return
+
+    import container as g3_container
+
+    original = g3_container.verify(src)
+    output = g3_container.verify(patched)
+    if not original["ok"] or not output["ok"]:
+        raise PatchError("%s G3 容器校验失败：%s" % (info["id"], original["error"] or output["error"]))
+    # 容器 MD5 只覆盖 payload，内嵌机型名需单独核对。
+    if output["name"] != original["name"]:
+        raise PatchError("%s G3 容器内嵌名称与原厂不一致" % info["id"])
+
+
 def format_output_names(info: dict, key: int, opts: dict | None = None,
                         ar_fingerprint: str = "") -> tuple[str, str | None]:
     """CLI、Studio 与移动端共用的镜像和备用容器文件名，选项和 AR 指纹各追加一次。"""

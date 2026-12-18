@@ -487,6 +487,15 @@ class TestFirmwareProbeAndSafety(unittest.TestCase):
                 self.assertEqual(cli_main(["flash", str(path), "--dry-run"]), 0)
             self.assertNotIn("已刷入", output.getvalue())
 
+    def test_g3_tagged_rf_version_keeps_the_exact_model(self):
+        name = "AD100ProII_RF433V1_07_key6B21_s123abc78_container.bin"
+        fw = inspect_firmware(pack_g3_v2_container(bytes(64), name), filename=name)
+        self.assertEqual(fw.model_hint, "AD100ProII")
+        for model in ("AD100ProII", "AD100Pro", "AD100"):
+            dev = DeviceInfo("mock", "G3", 0x0483, 0x572B, "mock", "p", "G3",
+                             g3_v2=True, g3_device_id=model)
+            self.assertEqual(check_compatibility(fw, dev)["compatible"], model == "AD100ProII")
+
     def test_dry_run_requires_target_when_multiple_g3_devices_are_attached(self) -> None:
         devices = [
             DeviceInfo(name, "G3", 0x0483, 0x572B, "mock", "mock://" + name, name)
@@ -1603,6 +1612,39 @@ class TestAntiBrickSafetyInterlocks(unittest.TestCase):
         with self.assertRaises(G3ProtocolError):
             G3Flasher(mock_swap).flash(fw_v2, v2_mode=True, device_id="iT30ProC")
         self.assertFalse(mock_swap.prepared, "检测到换机冲突时绝不能发送擦除指令！")
+
+    def test_missing_g3_id_is_only_cached_briefly(self):
+        from types import SimpleNamespace
+        from flasher import usb_transport as usb
+
+        hid = SimpleNamespace(enumerate=lambda *_: [{"path": b"test-hid"}])
+        modules = {"hid": hid, "usb": None, "usb.core": None}
+        with patch.dict(sys.modules, modules), patch.object(usb, "_G3_PROBE_CACHE", {}), \
+                patch.object(usb, "HidApiTransport"), patch.object(usb.time, "monotonic", return_value=0) as now, \
+                patch("flasher.proto_g3.probe_g3_device", side_effect=[(True, ""), (True, "iT30ProS")]) as probe:
+            self.assertEqual(usb._scan_posix_devices()[0].g3_device_id, "")
+            self.assertEqual(usb._scan_posix_devices()[0].g3_device_id, "")
+            now.return_value = usb._G3_NEG_CACHE_TTL + 1
+            self.assertEqual(usb._scan_posix_devices()[0].g3_device_id, "iT30ProS")
+            now.return_value *= 2
+            self.assertEqual(usb._scan_posix_devices()[0].g3_device_id, "iT30ProS")
+            self.assertEqual(probe.call_count, 2)
+
+    def test_invalid_g3_id_is_not_normalized_into_a_match(self):
+        from flasher.proto_g3 import G3Flasher, G3ProtocolError
+
+        name = "iT30ProS_V1.07.bin"
+        fw = inspect_firmware(pack_g3_v2_container(bytes(64), name), filename=name)
+        for invalid in (b"iT30ProS\xff", b"iT30\x01ProS", b"---"):
+            with self.subTest(invalid=invalid):
+                tx = MockG3HidDevice(v2_mode=True)
+                reply = build_g3_frame(G3_RESP_PROBE_V2, invalid)
+                with patch.object(tx, "read_report", side_effect=[b"", reply]):
+                    self.assertEqual(probe_g3_device(tx), (True, ""))
+                with patch.object(tx, "read_report", side_effect=[b"", reply]):
+                    with self.assertRaisesRegex(G3ProtocolError, "型号 ID"):
+                        G3Flasher(tx).flash(fw, v2_mode=True, force=True)
+                self.assertFalse(tx.prepared)
 
     def test_g3_reprobe_must_get_a_fresh_device_id_before_erase(self) -> None:
         from flasher.proto_g3 import G3Flasher, G3ProtocolError

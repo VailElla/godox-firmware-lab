@@ -1336,7 +1336,7 @@ class HidApiTransport(HidTransport):
 # G3 已探测设备路径缓存（避免 2s 自动热插拔轮询反复向同一已连接设备发 A0 探针）
 # key = path.lower(), val = (ts_monotonic, g3_v2, g3_dev_id, prod_str, mfg_str, serial_str, bcd_ver, driver_status, driver_msg)
 # 关键防变砖规则：
-# - 正向命中 (g3_v2=True) 在设备拔出或 force_probe 前持续有效；
+# - 正向命中 (g3_v2=True 且型号有效) 在设备拔出或 force_probe 前持续有效；
 # - 负向未命中 (g3_v2=False) 仅短时缓存 2.5 秒，避免刚插入的 V2.0 设备因枚举延迟被永久错判为 Legacy！
 _G3_PROBE_CACHE: dict[str, tuple[float, bool, str, str, str, str, int, str, str]] = {}
 _G3_NEG_CACHE_TTL = 2.5
@@ -1392,7 +1392,7 @@ def _scan_windows_devices(*, probe_g3: bool = True, force_probe: bool = False) -
             cached = None if force_probe else _G3_PROBE_CACHE.get(norm_p)
             if cached is not None:
                 c_ts, c_v2, c_id, c_prod, c_mfg, c_ser, c_bcd, c_st, c_msg = cached
-                if c_v2 or (time.monotonic() - c_ts) < _G3_NEG_CACHE_TTL:
+                if (c_v2 and c_id) or (time.monotonic() - c_ts) < _G3_NEG_CACHE_TTL:
                     g3_v2, g3_dev_id, prod_str, mfg_str, serial_str, bcd_ver, driver_status, driver_msg = (
                         c_v2, c_id, c_prod, c_mfg, c_ser, c_bcd, c_st, c_msg
                     )
@@ -1655,7 +1655,7 @@ def _scan_posix_devices(*, probe_g3: bool = True, force_probe: bool = False) -> 
                 cached = None if force_probe else _G3_PROBE_CACHE.get(norm_p)
                 if cached is not None:
                     c_ts, c_v2, c_id, c_prod, c_mfg, c_ser, c_bcd, c_st, c_msg = cached
-                    if c_v2 or (time.monotonic() - c_ts) < _G3_NEG_CACHE_TTL:
+                    if (c_v2 and c_id) or (time.monotonic() - c_ts) < _G3_NEG_CACHE_TTL:
                         g3_v2, g3_id, prod_str, mfg_str, serial_str, bcd_ver, status, msg = (
                             c_v2, c_id, c_prod, c_mfg, c_ser, c_bcd, c_st, c_msg
                         )

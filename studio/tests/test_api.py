@@ -142,6 +142,8 @@ class ExportValidationTest(unittest.TestCase):
         for ext in (".dfu", ".fri", ".bin"):
             with self.subTest(ext=ext):
                 self.info.update(out_name="Test_{key:04X}" + ext, container_builtin=ext == ".bin")
+                stock = studio_server.g3_container.build(bytes(64), "Test.bin") if ext == ".bin" else bytes(64)
+                Path(self.info["image"]).write_bytes(stock)
                 build = studio_server.api_generate(self.payload, str(self.root))
                 entry, = build["files"]
                 self.assertEqual(entry["extra_files"], [])
@@ -150,10 +152,35 @@ class ExportValidationTest(unittest.TestCase):
                     _, dst = cli._patch_one("test", "6B21", str(self.root), True, quiet=True, do_container=True)
                 self.assertFalse((self.root / "Test_6B21_container.bin").exists())
                 with mock.patch.object(mobile, "_load_device", return_value=self.mod):
-                    result = mobile.generate_firmware("test", bytes(64), 0x6B21, make_container=True)
+                    result = mobile.generate_firmware("test", stock, 0x6B21, make_container=True)
                 self.assertTrue(result["ok"])
                 self.assertEqual(result["filename"], Path(dst).name)
                 self.assertEqual(result["bytes"], Path(dst).read_bytes())
+
+    def test_builtin_container_cannot_change_identity_or_lose_integrity(self):
+        import keypatch as cli
+        mobile_path = os.path.join(REPO, "android_trigger", "app", "src", "main", "python")
+        with mock.patch.object(sys, "path", [mobile_path, *sys.path]):
+            import mobile_studio_api as mobile
+
+        self.info["container_builtin"] = True
+        stock = studio_server.g3_container.build(bytes(64), "iT30ProS_V1.07.bin")
+        Path(self.info["image"]).write_bytes(stock)
+        self.payload["verify"] = False
+        for bad in (stock[:-1] + b"X", b"X" + stock[1:], stock.replace(b"ProS", b"ProC")):
+            self.mod.apply = mock.Mock(return_value=(bad, []))
+            with self.assertRaisesRegex(studio_server.ApiError, "容器"):
+                studio_server.api_generate(self.payload, str(self.root))
+            with self.assertRaisesRegex(studio_server.ApiError, "容器"):
+                studio_server._apply_patch(self.mod, stock, 0x6B21, {}, "")
+            with mock.patch.object(cli, "_load", return_value=self.mod):
+                with self.assertRaisesRegex(studio_server.common.PatchError, "容器"):
+                    cli._patch_one("test", "6B21", str(self.root), False, quiet=True)
+            with mock.patch.object(mobile, "_load_device", return_value=self.mod):
+                result = mobile.generate_firmware("test", stock, 0x6B21)
+                self.assertFalse(result["ok"])
+                self.assertNotIn("bytes", result)
+            self.assertEqual([p.name for p in self.root.iterdir()], ["original.bin"])
 
     def test_selftest_rejects_empty_checks_for_default_and_variant(self):
         import selftest

@@ -191,15 +191,9 @@ def generate_firmware(
         key = common.validate_key(int(key16))
         with antireplay.ar_secret_context(ar_norm):
             patched, patch_log = common.call_with_options(mod.apply, src, key, options=norm or None)
+        common.validate_patch_output(info, src, patched)
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
-
-    out_size = info.get("out_size", len(src))
-    if len(patched) != out_size:
-        return {
-            "ok": False,
-            "error": f"{device_id} 输出长度 {len(patched)} 与期望 {out_size} 不符",
-        }
 
     fp = antireplay.classify_ar_secret(ar_norm)["fingerprint"]
     fname, cname = common.format_output_names(info, key, norm, fp)

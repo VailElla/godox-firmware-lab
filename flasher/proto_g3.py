@@ -149,7 +149,14 @@ def probe_g3_device(
             cmd, payload = parsed
             if cmd == G3_RESP_PROBE_V2:
                 raw_id = payload[:32].split(b"\x00", 1)[0]
-                dev_id = raw_id.decode("utf-8", errors="replace").strip()
+                # 无效的 A1 仍表明是 V2。不能把坏字节替换后再归一化成合法型号。
+                try:
+                    dev_id = raw_id.decode("utf-8")
+                except UnicodeDecodeError:
+                    return True, ""
+                if not dev_id.isprintable() or sum(c.isascii() and c.isalnum() for c in dev_id) < 2:
+                    return True, ""
+                dev_id = dev_id.strip()
                 return True, dev_id
     return False, ""
 
