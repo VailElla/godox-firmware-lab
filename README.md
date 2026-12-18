@@ -470,6 +470,9 @@ python ble_bridge/tests/test_e2e.py -v
 
 # 6. G1 / G2 / G3 统一刷机协议仿真、自动匹配与防误刷回归（15/15）
 python flasher/tests/test_flasher.py -v
+
+# 7. V100 五卡口 M 档滑动回归。有原厂镜像时还会对比修复前后的完整事件回调。
+python keypatch/verify_v100_slider.py -v
 ```
 
 CI 会在每次推送时自动执行语法检查、设备注册、抗重放内核自检、刷机与安全（防 CSRF / DNS Rebinding）回归、API 测试与前端冒烟测试（见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)）。
@@ -477,6 +480,15 @@ CI 会在每次推送时自动执行语法检查、设备注册、抗重放内�
 ---
 
 ## ❓ 常见问题
+
+<details>
+<summary><b>V100 在主控 Gr 页面滑动 M 档功率时死机</b></summary>
+
+V100C、S、F、O 使用旧版 RC9 增强固件时，主控 Gr 页的 M 档滑条在 0.3 EV 步进下可能触发死机。例如从 1/1 调暗一格到 1/2 + 0.7 EV 时，旧代码会跳进一条 32 位指令的后半段。更新前可先切换到 0.1 EV 步进。V100N 的主控跳转原本正确。
+
+请用更新后的工坊从对应卡口的原厂文件重新生成固件，沿用原有配对参数。五个卡口的机顶和从灯滑条也会遵守设定的最低功率。机内版本仍显示 V9.1.2，可在生成记录中查找 `V100 RC9` 滑动修复项。离线回放已覆盖双向拖动、跨档和下限，实机表现待复测。
+
+</details>
 
 <details>
 <summary><b>提示「原厂固件未就绪」</b></summary>

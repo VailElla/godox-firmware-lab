@@ -1815,6 +1815,49 @@ def _make_ar_patches(
     return ps
 
 
+@dataclass(frozen=True)
+class _RC9Sliders:
+    """V100 RC9 的三个 LVGL 事件入口、各模式功率下限和回放时隔离的绘图函数。"""
+    gr: int
+    rx: int
+    body: int
+    limit_ram: int
+    anim_del: int
+    invalidate: int
+
+
+_RC9_SLIDERS = {
+    "v100c": _RC9Sliders(0x08016114, 0x080169D0, 0x0801A960, 0x20001054, 0x0802F198, 0x0803CBC4),
+    "v100n": _RC9Sliders(0x08016418, 0x08016CE8, 0x08019E04, 0x20001018, 0x0802E9C8, 0x0803C3F0),
+    "v100s": _RC9Sliders(0x08016C24, 0x080174F4, 0x0801AC04, 0x20001058, 0x0802F2E8, 0x0803CD10),
+    "v100f": _RC9Sliders(0x08017038, 0x080178F4, 0x0801AAF8, 0x20001008, 0x0802F278, 0x0803CCA0),
+    "v100o": _RC9Sliders(0x0801653C, 0x08016DF8, 0x08019FA4, 0x20001054, 0x0802E77C, 0x0803C1A4),
+}
+
+
+def _rc9_slider_patches(device_id: str) -> list[tuple[int, bytes, bytes, str]]:
+    """让 0.3 EV 的 10n+3 分支与 10n、10n+7 共用 RC9 限幅、写回和进度条更新。"""
+    sliders = _RC9_SLIDERS[device_id]
+    patches = []
+    if device_id != "v100n":  # N 的 Gr 已在 STRB 处跳至 BL 起点
+        # RC9 用 32 位 BL 替换了 STRB + UXTB，原旁路仍跳到 UXTB（现为 BL 后半字）。
+        # 在写入前汇合，避免短暂写入未限幅值。r0=行号，r1=功率，r3=M 数组。
+        src = sliders.gr + 0x494
+        patches.append((
+            src, bytes.fromhex("19547be7"), _t_bw(src, sliders.gr + 0x38E),
+            "V100 RC9 主控 Gr：修复 0.3 EV 滑动跳入 BL 后半字导致的死机",
+        ))
+    for name, callback in (("从灯", sliders.rx), ("机顶", sliders.body)):
+        # 这里原 STRB.W 与 BL 等宽，旧分支虽能返回，却跳过了最低功率限制。
+        # r0=功率，r2=组号，r12=M 数组。用 B.W 保留回调的调用约定。
+        src = callback + 0x276
+        patches.append((
+            src, bytes.fromhex("0cf80200"), _t_bw(src, callback + 0x19C),
+            "V100 RC9 %s：0.3 EV 滑动遵守当前模式的最低功率" % name,
+        ))
+    return patches
+
+
 def _build_speedlight_ext(
     spec: FamilySpec,
     key: int,
@@ -3889,6 +3932,10 @@ def _build_speedlight_ext(
     # 组装全部原位补丁项
     # ------------------------------------------------------------------
     patches: list[tuple[int, bytes, bytes, str]] = []
+
+    # V100 的 1/1024 由 RC9 自带，设备层固定关闭通用 unlock_1024。
+    if ext.thiery_unpack_va:
+        patches.extend(_rc9_slider_patches(spec.device_id))
 
     # A) 常开核心：版本号 V9.1.2 + Flash 持久化 + 独立 KEY/关闭光控菜单 + RF 0xA9 RX + 16 组
     for v_idx, v_va in enumerate(ext.ver_sites):
@@ -6201,6 +6248,87 @@ def _verify_ar_core(
               % (dec1.get("ctr", 0), dec2.get("ctr", 0), dly_on, dly_off))
 
 
+def _rc9_slider_cases(exhaustive: bool) -> list[tuple[int, int, int, int, int, int]]:
+    # (步进, 下限配置, 起始功率码, 前后滑块值, 预期功率码)。0xBF 各模式均允许 1/1024。
+    grid = [p for p in range(101) if p % 10 in (0, 3, 7)]
+    if exhaustive:
+        # 只在独立回归中遍历所有合法起点、所有终点和四种最低功率。
+        return [
+            (step, 0x80 | (idx * 0x15), p, len(scale) - 1 - i, len(scale) - 1 - j, min(q, floor))
+            for step, scale in enumerate((range(101), grid))
+            for idx, floor in enumerate((70, 80, 90, 100))
+            for i, p in enumerate(scale) if p <= floor
+            for j, q in enumerate(scale)
+        ]
+    cases = [(1, 0xBF, grid[i], 30 - i, 30 - j, grid[j])
+             for i in range(31) for j in (i - 1, i + 1) if 0 <= j <= 30]
+    cases.extend([
+        (1, 0xBF, 0, 30, 2, 93),     # 快速跨档，仍走 10n+3
+        (1, 0x95, 80, 6, 5, 80),     # 1/256 下限，不能写入 83
+        (0, 0xBF, 0, 100, 99, 1),    # 0.1 EV 原路径
+        (0, 0xBF, 100, 0, 1, 99),
+    ])
+    return cases
+
+
+def _verify_rc9_sliders(spec: FamilySpec, payload: bytes, check, *, exhaustive: bool = False) -> None:
+    """从 LV_EVENT_VALUE_CHANGED 到回调返回，执行实际的取值、限幅、写回和进度条函数。"""
+    from unicorn import UcError
+    from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_SP
+
+    ext = spec.ext_sl
+    assert ext is not None
+    sl = _RC9_SLIDERS[spec.device_id]
+    # 五个卡口的 Gr 回调字面量池布局相同，三种界面共用触摸状态。
+    touch, _, rows, _, gr_prev = struct.unpack_from("<5I", payload, _off(sl.gr + 0x418))
+    if not all(UC_RAM <= addr <= UC_RAM + UC_RAM_SIZE - 0x100 for addr in (touch, rows, gr_prev)):
+        check(False, "V100 RC9 滑动回调的触摸状态或行指针超出 SRAM")
+        return
+    event, slider, bar = 0x20030000, 0x20031000, 0x20032000
+    cases = _rc9_slider_cases(exhaustive)
+    for name, cb, role, group, bar_ptr, prev in (
+        ("Gr", sl.gr, 3, 3, rows + 3 * 28 + 0x7C, gr_prev + 3),
+        ("RX", sl.rx, 4, 2, ext.grp_ui_struct_ram + 0x18, touch + 0x17),
+        ("机顶", sl.body, 0, 0, ext.tu_lit_r4 + 0x18, touch + 0x15),
+    ):
+        uc = _uc_create(spec, payload, extra_stubs=[sl.anim_del, sl.invalidate, ext.lv_bg_color])
+        uc.mem_write(spec.rf_cfg_base, bytes([role]))
+        uc.mem_write(ext.mode_byte_ram, b"\x01" * 6)  # M 及各原生行的 M 模式
+        uc.mem_write(ext.cur_grp_ram, bytes([group]))
+        uc.mem_write(event, struct.pack("<IIB", slider, slider, 0x1C))
+        uc.mem_write(slider + 0x48, b"\xff" * 4)  # 无滑动动画
+        uc.mem_write(bar + 0x28, struct.pack("<II", 0, 101))
+        uc.mem_write(bar_ptr - 4, struct.pack("<II", slider, bar))
+        title = "V100 RC9 %s M 滑动回调" % name
+        for step, limit, power, old, new, expected in cases:
+            powers = bytearray([20, 30, 40, 50, 60, 70])
+            powers[group] = power
+            uc.mem_write(ext.m_arr_ram, bytes(powers))
+            uc.mem_write(0x2000005A, bytes([step]))
+            uc.mem_write(sl.limit_ram, bytes([limit]))
+            uc.mem_write(prev, bytes([old]))
+            uc.mem_write(slider + 0x24, struct.pack("<I", new))
+            uc.mem_write(bar + 0x24, bytes(4))
+            uc.reg_write(UC_ARM_REG_R0, event)
+            uc.reg_write(UC_ARM_REG_SP, UC_STACK)
+            uc.reg_write(UC_ARM_REG_LR, UC_SENTINEL | 1)
+            try:
+                uc.emu_start(cb | 1, UC_SENTINEL, 0, 1200)
+            except UcError as exc:
+                check(False, "%s %d→%d @ 0x%08X: %s" % (title, old, new, uc.reg_read(UC_ARM_REG_PC), exc))
+                break
+            powers[group] = expected
+            actual = uc.mem_read(ext.m_arr_ram, len(powers))
+            level = struct.unpack("<I", uc.mem_read(bar + 0x24, 4))[0]
+            if (uc.reg_read(UC_ARM_REG_PC) != UC_SENTINEL or uc.reg_read(UC_ARM_REG_SP) != UC_STACK
+                    or actual != powers or level != 101 - expected or uc.mem_read(prev, 1)[0] != new):
+                check(False, "%s %d→%d: 功率 %d (期望 %d), 进度条 %d, PC=0x%08X"
+                      % (title, old, new, actual[group], expected, level, uc.reg_read(UC_ARM_REG_PC)))
+                break
+        else:
+            check(True, "%s: 0.3 EV 全档双向、跨档、下限与 0.1 EV，%d 次返回正常" % (title, len(cases)))
+
+
 def _verify_speedlight_ext(
     spec: FamilySpec,
     payload: bytes,
@@ -6237,6 +6365,9 @@ def _verify_speedlight_ext(
           and raw_pers == bytes([1, 1, 0, PERSIST_MAGIC]),
           "冷启动 ext_sram 清零运行区 + MAGIC=0xA5，保留已解包 KEY/OPT (got=%s/%s)"
           % (raw_init.hex(), raw_pers.hex()))
+
+    if ext.thiery_unpack_va:
+        _verify_rc9_sliders(spec, payload, check)
 
     # 2) unlock_1024 & overdrive_11: step_pwr + step_multi + m_lookup + multi_lookup + vcomp + HSS clamp
     if u1024 or od11:
