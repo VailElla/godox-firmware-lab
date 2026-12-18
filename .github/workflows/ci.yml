@@ -32,8 +32,19 @@ jobs:
       - name: Device registry
         run: python keypatch/keypatch.py list
 
+      - name: V100 RC9 manual power sliders
+        run: python keypatch/verify_v100_slider.py -v
+
+      - name: AD200 Pro II and X3 Pro S modeling lamp color temperature
+        run: |
+          python keypatch/verify_ad200proii_cct.py -v
+          python keypatch/verify_x3pro_cct.py -v
+
       - name: Anti-replay core selftest
         run: python keypatch/antireplay.py
+
+      - name: G3 C.Fn and manual power regression
+        run: python keypatch/verify_g3_cfn.py -v
 
       - name: Flasher & Studio security tests
         run: python flasher/tests/test_flasher.py -v

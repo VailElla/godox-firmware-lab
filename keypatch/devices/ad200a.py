@@ -1689,26 +1689,52 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+    key = common.validate_key(key)
+    if len(patched) != SPEC.image_size:
+        return [(False, f"固件长度 {len(patched)} 字节（应为 {SPEC.image_size}）")]
+    is_od13, patched_chk, od13_res = ext_8192.check_and_revert_ad200a_od13(patched)
     if options is not None:
         norm = common.normalize_options(DEVICE, options)
         unlock_8192 = bool(norm.get("unlock_8192", False))
         eff_od11 = bool(norm.get("overdrive_11", True)) and norm.get("overdrive_level") != "off"
         eff_ar = bool(norm.get("anti_replay", True))
-        eff_opts = ({**norm, "overdrive_11": False}
-                    if (not unlock_8192 and not eff_od11) else options)
+        if is_od13 != (eff_od11 and norm.get("overdrive_level") == "1.3"):
+            return [(False, "最高功率档与选项不一致")]
+        eff_opts = {**norm, "overdrive_11": eff_od11}
     else:
         unlock_8192 = (patched[0x080050B4 - SPEC.base] == ext_8192.PWR_MIN_8192)
-        eff_od11 = None
-        eff_ar = None
         eff_opts = None
     if unlock_8192:
-        res8 = [(len(patched) == SPEC.image_size,
-                 "固件长度 %d 字节（应为 %d，原位补丁）" % (len(patched), SPEC.image_size))]
+        if eff_opts is None:
+            # 0x08006184 为 BL 或双 NOP，0x0800CEA1 是 F8 上限。
+            eff_od11 = patched[0x08006184 - SPEC.base:0x08006188 - SPEC.base] != b"\x00\xbf\x00\xbf"
+            eff_ar = patched[0x0800CEA1 - SPEC.base] == 2
+            eff_opts = {
+                "unlock_8192": True,
+                "overdrive_11": eff_od11,
+                "overdrive_level": "1.3" if is_od13 else "1.1",
+                "anti_replay": eff_ar,
+                "ui_redesign": (patched[0x08009308 - SPEC.base:0x08009310 - SPEC.base]
+                                != bytes.fromhex("0a21032003f0defb")),
+            }
+        lit_key = struct.unpack_from("<I", patched, SPEC.sync_fn + 0x2C - SPEC.base)[0]
+        res8 = [(lit_key == key, "SYNC_FN 密钥与输入一致")] + od13_res
+        # 1/8192 会改写基础补丁中的若干子程序，不能仅验证功率表或沿用 1/1024 的差异表。
+        path = cm0_flash.resolve_image(SPEC)
+        if os.path.isfile(path):
+            original = common.read_file(path)
+            if common.sha256_hex(original) != DEVICE["sha256"]:
+                return [(False, "原版固件 SHA-256 不匹配")]
+            expected, _ = apply(original, key, options=eff_opts)
+            res8.append((patched == expected, "1/8192 全镜像逐字节匹配原版固件和所选补丁"))
+        else:
+            res8.append((True, "[SKIP] 未放置原版镜像，跳过全镜像比对"))
+        if not all(ok for ok, _ in res8):
+            return res8
         res8.extend(ext_8192.verify_ad200a_8192(
             patched, overdrive_11=eff_od11, anti_replay=eff_ar,
         ))
         return res8
-    is_od13, patched_chk, od13_res = ext_8192.check_and_revert_ad200a_od13(patched)
     if is_od13:
         base_opts = ({**common.normalize_options(DEVICE, options), "overdrive_level": "1.1"}
                      if options is not None else None)

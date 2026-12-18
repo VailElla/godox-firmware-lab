@@ -147,8 +147,10 @@ def unpack_g3_v2_container(data: bytes | bytearray) -> dict[str, Any] | None:
     抛出 ValueError。
     """
     raw = bytes(data)
-    if len(raw) < 10 or raw[-8:] != G3_CONTAINER_MAGIC:
+    if not raw.endswith(G3_CONTAINER_MAGIC):
         return None
+    if len(raw) < 10:
+        raise ValueError("G3 V2.0 容器尾部不完整")
 
     name_len = struct.unpack_from("<H", raw, len(raw) - 10)[0]
     footer_len = name_len + 26
@@ -185,6 +187,8 @@ def unpack_g3_v2_container(data: bytes | bytearray) -> dict[str, Any] | None:
 def pack_g3_v2_container(payload: bytes | bytearray, name: str) -> bytes:
     """将裸 G3 固件 payload 封装为官方 Godox G3 V2.0 容器。"""
     body = bytes(payload)
+    if not body:
+        raise ValueError("G3 V2.0 容器的固件内容不能为空")
     name_bytes = name.encode("utf-8")
     if not (1 <= len(name_bytes) <= 0xFFFF):
         raise ValueError("容器文件名长度必须在 1..65535 字节之间")
@@ -192,40 +196,58 @@ def pack_g3_v2_container(payload: bytes | bytearray, name: str) -> bytes:
     return body + md5 + name_bytes + struct.pack("<H", len(name_bytes)) + G3_CONTAINER_MAGIC
 
 
-def _check_arm_cortex_m_vectors(payload: bytes) -> tuple[bool, int | None, int | None]:
-    """检查裸二进制前 8 字节是否符合 ARM Cortex-M（STM32/AT32/GD32）向量表特征。"""
+def _arm_vector_info(payload: bytes) -> tuple[int | None, int | None, int | None]:
+    """按 Cortex-M 向量表推断应用基址并返回 SP、Reset_Handler。"""
     if len(payload) < 16:
-        return False, None, None
-    sp, reset = struct.unpack_from("<II", payload, 0)
+        return None, None, None
+    sp, reset, nmi, fault = struct.unpack_from("<IIII", payload, 0)
+    # X3 Pro 五个卡口的初始 SP 均为 0x20270000，复位入口在向量表之后约 64 KiB。
+    # 同时核对三个 Thumb 入口及镜像范围，不能把复位入口所在页当作应用基址。
+    if sp == 0x20270000:
+        base = 0x08020000
+        limit = min(base + len(payload), 0x08040000)
+        if all(0x08030000 <= addr < limit and addr & 1 for addr in (reset, nmi, fault)):
+            return base, sp, reset
     # 典型 MCU SRAM: 0x20000000..0x20200000（4 字节对齐）或 CCMRAM 0x10000000..0x10020000
     sp_ok = ((0x20000000 <= sp <= 0x20200000) or (0x10000000 <= sp <= 0x10040000)) and (sp & 3) == 0
     # 典型 Flash Reset_Handler: 0x08000000..0x08400000（Thumb 模式 bit0 == 1）
     reset_ok = (0x08000000 <= reset <= 0x08400000) and (reset & 1) == 1
-    return bool(sp_ok and reset_ok), sp, reset
+    return (reset & ~0x3FF) if sp_ok and reset_ok else None, sp, reset
 
 
 def _guess_model_from_filename(filename: str) -> str:
     """从文件名提取干净的型号线索（去除版本号、扩展名与补丁后缀）。"""
     stem = Path(filename).stem
-    # 去掉常见版本号和后缀，例如 X3ProN_V1.08_patched -> X3ProN
-    cleaned = re.sub(r"[_-]*(?:v\d+(?:\.\d+)*|app|patched|patch|keypatch|mod|container).*$", "", stem, flags=re.I)
-    return (cleaned or stem).strip("_- ")
+    # 版本号必须跟在分隔符后，否则 V100S、V860IIIS 本身会被当成版本号。
+    model = re.split(
+        r"[_\s-]+(?:v\d|rf\d+v\d|(?:app|patched|patch|keypatch|key[0-9a-f]{4}|mod|container)(?=$|[_\s-]))",
+        stem, maxsplit=1, flags=re.I,
+    )[0].strip("_- ")
+    # iT30Pro S V1.07 的内嵌名拼接了三个型号。演练只模拟首个型号的 A1 回复，
+    # 保留原始容器名供正式握手独立核对。
+    if model.casefold() == "it30prosit30sv480s":
+        return "iT30ProS"
+    return model or stem
 
 
 def _extract_from_zip(raw: bytes, zip_name: str) -> tuple[bytes, str, str]:
     """若输入为 .zip，自动定位内部的 .fri / .dfu / .bin 固件文件。"""
     with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
-        candidates = [
-            m for m in zf.namelist()
-            if not m.endswith("/") and Path(m).suffix.lower() in (".fri", ".dfu", ".bin")
-            and not Path(m).name.startswith("._")
-            and "__MACOSX" not in m
-        ]
+        candidates = []
+        for member in zf.infolist():
+            path = Path(member.filename.replace("\\", "/"))
+            if member.is_dir() or path.suffix.lower() not in (".fri", ".dfu", ".bin"):
+                continue
+            if path.name.startswith("._") or "__MACOSX" in path.parts:
+                continue
+            candidates.append((member, path.name))
         if not candidates:
             raise ValueError(f"压缩包 {zip_name} 中未找到 .fri / .dfu / .bin 固件文件")
-        # 优先选择最大体积的固件成员（避免误选小型说明文件）
-        best = max(candidates, key=lambda m: zf.getinfo(m).file_size)
-        return zf.read(best), Path(best).name, best
+        # X2T-S 标准版和 Z01 的原版文件甚至同名，不能按文件名或大小代选。
+        if len(candidates) != 1:
+            raise ValueError(f"压缩包 {zip_name} 包含 {len(candidates)} 个固件文件，请解压后按机型、卡口和硬件版本选择单个文件")
+        member, basename = candidates[0]
+        return zf.read(member), basename, member.filename
 
 
 def inspect_firmware(
@@ -248,8 +270,11 @@ def inspect_firmware(
 
     from_zip = False
     zip_member = ""
-    if len(raw) >= 4 and raw[:4] == b"PK\x03\x04":
-        raw, fname, zip_member = _extract_from_zip(raw, fname)
+    if raw.startswith((b"PK\x03\x04", b"PK\x05\x06")) or Path(fname).suffix.lower() == ".zip":
+        try:
+            raw, fname, zip_member = _extract_from_zip(raw, fname)
+        except (zipfile.BadZipFile, RuntimeError) as exc:
+            raise ValueError(f"无法读取 ZIP 固件包 {fname}: {exc}") from exc
         from_zip = True
 
     ext = Path(fname).suffix.lower()
@@ -361,7 +386,7 @@ def inspect_firmware(
         )
 
     # 3. 检测 G3 V2.0 容器 (.bin 尾部带 AA55669977882233)
-    if len(raw) >= 10 and raw[-8:] == G3_CONTAINER_MAGIC:
+    if raw.endswith(G3_CONTAINER_MAGIC):
         try:
             cinfo = unpack_g3_v2_container(raw)
         except ValueError as exc:
@@ -385,7 +410,8 @@ def inspect_firmware(
             )
 
         assert cinfo is not None
-        vec_ok, sp, reset = _check_arm_cortex_m_vectors(cinfo["payload"])
+        base, sp, reset = _arm_vector_info(cinfo["payload"])
+        vec_ok = base is not None
         warnings = []
         if not vec_ok:
             warnings.append("容器 payload 头部非标准 Cortex-M 向量表（部分加密/自定义引导机型属正常现象）")
@@ -403,7 +429,7 @@ def inspect_firmware(
             expected_vid=0x0483,
             expected_pid=0x572B,
             target_mcu="STM32 / AT32 (G3 V2.0 HID)",
-            base_addr=(reset & ~0x3FF) if (vec_ok and reset) else None,
+            base_addr=base,
             g3_container_name=cinfo["name"],
             g3_is_v2_container=True,
             arm_vector_ok=vec_ok,
@@ -416,7 +442,8 @@ def inspect_firmware(
         )
 
     # 4. 检测 G3 裸 .bin
-    vec_ok, sp, reset = _check_arm_cortex_m_vectors(raw)
+    base, sp, reset = _arm_vector_info(raw)
+    vec_ok = base is not None
     warnings = []
     errors = []
     valid = True
@@ -447,7 +474,7 @@ def inspect_firmware(
         expected_vid=0x0483,
         expected_pid=0x572B,
         target_mcu="STM32 / AT32 (G3 HID)",
-        base_addr=(reset & ~0x3FF) if (vec_ok and reset) else None,
+        base_addr=base,
         g3_is_v2_container=False,
         arm_vector_ok=vec_ok,
         arm_initial_sp=sp,
@@ -478,7 +505,7 @@ def extract_model_stem(name: str) -> str:
     base = re.sub(r"\.(bin|dfu|fri|zip)$", "", base, flags=re.IGNORECASE)
     # 剥离常见补丁/版本/构建后缀（保留型号与卡口字母及 Z01/Z02 硬件版本）
     cut = re.split(
-        r"(?:[_\-\s]+(?:v\d[\d._]*|rf\d+v\d[\d._]*|key[0-9a-f]{1,4}|app|container|mask|stock|patched|s[0-9a-f]{6,}|ar|wz)\b|[\u4e00-\u9fff])",
+        r"(?:[_\-\s]+(?:v\d[\d._]*|rf\d+v\d[\d._]*|key[0-9a-f]{1,4}|app|container|mask|stock|patched|s[0-9a-f]{6,}|ar|wz)(?=$|[_\-\s])|[\u4e00-\u9fff])",
         base,
         maxsplit=1,
         flags=re.IGNORECASE,
@@ -626,7 +653,9 @@ def check_compatibility(
         dev_id = (getattr(dev, "g3_device_id", "") or "").strip()
 
         if dev_is_v2:
-            if expected_g3_v2 is False and not force:
+            if not dev_id:
+                reasons.append("G3 V2.0 设备未返回有效型号 ID，请重新扫描设备")
+            elif expected_g3_v2 is False and not force:
                 reasons.append(
                     f"硬件协议代次冲突：当前连接的硬件为 G3 V2.0 设备（硬件直报 ID: '{dev_id or '未知'}'），"
                     f"但所选目标机型属于 G3 Legacy 系列（'{fw.filename}'），严禁跨代混刷！"

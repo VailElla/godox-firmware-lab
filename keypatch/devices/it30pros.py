@@ -23,6 +23,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
+from families.it30pros_gr import OPTION as TX_GR_SCROLL  # noqa: E402
 from families.cm4_proii import (  # noqa: E402
     BASE,
     IT_OPTIONS,
@@ -54,7 +55,7 @@ DEVICE = {
         "版本号显示 V9.1.2；全路径(本地 M / 主控 TX / 接收 RX / RF 0xA9)支持 1/1024 动态 FONT_33 防越界显示与 1.1/1 安全满放(RF 0xFE)；"
         "RX 解锁全 16 分组(0..9, A..F)；原厂 G3 V2.0 容器等长重算 MD5 封回。"
     ),
-    "options": IT_OPTIONS,
+    "options": [*IT_OPTIONS, TX_GR_SCROLL],
     "usage": {
         "on": "Settings 轮播滑至独立 KEY 磁贴居中点击循环 关 -> 开 -> 抗重放；或直接点击主屏状态栏 STD/KEY/AR 胶囊",
         "tip": "完全保留原厂 Trigger Dist 引闪距离，不占 CH/ID；Settings 另有独立 OPT 磁贴一键隐藏并关闭光控 S1/S2",
@@ -115,7 +116,9 @@ SPEC = IT30ProSpec(
     ext=ITExtSpec(
         reset_main_lit_va=0x0800C2A4,
         ext_cave_va=0x080A0000,
-        ext_cave_size=16384,
+        # The single-group panel occupies part of the erased range below
+        # 0x080A8000. This upper boundary is the native TTL routine.
+        ext_cave_size=0x8000,
         step_m_va=0x08020E40,
         step_m_orig4=bytes.fromhex('40b1ff29'),
         mpwr_ram=0x2000058C,

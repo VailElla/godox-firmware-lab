@@ -1,0 +1,293 @@
+"""Exercise the actual V100S Thumb functions and render the TX Gr screens offline."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from itertools import product
+from pathlib import Path
+
+from lvgl import BASE, LIST, Board, S
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "keypatch"))
+
+from families import cm4_v100 as cm
+from families import v100s_gr
+
+from devices import v100s
+
+KEY = 0xD798  # Public fixture only
+TILES = (0, 1, 2, 3, 4, 5, 7, 8, 9)
+ALL = sum(1 << i for i in TILES)
+OPTIONS = {"tx_gr_scroll": True}
+STOCK = ROOT / v100s.DEVICE["image"]
+
+
+def build(stock, options):
+    image, _ = v100s.apply(stock, KEY, options)
+    checks = v100s.verify(image, KEY, options)
+    assert checks and all(ok for ok, _ in checks), [s for ok, s in checks if not ok]
+    return image
+
+
+def verify_overlay(stock):
+    try:
+        v100s.apply(stock[:-1], KEY, OPTIONS)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("truncated OEM image accepted")
+    baseline = build(stock, {})
+    assert build(stock, {"tx_gr_scroll": False}) == baseline
+    expected = bytearray(baseline)
+    for address, before, after, note in v100s_gr.patches():
+        start = address - BASE
+        assert expected[start : start + len(before)] == before, note
+        expected[start : start + len(before)] = after
+    image = build(stock, OPTIONS)
+    assert image == expected
+    print("Original SHA-256 guard, default-off output, hook sites and Thumb verification passed")
+    return image, baseline
+
+
+def mode(q, i):
+    return q.rd(0x20000515 + i if i < 5 else 0x1000FF88 + i - 5, 1)
+
+
+def power(q, i):
+    native = q.rd(0x20000521 + i if i < 5 else 0x1000FF98 + i - 5, 1)
+    extended = q.rd(S + 44 + i * 6 + 3, 1)
+    assert 0 <= native <= 100 and (not extended or (100 < extended <= 130 and native == 100))
+    return extended or native
+
+
+def verify_display(image, screens):
+    if screens:
+        screens.mkdir(exist_ok=True, parents=True)
+    q = Board(image)
+
+    def render(name):
+        q.render(screens / (name + ".png") if screens else None)
+
+    q.sync(4)
+    q.bottom()
+    render("tx-footer")
+    q.tap(245, q.y)
+    assert q.rd(S + 7, 1) == 1
+    render("tx-select")
+    q.tap(60, 300)
+    q.tap(420, 180)
+    q.tap(420, 60)
+    assert q.rd(S, 2) == 0x3F and not q.rd(S + 5, 1)
+
+    # From the native power row, edit D through touch and let the native sync
+    # loop reach the CC2500 boundary. No synthetic commands are injected.
+    q.open(3)
+    q.drag(300, 30, 160, 30)
+    q.drag(310, 225, 276, 225)
+    q.tap(431, 315)
+    for _ in range(7):
+        q.tap(442, 145)
+    render("tx-detail")
+    assert power(q, 3) == 130
+    frames = set(q.sync(6))
+    assert {"a90dbc82", "a90db269", "a90dd301", "a90dd600", "a90dd123", "a90dd82a"} <= frames, frames
+    assert all(f.startswith("a90d") for f in frames), frames
+    q.tap(17, 49)
+    render("tx-8192")
+    y = q.rect(q.row(3))[1] + 40
+    q.tap(430, y)
+    assert power(q, 3) == 127
+    q.tap(90, y)
+    assert power(q, 3) == 130
+
+    for n in (6, 9):
+        q.pick()
+        for j in range(n):
+            q.tap(60 + 120 * (j % 3), 60 + 120 * (j // 3))
+        if n == 9:
+            q.tap(420, 180)
+        q.tap(420, 300)
+        assert q.rd(S, 2) == (0 if n == 6 else ALL)
+        assert all(mode(q, i) == 2 for i in TILES)
+        assert len(q.children(q.rd(LIST))) == 18
+        if n == 6:
+            assert "a90dd300" in q.sync(20)
+            assert all(q.rect(q.row(i))[3] < 42 for i in range(16))
+    assert q.rd(S + 5, 1) == 1
+    # Restoring hidden rows must not re-enable flash output.
+    assert sum(q.rect(q.row(i))[1] >= q.rect(q.child(q.rd(LIST), 0))[1] for i in range(16)) == 9
+    q.tap(75, 331)
+    assert q.rd(q.screen + 16) == 0x5A000000
+    q.tap(75, 331)
+    assert q.rd(q.screen + 16) == 0
+    q.open(7)
+    q.tap(72, 143)
+    assert mode(q, 7) == 1 and all(mode(q, i) == 2 for i in TILES if i != 7)
+    assert "a901b101" in q.sync(4)
+    q.wr(0x1000FE82, 1)  # Physical back/SET event
+    q.poll()
+    assert not q.rd(S + 7, 1)
+    print("LVGL render, touch, cancel, hide/remove/restore, group 1 addressing and ZOOM passed")
+
+
+def verify_steps(image):
+    q = Board(image)
+    q.sync(4)
+    for i in (0, 4, 5):
+        for step in (1, 0):
+            q.wr(0x2000005A, step)
+            q.open(i)
+            if mode(q, i) == 2:
+                q.tap(69, 143)
+            q.drag(310, 44, 158, 44)
+            assert power(q, i) == 130
+            q.wheel(1)
+            q.wheel(0, True)
+            q.wheel(0, False)
+            q.wheel(1)
+            assert power(q, i) == (127 if step else 129)
+            q.wheel(-1)
+            assert power(q, i) == 130
+            q.tap(23, 52)
+            y = q.rect(q.row(i))[1] + 39
+            grid = [k for k in range(94, 131) if not step or k % 10 in (0, 3, 7)]
+            for x, sequence in [(433, reversed(grid[:-1])), (80, grid[1:])]:
+                for value in sequence:
+                    q.tap(x, y)
+                    assert power(q, i) == value, (i, step, value, power(q, i))
+                    assert not q.rd(S + 7, 1)
+            for x1, x2 in [(200, 60), (230, 280), (275, 165), (150, 390)]:
+                previous = power(q, i)
+                q.drag(x1, y, x2, y)
+                value = power(q, i)
+                assert not q.rd(S + 7, 1)
+                assert value <= previous if x2 > x1 else value >= previous
+    print("A, E, F: full and compact rows, encoder, 0.1/0.3 EV, +/- and drag across 1/1024 passed")
+
+
+def save_record(q):
+    q.call(0x0800BD48, 0x20001014)
+    return bytes(q.u.mem_read(0x20001014, 80))
+
+
+def load_record(q, record):
+    q.wr(0x081FF800 + 24 * 80, record)
+    q.call(0x08015308)
+    return bytes(q.u.mem_read(0x20000556, 5))
+
+
+def verify_settings(image, baseline, stock):
+    """Use the real record encoders and the three different boot readers."""
+    writer, current, previous, original = [
+        Board(raw, start_ui=False) for raw in (image, image, baseline, stock)
+    ]
+    writer.call(0x0800C5E4)
+    ext = v100s.SPEC.ext_sl.ext_sram
+    preserved = (
+        ext + 0x10,
+        ext + 0x11,
+        ext + cm.AR_OFF_FLAG,
+        0x20001058,
+        0x2000005A,
+        0x20000513,
+        0x2000038C,
+    )
+    damaged = 0
+    for i in range(0x800):
+        if i & 0x40:  # No group 0 tile
+            continue
+        mask, mono = i & ALL, i >> 10
+        flags = bytes((i >> b) & 1 for b in range(5))
+        writer.wr(0x20000556, flags)
+        writer.wr(0x2000038C, 3)
+        writer.wr(0x20000513, b"\1" * 6)
+        writer.wr(0x20000520, bytes([30, 40, 50, 60, 70, 80]))
+        writer.wr(ext + 0x10, bytes([i & 1, (i >> 1) & 1, 0, cm.PERSIST_MAGIC]))
+        writer.wr(ext + cm.AR_OFF_FLAG, (i >> 2) & 1)
+        writer.wr(0x20001058, 0x80 | ((i >> 2) & 0x3F))
+        writer.wr(0x2000005A, (i >> 3) & 1)
+        writer.wr(S + 4, 0)
+        control = save_record(writer)
+        writer.wr(S + 4, 1)
+        writer.wr(S, mask, 2)
+        writer.wr(S + 5, mono)
+        tagged = save_record(writer)
+        assert tagged[:41] == control[:41] and tagged[46:] == control[46:]
+        assert bytes(n & 1 for n in tagged[41:46]) == flags
+        for board in (current, previous, original):
+            assert load_record(board, tagged) == flags
+            assert list(board.u.mem_read(0x20000520, 5)) == [30, 40, 50, 60, 70]
+        assert current.rd(S, 2) == mask and current.rd(S + 5, 1) == mono
+        assert current.rd(S + 4, 1) == 1
+        assert all(current.rd(addr, 1) == previous.rd(addr, 1) for addr in preserved)
+        if i % 17 == 0:
+            for j in range(24):
+                bad = bytearray(tagged)
+                bad[41 + j // 6] ^= 1 << ((j % 6) + 1)
+                load_record(current, bad)
+                assert current.rd(S, 2) == 63 and not current.rd(S + 5, 1)
+                damaged += 1
+        load_record(current, control)
+        assert current.rd(S, 2) == 63 and not current.rd(S + 5, 1)
+
+    # No restore of remote-only output at the brighter OEM limit.
+    writer.wr(S + 47, 130)
+    writer.wr(S + 49, 100)
+    writer.wr(0x20000521, 100)
+    writer.wr(0x20000515, 1)
+    record = save_record(writer)
+    assert record[32] == 2 and not record[42] & 1
+    writer.call(0x0800C5E4)
+    assert writer.u.mem_read(S, 256) == bytes(256)
+    print(f"1024 selections, 3 boot readers, {damaged} damaged records, reset and low output passed")
+
+
+def verify_options(stock):
+    keys = [o["id"] for o in v100s.DEVICE["options"] if o["id"] != "tx_gr_scroll"]
+    for values in product((False, True), repeat=len(keys)):
+        image = build(stock, {**dict(zip(keys, values)), **OPTIONS})
+        q = Board(image)
+        q.pick()
+        q.tap(60, 295)
+        q.tap(414, 300)
+        q.open(7)
+        q.tap(73, 138)
+        q.drag(315, 44, 153, 44)
+        q.tap(443, 145)
+        q.tap(66, 225)
+        q.tap(443, 312)
+        assert "a901bc82" in q.sync(3), values
+        q.tap(21, 42)
+        q.tap(61, 329)
+        assert q.rd(q.screen + 16) == 0x5A000000, values
+    print(f"Picker, group 1 at 1/8192 and ZOOM passed with {2 ** len(keys)} option combinations")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stock", type=Path, default=STOCK, help="V100S V1.06 raw OEM image")
+    parser.add_argument("--matrix", action="store_true", help="Test all feature combinations")
+    parser.add_argument("--x3", type=Path, help="Compare colors and radio fields with X3 Pro S V1.11")
+    parser.add_argument("--screens", type=Path, help="Save the firmware's RGB565 display as PNGs")
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("Assertions must be enabled")
+    if not args.stock.is_file():
+        parser.error(f"Missing V100S OEM firmware {args.stock}")
+    stock = args.stock.read_bytes()
+    image, baseline = verify_overlay(stock)
+    verify_display(image, args.screens)
+    verify_steps(image)
+    verify_settings(image, baseline, stock)
+    if args.matrix:
+        verify_options(stock)
+    if args.x3:
+        from reference import compare
+
+        compare(args.x3.read_bytes(), image, TILES)
+
+
+if __name__ == "__main__":
+    main()

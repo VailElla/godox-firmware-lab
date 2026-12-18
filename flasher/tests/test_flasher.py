@@ -16,15 +16,19 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock as mock
 import urllib.error
 import urllib.request
 import zipfile
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parent.parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
+from flasher.auto_match import infer_catalog_g3_is_v2  # noqa: E402
 from flasher.engine import FlasherManager, flash_firmware  # noqa: E402
 from flasher.firmware_probe import (  # noqa: E402
     G3_CONTAINER_MAGIC,
@@ -456,6 +460,131 @@ class TestFirmwareProbeAndSafety(unittest.TestCase):
         self.assertTrue(fw_from_zip.from_zip)
         self.assertEqual(fw_from_zip.format_id, "G3_CONTAINER")
         self.assertEqual(fw_from_zip.payload, raw_fw.payload)
+
+    def test_sony_model_hints_and_it30pro_s_dry_run(self) -> None:
+        payload = b"\x00\x00\x02\x20\x01\x01\x00\x08" + bytes(56)
+        for filename, expected in (
+            ("V100S_V1.06.bin", "V100S"),
+            ("V860IIIS_V1.1_key6B21.bin", "V860IIIS"),
+            ("X3pro_S_v1.11_app.bin", "X3pro_S"),
+            ("X2T-S_Z01_V1.4_key6B21.bin", "X2T-S_Z01"),
+        ):
+            with self.subTest(filename=filename):
+                self.assertEqual(inspect_firmware(payload, filename=filename).model_hint, expected)
+
+        embedded = "iT30ProSiT30SV480S_V1.07.bin"
+        packed = pack_g3_v2_container(payload, embedded)
+        fw = inspect_firmware(packed, filename="iT30ProS_V9.1.2_key6B21.bin")
+        self.assertEqual(fw.g3_container_name, embedded)
+        self.assertEqual(fw.model_hint, "iT30ProS")
+        for device_id in ("iT30ProS", "iT30ProC", "V480S"):
+            dev = DeviceInfo("mock", "G3", 0x0483, 0x572B, "mock", "mock://g3", "G3 V2",
+                             g3_v2=True, g3_device_id=device_id)
+            self.assertEqual(check_compatibility(fw, dev)["compatible"], device_id == "iT30ProS")
+        with tempfile.TemporaryDirectory() as tmp, patch("flasher.godox_flash.scan_devices", return_value=[]):
+            path = Path(tmp) / fw.filename
+            path.write_bytes(packed)
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(cli_main(["flash", str(path), "--dry-run"]), 0)
+            self.assertNotIn("已刷入", output.getvalue())
+
+    def test_g3_tagged_rf_version_keeps_the_exact_model(self):
+        name = "AD100ProII_RF433V1_07_key6B21_s123abc78_container.bin"
+        fw = inspect_firmware(pack_g3_v2_container(bytes(64), name), filename=name)
+        self.assertEqual(fw.model_hint, "AD100ProII")
+        for model in ("AD100ProII", "AD100Pro", "AD100"):
+            dev = DeviceInfo("mock", "G3", 0x0483, 0x572B, "mock", "p", "G3",
+                             g3_v2=True, g3_device_id=model)
+            self.assertEqual(check_compatibility(fw, dev)["compatible"], model == "AD100ProII")
+
+    def test_dry_run_requires_target_when_multiple_g3_devices_are_attached(self) -> None:
+        devices = [
+            DeviceInfo(name, "G3", 0x0483, 0x572B, "mock", "mock://" + name, name)
+            for name in ("x3pros", "x2ts")
+        ]
+        with tempfile.TemporaryDirectory() as tmp, patch("flasher.godox_flash.scan_devices", return_value=devices):
+            path = Path(tmp) / "X2T-S_Z01_V1.4.bin"
+            path.write_bytes(struct.pack("<II", 0x20020000, 0x08000101) + bytes(512))
+            args = ["flash", str(path), "--dry-run"]
+            with redirect_stdout(io.StringIO()) as output, patch("flasher.godox_flash.flash_firmware") as flash:
+                self.assertEqual(cli_main(args), 1)
+                self.assertIn("--device", output.getvalue())
+                flash.assert_not_called()
+                flash.return_value = {"dry_run": True, "bytes_written": 520, "elapsed_sec": 0.1}
+                self.assertEqual(cli_main([*args, "--device", "x2ts"]), 0)
+                self.assertIs(flash.call_args.args[1], devices[1])
+                self.assertTrue(flash.call_args.kwargs["dry_run"])
+
+    def test_catalog_rechecks_replaced_g3_image_even_with_preserved_time_and_size(self) -> None:
+        payload = struct.pack("<II", 0x20020000, 0x08000101) + bytes(512)
+        packed = pack_g3_v2_container(payload, "iT30ProS_V1.07.bin")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "iT30ProS_V1.07.bin"
+            row = {"firmware": {"path_abs": str(path)}}
+            path.write_bytes(payload.ljust(len(packed), b"\x00"))
+            stamp = path.stat().st_mtime_ns
+            self.assertIs(infer_catalog_g3_is_v2(row), False)
+            replacement = path.with_suffix(".tmp")
+            replacement.write_bytes(packed)
+            os.utime(replacement, ns=(stamp, stamp))
+            os.replace(replacement, path)
+            self.assertIs(infer_catalog_g3_is_v2(row), True)
+
+    def test_x3pro_vector_layout_and_application_base(self) -> None:
+        payload = struct.pack("<IIII", 0x20270000, 0x0803139D, 0x0803022D, 0x08030231)
+        payload = payload.ljust(0x12000, b"\x00")
+        for data in (payload, pack_g3_v2_container(payload, "X3ProS_V1.11.bin")):
+            info = inspect_firmware(data)
+            self.assertTrue(info.arm_vector_ok)
+            self.assertEqual(info.base_addr, 0x08020000)
+        # 相同的 SP 不能单独作为判据。
+        self.assertFalse(inspect_firmware(payload[:128]).arm_vector_ok)
+        self.assertFalse(inspect_firmware(payload[:8] + b"\x00" * 8 + payload[16:]).arm_vector_ok)
+
+    def test_bad_g3_container_cannot_be_repacked(self) -> None:
+        import container
+
+        name = "iT30ProS_V1.07.bin"
+        with self.assertRaises(ValueError):
+            pack_g3_v2_container(b"", name)
+        with self.assertRaises(ValueError):
+            container.build(b"", name)
+        packed = pack_g3_v2_container(b"firmware", name)
+        bad = b"\xff" + packed[1:]
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            src = Path(tmp) / name
+            dst = Path(tmp) / "output.bin"
+            for data in (b"", bad, packed[-8:]):
+                src.write_bytes(data)
+                self.assertFalse(inspect_firmware(src).valid)
+                self.assertNotEqual(cli_main(["pack-v2", str(src), str(dst)]), 0)
+                self.assertFalse(dst.exists())
+            renamed = Path(tmp) / "renamed.bin"
+            renamed.write_bytes(packed)
+            self.assertEqual(cli_main(["pack-v2", str(renamed), str(dst)]), 0)
+            self.assertEqual(dst.read_bytes(), packed)
+
+    def test_zip_requires_one_unambiguous_firmware(self) -> None:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            for name in ("__MACOSX/._X2T-S_V1.4.bin", "sub/._X2T-S_V1.4.bin"):
+                zf.writestr(name, bytes(256))
+            zf.writestr("Z01/X2T-S_V1.4.bin", bytes(64))
+        fw = inspect_firmware(buf.getvalue(), filename="single.zip")
+        self.assertEqual(fw.zip_member, "Z01/X2T-S_V1.4.bin")
+        with zipfile.ZipFile(buf, "a") as zf:
+            zf.writestr("standard/X2T-S_V1.4.bin", bytes(128))
+        with self.assertRaisesRegex(ValueError, "2 .*固件"):
+            inspect_firmware(buf.getvalue(), filename="all.zip")
+        with self.assertRaises(ValueError):
+            inspect_firmware(b"invalid archive", filename="broken.zip")
+        with tempfile.TemporaryDirectory() as tmp, patch("flasher.godox_flash.scan_devices") as scan:
+            path = Path(tmp) / "all.zip"
+            path.write_bytes(buf.getvalue())
+            with redirect_stderr(io.StringIO()) as error:
+                self.assertNotEqual(cli_main(["flash", str(path), "--dry-run"]), 0)
+            self.assertIn("解压", error.getvalue())
+            scan.assert_not_called()
 
     def test_corrupted_containers_rejected(self) -> None:
         # 破坏 G3 V2.0 容器 MD5
@@ -1209,12 +1338,17 @@ class TestAutoMatchAndUnifiedConfig(unittest.TestCase):
         )
         ad200proii_meta = {
             "id": "ad200proii_mask",
-            "options": [{"id": "unlock_1024", "type": "bool", "default": True}],
+            "options": [
+                {"id": "unlock_1024", "type": "bool", "default": True},
+                {"id": "unlock_8192", "type": "bool", "default": False},
+            ],
         }
-        self.assertEqual(
-            map_unified_options(ad200proii_meta, {"min_power": "512", "max_power": "1.1"}),
-            {"unlock_1024": False},
-        )
+        for minimum in ("stock", "512", "1024", "2048", "4096", "8192"):
+            self.assertEqual(
+                map_unified_options(ad200proii_meta, {"min_power": minimum}),
+                {"unlock_1024": minimum not in ("stock", "512"),
+                 "unlock_8192": minimum in ("2048", "4096", "8192")},
+            )
         v860iiis_meta = {
             "id": "v860iiis",
             "options": [{"id": "unlock_1024", "type": "bool", "default": True}],
@@ -1485,6 +1619,73 @@ class TestAntiBrickSafetyInterlocks(unittest.TestCase):
             G3Flasher(mock_swap).flash(fw_v2, v2_mode=True, device_id="iT30ProC")
         self.assertFalse(mock_swap.prepared, "检测到换机冲突时绝不能发送擦除指令！")
 
+    def test_missing_g3_id_is_only_cached_briefly(self):
+        from types import SimpleNamespace
+        from flasher import usb_transport as usb
+
+        hid = SimpleNamespace(enumerate=lambda *_: [{"path": b"test-hid"}])
+        modules = {"hid": hid, "usb": None, "usb.core": None}
+        with patch.dict(sys.modules, modules), patch.object(usb, "_G3_PROBE_CACHE", {}), \
+                patch.object(usb, "HidApiTransport"), patch.object(usb.time, "monotonic", return_value=0) as now, \
+                patch("flasher.proto_g3.probe_g3_device", side_effect=[(True, ""), (True, "iT30ProS")]) as probe:
+            self.assertEqual(usb._scan_posix_devices()[0].g3_device_id, "")
+            self.assertEqual(usb._scan_posix_devices()[0].g3_device_id, "")
+            now.return_value = usb._G3_NEG_CACHE_TTL + 1
+            self.assertEqual(usb._scan_posix_devices()[0].g3_device_id, "iT30ProS")
+            now.return_value *= 2
+            self.assertEqual(usb._scan_posix_devices()[0].g3_device_id, "iT30ProS")
+            self.assertEqual(probe.call_count, 2)
+
+    def test_invalid_g3_id_is_not_normalized_into_a_match(self):
+        from flasher.proto_g3 import G3Flasher, G3ProtocolError
+
+        name = "iT30ProS_V1.07.bin"
+        fw = inspect_firmware(pack_g3_v2_container(bytes(64), name), filename=name)
+        for invalid in (b"iT30ProS\xff", b"iT30\x01ProS", b"---"):
+            with self.subTest(invalid=invalid):
+                tx = MockG3HidDevice(v2_mode=True)
+                reply = build_g3_frame(G3_RESP_PROBE_V2, invalid)
+                with patch.object(tx, "read_report", side_effect=[b"", reply]):
+                    self.assertEqual(probe_g3_device(tx), (True, ""))
+                with patch.object(tx, "read_report", side_effect=[b"", reply]):
+                    with self.assertRaisesRegex(G3ProtocolError, "型号 ID"):
+                        G3Flasher(tx).flash(fw, v2_mode=True, force=True)
+                self.assertFalse(tx.prepared)
+
+    def test_g3_reprobe_must_get_a_fresh_device_id_before_erase(self) -> None:
+        from flasher.proto_g3 import G3Flasher, G3ProtocolError
+
+        embedded = "iT30ProSiT30SV480S_V1.07.bin"
+        fw = inspect_firmware(pack_g3_v2_container(bytes(64), embedded), filename="iT30ProS_V1.07.bin")
+        unnamed = DeviceInfo("mock", "G3", 0x0483, 0x572B, "mock", "mock://g3", "G3 V2", g3_v2=True)
+        for force in (False, True):
+            self.assertFalse(check_compatibility(fw, unnamed, force=force)["compatible"])
+            tx = MockG3HidDevice(v2_mode=True, device_id="")
+            with self.assertRaisesRegex(G3ProtocolError, "型号 ID"):
+                G3Flasher(tx).flash(fw, v2_mode=True, force=force)
+            self.assertFalse(tx.prepared)
+        # 上一次扫描遗留了正确的 A1，但新连接的设备型号不同，或新的 A1 没有型号。
+        for actual, stale in (("V480S", True), ("", False)):
+            with self.subTest(actual=actual, stale=stale):
+                tx = MockG3HidDevice(v2_mode=True, device_id=actual)
+                if stale:
+                    tx._enqueue_resp(G3_RESP_PROBE_V2, b"iT30ProS\x00")
+                with self.assertRaises(G3ProtocolError):
+                    G3Flasher(tx).flash(fw, v2_mode=True, device_id="iT30ProS")
+                self.assertGreaterEqual(tx.probe_count, 2)
+                self.assertFalse(tx.prepared)
+
+        # 同一台设备连续两次探测，第二次不能把第一轮多出来的回包当成新结果。
+        tx = MockG3HidDevice(v2_mode=True, device_id="iT30ProS")
+        self.assertEqual(probe_g3_device(tx), (True, "iT30ProS"))
+        self.assertEqual(probe_g3_device(tx), (True, "iT30ProS"))
+        self.assertEqual(tx.probe_count, 4)
+
+        with patch.object(tx, "read_report", return_value=build_g3_frame(G3_RESP_PROBE_V2, b"iT30ProS")):
+            with self.assertRaises(TransportError):
+                probe_g3_device(tx)
+        self.assertEqual(tx.probe_count, 4)
+
     def test_g2_flash_layout_overflow_and_partial_bootloader_overlap_blocked(self) -> None:
         from flasher.proto_g2 import G2ProtocolError, validate_g2_range_against_sectors
 
@@ -1498,6 +1699,219 @@ class TestAntiBrickSafetyInterlocks(unittest.TestCase):
         # 3) 部分跨过只读 Bootloader 区 (0x08002800..0x08004000) -> 必须硬阻断！
         with self.assertRaises(G2ProtocolError):
             validate_g2_range_against_sectors(xpro_sectors, 0x08002800, 6144)
+
+
+class TestUsbReliability(unittest.TestCase):
+    """使用合成数据注入故障，CI 无需原版固件或 USB 设备。"""
+
+    @staticmethod
+    def target(proto):
+        from flasher.firmware_probe import FirmwareInfo
+
+        data = bytes(range(256)) * 16
+        if proto == "G3":
+            name = "iT30ProC_V1.02.bin"
+            fw = inspect_firmware(pack_g3_v2_container(data, name), filename=name)
+            return fw, DeviceInfo("g3:0", "G3", 0x0483, 0x572B, "mock", "p", "G3",
+                                  g3_v2=True, g3_device_id="iT30ProC")
+        fmt, vid, pid = ("G1_FRI", 0x03EB, 0x2FEA) if proto == "G1" else ("G2_DFU", 0x0483, 0xDF11)
+        fw = FirmwareInfo(proto, fmt, "test", len(data), len(data), "", "", payload=data)
+        if proto == "G2":
+            element = {"address": 0x08004000, "size": len(data), "data": data}
+            fw.g2_targets = [{"alt_setting": 0, "elements": [element]}]
+        return fw, DeviceInfo(f"{proto}:0", proto, vid, pid, "mock", "p", proto)
+
+    def test_complete_with_synthetic_payload(self):
+        for proto, tx in (("G1", MockG1XmegaDevice()), ("G2", MockG2Stm32DfuSeDevice()),
+                          ("G3", MockG3HidDevice(v2_mode=True, device_id="iT30ProC"))):
+            with self.subTest(proto=proto):
+                fw, dev = self.target(proto)
+                result = flash_firmware(fw, dev, transport=tx, verify=True)
+                self.assertEqual(result["bytes_written"], fw.payload_size)
+
+    def test_scan_id_survives_reordering_but_not_replacement(self):
+        from types import SimpleNamespace
+        from flasher import usb_transport as usb
+        from flasher.godox_flash import _pick_device
+
+        a = SimpleNamespace(bus=1, address=2, serial_number="a")
+        b = SimpleNamespace(bus=1, address=3, serial_number="b")
+        devices = [a, b]
+        core = mock.Mock()
+        core.find.side_effect = lambda **kw: devices if kw["idProduct"] == usb.G2_PID else []
+        modules = {"hid": None, "usb": SimpleNamespace(core=core), "usb.core": core}
+        with mock.patch.dict(sys.modules, modules), mock.patch.object(usb, "_get_pyusb_backend", return_value=None):
+            selected = usb._scan_posix_devices()[1].id
+            devices.reverse()
+            self.assertEqual(_pick_device(usb._scan_posix_devices(), selected, "G2").serial_number, "b")
+            b.serial_number = "replacement"
+            with self.assertRaises(RuntimeError):
+                _pick_device(usb._scan_posix_devices(), selected, "G2")
+
+    def test_pyusb_reopens_selected_device_only(self):
+        from types import SimpleNamespace
+        from flasher import usb_transport as usb
+
+        first = mock.Mock(bus=2, address=3, serial_number="a")
+        second = mock.Mock(bus=2, address=4, serial_number="b")
+        second.is_kernel_driver_active.return_value = False
+        core, util = mock.Mock(), mock.Mock()
+        modules = {"usb": SimpleNamespace(core=core, util=util), "usb.core": core, "usb.util": util}
+        dev = DeviceInfo("g2:1", "G2", 0x0483, 0xDF11, "pyusb", "bus2:addr4", "G2", serial_number="b")
+        with mock.patch.dict(sys.modules, modules), mock.patch.object(usb, "_get_pyusb_backend", return_value=None):
+            core.find.return_value = [first, second]
+            with usb.open_device_transport(dev):
+                util.claim_interface.assert_called_once_with(second, 0)
+            util.release_interface.assert_called_once_with(second, 0)
+            for candidates in ([first], [mock.Mock(bus=2, address=4, serial_number="c")], [second, second]):
+                core.find.return_value = candidates
+                with self.assertRaises(TransportError):
+                    usb.open_device_transport(dev)
+            self.assertEqual(util.claim_interface.call_count, 1)
+            core.find.return_value = [second]
+            util.claim_interface.side_effect = OSError("busy")
+            second.is_kernel_driver_active.return_value = True
+            with self.assertRaisesRegex(TransportError, "busy"):
+                usb.open_device_transport(dev)
+            second.attach_kernel_driver.assert_called_once_with(0)
+
+    def test_missing_posix_drivers_reported_separately(self):
+        from flasher.usb_transport import _scan_posix_devices
+
+        warnings = []
+        with mock.patch.dict(sys.modules, {"hid": None, "usb": None, "usb.core": None}):
+            self.assertEqual(_scan_posix_devices(diagnostics=warnings), [])
+        self.assertIn("hidapi", warnings[0])
+        self.assertIn("libusb", warnings[1])
+
+    def test_open_error_reports_zero_bytes(self):
+        history = []
+        with mock.patch("flasher.engine.open_device_transport", side_effect=TransportError("busy")):
+            with self.assertRaisesRegex(TransportError, "busy"):
+                flash_firmware(*self.target("G1"), progress_cb=history.append)
+        self.assertEqual(history[-1].failed_stage, "open")
+        self.assertEqual(history[-1].done_bytes, 0)
+
+    def test_g1_waits_for_idle_and_bounds_busy(self):
+        from flasher.proto_g1 import G1Flasher, G1ProtocolError
+
+        flasher = G1Flasher(MockG1XmegaDevice())
+        with mock.patch.object(flasher, "get_status", side_effect=[(0, 0, 4), (0, 1, 4), (0, 0, 5)]) as status:
+            flasher._wait_dnload_done("写入")
+            self.assertEqual(status.call_count, 3)
+        with mock.patch.object(flasher, "get_status", return_value=(0, 60000, 4)):
+            with self.assertRaisesRegex(G1ProtocolError, "超时"):
+                flasher._wait_dnload_done("写入", timeout_sec=0.02)
+            with self.assertRaisesRegex(G1ProtocolError, "超时"):
+                flasher.erase_chip(timeout_sec=0.02)
+
+    def test_g1_waits_for_memory_and_page_selection(self):
+        from flasher.proto_g1 import G1Flasher
+
+        flasher = G1Flasher(MockG1XmegaDevice())
+        for select in (flasher.select_memory_unit, flasher.select_page):
+            with mock.patch.object(flasher, "get_status", side_effect=[(0, 1, 4), (0, 0, 5)]) as status:
+                select(0)
+                self.assertEqual(status.call_count, 2)
+
+    def test_g2_busy_does_not_hide_error_or_outlast_deadline(self):
+        from flasher.proto_g2 import G2Flasher, G2ProtocolError
+
+        flasher = G2Flasher(MockG2Stm32DfuSeDevice())
+        with mock.patch.object(flasher, "get_status", side_effect=[(3, 1, 4), (0, 0, 5)]):
+            with self.assertRaisesRegex(G2ProtocolError, "bStatus=3"):
+                flasher._wait_dnload_done("test")
+        with mock.patch.object(flasher, "get_status", side_effect=[(0, 50, 4), (0, 0, 5)]) as status:
+            with self.assertRaisesRegex(G2ProtocolError, "超时"):
+                flasher._wait_dnload_done("test", timeout_sec=0.01)
+            status.assert_called_once()
+
+    def test_g2_lost_erase_ack_does_not_repeat_command(self):
+        from flasher.proto_g2 import G2Flasher, G2ProtocolError
+
+        flasher = G2Flasher(MockG2Stm32DfuSeDevice())
+        with mock.patch.object(flasher, "dnload", wraps=flasher.dnload) as send, \
+                mock.patch.object(flasher, "_wait_dnload_done", side_effect=G2ProtocolError("timeout")):
+            with self.assertRaisesRegex(G2ProtocolError, "timeout"):
+                flasher.erase_sector(0x08004000)
+            send.assert_called_once()
+
+    def test_dfu_short_write_stops_before_next_block(self):
+        for proto, tx in (("G1", MockG1XmegaDevice()), ("G2", MockG2Stm32DfuSeDevice())):
+            with self.subTest(proto=proto):
+                history, writes = [], []
+                original = tx.control_out
+
+                def partial(bm, req, value, index, data, **kwargs):
+                    if (proto == "G1" and data[:1] == b"\x01") or (proto == "G2" and value >= 2):
+                        writes.append(data)
+                        return len(data) - 1
+                    return original(bm, req, value, index, data, **kwargs)
+
+                with mock.patch.object(tx, "control_out", side_effect=partial):
+                    with self.assertRaisesRegex(TransportError, "第 1 块.*短写"):
+                        flash_firmware(*self.target(proto), transport=tx, progress_cb=history.append)
+                self.assertEqual(len(writes), 1)
+                self.assertEqual(history[-1].failed_stage, "write")
+                self.assertEqual(history[-1].done_bytes, 0)
+
+    def test_g3_short_fragment_reports_exact_location(self):
+        class Partial(MockG3HidDevice):
+            def write_report(self, data):
+                if self._pending_block_idx == 1 and len(self._pending_buf) == 128:
+                    return 64
+                return super().write_report(data)
+
+        tx = Partial(v2_mode=True, device_id="iT30ProC")
+        history = []
+        with self.assertRaisesRegex(TransportError, "第 2/4 块 分片 3/16.*64/65"):
+            flash_firmware(*self.target("G3"), transport=tx, progress_cb=history.append)
+        self.assertEqual(history[-1].done_bytes, 1024)
+        self.assertEqual(history[-1].percent, history[-2].percent)
+        self.assertEqual(len(tx.blocks), 1)
+
+    def test_g3_cancel_after_sync_never_erases(self):
+        tx = MockG3HidDevice(v2_mode=True, device_id="iT30ProC")
+        with self.assertRaisesRegex(RuntimeError, "取消"):
+            flash_firmware(*self.target("G3"), transport=tx, cancel_check=lambda: tx.saw_presync_zero)
+        self.assertFalse(tx.prepared)
+
+    def test_g3_lost_last_ack_keeps_confirmed_progress_and_blocks_rescan(self):
+        waiting, resume = threading.Event(), threading.Event()
+
+        class Disconnected(MockG3HidDevice):
+            def read_report(self, timeout_ms=1000):
+                if len(self.blocks) == 4:
+                    waiting.set()
+                    resume.wait(3)
+                    raise OSError("disconnected")
+                return super().read_report(timeout_ms)
+
+        tx = Disconnected(v2_mode=True, device_id="iT30ProC")
+        manager = FlasherManager()
+        fw, dev = self.target("G3")
+        with mock.patch("flasher.engine.scan_devices", return_value=[dev]) as scan:
+            manager.list_devices()
+            job = manager.start_job(fw, dev, transport=tx)
+            try:
+                self.assertTrue(waiting.wait(3))
+                self.assertEqual(manager.list_devices(force_probe=True), [dev])
+                with self.assertRaisesRegex(RuntimeError, "正在刷写"):
+                    manager.list_devices(force_probe=True, allow_cached=False)
+                scan.assert_called_once()
+                progress = job.progress.percent
+            finally:
+                resume.set()
+            deadline = time.monotonic() + 3
+            while job.status == "running" and time.monotonic() < deadline:
+                time.sleep(0.01)
+        self.assertEqual(job.status, "error")
+        self.assertEqual(job.progress.to_dict()["failed_stage"], "write")
+        self.assertEqual(job.progress.done_bytes, 3072)
+        self.assertEqual(job.progress.percent, progress)
+        self.assertIn("第 4/4 块", job.error)
+        self.assertIn("disconnected", job.error)
+        self.assertEqual(sum("disconnected" in msg for msg in job.logs), 1)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ Godox V860II-N（G3 改版主板，STM32F0 Cortex-M0）2.4 GHz 无线链路使�
 
 > ⚠️ 请先阅读仓库根目录 [`DISCLAIMER.md`](../../DISCLAIMER.md)。本仓库不分发任何原厂固件；刷机前请保留同版本原厂 `.bin` 以便随时回滚。
 > **🔴 主板版本严格区分**：本模块 **仅适用于 G3 主板（USB HID `0483:572B` / Godox G3 识别，固件为 `.bin`）**；老款 G1 主板（AVR / `.fri` / Godox G1 识别）请使用 [`v860iin`](../v860iin/README.md)，切勿跨代混刷！
-> **离线验证状态**：静态逐字节校验 + 原厂 diff 边界校验 + Unicorn Cortex-M0 机器码实测（抗重放双端闭环 **23/23 PASS**，纯密钥版 **15/15 PASS**，含 C.Fn Page 2 LCD 帧缓冲实拍验证）。
+> **V9.1.2 菜单与旋钮修复**。旧版与修复版的顶栏都显示 V9.1.2，请用原版 V2.0 重新生成。离线测试和实机复测步骤见下文。
 
 ---
 
@@ -18,7 +18,7 @@ Godox V860II-N（G3 改版主板，STM32F0 Cortex-M0）2.4 GHz 无线链路使�
 | 镜像基址 | `0x08003000`（app 区间 `0x08003000–0x08016B5F`） |
 | MCU 架构 | ARM Cortex-M0 / Thumb-1（STM32F0，G3 Legacy HID 刷写） |
 | C.Fn 设置区 | `settings` 基址 `0x20001030`（原厂 `0..8` 共 9 项；新增第 10 项 `KEY` = `settings[9]` @ `0x20001039`；`ID` = `settings[7]` @ `0x20001037`） |
-| 射频同步字 | `SYNC_FN = 0x08010D94`（56 B）；`__aeabi_uidiv = 0x080030F0`、`CC2500_WriteReg = 0x0801417E`、`WriteStrobe = 0x0801424C`、`delay_us = 0x08013EE2` |
+| 射频同步字 | `SYNC_FN = 0x080111C4`（56 B）；`__aeabi_uidiv = 0x080030F0`、`CC2500_WriteReg = 0x0801442A`、`WriteStrobe = 0x080144F8`、`delay_us = 0x080141B8` |
 | 输出命名 | `V860N2_V2.0_key{key:04X}.bin`（原位同长度 80,736 B，支持本软件内置 G3 刷机台直刷） |
 
 ---
@@ -36,14 +36,19 @@ Godox V860II-N（G3 改版主板，STM32F0 Cortex-M0）2.4 GHz 无线链路使�
 ### 持久化与细节防护
 
 - **原生掉电持久化**：原厂 `Flash_Pack @ 0x08004EC4` 与 `Flash_Unpack @ 0x080146FC` 已原生读写 `settings[9]`（记录字节 `+0x37`），扩展开机合法性校验至 `0..9`。
-- **双路径出厂复位清零**：C.Fn 复位（`0x08005874`）与双键 CLEAR（`0x0800CBDA`）均同步清零 `KEY = OFF`。
+- **双路径出厂复位清零**：C.Fn 复位（`0x0800CB46 / 0x0800E996`）与双键 CLEAR（`0x0800CBDA`）均同步清零 `KEY = OFF`。
 - **防越界与版本显示**：滚动条查表索引安全钳位至 `min(idx, 8)`；C.Fn 顶栏版本号由 `Ver 2.0` 原位更新为 `V9.1.2`。
 
 ---
 
-## 3. 离线验证结果
+## 3. 修复依据
 
-| 模式 | 验证项 | 结果 |
-|---|---:|---|
-| 默认（`anti_replay=true`, `tx_id=0..3`） | 23 项（静态字节 + diff 边界 + Unicorn SYNC/C.Fn/ID/Flash Pack-Unpack/双路径 Reset/滚动条钳位/Page 2 LCD 帧缓冲 + Master TX -> Slave RX 12B SPECK 端到端闭环 + 盲闪封堵） | **23/23 PASS** |
-| 纯密钥（`anti_replay=false`） | 15 项（静态 + diff + Unicorn SYNC/C.Fn/Flash/Reset/LCD 渲染） | **15/15 PASS** |
+- [上游 #29 的实机照片](https://github.com/shengmojiaogexing/godox-firmware-lab/issues/29#issuecomment-7828069269)显示首页 APO 行文字重叠。旧版在多页共用的末字符调用 `0x080043AA` 绘制 KEY，仿真还复现了第二页 LIGHT 重叠。现在仅在第三页绘制 Sv LED 标签的 D 时（`0x0800438E`）增加下一行 KEY。
+- 旧版把 `0x08005130` 的 `r1 = 8` 改成 9。普通 M 档旋钮在 `0x0800538A` 也会写入这个寄存器，导致功率码从 6 走到 9，跳过原有的 8。新补丁只在 C.Fn 首项向前回绕时（`0x08005196`）跳到第十项，功率档位保持原版序列。
+- 原版九项上限表位于 `0x0801665E`。为避免改写相邻字节，补丁使用独立十项表，仅重定向递减、递增、开机校验三处指针。第三页滚动条沿用第九项的位置。
+
+## 4. 验证与复测
+
+- `python keypatch/verify_g3_cfn.py -v` 覆盖两款 G3 的菜单绘制及旋钮。放入匹配的镜像后，Unicorn 逐档对照原版 M 档双向旋钮处理器，包括两端限位。N 卡口机型共 22 个位置，AD600BM G3 共 25 个。缺少镜像时对应整包测试会标为跳过。
+- `python keypatch/selftest.py --test-options` 对已放置原版文件的机型验证完整构建。请确认 `v860iin_g3` 和 `ad600bm_g3` 两节均未跳过。N 卡口机型前两页的菜单区域与原版逐字节对比，第三页分别检查 Sv LED 和 KEY 两行随各自设置变化。
+- 这些是离线验证。实机复测时先关闭无线和高速同步，核对三页、切换 KEY 并重启。按[V860IIN 说明书](https://godox.com.cn/static/upload/file/20230621/1687341107562700.pdf)，普通 M 档应从 1/1 经 1/2、1/4 至 1/128，每次 1/3 档。分别检查旋转中、按 SET 后和重启后的显示，另测实际输出及无线主控、从机。

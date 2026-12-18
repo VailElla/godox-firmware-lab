@@ -477,7 +477,10 @@ SPEC = cm0_flash.Cm0FlashSpec(
     cfn_id_idx=9,
     extra_patches=(
         # 1) C.Fn 菜单项数 11 -> 12 (0..10 -> 0..11)
-        (0x08004860, b"\x0a\x25", b"\x0b\x25", "C.Fn 递减菜单环绕上限 10 -> 11 (新增独立项 #12 KEY)"),
+        # 0x4860 的 r5=10 也供 0x49E8 写功率、0x4B86 写计时下限，必须保留。
+        (0x080048BA, bytes.fromhex("e574 f8bd"),
+         cm0_flash.t_movs_imm(1, 11) + cm0_flash.t_b(0x080048BC, 0x080048A6),
+         "C.Fn 专用回绕 0 -> 11，保留 M 档功率码和计时下限 10"),
         (0x080096A0, b"\x0a\x29", b"\x0b\x29", "C.Fn 递增菜单环绕上限 10 -> 11 (新增独立项 #12 KEY)"),
         # 2) C.Fn 改值即时刷新 CC2500 同步字（保留 LCD 项 #8 独立分支）
         (0x080048B0, b"\x02\xd1", b"\x00\xbf", "C.Fn 递减处理：非 LCD 项改值即时调用 SYNC_FN 刷新同步字与 AR PHY"),

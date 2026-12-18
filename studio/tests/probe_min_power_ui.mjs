@@ -124,7 +124,10 @@ globalThis.window = globalThis;
 // 其余 DOM / localStorage / fetch 调用都在函数体内（由 index.html 的 boot() 触发），
 // 因此这里给最小 stub 即可，不需要真正的 DOM。
 globalThis.location = { search: '', hash: '', href: 'http://127.0.0.1/', pathname: '/' };
-const App = new Function('window', appSrc + '\nreturn window.StudioApp;\n')(globalThis);
+// 只在探针里暴露内部方法，避免改变实际页面的公共接口。
+const instrumented = appSrc.replace('window.StudioApp = {',
+  'window.StudioApp = {applyPowerRangeToDevice, addSelectedDevice, loadFlasherPrefs,');
+const App = new Function('window', instrumented + '\nreturn window.StudioApp;\n')(globalThis);
 // 用真实 DEVICE 声明填充前端 state，使 deviceById / normalizeDeviceOptions 可用
 App.getState().devices = Object.keys(D.devices).map((k) => D.devices[k]);
 
@@ -210,6 +213,31 @@ for (const id of X3) {
 /* ------------------------------------------- [4] index.html 批量下拉文案 */
 console.log('\n[4] index.html：批量下拉的原厂选项必须是中性文案');
 const html = fs.readFileSync(path.join(STUDIO, 'static', 'index.html'), 'utf8');
+for (const selectId of ['opt-min-power', 'fl-cfg-minpwr']) {
+  const menu = html.split('id="' + selectId + '"')[1].split('</select>')[0];
+  check(selectId + ' 可选 1/512', menu.includes('value="512"'), menu);
+}
+globalThis.localStorage = {getItem: () => JSON.stringify({unified: {min_power: '512'}})};
+App.loadFlasherPrefs();
+check('保留统一配置中的 1/512', App.getState().flasher.unified.min_power === '512');
+const state = App.getState();
+App.addSelectedDevice('x3pros');
+check('首次选入跟随统一范围', state.deviceOptions.x3pros.min_power === 'stock');
+state.deviceOptions.x3pros.min_power = '2048';
+state.selected.delete('x3pros');
+App.addSelectedDevice('x3pros');
+check('统一范围不变时保留手调值', state.deviceOptions.x3pros.min_power === '2048');
+state.selected.delete('x3pros');
+state.flasher.unified.min_power = '1024';
+App.addSelectedDevice('x3pros');
+check('取消后重新选入跟随新范围', state.deviceOptions.x3pros.min_power === '1024');
+for (const id of minPowerIds) {
+  App.applyPowerRangeToDevice(id, '8192', '1.1');
+  App.applyPowerRangeToDevice(id, '512', '1.1');
+  const got = App.getState().deviceOptions[id].min_power;
+  const want = X3.includes(id) ? 'stock' : '512';
+  check(id + ' 1/8192 切至 1/512 应落到 ' + want, got === want, '实际 ' + got);
+}
 const stockOptions = (html.match(/<option value="stock">([^<]*)<\/option>/g) || []);
 check('存在 value="stock" 的选项', stockOptions.length > 0, String(stockOptions.length));
 check('批量下拉的 stock 选项文案含「按机型」',

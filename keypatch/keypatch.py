@@ -129,24 +129,6 @@ def cmd_keygen(args) -> int:
     return 0
 
 
-def _append_ar_tag(out_name: str, ar_secret: str) -> str:
-    sec_meta = antireplay.classify_ar_secret(ar_secret)
-    fp = sec_meta.get("fingerprint") or ""
-    if not fp:
-        return out_name
-    stem, ext = os.path.splitext(out_name)
-    return "%s_s%s%s" % (stem, fp, ext or ".bin")
-
-
-def _container_name(out_name: str) -> str:
-    """在 out_name 基础上加 `_container` 后缀（保留扩展名）。
-
-    AD100pro_V1.2_keyD798.bin -> AD100pro_V1.2_keyD798_container.bin
-    """
-    stem, ext = os.path.splitext(out_name)
-    return "%s_container%s" % (stem, ext or ".bin")
-
-
 def _patch_one(device_id: str, key_text: str, out_dir: str,
                do_verify: bool, quiet: bool = False,
                do_container: bool = False,
@@ -164,14 +146,8 @@ def _patch_one(device_id: str, key_text: str, out_dir: str,
     # 输出长度以 DEVICE["out_size"] 声明为准：未声明时默认 = 原厂长度（强制等长）；
     # 声明了 out_size 的设备（如 AD100 Pro II）允许按声明值延长镜像（尾部 0xFF，
     # 已真机验证可刷、可回刷原厂）。
-    out_size = info.get("out_size", len(src))
-    if len(patched) != out_size:
-        raise common.PatchError("输出固件长度 %d 与期望 %d 不符（原厂 %d）——设备模块 out_size 声明异常"
-                                % (len(patched), out_size, len(src)))
-    name_tpl = info.get("out_name", "%s_key{key:04X}.bin" % device_id)
-    name = _append_ar_tag(common.format_out_name(name_tpl, key, info, norm_opts), sec_norm)
-    dst = os.path.join(out_dir, name)
-    common.write_file(dst, patched)
+    common.validate_patch_output(info, src, patched)
+    name, cname = common.format_output_names(info, key, norm_opts, sec_meta["fingerprint"])
     if not quiet:
         print("\n== %s (%s)" % (info.get("name", device_id), device_id))
         print("   原厂固件 : %s  (%d 字节, sha256 %s)" % (_rel(_resolve(info["image"])),
@@ -185,31 +161,9 @@ def _patch_one(device_id: str, key_text: str, out_dir: str,
             print("   选项     : %s" % opt_desc)
         print("   补丁点   :")
         _print_patch_log(log)
-        print("   输出     : %s  (%d 字节, sha256 %s)"
-              % (_rel(dst), len(patched), common.sha256_hex(patched)[:16] + "…"))
-    if do_container:
-        if info.get("container_builtin"):
-            # 该设备的原厂文件本身就是 G3 V2.0 容器（如 X2T-C）：apply() 已就地重算 MD5，
-            # 再包一层会把容器 footer 当 payload 刷进 Flash，所以明确跳过。
-            if not quiet:
-                print("   容器备用 : 跳过（%s 的固件本身已是 G3 V2.0 容器，"
-                      "apply() 已重算 MD5，无需二次打包）" % device_id)
-        else:
-            # G3 V2.0 容器备用件（仅少数 V2.0/A1 设备需要；内嵌文件名必须含设备 ID，
-            # 如 AD100Pro / AD200Pro / X3C，由设备模块的 container_name 模板给出）
-            ctpl = info.get("container_name")
-            if ctpl:
-                cname = _append_ar_tag(common.format_out_name(ctpl, key, info, norm_opts), sec_norm)
-            else:
-                cname = _container_name(name)
-            cdst = os.path.join(out_dir, cname)
-            blob = container_lib.build(patched, cname)
-            common.write_file(cdst, blob)
-            if not quiet:
-                print("   容器备用 : %s  (%d 字节, payload %d + footer %d)"
-                      % (_rel(cdst), len(blob), len(patched), len(blob) - len(patched)))
+
+    # 验证通过后才写入，避免失败的构建覆盖已有成品或留下可误用的备用容器。
     if do_verify:
-        ok_all = True
         ver = getattr(mod, "verify", None)
         if ver is None:
             # 退化：静态检查补丁后字节
@@ -219,16 +173,34 @@ def _patch_one(device_id: str, key_text: str, out_dir: str,
                 if want is not None:
                     results.append((patched[off:off + len(want)] == want,
                                     "offset 0x%05X = %s" % (off, want.hex(" "))))
-            ok_all = all(r[0] for r in results) if results else False
             results = results or [(False, "模块未提供 verify()，也没有可静态检查的 after_bytes")]
         else:
             with antireplay.ar_secret_context(sec_norm):
-                results = common.call_with_options(ver, patched, key, options=norm_opts or None)
-            ok_all = all(r[0] for r in (results or []))
-        for ok, msg in results:
-            print("   [%s] %s" % ("PASS" if ok else "FAIL", msg))
-        if not ok_all:
+                results = list(common.call_with_options(ver, patched, key, options=norm_opts or None) or [])
+        if not quiet:
+            for ok, msg in results:
+                print("   [%s] %s" % ("PASS" if ok else "FAIL", msg))
+        if not results or not all(r[0] for r in results):
             raise common.PatchError("%s 离线验证失败" % device_id)
+
+    dst = os.path.join(out_dir, name)
+    common.write_file(dst, patched)
+    if not quiet:
+        print("   输出     : %s  (%d 字节, sha256 %s)"
+              % (_rel(dst), len(patched), common.sha256_hex(patched)[:16] + "…"))
+    if do_container:
+        if cname is None:
+            if not quiet:
+                print("   容器备用 : 跳过（仅适用于 G3 裸 .bin 固件）")
+        else:
+            # G3 V2.0 容器备用件（仅少数 V2.0/A1 设备需要；内嵌文件名必须含设备 ID，
+            # 如 AD100Pro / AD200Pro / X3C，由设备模块的 container_name 模板给出）
+            cdst = os.path.join(out_dir, cname)
+            blob = container_lib.build(patched, cname)
+            common.write_file(cdst, blob)
+            if not quiet:
+                print("   容器备用 : %s  (%d 字节, payload %d + footer %d)"
+                      % (_rel(cdst), len(blob), len(patched), len(blob) - len(patched)))
     return True, dst
 
 
@@ -313,8 +285,8 @@ def cmd_verify(args) -> int:
         print("（模块未提供 verify()）")
         return 1
     with antireplay.ar_secret_context(sec_norm):
-        results = common.call_with_options(ver, data, key, options=norm_opts)
-    ok_all = all(r[0] for r in (results or []))
+        results = list(common.call_with_options(ver, data, key, options=norm_opts) or [])
+    ok_all = bool(results) and all(r[0] for r in results)
     for ok, msg in results:
         print("  [%s] %s" % ("PASS" if ok else "FAIL", msg))
     print("\n结论:", "PASS" if ok_all else "FAIL")
@@ -365,6 +337,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         description="神牛固件私有密钥(CC2500 16 位同步字)补丁工具",
         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    ap.add_argument("--version", action="version", version="%(prog)s " + common.TOOL_VERSION)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("list", help="列出支持的设备与原厂固件状态")

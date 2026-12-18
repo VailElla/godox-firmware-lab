@@ -26,6 +26,9 @@ import os
 import struct
 import sys
 
+# 工具修订号独立于各机型屏幕可显示的固件版本。
+TOOL_VERSION = "9.1.2-r3"
+
 # 原厂固件 ID 编码公式里的分子
 ID_NUMERATOR = 50024
 # 原厂 ID 允许范围 0..99 -> 100 个公开同步字
@@ -196,7 +199,7 @@ def normalize_options(device_info: dict | None, raw: dict | None = None) -> dict
     """按 DEVICE["options"] 声明校验并填充默认选项值，返回规范化 dict。
 
     - 设备未声明 options 时：raw 为 None 或空 dict 返回 {}；传入未知键抛 PatchError。
-    - 声明了 options 时：支持 type="bool" 与 type="enum"，并校验 requires / conflicts。
+    - 声明了 options 时：展开 implies 包含的布尔选项，再校验 requires / conflicts。
     """
     info = device_info or {}
     specs = info.get("options") or []
@@ -247,6 +250,20 @@ def normalize_options(device_info: dict | None, raw: dict | None = None) -> dict
             normalized[oid] = ival
         else:
             raise PatchError("设备 %s 选项 %r 声明了未知类型 %r" % (dev_id, oid, otype))
+
+    # 包含关系要同时反映在镜像、文件名和工坊清单中。每个布尔值至多由假变真一次。
+    pending = [spec for spec in specs if spec.get("implies")
+               and _is_option_active(spec, normalized[str(spec["id"])])]
+    while pending:
+        spec = pending.pop()
+        for target in spec["implies"]:
+            implied = spec_by_id.get(target)
+            if not implied or implied.get("type", "bool") != "bool":
+                raise PatchError("设备 %s 选项 %r 包含无效的布尔项 %r" % (dev_id, spec["id"], target))
+            if not normalized[target]:
+                normalized[target] = True
+                if implied.get("implies"):
+                    pending.append(implied)
 
     # 校验 requires / conflicts
     for spec in specs:
@@ -310,6 +327,46 @@ def format_out_name(template: str, key: int, device_info: dict | None = None,
         return base
     stem, ext = os.path.splitext(base)
     return "%s_%s%s" % (stem, "_".join(tags), ext or ".bin")
+
+
+def validate_patch_output(info: dict, src: bytes, patched: bytes) -> None:
+    """所有生成路径都检查长度及原生 G3 容器，不依赖可选的离线模拟器。"""
+    expected = info.get("out_size", len(src))
+    if len(patched) != expected:
+        raise PatchError("%s 输出固件长度 %d 与期望 %d 不符（原版 %d）"
+                         % (info["id"], len(patched), expected, len(src)))
+    if not info.get("container_builtin") or not info["image"].lower().endswith(".bin"):
+        return
+
+    import container as g3_container
+
+    original = g3_container.verify(src)
+    output = g3_container.verify(patched)
+    if not original["ok"] or not output["ok"]:
+        raise PatchError("%s G3 容器校验失败：%s" % (info["id"], original["error"] or output["error"]))
+    # 容器 MD5 只覆盖 payload，内嵌机型名需单独核对。
+    if output["name"] != original["name"]:
+        raise PatchError("%s G3 容器内嵌名称与原版不一致" % info["id"])
+
+
+def format_output_names(info: dict, key: int, opts: dict | None = None,
+                        ar_fingerprint: str = "") -> tuple[str, str | None]:
+    """CLI、Studio 与移动端共用的镜像和备用容器文件名，选项和 AR 指纹各追加一次。"""
+    def render(template: str) -> str:
+        name = os.path.basename(format_out_name(template, key, info, opts))
+        if not ar_fingerprint:
+            return name
+        stem, ext = os.path.splitext(name)
+        return f"{stem}_s{ar_fingerprint}{ext or '.bin'}"
+
+    name = render(info.get("out_name") or "%s_key{key:04X}.bin" % info["id"])
+    # G1 / G2 使用各自的封装，不能再追加 G3 的尾部。
+    if not name.lower().endswith(".bin") or info.get("container_builtin"):
+        return name, None
+    if info.get("container_name"):
+        return name, render(info["container_name"])
+    stem, ext = os.path.splitext(name)
+    return name, f"{stem}_container{ext or '.bin'}"
 
 
 def call_with_options(fn, *args, options: dict | None = None):

@@ -2,6 +2,8 @@
 
 本工程将逆向与实机验证的五品牌蓝牙常亮灯协议（**神牛 Godox BLE Mesh**、**智云 Zhiyun ZYBL**、**斯丹德 Sidande SIS / Nor_Photo**、**爱图仕 / Amaran Sidus Link Telink BLE SIG Mesh**、**影器 / INKEE Gold Crow 金乌系列无连接 BLE 广播 `0x004E`**）与 **神牛 X3 Pro STM32U5 扩展串口协议 (`0xF0 0xB0..0xBC`)** 整合为一套模块化、零幻觉、可直接落地的双轨工程体系。
 
+> **X3 Pro S 与影器 GC150** · 外部桥接程序可以构造影器广播，原装蓝牙模块能否自行发送仍待验证。见[免拆实验、脱敏样本与桌面原型](../research/x3pro_gc150/README.md)。
+
 ---
 
 ## 一、工程目录结构

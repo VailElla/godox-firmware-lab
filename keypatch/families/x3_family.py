@@ -25,11 +25,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import base64
 import os
 import struct
 import sys
-import zlib
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _KEYPATCH_DIR = os.path.dirname(_HERE)
@@ -39,6 +37,7 @@ if _KEYPATCH_DIR not in sys.path:
 import antireplay  # noqa: E402
 import common  # noqa: E402
 import ext_8192  # noqa: E402
+from families.lvgl_menu_font import decode_ar_cn_glyphs  # noqa: E402
 
 RAM_DIST = 0x20000056
 LEGACY_KEY_ON_FLAG_RAM = 0x20001080
@@ -77,21 +76,6 @@ AR_STR_OFF_EN = "Anti-Replay: OFF"
 AR_STR_ON_EN = "Anti-Replay: ON"
 AR_MAGIC_HDR = b"AR\x01"
 VERSION_BRAND_SLOT = b"v9.1.2\x00\x00"                           # 8B null-padded 槽
-
-# 抗重放 3 个专属 4bpp 抗锯齿中文点阵字形（抗 U+6297 / 放 U+653E / 重 U+91CD，匹配原厂 font_cn lh=33 bl=8）
-# 通过 LVGL v8 原生 font->fallback 挂接原厂 font_cn，零缺字/零豆腐块且完全不依赖运行期字体文件。
-_AR_CN_GLYPHS_ZLIB_B64 = (
-    "eNqVkj9sEnEUx98dHIVW9I7JppeCutqAxsHEBJoYly6w6NgSE+NgYp0kcaFOxqntZOKCg4Pech1s0thE"
-    "iIuDGhy6GpgcWyyFOyh3z/d+dxyHRhPf8H75HO/f9z1e3NX1eXBWJYD6IwCQ34JngqK4HCKofwtTdntM"
-    "EvpWLpKzAsofovsDJubl/Z28LI9SYTocAeYAWkTXPyBOaBPxUy6gh3struKTXzMTIhnVEMVcYFLeCZob"
-    "CoqdCsr2BM0MBTXbghJ2SjoqJ7DEtLHYKyDmagNRDfFnGu04vmK6jKPlyFUV3gTq8vd0fQGcJ7RmeY8/"
-    "nDnwfojxtJDu+nHNBrm1tk/ZY3K1LZ+iNLsQRxFiN64iHtunOY8kDS9omlroaVq6q4LEC4B6n6p1gEjl"
-    "q9oAxbZPiy5pXG8wkZkHrtdSZlq5QhGtEpOmUetWWWww4opBajvxEc/liC0Xj8/2WdBIlE0OqtQOaH8S"
-    "skrkY89aVIh357CI5AlEmExePKQ7EKWyCcQNouoOKBRkWmK9RyWgTktYnsWPEHdlNT+YwRO+/tNCP4nY"
-    "rY+ErL7ZoPzykjjw/NZCRrqYCU7wdVvXz4NTohNIWurStVt37j9/SeeqYWA08er3L5/fm/azx7dvjlPP"
-    "dbx3DUNm3dhnq5+KZ3c6EpRJIM2iuIZhmENy/NdThuPI2p80nedUKpWqRa75f3n/6Dc953pIEMCKMc4z"
-    "Xv8WuTml/cF+yHZ/ARhHoWc="
-)
 
 LED_PAGE_ID = 14
 LED_TILE_IDX = 13
@@ -143,6 +127,7 @@ class X3Spec:
     keyscan_long1_cmp: int
     keyscan_long2_cmp: int
     read_key: int
+    reset_settings: int           # 原版系统默认值初始化函数，+0x7E 写系统语言
     # 相机热靴快门预装 1B 0xD5 旁路修复（全 6 款 X3 均有此路径）
     hotshoe_fire: int = 0
     hotshoe_prearm: int = 0
@@ -1047,20 +1032,6 @@ def _emit_sync_helpers(a: _Asm, spec: X3Spec, key: int) -> None:
     a.pop(0x70, pc=True)
 
 
-def _decode_ar_cn_glyphs() -> list[tuple[int, int, int, int, int, int, bytes]]:
-    """解包内嵌 3 个抗重放 4bpp 中文点阵（抗 U+6297 / 放 U+653E / 重 U+91CD，按码点升序）。"""
-    blob = zlib.decompress(base64.b64decode(_AR_CN_GLYPHS_ZLIB_B64))
-    out: list[tuple[int, int, int, int, int, int, bytes]] = []
-    pos = 0
-    while pos < len(blob):
-        cp, adv, bw, bh, ox, oy, n = struct.unpack_from("<HBBBbbH", blob, pos)
-        pos += 9
-        raw = blob[pos:pos + n]
-        pos += n
-        out.append((cp, adv, bw, bh, ox, oy, raw))
-    return out
-
-
 def build_ar_injection(spec: X3Spec, key: int, tx_id: int = 0) -> tuple[bytes, dict]:
     """生成三层纵深抗重放引擎（SPECK-64/128 12B 滚动码发射 + 抗/放/重 LVGL fallback 字库，spec.ar_inj_base 起）。"""
     if not spec.has_anti_replay:
@@ -1260,7 +1231,7 @@ def build_ar_injection(spec: X3Spec, key: int, tx_id: int = 0) -> tuple[bytes, d
     a.pop(0xF8, pc=True)
 
     # 2) LVGL v8 只读扩展字库 font_ar_cn（含「抗」「放」「重」，fallback -> 原厂 font_cn）
-    glyphs = _decode_ar_cn_glyphs()
+    glyphs = decode_ar_cn_glyphs()
     r_start = glyphs[0][0]
     r_end = glyphs[-1][0]
     r_len = (r_end - r_start) + 1
@@ -3811,7 +3782,7 @@ def _ext_ui_patched_regions(
     overdrive_en: bool = True,
     min_stops: int = 4,
 ) -> list[tuple[int, bytes, bytes, str]]:
-    """返回主屏状态栏 KEY 徽章与自定义最低/最高功率范围补丁点清单。"""
+    """返回默认语言、主屏状态栏 KEY 徽章与自定义最低/最高功率范围补丁点清单。"""
     if not spec.has_ext_ui:
         return []
     ext_code, lo = build_ext_ui_injection(
@@ -3855,6 +3826,9 @@ def _ext_ui_patched_regions(
     asm_bcs.emit(b"\x00\xbf")
 
     regions = [
+        # 原版初始化的 r0=1，r2=0。只切换写语言的源寄存器，保留其他默认值和正常读档。
+        (spec.reset_settings + 0x7E, bytes.fromhex("0870"), bytes.fromhex("0a70"),
+         "X3 初始化/恢复出厂默认中文，已保存的语言仍由原版读档函数恢复"),
         (spec.topbar_hook_bw - 4, bytes.fromhex("bde8ff5f"), mk_bw(spec.topbar_hook_bw - 4, lo["hook_topbar_create"]),
          "topbar_create_pop(0x%08X): B.W -> 从 r11(fp) 创建主屏 KEY 徽章后弹栈尾调 topbar_update" % (spec.topbar_hook_bw - 4)),
         (spec.topbar_update_pop, spec.topbar_update_pop_orig, mk_bw(spec.topbar_update_pop, lo["hook_topbar_update"]),
@@ -4653,6 +4627,33 @@ def _uc_led_env(spec: X3Spec, image: bytes, key_on: int = 0, ident: int = 5,
     uc.hook_add(UC_HOOK_CODE, hook)
     uc.reg_write(UC_ARM_REG_CPSR, 0x01000000)
     return uc, state
+
+
+def verify_language_settings(spec: X3Spec, patched: bytes) -> tuple[bool, str]:
+    """分别执行默认值初始化和整段开机存档加载，检查语言与相邻设置。"""
+    from unicorn.arm_const import UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_CPSR
+
+    uc, _ = _uc_led_env(spec, patched, lang=0xFF)
+
+    def run(fn: int) -> int:
+        uc.reg_write(UC_ARM_REG_SP, UC_STACK)
+        uc.reg_write(UC_ARM_REG_LR, UC_SENTINEL | 1)
+        uc.reg_write(UC_ARM_REG_CPSR, 0x01000000)
+        uc.emu_start(fn | 1, 0, count=10000)
+        if uc.reg_read(UC_ARM_REG_PC) != UC_SENTINEL:
+            return -1
+        return uc.mem_read(spec.ui_busy_ram + 3, 1)[0]
+
+    default_lang = run(spec.reset_settings)
+    default_ok = (default_lang == 0 and uc.mem_read(spec.channel_ram, 1)[0] == 21
+                  and uc.mem_read(spec.ui_busy_ram + 1, 2) == bytes([0x80, 0x80]))
+    restored = []
+    for saved in (1, 0, 0xFF):
+        uc.mem_write(spec.save_shadow_ram + 0x7C, bytes([saved]))
+        uc.mem_write(spec.ui_busy_ram + 3, b"\xa5")
+        restored.append(run(spec.boot_clamp_fn))
+    return (default_ok and restored == [1, 0, 0],
+            "X3 默认语言=%d，开机恢复英文/中文/空白存档=%r" % (default_lang, restored))
 
 
 def verify_touch_ui_suite(spec: X3Spec, orig: bytes, patched: bytes, key: int,
@@ -6672,6 +6673,8 @@ def verify(spec: X3Spec, patched: bytes, key: int,
         x3_bttl = _load_x3_brand_ttl()
         ttl_pg_id = LED_PAGE_ID + int(led_mgr) + int(touch_ui) + int(has_pr)
         results.extend(x3_bttl.verify_brand_ttl_suite(spec, patched, ttl_page_id=ttl_pg_id))
+
+    results.append(verify_language_settings(spec, patched))
 
     # 5o) 设备信息页版本标识 v9.1.2 验证
     if spec.has_version_brand:

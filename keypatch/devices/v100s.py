@@ -24,6 +24,7 @@ if _KEYPATCH_DIR not in sys.path:
 
 import common  # noqa: E402
 from devices import v100_thiery_delta  # noqa: E402
+from families.v100s_gr import OPTION as TX_GR_SCROLL  # noqa: E402
 from families.cm4_v100 import (  # noqa: E402
     BASE,
     ORIG_S1_10,
@@ -67,7 +68,7 @@ DEVICE = {
         "设置菜单末尾新增独立 KEY(OFF/ON/ON+AR) 开关(RAM 0x200AADC8)、Anti-Replay(OFF/ON，重放告警红底 ATK) 与 No Optical/关闭光控 开关，100% 保留原厂 Units(m/ft)；"
         "双同步字点(S1+S2)保留原厂 SCAL/延时 + EEPROM 0x4E 高位持久化（与 T.hiery 0x4F 存储零冲突）+ 本机版本 V9.1.2。裸 App 镜像，支持额外生成 G3 V2.0 容器。"
     ),
-    "options": _V100_THIERY_OPTIONS,
+    "options": [*_V100_THIERY_OPTIONS, TX_GR_SCROLL],
     "usage": {
         "on": '设置菜单末尾 -> 点击 KEY 开启密钥模式，点击紧邻的 Anti-Replay 开启抗重放（机内显示 AR，重放告警显示红底 ATK；也可点按顶栏 KEY/AR/ATK 胶囊直控或消警）',
         "tip": '由 T.hiery (@ggssghatsys-beep) 开发 V100 RC9 功能基线（1/1024、主控/从属 16 组、主控内存精简、联调与造型灯、短按 SET/主页键/ZOOM 修复、快门亮屏、休眠计时修正与 Direct EV TTL）；本工坊叠加私有密钥 KEY、三层抗重放 Anti-Replay、索尼 MI 1/256 防死机钳位与 No Optical 关闭光控',
@@ -400,7 +401,7 @@ SPEC = FamilySpec(
     ),
 )
 
-_APPLY_DEVICE = {**DEVICE, "options": make_speedlight_options()}
+_APPLY_DEVICE = {**DEVICE, "options": [*make_speedlight_options(), TX_GR_SCROLL]}
 
 
 def _effective_opts(options: dict | None) -> dict:

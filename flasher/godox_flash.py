@@ -32,13 +32,16 @@ from flasher.usb_transport import DeviceInfo, scan_devices  # noqa: E402
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
-    devices = scan_devices(probe_g3=not args.no_probe)
+    warnings: list[str] = []
+    devices = scan_devices(probe_g3=not args.no_probe, diagnostics=warnings)
+    for warning in warnings:
+        print(f"[注意] {warning}", file=sys.stderr)
     if args.json:
         print(json.dumps([d.to_dict() for d in devices], ensure_ascii=False, indent=2))
         return 0
     if not devices:
         print("未检测到任何处于升级模式的 Godox G1 / G2 / G3 设备。")
-        print("提示：请确认设备已按说明书进入升级模式并通过数据线直连电脑。")
+        print("请确认设备已进入升级模式，并使用支持数据传输的线连接升级口。未开始刷写时可尝试翻转 USB-C 插头或换 USB-A 转 C 数据线。")
         return 1
     print(f"检测到 {len(devices)} 台神牛刷机设备：")
     for d in devices:
@@ -108,26 +111,22 @@ def _cmd_flash(args: argparse.Namespace) -> int:
 
     print(f"[固件] {fw.filename} | 协议={fw.protocol} ({fw.format_id}) | 净负载={fw.payload_size:,} B")
 
-    if args.dry_run and not args.device:
-        devices = scan_devices(probe_g3=True, force_probe=True)
-        if any(d.protocol == fw.protocol for d in devices):
-            dev = _pick_device(devices, None, fw.protocol)
-        else:
-            # 演练模式在未插硬件时也可自动构造虚拟目标完成流程验证
-            dev = DeviceInfo(
-                id="dry-run:0",
-                protocol=fw.protocol,
-                vid=fw.expected_vid or 0x0483,
-                pid=fw.expected_pid or 0x572B,
-                backend="dry_run",
-                path="dry-run://virtual",
-                description=f"虚拟 {fw.protocol} 演练设备",
-                driver_status="ready",
-                g3_v2=fw.g3_is_v2_container,
-                g3_device_id=fw.model_hint if fw.g3_is_v2_container else "",
-            )
+    devices = scan_devices(probe_g3=True, force_probe=True)
+    if args.dry_run and not args.device and not any(d.protocol == fw.protocol for d in devices):
+        # 没有同协议设备时才使用虚拟目标。多台同协议设备仍须显式选择。
+        dev = DeviceInfo(
+            id="dry-run:0",
+            protocol=fw.protocol,
+            vid=fw.expected_vid or 0x0483,
+            pid=fw.expected_pid or 0x572B,
+            backend="dry_run",
+            path="dry-run://virtual",
+            description=f"虚拟 {fw.protocol} 演练设备",
+            driver_status="ready",
+            g3_v2=fw.g3_is_v2_container,
+            g3_device_id=fw.model_hint if fw.g3_is_v2_container else "",
+        )
     else:
-        devices = scan_devices(probe_g3=True, force_probe=True)
         try:
             dev = _pick_device(devices, args.device, fw.protocol)
         except RuntimeError as exc:
@@ -173,16 +172,20 @@ def _cmd_flash(args: argparse.Namespace) -> int:
         print(f"\n[失败] {exc}")
         return 1
 
-    print(f"[完成] 已刷入 {res['bytes_written']:,} 字节，耗时 {res['elapsed_sec']:.2f}s")
+    verb = "演练完成，模拟写入" if res["dry_run"] else "已刷入"
+    print(f"[完成] {verb} {res['bytes_written']:,} 字节，耗时 {res['elapsed_sec']:.2f}s")
     return 0
 
 
 def _cmd_pack_v2(args: argparse.Namespace) -> int:
     fw = inspect_firmware(args.input)
+    if not fw.valid:
+        print("[错误] 固件校验失败：" + "；".join(fw.errors))
+        return 1
     if fw.protocol != "G3":
         print(f"[错误] 仅 G3 固件支持封装 V2.0 容器，当前文件协议为 {fw.protocol}")
         return 1
-    embed_name = args.name or Path(args.input).name
+    embed_name = args.name or fw.g3_container_name or fw.filename
     out_bytes = pack_g3_v2_container(fw.payload, embed_name)
     out_path = Path(args.output)
     out_path.write_bytes(out_bytes)
@@ -227,7 +230,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except (OSError, ValueError) as exc:
+        print(f"[错误] {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

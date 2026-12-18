@@ -72,7 +72,7 @@ _ARCHIVE_EXTS = (".zip", ".rar")
 _FIRMWARE_EXTS = (".bin", ".dfu", ".fri", ".hex", ".s19", ".fw")
 
 _sources_lock = threading.Lock()
-_sources_cache: tuple[tuple[int, int] | None, dict[str, dict]] = (None, {})
+_sources_cache: tuple[tuple[int, ...] | None, dict[str, dict]] = (None, {})
 
 _locks_guard = threading.Lock()
 _device_locks: dict[str, threading.Lock] = {}
@@ -90,6 +90,11 @@ def _get_device_lock(device_id: str) -> threading.Lock:
         return lock
 
 
+def file_cache_signature(st: os.stat_result) -> tuple[int, ...]:
+    """同时检查文件身份与时间，识别保留原始修改时间的同长度替换。"""
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
 def _load_sources() -> dict[str, dict]:
     with _sources_lock:
         global _sources_cache
@@ -97,8 +102,7 @@ def _load_sources() -> dict[str, dict]:
             _sources_cache = (None, {})
             return {}
         try:
-            st = os.stat(SOURCES_PATH)
-            sig = (int(st.st_mtime_ns), int(st.st_size))
+            sig = file_cache_signature(os.stat(SOURCES_PATH))
         except OSError:
             return {}
         if _sources_cache[0] == sig:
@@ -159,16 +163,18 @@ def _safe_target_path(image_path: str, expected_filename: str = "") -> str:
     if not image_path or ".." in image_path.replace("\\", "/").split("/"):
         raise ValueError("非法的固件路径: %r" % image_path)
     joined = image_path if os.path.isabs(image_path) else os.path.join(REPO, image_path)
-    abs_dst = os.path.realpath(os.path.normpath(joined))
+    # 读取会跟随最后一层链接，原子替换则写入链接本身所在的目录。两处都要检查。
+    dst = os.path.join(os.path.realpath(os.path.dirname(joined)), os.path.basename(joined))
     abs_repo = os.path.realpath(REPO)
     abs_devices = os.path.realpath(os.path.join(REPO, "devices"))
-    if os.path.commonpath([abs_repo, abs_dst]) != abs_repo:
-        raise ValueError("固件目标路径越界仓库目录: %s" % image_path)
-    if os.path.commonpath([abs_devices, abs_dst]) != abs_devices:
-        raise ValueError("固件目标路径必须位于 devices/ 下: %s" % image_path)
-    if expected_filename and os.path.basename(abs_dst) != expected_filename:
-        raise ValueError("固件文件名与预期不一致: %s != %s" % (os.path.basename(abs_dst), expected_filename))
-    return abs_dst
+    for path in (dst, os.path.realpath(dst)):
+        if os.path.commonpath([abs_repo, path]) != abs_repo:
+            raise ValueError("固件目标路径越界仓库目录: %s" % image_path)
+        if os.path.commonpath([abs_devices, path]) != abs_devices:
+            raise ValueError("固件目标路径必须位于 devices/ 下: %s" % image_path)
+    if expected_filename and os.path.basename(dst) != expected_filename:
+        raise ValueError("固件文件名与预期不一致: %s != %s" % (os.path.basename(dst), expected_filename))
+    return dst
 
 
 def _sha256_hex(data: bytes) -> str:
@@ -422,7 +428,7 @@ def _detect_rar_extractors() -> list[tuple[str, str]]:
     # 兜底确认（已有，不需要新增）：_extract_matching_payload 解压后调用
     # _scan_dir_for_sha256，逐文件比对期望 sha256；解不全时找不到目标文件会抛
     # 「压缩包内未找到 sha256=...」，不会把残缺固件写进 devices/*/firmware/
-    # （再由 _atomic_write_firmware 二次校验）。即「解出文件不全」= 明确失败，不会被误判成功。
+    # （再由 atomic_write_firmware 二次校验）。即「解出文件不全」= 明确失败，不会被误判成功。
     if sys.platform == "darwin":
         priority = {"unar": 0, "7z": 1, "rar": 2}
         head = sorted((x for x in found if x[0] in priority), key=lambda x: priority[x[0]])
@@ -901,29 +907,37 @@ def _crawl_fallback_urls(
 # --------------------------------------------------------------------------- #
 # 原子安装与拉取主流程
 # --------------------------------------------------------------------------- #
-def _atomic_write_firmware(dst_path: str, data: bytes, expected_sha256: str) -> None:
+def atomic_write_firmware(dst_path: str, data: bytes, expected_sha256: str) -> None:
     actual = _sha256_hex(data)
     if actual != expected_sha256:
         raise ValueError("拒绝写入未通过校验的固件（got=%s, expected=%s）" % (actual[:12], expected_sha256[:12]))
     dst_dir = os.path.dirname(dst_path)
     os.makedirs(dst_dir, exist_ok=True)
-    tmp_path = "%s.fetching.%d.%d" % (dst_path, os.getpid(), threading.get_ident())
+    fd, tmp_path = tempfile.mkstemp(dir=dst_dir, prefix=".firmware-")
     try:
-        with open(tmp_path, "wb") as fh:
+        with os.fdopen(fd, "wb") as fh:
             fh.write(data)
-            fh.flush()
-        if os.path.exists(dst_path):
+        try:
+            os.replace(tmp_path, dst_path)
+        except PermissionError:
+            # 仅 Windows 的只读文件需要临时清除只读属性。POSIX 替换不需要
+            # 修改旧文件权限，直接 chmod 还会跟随符号链接修改原件。
+            if os.name != "nt":
+                raise
+            mode = os.lstat(dst_path).st_mode
+            if not stat.S_ISREG(mode) or mode & stat.S_IWRITE:
+                raise
+            os.chmod(dst_path, mode | stat.S_IWRITE)
             try:
-                os.chmod(dst_path, stat.S_IWRITE)
+                os.replace(tmp_path, dst_path)
             except OSError:
-                pass
-        os.replace(tmp_path, dst_path)
+                os.chmod(dst_path, mode)
+                raise
     finally:
-        if os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
+        try:
+            os.remove(tmp_path)
+        except FileNotFoundError:
+            pass
 
 
 def fetch_one(
@@ -989,7 +1003,7 @@ def fetch_one(
                     payload, member = _extract_matching_payload(
                         dl_path, orig_name, expected_sha, expected_fn, tmp_dir, depth=0
                     )
-                    _atomic_write_firmware(dst_path, payload, expected_sha)
+                    atomic_write_firmware(dst_path, payload, expected_sha)
                     return {
                         "ok": True,
                         "device": device_id,
@@ -1020,7 +1034,7 @@ def fetch_one(
                         payload, member = _extract_matching_payload(
                             dl_path, orig_name, expected_sha, expected_fn, tmp_dir, depth=0
                         )
-                        _atomic_write_firmware(dst_path, payload, expected_sha)
+                        atomic_write_firmware(dst_path, payload, expected_sha)
                         return {
                             "ok": True,
                             "device": device_id,

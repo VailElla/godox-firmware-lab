@@ -11,7 +11,7 @@
 ### `GET /api/health`
 
 ```json
-{"ok": true, "version": "1.0.0", "python": "3.12.10", "devices": 3}
+{"ok": true, "version": "9.1.2-r3", "python": "3.12.13", "devices": 125}
 ```
 
 ### `GET /api/devices`
@@ -101,7 +101,11 @@ sha256 与原厂不符（HTTP 400）：
 | `key` | 同 validate 的文本（十六进制 / 十进制 / 口令） |
 | `devices` | 要生成的设备 id 数组，至少 1 个 |
 | `verify` | 是否执行离线验证（Unicorn 调用级 + 静态检查），默认 `true` |
-| `container` | 是否额外打包 G3 V2.0 容器格式备用件（`*_container.bin`），默认 `false` |
+| `container` | 是否额外打包 G3 V2.0 备用容器，默认 `false`。仅对 G3 裸 `.bin` 生效，已含容器的镜像及 G1 `.fri`、G2 `.dfu` 保留原格式 |
+| `options` | 按所选设备 ID 分组的 JSON 对象。每个值也是对象，例如 `{"x3pros":{"min_power":"stock"}}`。参数错误返回 HTTP 400 |
+| `auto_fetch` | 缺少原版文件时是否自动拉取，默认 `true` |
+
+选择离线验证后，校验失败或没有校验结果都会中止导出。备用容器和主文件保留相同的选项标识与 AR 指纹。
 
 成功（HTTP 200）：
 
@@ -110,6 +114,7 @@ sha256 与原厂不符（HTTP 400）：
   "ok": true,
   "build": {
     "id": "20261107-214500_D798",
+    "studio_version": "9.1.2-r3",
     "created": "2026-11-07T21:45:00+08:00",
     "key": {"hex": "0xD798", "decimal": 55192, "sync1": "0xD7", "sync0": "0x98"},
     "verify": true,
@@ -165,6 +170,10 @@ sha256 与原厂不符（HTTP 400）：
 
 把该次生成的所有文件打包成 zip 下载。
 
+### `GET /api/x3-usb/list` 与 `GET /api/x3-usb/download/{model}`
+
+列表中的 `available` 表示已有 USB 引闪固件缓存。即使为 `false`，仍可请求 `download` 地址。首次下载时，服务器校验原版文件的 SHA-256，生成完整固件后返回 200。并发请求复用同一份成品。原版文件校验不符时返回 400，型号不支持或原版文件和缓存均缺失时返回 404。缓存会核对补丁内容和还原后的原版 SHA-256。有效缓存无需原版文件，损坏的缓存视为缺失，有原版文件时自动重新生成。
+
 ## 5. 静态资源
 
 | 路径 | 内容 |
@@ -177,5 +186,5 @@ sha256 与原厂不符（HTTP 400）：
 
 - `build id` 只允许 `[0-9A-Za-z_.-]`，文件名只允许 basename，禁止 `..` 穿越。
 - 原厂固件只保存在各设备目录的 `firmware/` 下（`.gitignore` 已忽略）。
-- 生成物只保存在 `studio/builds/`（`.gitignore` 已忽略）。
+- 源码运行时，批量生成物保存在 `studio/builds/`，X3 USB 引闪固件缓存保存在 `keypatch/out/usb_trigger/`。两处均由 Git 忽略。
 - 后端不持久化密钥；密钥只出现在本次生成目录的 `manifest.json` 与文件名中（本机）。

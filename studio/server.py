@@ -13,12 +13,12 @@ API 契约见同目录 API.md。
 from __future__ import annotations
 
 import argparse
-import inspect
 import json
 import os
 import shutil
 import stat
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -28,7 +28,6 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-VERSION = "9.1.2"
 MAX_BODY = 32 * 1024 * 1024      # 32 MB 请求体上限
 MAX_UPLOAD = 16 * 1024 * 1024    # 16 MB 固件上传上限
 
@@ -54,6 +53,8 @@ import antireplay  # noqa: E402  (keypatch/antireplay.py)
 import common  # noqa: E402  (keypatch/common.py)
 import devices as dev_registry  # noqa: E402  (keypatch/devices/__init__.py)
 import fw_fetcher  # noqa: E402  (studio/fw_fetcher.py)
+
+VERSION = common.TOOL_VERSION
 
 try:  # container.py 由 keypatch 提供；缺失时容器功能自动隐藏
     import container as g3_container  # noqa: E402
@@ -99,15 +100,6 @@ def _key_obj(key: int) -> dict:
     }
 
 
-def _append_ar_tag(fname: str, ar_secret: str) -> str:
-    sec_meta = antireplay.classify_ar_secret(ar_secret)
-    fp = sec_meta.get("fingerprint") or ""
-    if not fp:
-        return fname
-    stem, ext = os.path.splitext(fname)
-    return "%s_s%s%s" % (stem, fp, ext or ".bin")
-
-
 def _suggest_key(bad: int | None) -> int:
     if isinstance(bad, int) and 0 <= bad <= 0xFFFF:
         for delta in range(1, 8192):
@@ -147,12 +139,12 @@ def _load_device(device_id: str):
     return dev_registry.load(device_id)
 
 
-_SHA256_CACHE: dict[str, tuple[int, int, str]] = {}
+_SHA256_CACHE: dict[str, tuple[tuple[int, ...], str]] = {}
 _SHA256_CACHE_LOCK = threading.Lock()
 
 
 def _cached_file_sha256(abs_path: str) -> tuple[bool, int | None, str | None]:
-    """基于 (mtime_ns, size) 的轻量缓存，避免每次 /api/devices 重复读取与哈希 122 份固件。"""
+    """按文件身份与修改时间缓存，避免每次 /api/devices 重复读取和哈希固件。"""
     if not abs_path:
         return False, None, None
     try:
@@ -161,19 +153,19 @@ def _cached_file_sha256(abs_path: str) -> tuple[bool, int | None, str | None]:
         return False, None, None
     if not stat.S_ISREG(st.st_mode):
         return False, None, None
-    mtime_ns = getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))
+    signature = fw_fetcher.file_cache_signature(st)
     size = st.st_size
     with _SHA256_CACHE_LOCK:
         hit = _SHA256_CACHE.get(abs_path)
-        if hit and hit[0] == mtime_ns and hit[1] == size:
-            return True, size, hit[2]
+        if hit and hit[0] == signature:
+            return True, size, hit[1]
     try:
         raw = common.read_file(abs_path)
         digest = _sha256(raw)
     except OSError:
         return False, None, None
     with _SHA256_CACHE_LOCK:
-        _SHA256_CACHE[abs_path] = (mtime_ns, size, digest)
+        _SHA256_CACHE[abs_path] = (signature, digest)
     return True, size, digest
 
 
@@ -616,17 +608,50 @@ def _build_zip(build_dir: str, build_id: str) -> str:
     return zip_path
 
 
-def _call_with_options(fn, *args, dev_options=None):
-    """兼容调用 mod.apply / mod.verify：仅当调用方传入 options 且函数支持时透传。"""
-    if isinstance(dev_options, dict) and dev_options:
-        try:
-            params = inspect.signature(fn).parameters
-            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-            if "options" in params or has_varkw:
-                return fn(*args, options=dev_options)
-        except (TypeError, ValueError):
-            pass
-    return fn(*args)
+def _apply_patch(mod, src: bytes, key: int, options: dict | None, ar_secret: str):
+    """批量导出与内存直刷共用同一次选项校验，不以默认值重试失败的构建。"""
+    info = mod.DEVICE
+    try:
+        norm = common.normalize_options(info, options)
+        with antireplay.ar_secret_context(ar_secret):
+            patched, log = common.call_with_options(mod.apply, src, key, options=norm or None)
+        common.validate_patch_output(info, src, patched)
+    except (common.PatchError, ValueError) as exc:
+        raise ApiError(str(exc)) from exc
+    return patched, log, norm
+
+
+def _select_flash_target(devices, usb_id: str, protocol: str):
+    """仅在未指定目标且无同协议设备时允许上层构造虚拟设备。"""
+    if usb_id:
+        target = next((d for d in devices if d.id == usb_id), None)
+        if target is None:
+            raise ApiError("未检测到指定的 USB 设备，请重新扫描并选择目标设备")
+        return target
+    matched = [d for d in devices if d.protocol == protocol]
+    if len(matched) > 1:
+        raise ApiError(f"当前同时连接了 {len(matched)} 台 {protocol} USB 设备，请明确选定目标设备", status=409)
+    return matched[0] if matched else None
+
+
+def _validate_flash_flags(body: dict) -> None:
+    # 字符串 "false" 在 Python 中为真，不能把它当作用户已确认型号或已开启强制刷写。
+    for name in ("force", "user_confirmed_model", "verify", "dry_run"):
+        if name in body and not isinstance(body[name], bool):
+            raise ApiError(f"{name} 必须是 JSON 布尔值")
+
+
+def _validate_unified_config(cfg: dict) -> None:
+    for name in ("power_ext", "anti_replay", "touch_ui", "led_suite", "usb_trigger"):
+        if name in cfg and not isinstance(cfg[name], bool):
+            raise ApiError(f"unified_config.{name} 必须是 JSON 布尔值")
+    for name, allowed in (
+        ("min_power", ("stock", "512", "1024", "2048", "4096", "8192")),
+        ("max_power", ("stock", "1.1", "1.3")),
+        ("tx_id", ("0", "1", "2", "3")),
+    ):
+        if name in cfg and str(cfg[name]).strip().lower() not in allowed:
+            raise ApiError(f"unified_config.{name} 取值非法，可选值为 {', '.join(allowed)}")
 
 
 def api_generate(payload: dict, builds_dir: str) -> dict:
@@ -636,6 +661,8 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
     device_ids = payload.get("devices") or []
     if not isinstance(device_ids, list) or not device_ids:
         raise ApiError("请至少选择一台设备")
+    if any(not isinstance(d, str) for d in device_ids):
+        raise ApiError("devices 必须是设备 ID 字符串列表")
     do_verify = bool(payload.get("verify", True))
     want_container = bool(payload.get("container", False))
     raw_auto_fetch = payload.get("auto_fetch", True)
@@ -643,6 +670,9 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
     options_map = payload.get("options")
     if options_map is not None and not isinstance(options_map, dict):
         raise ApiError("options 必须是 JSON 对象（按 device_id 分组）")
+    for device_id, opts in (options_map or {}).items():
+        if not isinstance(opts, dict) or device_id not in device_ids:
+            raise ApiError("options 中的 %s 必须对应所选设备并使用 JSON 对象" % device_id)
     if want_container and g3_container is None:
         raise ApiError("容器模块不可用（keypatch/container.py 缺失）")
 
@@ -702,66 +732,40 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
                 expected = info.get("sha256")
                 if expected and _sha256(src) != expected:
                     raise ApiError("%s 的原厂固件 sha256 不匹配，拒绝打补丁" % device_id)
-                dev_opts = (options_map or {}).get(device_id) if isinstance(options_map, dict) else None
-                try:
-                    with antireplay.ar_secret_context(ar_secret):
-                        patched, patch_log = _call_with_options(mod.apply, src, key, dev_options=dev_opts)
-                except (common.PatchError, ValueError) as exc:
-                    raise ApiError(str(exc), status=400)
-                out_size = info.get("out_size", len(src))
-                if len(patched) != out_size:
-                    raise ApiError("%s 输出固件长度 %d 与期望 %d 不符（原厂 %d）"
-                                   % (device_id, len(patched), out_size, len(src)))
-                tpl = info.get("out_name", "%s_key{key:04X}.bin" % device_id)
-                if hasattr(common, "format_out_name") and hasattr(common, "normalize_options"):
-                    try:
-                        norm_opts = common.normalize_options(info, dev_opts)
-                        fname = common.format_out_name(tpl, key, info, norm_opts)
-                    except (common.PatchError, ValueError):
-                        fname = tpl.format(key=key)
-                else:
-                    fname = tpl.format(key=key)
-                fname = os.path.basename(_append_ar_tag(fname, ar_secret))
-                dst_path = os.path.join(build_dir, fname)
-                common.write_file(dst_path, patched)
-
+                patched, patch_log, norm_opts = _apply_patch(
+                    mod, src, key, (options_map or {}).get(device_id), ar_secret
+                )
+                fname, cname = common.format_output_names(info, key, norm_opts, ar_security["fingerprint"])
                 extra_files = []
                 verify_results = []
                 warnings = []
-                if want_container and info.get("container_builtin"):
-                    # 该设备原厂固件本身就是 G3 V2.0 容器（如 X2T-C）：apply() 已就地
-                    # 重算 MD5，再包一层会把容器 footer 当 payload 刷进 Flash，必须跳过。
-                    warnings.append("固件本身即 G3 V2.0 容器，已内嵌容器信息（无需再打包容器）")
-                elif want_container:
-                    cname = info.get("container_name") or (
-                        (fname[:-4] if fname.lower().endswith(".bin") else fname) + "_container.bin")
-                    cname = os.path.basename(_append_ar_tag(cname.format(key=key), ar_secret))
-                    cdata = g3_container.build(patched, cname)
-                    common.write_file(os.path.join(build_dir, cname), cdata)
-                    extra_files.append(cname)
-
                 if do_verify:
                     verifier = getattr(mod, "verify", None)
                     if verifier is None:
-                        warnings.append("设备模块未提供 verify()，跳过离线验证")
-                    else:
-                        try:
-                            with antireplay.ar_secret_context(ar_secret):
-                                verify_results = _normalize_verify(
-                                    _call_with_options(verifier, patched, key, dev_options=dev_opts)
-                                )
-                        except Exception as exc:  # noqa: BLE001
-                            verify_results = [{"ok": False, "msg": "验证执行失败: %s" % exc}]
-                        if verify_results and not all(v["ok"] for v in verify_results):
-                            first_bad = next((v.get("msg") for v in verify_results if not v.get("ok") and v.get("msg")), "")
-                            err_msg = (
-                                "%s 离线验证失败，已中止导出（%s）" % (device_id, first_bad)
-                                if first_bad else
-                                "%s 离线验证失败，已中止导出" % device_id
+                        raise ApiError("%s 未提供 verify()，已中止导出" % device_id)
+                    try:
+                        with antireplay.ar_secret_context(ar_secret):
+                            verify_results = _normalize_verify(
+                                common.call_with_options(verifier, patched, key, options=norm_opts or None)
                             )
-                            raise ApiError(err_msg, device=device_id, verify=verify_results)
-                    if not verify_results and not warnings:
-                        warnings.append("未产生验证结果")
+                    except Exception as exc:  # noqa: BLE001
+                        verify_results = [{"ok": False, "msg": "验证执行失败: %s" % exc}]
+                    if not verify_results or not all(v["ok"] for v in verify_results):
+                        first_bad = next((v.get("msg") for v in verify_results if not v.get("ok") and v.get("msg")), "")
+                        err_msg = (
+                            "%s 离线验证失败，已中止导出（%s）" % (device_id, first_bad)
+                            if first_bad else
+                            "%s 离线验证失败，已中止导出" % device_id
+                        )
+                        raise ApiError(err_msg, device=device_id, verify=verify_results)
+
+                common.write_file(os.path.join(build_dir, fname), patched)
+                if want_container and cname is None:
+                    warnings.append("仅 G3 裸 .bin 固件需要备用容器，已保留原格式")
+                elif want_container:
+                    cdata = g3_container.build(patched, cname)
+                    common.write_file(os.path.join(build_dir, cname), cdata)
+                    extra_files.append(cname)
 
                 files.append({
                     "device": device_id,
@@ -784,6 +788,7 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
         created = datetime.now().astimezone().isoformat(timespec="seconds")
         manifest = {
             "id": build_id,
+            "studio_version": VERSION,
             "created": created,
             "key": _key_obj(key),
             "ar_security": ar_security,
@@ -893,23 +898,9 @@ def api_upload(device_id: str, body: bytes, filename: str = "") -> dict:
     dst = _resolve(info.get("image", ""))
     if not dst:
         raise ApiError("设备模块未声明 image 路径")
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    tmp = dst + ".uploading"
     try:
-        with open(tmp, "wb") as fh:
-            fh.write(body)
-        # 原厂固件在磁盘上可能是只读属性（-ar---），Windows 下会导致 os.replace 失败
-        if os.path.exists(dst):
-            try:
-                os.chmod(dst, stat.S_IWRITE)
-            except OSError:
-                pass
-        os.replace(tmp, dst)
+        fw_fetcher.atomic_write_firmware(dst, body, expected or actual)
     except OSError as exc:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
         raise ApiError("写入固件失败: %s" % exc, status=500)
     return {
         "ok": True,
@@ -958,6 +949,43 @@ def _is_loopback_origin(raw_url: str) -> bool:
         return False
     host = (parsed.hostname or "").strip().lower()
     return host in _LOOPBACK_HOSTS
+
+
+_X3_USB_BUILD_LOCK = threading.Lock()
+
+
+def _read_x3_usb_cache(model: str, path: str) -> bytes | None:
+    import x3_usb_trigger
+
+    try:
+        data = common.read_file(path)
+    except FileNotFoundError:
+        return None
+    expected = _load_device(model).DEVICE.get("sha256")
+    return data if x3_usb_trigger.valid_usb_image(data, model, expected) else None
+
+
+def _x3_usb_image(model: str, src_path: str, dst_path: str) -> bytes:
+    """已有成品可独立下载。首次生成时校验实际读入的原版字节，完整写入后才发布。"""
+    import x3_usb_trigger
+
+    with _X3_USB_BUILD_LOCK:
+        cached = _read_x3_usb_cache(model, dst_path)
+        if cached is not None:
+            return cached
+        if not os.path.isfile(src_path):
+            raise ApiError(f"缺少 {model} 原版固件，请先在首页拉取", status=404)
+        src = common.read_file(src_path)
+        if _sha256(src) != _load_device(model).DEVICE.get("sha256"):
+            raise ApiError(f"{model} 原版固件 SHA-256 不匹配，请重新拉取")
+        patched, _ = x3_usb_trigger.apply_patch(src, model)
+        out_dir = os.path.dirname(dst_path)
+        os.makedirs(out_dir, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
+            staged = os.path.join(tmp, os.path.basename(dst_path))
+            common.write_file(staged, patched)
+            os.replace(staged, dst_path)
+        return patched
 
 
 # --------------------------------------------------------------------------- #
@@ -1173,6 +1201,12 @@ class Handler(BaseHTTPRequestHandler):
         mgr = self.server.get_flasher_manager()  # type: ignore[attr-defined]
         builds_dir = self.server.builds_dir  # type: ignore[attr-defined]
 
+        def scan_for_flash():
+            try:
+                return mgr.list_devices(probe_g3=True, force_probe=True, allow_cached=False)
+            except RuntimeError as exc:
+                raise ApiError(str(exc), status=409) from exc
+
         if method == "GET" and path == "/api/flasher/devices":
             probe_q = (query.get("probe") or ["1"])[0]
             probe_g3 = probe_q not in ("0", "false", "False")
@@ -1181,6 +1215,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({
                 "ok": True,
                 "devices": [d.to_dict() for d in devs],
+                "scan_warnings": mgr.scan_warnings,
             })
             return
 
@@ -1218,6 +1253,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "busy": busy,
                 "devices": enriched,
+                "scan_warnings": mgr.scan_warnings,
             })
             return
 
@@ -1297,10 +1333,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError("固件缓存已过期，请重新载入固件", status=404)
             if fw.protocol != "G3":
                 raise ApiError(f"仅 G3 固件支持封装 V2.0 容器（当前为 {fw.protocol}）")
-            embed_name = (body.get("embed_name") or fw.filename or "firmware.bin").strip()
+            if not fw.valid:
+                raise ApiError("固件校验失败：" + "；".join(fw.errors))
+            embed_name = (body.get("embed_name") or fw.g3_container_name or fw.filename or "firmware.bin").strip()
             if not embed_name:
                 raise ApiError("容器内嵌文件名不能为空")
-            packed = pack_g3_v2_container(fw.payload, embed_name)
+            try:
+                packed = pack_g3_v2_container(fw.payload, embed_name)
+            except ValueError as exc:
+                raise ApiError(str(exc)) from exc
             dl_name = os.path.splitext(os.path.basename(embed_name))[0] + "_v2_container.bin"
             self._send_bytes(packed, "application/octet-stream", 200, dl_name)
             return
@@ -1316,29 +1357,29 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError("固件缓存已过期，请重新载入固件", status=404)
             elif build_id and filename:
                 full, fname = api_build_file(builds_dir, build_id, filename)
-                fw = inspect_firmware(full, filename=fname)
+                try:
+                    fw = inspect_firmware(full, filename=fname)
+                except ValueError as exc:
+                    raise ApiError(f"固件解析失败: {exc}") from exc
             else:
                 raise ApiError("缺少固件标识（token 或 build_id + filename）")
 
-            verify = bool(body.get("verify", False))
-            force = bool(body.get("force", False))
-            dry_run = bool(body.get("dry_run", False))
+            _validate_flash_flags(body)
+            verify = body.get("verify", False)
+            force = body.get("force", False)
+            dry_run = body.get("dry_run", False)
             usb_dev_id = (body.get("usb_device_id") or "").strip()
             expected_hw_key = (body.get("expected_hardware_key") or "").strip()
-            user_confirmed = bool(body.get("user_confirmed_model", False))
+            user_confirmed = body.get("user_confirmed_model", False)
 
             if dry_run:
                 devs = self.server.get_remembered_flasher_devices()  # type: ignore[attr-defined]
             else:
                 # 实机刷写前强制实时重新探测 USB（禁用陈旧缓存，杜绝换线错刷与 V2.0 误降级）
-                devs = mgr.list_devices(probe_g3=True, force_probe=True)
+                devs = scan_for_flash()
                 self.server.remember_flasher_devices(devs)  # type: ignore[attr-defined]
 
-            target_dev = next((d for d in devs if d.id == usb_dev_id), None) if usb_dev_id else None
-            if target_dev is None and not usb_dev_id:
-                matched = [d for d in devs if d.protocol == fw.protocol]
-                if len(matched) == 1:
-                    target_dev = matched[0]
+            target_dev = _select_flash_target(devs, usb_dev_id, fw.protocol)
             if target_dev is None:
                 if dry_run:
                     target_dev = DeviceInfo(
@@ -1397,15 +1438,21 @@ class Handler(BaseHTTPRequestHandler):
             if mode not in ("patch", "stock"):
                 raise ApiError("mode 必须为 patch 或 stock")
 
-            verify = bool(body.get("verify", False))
-            force = bool(body.get("force", False))
-            dry_run = bool(body.get("dry_run", False))
+            _validate_flash_flags(body)
+            verify = body.get("verify", False)
+            force = body.get("force", False)
+            dry_run = body.get("dry_run", False)
             auto_fetch = True if body.get("auto_fetch", True) is None else bool(body.get("auto_fetch", True))
             usb_dev_id = (body.get("usb_device_id") or "").strip()
             expected_hw_key = (body.get("expected_hardware_key") or "").strip()
-            user_confirmed = bool(body.get("user_confirmed_model", False))
-            explicit_opts = body.get("options") if isinstance(body.get("options"), dict) else None
-            unified_cfg = body.get("unified_config") if isinstance(body.get("unified_config"), dict) else None
+            user_confirmed = body.get("user_confirmed_model", False)
+            explicit_opts = body.get("options")
+            unified_cfg = body.get("unified_config")
+            for name, value in (("options", explicit_opts), ("unified_config", unified_cfg)):
+                if value is not None and not isinstance(value, dict):
+                    raise ApiError(f"{name} 必须是 JSON 对象")
+            if unified_cfg:
+                _validate_unified_config(unified_cfg)
             queue_ids = [str(x) for x in (body.get("queue") or []) if x]
             done_ids = [str(x) for x in (body.get("done") or []) if x]
 
@@ -1416,7 +1463,7 @@ class Handler(BaseHTTPRequestHandler):
             if dry_run:
                 devs_now = self.server.get_remembered_flasher_devices()  # type: ignore[attr-defined]
             else:
-                devs_now = mgr.list_devices(probe_g3=True, force_probe=True)
+                devs_now = scan_for_flash()
                 self.server.remember_flasher_devices(devs_now)  # type: ignore[attr-defined]
 
             # 若未显式指定 device_id：仅允许硬件自报唯一核验 (hardware_exact) 或已显式人工确认的 queue_exact
@@ -1494,33 +1541,8 @@ class Handler(BaseHTTPRequestHandler):
                     raw_ar_sec = unified_cfg.get("ar_secret")
                 ar_secret = antireplay.normalize_ar_secret(raw_ar_sec)
                 ar_security = antireplay.classify_ar_secret(ar_secret)
-                try:
-                    with antireplay.ar_secret_context(ar_secret):
-                        patched, _patch_log = _call_with_options(mod.apply, src, key_val, dev_options=dev_opts)
-                except (common.PatchError, ValueError) as exc:
-                    raise ApiError(str(exc), status=400)
-                # 断言必须对齐该机型的声明输出长度 out_size，而不是原厂长度：
-                # 多数机型是原位补丁（out_size == len(src)），但 AD100ProII 的 apply 会
-                # 把镜像扩容（357004 -> 368640）写入追加段。此前这里写死 len(src)，
-                # 导致 AD100ProII 走直刷恒报「补丁异常改变了镜像长度」。
-                # /api/generate 用的是 out_size，两条路径必须一致。
-                out_size = info.get("out_size", len(src))
-                if len(patched) != out_size:
-                    raise ApiError(
-                        f"{device_id} 补丁异常改变了镜像长度（原厂 {len(src)} -> 实际 {len(patched)}，"
-                        f"期望 {out_size}）"
-                    )
-                out_bytes = patched
-                tpl = info.get("out_name", "%s_key{key:04X}.bin" % device_id)
-                if hasattr(common, "format_out_name") and hasattr(common, "normalize_options"):
-                    try:
-                        norm_opts = common.normalize_options(info, dev_opts)
-                        fname = common.format_out_name(tpl, key_val, info, norm_opts)
-                    except (common.PatchError, ValueError):
-                        fname = tpl.format(key=key_val)
-                else:
-                    fname = tpl.format(key=key_val)
-                fname = os.path.basename(_append_ar_tag(fname, ar_secret))
+                out_bytes, _, norm_opts = _apply_patch(mod, src, key_val, dev_opts, ar_secret)
+                fname, _ = common.format_output_names(info, key_val, norm_opts, ar_security["fingerprint"])
                 key_meta = _key_obj(key_val)
 
             fw = inspect_firmware(out_bytes, filename=fname)
@@ -1530,17 +1552,7 @@ class Handler(BaseHTTPRequestHandler):
             # 同步缓存一份 token 以便用户刷完需要打包 V2.0 容器或复刷
             token = self.server.store_flasher_firmware(fw, f"direct:{device_id}:{mode}")  # type: ignore[attr-defined]
 
-            target_dev = next((d for d in devs_now if d.id == usb_dev_id), None) if usb_dev_id else None
-            if target_dev is None and not usb_dev_id:
-                matched = [d for d in devs_now if d.protocol == fw.protocol]
-                if len(matched) == 1:
-                    target_dev = matched[0]
-                elif len(matched) > 1 and not dry_run:
-                    raise ApiError(
-                        f"当前同时连接了 {len(matched)} 台 {fw.protocol} USB 设备，请在左侧明确选定目标设备防误刷！",
-                        status=409,
-                    )
-
+            target_dev = _select_flash_target(devs_now, usb_dev_id, fw.protocol)
             if target_dev is None:
                 if dry_run:
                     target_dev = DeviceInfo(
@@ -1779,14 +1791,14 @@ class Handler(BaseHTTPRequestHandler):
                 stem = os.path.splitext(os.path.basename(spec.fw_relpath))[0]
                 fname = f"{stem}_usb_trigger.bin"
                 fpath = os.path.join(out_dir, fname)
-                present, size, digest = _cached_file_sha256(fpath)
+                cached = _read_x3_usb_cache(m, fpath)
                 items.append({
                     "model": m,
                     "label": m.upper().replace("X3", "X3-"),
                     "filename": fname,
-                    "available": present,
-                    "size": size or 0,
-                    "sha256": digest or "",
+                    "available": cached is not None,
+                    "size": len(cached) if cached else 0,
+                    "sha256": _sha256(cached) if cached else "",
                     "download": f"/api/x3-usb/download/{quote(m)}",
                 })
             self._send_json({
@@ -1805,15 +1817,7 @@ class Handler(BaseHTTPRequestHandler):
             stem = os.path.splitext(os.path.basename(spec.fw_relpath))[0]
             fname = f"{stem}_usb_trigger.bin"
             fpath = os.path.join(out_dir, fname)
-            if not os.path.isfile(fpath):
-                src_path = _resolve(spec.fw_relpath)
-                if not os.path.isfile(src_path):
-                    raise ApiError(f"缺少 {model} 原厂固件，请先在首页拉取", status=404)
-                os.makedirs(out_dir, exist_ok=True)
-                patched_bytes, _ = _x3usb.apply_patch(common.read_file(src_path), model)
-                common.write_file(fpath, patched_bytes)
-            with open(fpath, "rb") as fh:
-                data = fh.read()
+            data = _x3_usb_image(model, _resolve(spec.fw_relpath), fpath)
             self._send_bytes(data, "application/octet-stream", 200, fname)
             return
         if path == "/api/builds":
@@ -2141,7 +2145,7 @@ def main(argv=None) -> int:
     devices = _device_rows()
     ready = sum(1 for d in devices if d["firmware"]["matches"])
     print("=" * 62)
-    print("  神牛密钥工坊 / Godox Key Studio  v9.1.2")
+    print("  密钥工坊 / Godox Key Studio  v" + VERSION)
     print("=" * 62)
     print("  地址     : %s" % url)
     print("  设备     : %d 台（原厂固件就绪 %d 台）" % (len(devices), ready))

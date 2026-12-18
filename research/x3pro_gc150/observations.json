@@ -1,0 +1,23 @@
+{
+  "scope": "Selected fields and aggregates only. No raw RF capture.",
+  "query": "f0b60100d8",
+  "b9": {"version_code": 2, "enable": 7, "brand_mask": 15},
+  "realtime": [
+    {"request": "f0b106400a01052e0132", "ack": "f0b1", "ba_payload_prefix": "ff400a01052e"},
+    {"request": "f0b106400a0105410170", "ack": "f0b1", "ba_payload_prefix": "ff400a010541"}
+  ],
+  "connected_scan": {"callbacks": 229, "recognized_inkee": 0, "lamp_changed": false},
+  "delayed": {
+    "initial_seq": 4,
+    "reads": [
+      {"seq": 7, "playing": true},
+      {"seq": 9, "playing": true},
+      {"seq": 10, "playing": false}
+    ],
+    "system_connected_at_s": [2, 7, 11, 13, 18, 20, 25],
+    "first_25s": {"callbacks": 327, "recognized_inkee": 0},
+    "reported_change": false,
+    "continuous_visual_observation": false,
+    "restored": {"tl_state": 0, "preset_id": 0, "total_steps": 2}
+  }
+}

@@ -1,0 +1,507 @@
+"""Touch, encoder, settings and TX integration checks for the single-group page.
+
+Execute the built image and capture the command bytes before the physical
+radio FIFO. These tests never open a USB device or fire a real flash.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from unicorn import UC_HOOK_CODE
+from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_ARM_REG_SP
+
+from lvgl import (
+    DIAL,
+    ENTRY,
+    FOCUS,
+    GROUPS,
+    MASK,
+    PALETTE,
+    POPUP,
+    RADIO_GROUPS,
+    STATE,
+    TX_UI,
+    Display,
+    check,
+)
+import settings
+
+BACK, MODE, ZOOM, LED, PERCENT, PROP, CCT, MINUS, VALUE, PLUS = range(10)
+ZOOMS = (0, 24, 28, 35, 50, 70, 80, 105, 135, 200)
+DETAIL = 0x2001FE00
+LENS = 0x200004BB
+RADIO_FIFO = 0x2000040B
+MODELING = (0xD1, 0xD3, 0xD6, 0xD8)
+EXTRAS = (*MODELING, 0xB2)
+
+
+def address(name):
+    return (RADIO_GROUPS.index(name) + 10) & 15
+
+
+def command(name, key, value):
+    return bytes((0xA9, address(name), key, value))
+
+
+def extras(frames):
+    return [f for f in frames if len(f) == 4 and f[2] in EXTRAS]
+
+
+def snapshot(d, output, name):
+    from PIL import Image
+
+    image = d.save_png()
+    if output is not None:
+        output.mkdir(parents=True, exist_ok=True)
+        image.save(output / name)
+    with Image.open(Path(__file__).with_name(name)) as expected:
+        check(
+            expected.size == image.size and expected.convert("RGB").tobytes() == image.tobytes(),
+            "LCD example changed: " + name,
+        )
+
+
+class Controller(Display):
+    def __init__(self, image):
+        super().__init__(image)
+        self.frames = []
+        self.controls = []
+        self.u.mem_write(0x200003E1, b"\x14")
+        self.u.mem_write(0x200003ED, b"\3")
+        self.u.mem_write(0x20000078, b"\4")
+        self.u.mem_write(LENS - 1, b"\x03\x32")  # Sony body with a 50 mm lens.
+        self.u.hook_add(UC_HOOK_CODE, self.capture, begin=0x080231DC, end=0x080231DC)
+        self.u.hook_add(UC_HOOK_CODE, self.test_fifo, begin=0x080232E8, end=0x080232E8)
+
+    def capture(self, u, *_):
+        self.frames.append(bytes(u.mem_read(RADIO_FIFO, 4)))
+
+    def test_fifo(self, u, *_):
+        self.frames.append(bytes(u.mem_read(RADIO_FIFO, 2)))
+        u.reg_write(UC_ARM_REG_PC, u.reg_read(UC_ARM_REG_LR))
+
+    def run_tx(self, source="poll"):
+        check(not self.frames, "UI callback touched the radio")
+        if source == "test":
+            self.call(0x08022A9C, end=0x08022AD0)
+            check(self.frames and self.frames[-1] == b"\xd5\x09", "Missing TEST trigger")
+        else:
+            self.call(0x08010EFC if source == "shoe" else 0x0801BF14)
+            check(self.u.reg_read(UC_ARM_REG_SP) == 0x2001F478, "TX stack imbalance")
+        check(self.u.reg_read(UC_ARM_REG_PRIMASK) == 0, "Left interrupts masked")
+        result = self.frames[:]
+        self.frames.clear()
+        return result
+
+    def drain(self):
+        frames = []
+        for _ in range(18):
+            row = self.run_tx()
+            if not row:
+                return frames
+            frames.extend(row)
+        raise AssertionError("Idle radio did not settle")
+
+    def named(self, name):
+        mask = self.rd(MASK, 2)
+        index = RADIO_GROUPS.index(name)
+        check(mask & (1 << index), "Missing group " + name)
+        return self.show((mask & ((1 << index) - 1)).bit_count() + 1)
+
+    def detail(self, name, x=160, *, second=False):
+        j, y = self.named(name)
+        if second:
+            self.scroll(self.offset() - 71)
+            j, y = j + 1, y + 71
+        self.origin = self.offset(), self.rd(TX_UI + 4 + 4 * j)
+        self.press(x, y)
+        panel = self.rd(POPUP)
+        check(panel and self.call(0x0803D9B2, panel) == 11, "No detail page for " + name)
+        self.controls = [self.call(0x0803D98C, panel, i) for i in range(10)]
+        check(self.label(BACK).strip() == name, "Details opened for a different group")
+        check(self.rd(DIAL, 1) == 0xFF, "Native encoder not suspended")
+        self.min_free = min(self.min_free, self.heap()[0])
+
+    def label(self, key):
+        return self.text(self.controls[key])
+
+    def key(self, key):
+        self.tap(self.controls[key])
+
+    def back(self):
+        self.key(BACK)
+        self.snap()
+        check(not self.rd(POPUP) and self.rd(DIAL, 1) == 0, "Modal remained active")
+        check(
+            (self.offset(), self.call(0x0803936C, self.rd(FOCUS))) == self.origin,
+            "Lost scroll position or focus after closing detail",
+        )
+
+    def manual(self):
+        if self.label(MODE) == "OFF":
+            self.key(MODE)
+        if self.label(MODE) == "TTL":
+            self.key(MODE)
+        check(self.label(MODE) == "M", "Cannot enable manual mode")
+
+    def expect(self, name, *pairs):
+        got = extras(self.drain())
+        want = [command(name, key, arg) for key, arg in pairs] * 2
+        check(got == want, f"{name} expected {want!r}, got {got!r}")
+
+
+def verify_grid(image):
+    d = Controller(image)
+    buttons = d.open()
+    for key in buttons[3:9]:
+        d.tap(key)
+    # The X3 group colours quantised to the actual 565 panel.
+    colours = (
+        (255, 0, 0),
+        (0, 255, 0),
+        (0, 0, 255),
+        (0, 255, 255),
+        (255, 0, 255),
+        (255, 255, 0),
+        (0, 194, 115),
+        (131, 0, 255),
+        (255, 0, 115),
+    )
+    for mono in (False, True):
+        if mono:
+            d.tap(buttons[PALETTE])
+        frame = d.save_png()
+        for i, b in enumerate(buttons[:9]):
+            x, y, r, bottom = d.rect(b)
+            check((r - x + 1, bottom - y + 1) == (76, 52), "Group hit area shrank")
+            check(
+                frame.getpixel((x + 38, y + 44)) == ((255,) * 3 if mono else colours[i]),
+                "Group colour " + GROUPS[i],
+            )
+    d.close(buttons, save=False)
+    buttons = d.open()
+    check(
+        d.save_png().getpixel((40, 47)) == colours[0] and d.rd(MASK, 2) == 7,
+        "X retained draft palette or groups",
+    )
+    d.tap(buttons[PALETTE])
+    d.close(buttons, save=True)
+    d.snap()
+    d.named("A")
+    check(d.save_png().getpixel((24, 83)) == (255,) * 3, "List did not adopt white stripes")
+    buttons = d.open()
+    check(d.save_png().getpixel((40, 47)) == (255,) * 3, "Group colour option lost")
+    d.tap(buttons[PALETTE])
+    d.close(buttons, save=True)
+    return dict(choices=GROUPS, hit_area=[76, 52], palette_cancel=True, palette_apply=True)
+
+
+def verify_layout(image, output):
+    d = Controller(image)
+    d.select("ABCDEF")
+    d.drain()
+    initial = d.heap()[0]
+    d.detail("D", x=22, second=True)
+    check(
+        [d.label(k) for k in (MODE, VALUE, ZOOM, PERCENT, CCT)]
+        == ["OFF", "OFF", "AUTO", "--%", "-- K"],
+        "Unknown fields or initial mode",
+    )
+    for b in d.controls:
+        x0, y0, x1, y1 = d.rect(b)
+        for x in (x0 + 5, (x0 + x1) // 2, x1 - 5):
+            for y in (y0 + 5, (y0 + y1) // 2, y1 - 5):
+                check(d.hit(x, y) == b, f"Detail key inaccessible at {x},{y}")
+    check(not d.drain(), "Opening the page sent parameters")
+    d.manual()
+    d.drag(155, 30, 66, 30, 5)
+    check(command("D", 0xBC, 130) in d.drain(), "Wrong 1/8192 radio code")
+    d.key(PERCENT)
+    d.drag(75, 30, 118, 30, 3)
+    d.key(CCT)
+    d.key(PLUS)
+    d.key(ZOOM)
+    d.drag(150, 30, 210, 30, 3)
+    check(
+        [d.label(k) for k in (PERCENT, CCT, ZOOM, VALUE)] == ["35%", "4200 K", "105 mm", "105 mm"],
+        "Shared slider",
+    )
+    d.u.mem_write(0x200005D0, b"\1")
+    check(not d.run_tx(), "Busy transceiver used")
+    d.u.mem_write(0x200005D0, b"\0")
+    d.expect("D", (0xD3, 1), (0xD6, 0), (0xD1, 35), (0xD8, 42), (0xB2, 105))
+    d.key(ZOOM)
+    check(d.label(VALUE) == "1/8192", "Secondary field edited flash power")
+    snapshot(d, output, "tx-detail.png")
+    d.back()
+    slot, _ = d.named("D")
+    check(d.hit(24, 42) == d.rd(TX_UI + 0x14 + 4 * slot), "Lamp icon overlaps power minus")
+    snapshot(d, output, "tx-8192.png")
+    for source in ("shoe", "test"):
+        frames = d.run_tx(source)
+        check(command("D", 0xBC, 130) in frames, "Remote power lost in " + source)
+        if source == "shoe":
+            check(frames[-1] == command("D", 0xB2, 105), "Broadcast zoom clobbered manual zoom")
+    auto = extras(d.drain())
+    check(set(auto) == {command(c, 0xB2, 50) for c in "ABC"}, "Other groups did not follow lens")
+    d.u.mem_write(LENS, b"\x50")
+    auto = extras(d.drain())
+    check(
+        set(auto) == {command(c, 0xB2, 80) for c in "ABC"},
+        "Unexpected manual or off group in auto zoom",
+    )
+    d.detail("E")
+    check([d.label(k) for k in (PERCENT, CCT, ZOOM)] == ["--%", "-- K", "AUTO"], "D leaked into E")
+    d.back()
+    free = []
+    for x in [160, 22] * 4:
+        d.detail("D", x)
+        check(
+            [d.label(k) for k in (VALUE, PERCENT, CCT, ZOOM)]
+            == ["1/8192", "35%", "4200 K", "105 mm"],
+            "Detail state lost",
+        )
+        d.back()
+        free.append(d.heap()[0])
+    check(
+        max(free[1:]) - min(free[1:]) <= 80 and free[-1] >= initial - 1000,
+        f"Detail heap leak {initial} {free}",
+    )
+    d.select("ABCEF")
+    stopped = d.drain()
+    check(
+        command("D", 0xBC, 255) in stopped and extras(stopped) == [command("D", 0xD3, 0)] * 2,
+        "Removal must turn off previously lit lamp",
+    )
+    d.select("ABCDEF")
+    d.drain()
+    d.detail("D")
+    check(
+        [d.label(k) for k in (MODE, PERCENT, CCT, ZOOM)] == ["OFF", "--%", "-- K", "AUTO"],
+        "Stale parameters after re-add",
+    )
+    d.back()
+    return dict(
+        hit_points=90,
+        press_cycles=len(free),
+        min_detail_free=d.min_free,
+        final_free=free[-1],
+        lens_auto=True,
+        delete_lit=True,
+    )
+
+
+def verify_fields(image):
+    """Exercise all lens, FREE and CCT values through the actual touch driver."""
+    d = Controller(image)
+    d.select("A13")
+    d.drain()
+    d.detail("1")
+    d.manual()
+    d.drain()
+    d.key(PERCENT)
+    d.expect("1")
+    for pct in range(10, 101):
+        d.key(PLUS)
+        check(d.label(VALUE) == d.label(PERCENT) == f"{pct}%", f"FREE {pct}")
+        d.expect("1", (0xD3, 1), (0xD6, 0), (0xD1, pct))
+    d.key(PLUS)
+    check(d.label(PERCENT) == "100%", "FREE upper limit")
+    d.drain()
+    d.key(PROP)
+    d.expect("1", (0xD3, 1), (0xD6, 1))
+    d.key(PROP)
+    d.expect("1", (0xD3, 1), (0xD6, 0), (0xD1, 100))
+    d.key(LED)
+    d.expect("1", (0xD3, 0))
+    d.key(LED)
+    d.expect("1", (0xD3, 1), (0xD6, 0), (0xD1, 100))
+    d.drag(130, 140, 74, 140, 4)
+    d.expect("1", (0xD3, 1), (0xD6, 0), (0xD1, 10))
+    d.key(CCT)
+    d.expect("1")
+    d.drag(145, 28, 61, 28, 4)
+    for k in range(28, 61):
+        if k != 28:
+            d.key(PLUS)
+        check(d.label(CCT) == d.label(VALUE) == f"{k * 100} K", f"CCT step {k}")
+        d.expect("1", (0xD8, k))
+    d.key(PLUS)
+    check(d.label(VALUE) == "6000 K", "CCT upper limit")
+    d.drain()
+    d.key(ZOOM)
+    d.expect("1")
+    for n in ZOOMS[1:]:
+        d.key(PLUS)
+        check(d.label(ZOOM) == d.label(VALUE) == f"{n} mm", f"ZOOM {n}")
+        d.expect("1", (0xB2, n))
+    d.key(PLUS)
+    check(d.label(ZOOM) == "200 mm", "Zoom upper limit")
+    d.drain()
+    d.drag(200, 30, 61, 30, 4)
+    check(d.label(ZOOM) == "AUTO", "Missing AUTO detent")
+    d.expect("1", (0xB2, 50))
+    check(d.run_tx("shoe")[-1] == b"\xa9\x50\xb2\x32", "Broadcast not restored after AUTO")
+    d.back()
+    return dict(
+        free_steps=91, cct_steps=33, zoom_mm=["AUTO", *ZOOMS[1:]], prop=True, zoom_restore=True
+    )
+
+
+def verify_power(image):
+    d = Controller(image)
+    d.select("ABCDEF")
+    d.drain()
+    j, y = d.named("D")
+    d.detail("D")
+    d.manual()
+    d.drain()
+    local = bytes(d.u.mem_read(0x2000058C, 4))
+    d.drag(180, 28, 61, 28, 4)
+    check(d.label(VALUE) == "1/8192", "Power slider endpoint")
+    d.drain()
+    for p in range(129, 99, -1):
+        d.key(PLUS)
+        label = f"1/{1 << ((p + 9) // 10)}" + (f"+0.{10 - p % 10}" if p % 10 else "")
+        check(d.label(VALUE) == label, f"Power {p} expected {label} got {d.label(VALUE)}")
+        check(command("D", 0xBC, p) in d.drain(), f"Detail power did not send {p}")
+    d.back()
+    for p in range(101, 131):
+        d.press(69, y)
+        check(command("D", 0xBC, p) in d.drain(), f"List power did not send {p}")
+        check(
+            d.rd(STATE + 0x65 + j, 1) <= 100 and d.rd(STATE + 0x23, 1) <= 100,
+            "Remote value escaped to local tables",
+        )
+        check(bytes(d.u.mem_read(0x2000058C, 4)) == local, "Off-page group changed local output")
+        den = d.rd(TX_UI + 0x54 + j * 28)
+        check(d.text(den) == str(1 << ((p + 9) // 10)), f"Displayed list power {p}")
+    d.press(69, y)
+    check(d.rd(DETAIL + 3 * 6 + 5, 1) == 130, "Exceeded remote limit")
+    d.drag(160, y, 195, y, 4)
+    check(
+        d.rd(DETAIL + 3 * 6 + 5, 1) == 127 and not d.rd(POPUP),
+        "Relative drag jumped to the 1/1024 range",
+    )
+    d.drag(160, y, 118, y, 4)
+    check(
+        d.rd(DETAIL + 3 * 6 + 5, 1) == 130 and not d.rd(POPUP), "Reverse drag did not reach minimum"
+    )
+    d.drain()
+    d.u.mem_write(0x2000009E, b"\1")
+    for p in (127, 123, 120, 117, 113, 110, 107, 103, 100):
+        d.press(294, y)
+        check(command("D", 0xBC, p) in d.drain(), f"Third-stop step {p}")
+    d.u.mem_write(0x2000009E, b"\0")
+    d.u.mem_write(0x20000F24, b"\1")
+    d.detail("D")
+    d.drag(160, 30, 64, 30, 4)
+    check(d.label(VALUE) == "-3.0", "Decimal power at 1/8192")
+    d.key(PLUS)
+    check(d.label(VALUE) == "-2.9", "Decimal power at 1/8192 +0.1")
+    d.back()
+    check(d.text(den) == "-2.9", "List decimal value lost")
+    d.u.mem_write(0x20000F24, b"\0")
+    d.detail("D")
+    d.key(MODE)
+    check(
+        d.label(MODE) == "OFF" and command("D", 0xBC, 255) in d.drain(), "OFF sent projected power"
+    )
+    d.key(MODE)
+    d.drain()
+    check(d.label(MODE) == "TTL" and d.label(VALUE) == "0.0", "TTL compensation initial")
+    d.key(PLUS)
+    check(d.label(VALUE) == "+0.3", f"TTL step {d.label(VALUE)}")
+    check(command("D", 0xBC, 129) not in d.drain(), "Manual code on TTL")
+    d.key(MODE)
+    check(d.label(VALUE) == "1/8192+0.1", "Mode cycle lost M")
+    d.back()
+    d.select("A")
+    d.detail("A")
+    d.manual()
+    d.drag(160, 28, 64, 28, 4)
+    d.drain()
+    d.back()
+    for source in ("shoe", "test"):
+        check(command("A", 0xBC, 130) in d.run_tx(source), "1/8192 lost in native slot")
+    record = settings._pack(d.u)
+    check(record[0x20] == 2 and record[0x2A] & 1 == 0, "Projected low power saved as live M")
+    reboot = Display(image, record)
+    check(reboot.rd(STATE + 16, 1) == 2 and reboot.rd(MASK, 2) == 1, "Low-power A armed on reboot")
+    return dict(
+        extended_codes=30,
+        fine_steps=60,
+        thirds=9,
+        maximum_denominator=8192,
+        off=True,
+        ttl=True,
+        decimal=True,
+        reboot_off=True,
+    )
+
+
+def verify_navigation(image):
+    d = Controller(image)
+    d.select(GROUPS)
+    d.drain()
+    for rank, name in enumerate(GROUPS):
+        d.detail(name, x=22 if rank % 2 else 160)
+        d.manual()
+        d.drag(160, 30, 61, 30, 3)
+        d.key(ZOOM)
+        d.key(PLUS)
+        sent = d.drain()
+        check(
+            command(name, 0xBC, 130) in sent and command(name, 0xB2, 24) in sent,
+            "Wrong group " + name,
+        )
+        d.back()
+    for source in ("test", "shoe"):
+        frames = d.run_tx(source)
+        remote = {f for f in frames if len(f) == 4 and f[2] == 0xBC}
+        check(
+            remote == {command(c, 0xBC, 130) for c in GROUPS},
+            f"Wrong selected radio addresses {remote}",
+        )
+    d.drain()
+    d.detail("D")
+
+    def focused():
+        return d.call(0x803936C, d.rd(FOCUS))
+
+    # The screen wake-up detent is consumed by native firmware.
+    for _ in range(4):
+        if focused() == d.controls[ZOOM]:
+            break
+        d.turn(1)
+    check(focused() == d.controls[ZOOM], "Encoder cannot reach ZOOM")
+    d.click()
+    d.turn(1)
+    d.click()
+    check(d.label(ZOOM) == "28 mm" and d.label(VALUE) == "28 mm", "Encoder misrouted")
+    d.expect("D", (0xB2, 28))
+    d.u.mem_write(0x20000580, b"\2")
+    d.update()
+    check(
+        not d.rd(POPUP) and d.rd(DIAL, 1) == 0 and d.call(0x0803EA90, d.rd(ENTRY), 1),
+        "Stale detail in Multi",
+    )
+    d.u.mem_write(0x20000580, b"\1")
+    d.update()
+    buttons = d.open()
+    d.close(buttons, save=False)
+    d.scroll(0)
+    d.press(160, 64)
+    check(not d.rd(POPUP), "Onboard flash opened remote controls")
+    return dict(groups=GROUPS, encoder=True, multi=True, local_unchanged=True)
+
+
+def verify_controls(image, output=None):
+    return {
+        "grid": verify_grid(image),
+        "single": verify_layout(image, output),
+        "fields": verify_fields(image),
+        "power": verify_power(image),
+        "navigation": verify_navigation(image),
+    }

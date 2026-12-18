@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from flasher.firmware_probe import FirmwareInfo
-from flasher.usb_transport import DfuControlTransport, TransportError
+from flasher.usb_transport import DfuControlTransport, TransportError, usb_step
 
 DFU_DNLOAD = 0x01
 DFU_UPLOAD = 0x02
@@ -213,9 +213,7 @@ class G2Flasher:
         self.tx.control_out(0x21, DFU_ABORT, 0, self.interface, b"", timeout_ms=2000)
 
     def dnload(self, wvalue: int, data: bytes, *, timeout_ms: int = 5000) -> int:
-        return self.tx.control_out(
-            0x21, DFU_DNLOAD, wvalue, self.interface, data, timeout_ms=timeout_ms
-        )
+        return self.tx.checked_dnload(DFU_DNLOAD, wvalue, self.interface, data, timeout_ms)
 
     def upload(self, wvalue: int, length: int, *, timeout_ms: int = 5000) -> bytes:
         return self.tx.control_in(
@@ -247,8 +245,11 @@ class G2Flasher:
         min_wait = max(0.005, min_poll_ms / 1000.0)
         transient_errs = 0
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise G2ProtocolError(f"G2 {action_desc} 超时")
             try:
-                status, poll_ms, state = self.get_status(timeout_ms=5000)
+                status, poll_ms, state = self.get_status(timeout_ms=max(1, min(5000, int(remaining * 1000))))
                 transient_errs = 0
             except TransportError as exc:
                 transient_errs += 1
@@ -257,12 +258,7 @@ class G2Flasher:
                         f"G2 {action_desc} 等待设备响应超时（{exc}）。"
                         "请检查是否已拆下电池、换 USB-A 转 C 数据线插后置 USB 2.0 口或使用 Zadig 切至 WinUSB。"
                     ) from exc
-                time.sleep(0.1)
-                continue
-            if state == STATE_DFU_DNBUSY:
-                if time.monotonic() > deadline:
-                    raise G2ProtocolError(f"G2 {action_desc} 超时")
-                time.sleep(max(min_wait, min(poll_ms, 5000) / 1000.0))
+                time.sleep(min(0.1, max(0, deadline - time.monotonic())))
                 continue
             if status != 0 or state == STATE_DFU_ERROR:
                 self.clr_status()
@@ -271,9 +267,8 @@ class G2Flasher:
                 )
             if state in (STATE_DFU_DNLOAD_IDLE, STATE_DFU_IDLE):
                 return
-            if time.monotonic() > deadline:
-                raise G2ProtocolError(f"G2 {action_desc} 状态异常（state={state}）")
-            time.sleep(0.01)
+            delay = max(min_wait, poll_ms / 1000.0) if state == STATE_DFU_DNBUSY else 0.01
+            time.sleep(min(delay, max(0, deadline - time.monotonic())))
 
     def set_address_pointer(self, addr: int) -> None:
         cmd = struct.pack("<BI", DFUSE_CMD_SET_ADDRESS, addr & 0xFFFFFFFF)
@@ -282,25 +277,10 @@ class G2Flasher:
 
     def erase_sector(self, addr: int) -> None:
         cmd = struct.pack("<BI", DFUSE_CMD_ERASE, addr & 0xFFFFFFFF)
-        last_exc: Exception | None = None
-        for attempt in range(2):
-            try:
-                self.dnload(0, cmd)
-                # STM32F0/F1 从同 Bank Flash 跑自定义 Bootloader 时擦页会短暂停顿 USB，
-                # 即使 bwPollTimeout=0 也至少等待 50ms 再轮询第二次 GETSTATUS，防止 USB 阻塞。
-                self._wait_dnload_done(f"擦除扇区 0x{addr:08X}", timeout_sec=15.0, min_poll_ms=50)
-                return
-            except G2ProtocolError as exc:
-                last_exc = exc
-                if attempt == 0:
-                    try:
-                        self.make_idle()
-                    except Exception:
-                        break
-                    continue
-                raise
-        if last_exc:
-            raise last_exc
+        # 同 Bank 擦页会短暂停顿 USB。只轮询状态，不能在确认丢失后重发擦除指令。
+        with usb_step(f"G2 擦除扇区 0x{addr:08X}"):
+            self.dnload(0, cmd)
+            self._wait_dnload_done(f"擦除扇区 0x{addr:08X}", timeout_sec=15.0, min_poll_ms=50)
 
     def leave_dfu(self, entry_addr: int) -> None:
         """设置启动基址并发送 0 字节 DNLOAD 触发 STM32 跳转运行应用。"""
@@ -394,6 +374,7 @@ class G2Flasher:
         report("erase", len(erase_addrs), len(erase_addrs), f"已擦除 {len(erase_addrs)} 个 Flash 扇区")
 
         # 2. 写入每个 Element
+        report("write", 0, total_bytes, "开始写入 G2 Flash")
         written = 0
         blocks_sent = 0
         for _alt, el in all_elements:
@@ -408,8 +389,9 @@ class G2Flasher:
                     raise G2ProtocolError("用户中止了 G2 刷写（请重新完整刷入）")
                 chunk = data[pos : pos + xfer]
                 # ST DfuSe 规范：数据块 wValue 从 2 起递增（wValue=0 留给命令，wValue=1 保留）
-                self.dnload(2 + block_num, chunk)
-                self._wait_dnload_done(f"写入 0x{base + pos:08X}")
+                with usb_step(f"G2 写入第 {blocks_sent + 1} 块，地址 0x{base + pos:08X}"):
+                    self.dnload(2 + block_num, chunk)
+                    self._wait_dnload_done(f"写入第 {blocks_sent + 1} 块，地址 0x{base + pos:08X}")
                 pos += len(chunk)
                 written += len(chunk)
                 block_num += 1
@@ -424,6 +406,7 @@ class G2Flasher:
         # 3. 可选回读校验
         verified = 0
         if verify:
+            report("verify", 0, total_bytes, "开始回读 G2 Flash")
             for _alt, el in all_elements:
                 base = el["address"]
                 data = el["data"]
@@ -435,7 +418,8 @@ class G2Flasher:
                 pos = 0
                 while pos < len(data):
                     chunk_len = min(xfer, len(data) - pos)
-                    got = self.upload(2 + block_num, chunk_len)
+                    with usb_step(f"G2 回读 0x{base + pos:08X}"):
+                        got = self.upload(2 + block_num, chunk_len)
                     if got != data[pos : pos + chunk_len]:
                         raise G2ProtocolError(
                             f"G2 回读校验失败（地址 0x{base + pos:08X}）"

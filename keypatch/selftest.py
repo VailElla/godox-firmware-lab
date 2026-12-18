@@ -145,7 +145,27 @@ def _option_variants(info: dict) -> list[dict]:
             cand[bid] = True
         _try_add(cand)
 
+    # 最低档不能隐式打开抗重放、UI 或最高档，且需要覆盖 1.3/1 的叠加补丁。
+    if info.get("id") in ("ad200", "ad200a"):
+        _try_add({"unlock_8192": True, "overdrive_level": "off",
+                  "anti_replay": False, "ui_redesign": False})
+        _try_add({"unlock_8192": True, "overdrive_level": "1.3"})
+    if info.get("id") == "ad200proii_mask":
+        _try_add({"unlock_8192": True, "unlock_1024": False, "overdrive_level": "off",
+                  "anti_replay": False, "ui_redesign": False, "led_flash_mode": False})
+        _try_add({"unlock_8192": True, "overdrive_level": "1.3"})
+
     return variants
+
+
+def _verify_image(ver, data: bytes, key: int, opts: dict) -> list[tuple[bool, str]]:
+    if ver is None:
+        return [(False, "模块未提供 verify()")]
+    try:
+        results = list(common.call_with_options(ver, data, key, options=opts or None) or [])
+    except Exception as exc:  # noqa: BLE001
+        return [(False, "verify() 抛异常: %s" % exc)]
+    return results or [(False, "verify() 未返回验证结果")]
 
 
 def main(argv=None) -> int:
@@ -155,6 +175,8 @@ def main(argv=None) -> int:
                     help="输出目录（默认临时目录，避免覆盖 keypatch/out 里的正式成品）")
     ap.add_argument("--strict", action="store_true",
                     help="严格模式：缺少原厂固件时记为 FAIL（默认 [SKIP] 不中断）")
+    ap.add_argument("--device", action="append", choices=devs.DEVICE_IDS, metavar="ID",
+                    help="只自检指定的机型，可重复传入。默认测试完整注册表")
     ap.add_argument("--test-options", action="store_true",
                     help="额外测试每个声明了 DEVICE['options'] 设备的非默认变体组合")
     args = ap.parse_args(argv)
@@ -174,7 +196,7 @@ def main(argv=None) -> int:
     fail = 0
     passed_devs = 0
     skipped_devs = 0
-    for device_id in devs.DEVICE_IDS:
+    for device_id in dict.fromkeys(args.device or devs.DEVICE_IDS):
         try:
             mod = devs.load(device_id)
         except Exception as e:  # noqa: BLE001
@@ -183,8 +205,12 @@ def main(argv=None) -> int:
             err = None
         print("\n### %s" % device_id)
         if mod is None:
-            print("  [SKIP] 模块未实现 %s" % (err or ""))
-            skipped_devs += 1
+            if args.strict:
+                print("  [FAIL] 模块加载失败 %s" % (err or ""))
+                fail += 1
+            else:
+                print("  [SKIP] 模块未实现 %s" % (err or ""))
+                skipped_devs += 1
             continue
 
         info = mod.DEVICE
@@ -208,7 +234,6 @@ def main(argv=None) -> int:
         out_tpl = info.get("out_name", "%s_key{key:04X}.bin" % device_id)
         out_name = common.format_out_name(out_tpl, key, info, norm_opts)
         dst = os.path.join(out_dir, out_name)
-        common.write_file(dst, patched)
 
         out_size = info.get("out_size", len(orig))
         checks: list[tuple[bool, str]] = [
@@ -216,25 +241,21 @@ def main(argv=None) -> int:
              "输出长度 %d 字节（期望 %d%s）" % (len(patched), out_size,
              "，按 out_size 声明延长镜像" if out_size != len(orig) else "，长度不变")),
         ]
-        diffs = [i for i in range(len(orig)) if orig[i] != patched[i]]
+        diffs = [i for i, (before, after) in enumerate(zip(orig, patched)) if before != after]
         checks.append((len(diffs) > 0, "差异字节 %d 个（补丁点）" % len(diffs)))
         checks.append((sha(patched) != sha(orig), "输出 sha256 与原厂不同"))
 
         ver = getattr(mod, "verify", None)
-        if ver:
-            try:
-                checks += list(common.call_with_options(ver, patched, key, options=norm_opts or None))
-            except Exception as e:  # noqa: BLE001
-                checks.append((False, "verify() 抛异常: %s" % e))
-        else:
-            checks.append((False, "模块未提供 verify()"))
+        checks += _verify_image(ver, patched, key, norm_opts)
 
         checks += lead_cross_check(device_id, patched, key)
 
         bad = [c for c in checks if not c[0]]
         for ok, msg in checks:
             print("  [%s] %s" % ("PASS" if ok else "FAIL", msg))
-        print("  输出: %s" % dst)
+        if not bad:
+            common.write_file(dst, patched)
+            print("  输出: %s" % dst)
         print("  sha256: %s" % sha(patched))
         print("  补丁点:")
         for p in log:
@@ -251,7 +272,6 @@ def main(argv=None) -> int:
                     vpatched, _vlog = common.call_with_options(mod.apply, orig, key, options=vopts)
                     vname = common.format_out_name(out_tpl, key, info, vopts)
                     vdst = os.path.join(out_dir, vname)
-                    common.write_file(vdst, vpatched)
                     vsize = info.get("out_size", len(orig))
                     vchecks.append((len(vpatched) == vsize,
                                     "变体输出长度 %d 字节（期望 %d%s）(%s)"
@@ -260,8 +280,9 @@ def main(argv=None) -> int:
                                        vname)))
                     vchecks.append((vname != out_name,
                                     "非默认变体文件名与默认不同 (%s)" % vname))
-                    if ver:
-                        vchecks += list(common.call_with_options(ver, vpatched, key, options=vopts))
+                    vchecks += _verify_image(ver, vpatched, key, vopts)
+                    if all(ok for ok, _ in vchecks):
+                        common.write_file(vdst, vpatched)
                 except Exception as e:  # noqa: BLE001
                     vchecks.append((False, "变体 (%s) 抛异常: %s" % (vlabel, e)))
                 for ok, msg in vchecks:

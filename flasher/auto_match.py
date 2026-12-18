@@ -76,7 +76,7 @@ _GENERIC_USB_STRINGS = {
 }
 
 # 固件元信息轻量缓存，避免 2s 轮询反复读盘解析 .fri / .dfu / .bin
-_CATALOG_FW_CACHE: dict[str, tuple[int, int | None, bool, tuple[tuple[int, int], ...]]] = {}
+_CATALOG_FW_CACHE: dict[str, tuple[tuple[int, ...], int | None, bool, tuple[tuple[int, int], ...]]] = {}
 
 
 def _norm_token(text: str) -> str:
@@ -129,11 +129,13 @@ def _inspect_catalog_fw_cached(row: dict[str, Any], repo_root: str = "") -> tupl
     if not path_abs or not os.path.isfile(path_abs):
         return None, False, ()
     try:
-        st_mtime = int(os.path.getmtime(path_abs))
+        st = os.stat(path_abs)
     except OSError:
         return None, False, ()
+    # 原子替换可能保留文件长度和时间戳，需同时检查文件身份。
+    signature = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
     cached = _CATALOG_FW_CACHE.get(path_abs)
-    if cached is not None and cached[0] == st_mtime:
+    if cached is not None and cached[0] == signature:
         return cached[1], cached[2], cached[3]
     try:
         info = inspect_firmware(path_abs)
@@ -146,7 +148,7 @@ def _inspect_catalog_fw_cached(row: dict[str, Any], repo_root: str = "") -> tupl
                     if el.get("size", 0) > 0:
                         g2_ranges.append((int(el["address"]), int(el["size"])))
         res = (info.expected_pid, bool(info.g3_is_v2_container), tuple(g2_ranges))
-        _CATALOG_FW_CACHE[path_abs] = (st_mtime, *res)
+        _CATALOG_FW_CACHE[path_abs] = (signature, *res)
         return res
     except Exception:
         return None, False, ()
@@ -259,12 +261,11 @@ def map_unified_options(
                 str(c.get("value") if isinstance(c, dict) else c)
                 for c in choices_raw
             }
-            # 「原厂」按该机型 choices 实际提供的档位落地：
-            #   全仓声明 min_power 的机型原厂下限一律是 1/512（选项值 "stock"）
-            #   保留 "256" 兜底仅用于将来出现以 1/256 为原厂下限的机型
-            # 两者都不能全局写死，否则会改写另一类机型的原厂语义。
+            # X3 系原版 1/512 用 stock 表示，X2T/XProII 则有独立的 256、512 档。
             if min_pwr == "stock":
                 want_min = "stock" if "stock" in choices else "256"
+            elif min_pwr == "512" and "512" not in choices and "stock" in choices:
+                want_min = "stock"
             else:
                 want_min = min_pwr
             if want_min in choices:

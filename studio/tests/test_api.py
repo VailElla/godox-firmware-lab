@@ -12,6 +12,10 @@
 """
 from __future__ import annotations
 
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
 import io
 import json
 import os
@@ -24,6 +28,8 @@ import unittest
 import urllib.error
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUDIO = os.path.dirname(HERE)
@@ -64,6 +70,240 @@ def jrequest(port, path, method="GET", obj=None, data=None, headers=None, timeou
     return status, parsed, raw, hdrs_out
 
 
+class ExportValidationTest(unittest.TestCase):
+    """用小型假镜像测试导出流程，CI 无需携带原版固件。"""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        src = self.root / "original.bin"
+        src.write_bytes(b"\x00" * 64)
+        self.info = {
+            "id": "test", "image": str(src), "out_name": "Test_{key:04X}.bin",
+            "container_name": "Test_{key:04X}_container.bin",
+            "options": [{"id": "low", "type": "bool", "default": False,
+                         "filename_tag": {True: "8192"}}],
+        }
+        self.mod = SimpleNamespace(
+            DEVICE=self.info,
+            apply=lambda raw, key, options=None: (raw, []),
+            verify=lambda raw, key, options=None: [(True, "OK")],
+        )
+        self.payload = {"key": "6B21", "devices": ["test"], "container": True,
+                        "options": {"test": {"low": True}}, "ar_secret": "test passphrase"}
+        rows = [{"id": "test", "firmware": {"matches": True}}]
+        for name, result in [("_device_rows", rows), ("_load_device", self.mod)]:
+            patcher = mock.patch.object(studio_server, name, return_value=result)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_invalid_options_never_retry_with_defaults(self):
+        calls = []
+
+        def apply(raw, key, options=None):
+            calls.append(options)
+            if options:
+                raise ValueError("invalid combination")
+            return raw, []
+
+        self.mod.apply = apply
+        with self.assertRaisesRegex(studio_server.ApiError, "invalid combination"):
+            studio_server.api_generate(self.payload, str(self.root))
+        self.assertEqual(calls, [{"low": True}])
+        self.assertEqual([p.name for p in self.root.iterdir()], ["original.bin"])
+        from sim.firmware_store import _call_apply_with_options
+        with self.assertRaisesRegex(ValueError, "invalid combination"):
+            _call_apply_with_options(self.mod, b"test", 0x6B21, {"low": True})
+        self.assertEqual(len(calls), 2)
+
+    def test_container_matches_cli_and_keeps_one_option_and_secret_tag(self):
+        import keypatch as cli
+
+        for template in ("Test_{key:04X}_container.bin", None):
+            self.info["container_name"] = template
+            manifest = studio_server.api_generate(self.payload, str(self.root))
+            self.assertEqual(manifest["studio_version"], studio_server.api_health()["version"])
+            file = manifest["files"][0]
+            name, = file["extra_files"]
+            self.assertEqual(name.count("_8192"), 1)
+            self.assertEqual(name.count("_s"), 1)
+            with mock.patch.object(cli, "_load", return_value=self.mod):
+                cli._patch_one("test", "6B21", str(self.root), False, quiet=True,
+                               do_container=True, options={"low": True}, ar_secret=self.payload["ar_secret"])
+            data = (self.root / manifest["id"] / name).read_bytes()
+            self.assertEqual(studio_server.g3_container.verify(data)["name"], name)
+            self.assertEqual(data, (self.root / name).read_bytes())
+
+    def test_android_bundle_loads_v100_without_desktop_modules(self):
+        from scripts import sync_android_python as mobile_sync
+
+        # 用真实同步脚本构建隔离副本，禁止从桌面 flasher 或 site-packages 补齐缺失模块。
+        bundle = self.root / "mobile"
+        bundle.mkdir()
+        shutil.copy2(mobile_sync.DST / "mobile_studio_api.py", bundle)
+        with mock.patch.object(mobile_sync, "DST", bundle):
+            mobile_sync.sync()
+        code = (
+            "import json, sys\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "import mobile_studio_api\n"
+            "print(json.dumps([row['id'] for row in json.loads(mobile_studio_api.list_devices_json())]))"
+        )
+        ids = json.loads(subprocess.check_output([sys.executable, "-I", "-S", "-c", code, str(bundle)]))
+        self.assertTrue({"v100c", "v100f", "v100n", "v100o", "v100s"} <= set(ids))
+
+    def test_g1_g2_and_builtin_images_keep_their_original_format(self):
+        import keypatch as cli
+        mobile_path = os.path.join(REPO, "android_trigger", "app", "src", "main", "python")
+        with mock.patch.dict(sys.modules), mock.patch.object(sys, "path", [mobile_path, *sys.path]):
+            import mobile_studio_api as mobile
+
+        for ext in (".dfu", ".fri", ".bin"):
+            with self.subTest(ext=ext):
+                self.info.update(out_name="Test_{key:04X}" + ext, container_builtin=ext == ".bin")
+                stock = studio_server.g3_container.build(bytes(64), "Test.bin") if ext == ".bin" else bytes(64)
+                Path(self.info["image"]).write_bytes(stock)
+                build = studio_server.api_generate(self.payload, str(self.root))
+                entry, = build["files"]
+                self.assertEqual(entry["extra_files"], [])
+                self.assertTrue(entry["warnings"])
+                with mock.patch.object(cli, "_load", return_value=self.mod):
+                    _, dst = cli._patch_one("test", "6B21", str(self.root), True, quiet=True, do_container=True)
+                self.assertFalse((self.root / "Test_6B21_container.bin").exists())
+                with mock.patch.object(mobile, "_load_device", return_value=self.mod):
+                    result = mobile.generate_firmware("test", stock, 0x6B21, make_container=True)
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["filename"], Path(dst).name)
+                self.assertEqual(result["bytes"], Path(dst).read_bytes())
+
+    def test_builtin_container_cannot_change_identity_or_lose_integrity(self):
+        import keypatch as cli
+        mobile_path = os.path.join(REPO, "android_trigger", "app", "src", "main", "python")
+        with mock.patch.dict(sys.modules), mock.patch.object(sys, "path", [mobile_path, *sys.path]):
+            import mobile_studio_api as mobile
+
+        self.info["container_builtin"] = True
+        stock = studio_server.g3_container.build(bytes(64), "iT30ProS_V1.07.bin")
+        Path(self.info["image"]).write_bytes(stock)
+        self.payload["verify"] = False
+        for bad in (stock[:-1] + b"X", b"X" + stock[1:], stock.replace(b"ProS", b"ProC")):
+            self.mod.apply = mock.Mock(return_value=(bad, []))
+            with self.assertRaisesRegex(studio_server.ApiError, "容器"):
+                studio_server.api_generate(self.payload, str(self.root))
+            with self.assertRaisesRegex(studio_server.ApiError, "容器"):
+                studio_server._apply_patch(self.mod, stock, 0x6B21, {}, "")
+            with mock.patch.object(cli, "_load", return_value=self.mod):
+                with self.assertRaisesRegex(studio_server.common.PatchError, "容器"):
+                    cli._patch_one("test", "6B21", str(self.root), False, quiet=True)
+            with mock.patch.object(mobile, "_load_device", return_value=self.mod):
+                result = mobile.generate_firmware("test", stock, 0x6B21)
+                self.assertFalse(result["ok"])
+                self.assertNotIn("bytes", result)
+            self.assertEqual([p.name for p in self.root.iterdir()], ["original.bin"])
+
+    def test_selftest_rejects_empty_checks_for_default_and_variant(self):
+        import selftest
+
+        self.mod.apply = lambda raw, key, options=None: (b"x" * len(raw), [])
+        for empty_variant in (False, True):
+            self.mod.verify = lambda raw, key, options=None: (
+                [] if options["low"] == empty_variant else [(True, "OK")])
+            dst = self.root / str(empty_variant)
+            with mock.patch.object(selftest.devs, "load", return_value=self.mod), \
+                    mock.patch.object(selftest, "lead_cross_check", return_value=[]), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as log:
+                code = selftest.main(["--strict", "--test-options", "--device", "ad200",
+                                      "--key", "6B21", "--out", str(dst)])
+            self.assertEqual(code, 1, log.getvalue())
+            self.assertIn("未返回验证结果", log.getvalue())
+            self.assertEqual([p.name for p in dst.iterdir()],
+                             ["Test_6B21.bin" if empty_variant else "Test_6B21_8192.bin"])
+
+    def test_failed_or_empty_verification_does_not_publish(self):
+        import keypatch as cli
+
+        self.payload.pop("ar_secret")
+        self.payload.pop("options")
+        existing = self.root / "Test_6B21.bin"
+        for checks in ([], [(False, "verification failed")]):
+            existing.write_bytes(b"previous good build")
+            self.mod.verify = mock.Mock(return_value=checks)
+            with mock.patch.object(cli, "_load", return_value=self.mod):
+                with self.assertRaises(studio_server.common.PatchError):
+                    cli._patch_one("test", "6B21", str(self.root), True, quiet=True, do_container=True)
+            self.assertEqual(existing.read_bytes(), b"previous good build")
+            self.assertFalse((self.root / "Test_6B21_container.bin").exists())
+            with self.assertRaises(studio_server.ApiError):
+                studio_server.api_generate(self.payload, str(self.root))
+            self.assertFalse(any(p.is_dir() for p in self.root.iterdir()))
+
+    def test_replacing_same_size_file_with_preserved_time_invalidates_cache(self):
+        def replace(path, data):
+            stamp = path.stat().st_mtime_ns
+            tmp = path.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            self.assertEqual(path.stat().st_size, tmp.stat().st_size)
+            os.utime(tmp, ns=(stamp, stamp))
+            os.replace(tmp, path)
+
+        image = Path(self.info["image"])
+        old = studio_server._cached_file_sha256(str(image))
+        data = b"\x01" * 64
+        replace(image, data)
+        new = studio_server._cached_file_sha256(str(image))
+        self.assertNotEqual(old, new)
+        self.assertEqual(new, (True, len(data), studio_server.common.sha256_hex(data)))
+
+        fetcher = studio_server.fw_fetcher
+        source = self.root / "official_sources.json"
+        source.write_bytes(b'{"test":{"version":"1"}}')
+        with mock.patch.object(fetcher, "SOURCES_PATH", str(source)), \
+             mock.patch.object(fetcher, "_sources_cache", (None, {})):
+            self.assertEqual(fetcher.get_sources()["test"]["version"], "1")
+            replace(source, b'{"test":{"version":"2"}}')
+            self.assertEqual(fetcher.get_sources()["test"]["version"], "2")
+
+    @unittest.skipIf(os.name == "nt", "Windows 创建符号链接需要额外权限")
+    def test_fetch_checks_both_the_read_and_replacement_paths(self):
+        fetcher = studio_server.fw_fetcher
+        devices = self.root / "devices"
+        devices.mkdir()
+        original = devices / "stock.bin"
+        original.write_bytes(b"original")
+        with mock.patch.object(fetcher, "REPO", str(self.root)):
+            local = devices / "image.bin"
+            local.symlink_to(original)
+            self.assertEqual(Path(fetcher._safe_target_path(str(local), "image.bin")), local.resolve().parent / local.name)
+            outside = self.root / "other.bin"
+            outside.symlink_to(original)
+            external = devices / "external.bin"
+            external.symlink_to(self.root / "original.bin")
+            for invalid in (outside, external):
+                with self.assertRaises(ValueError):
+                    fetcher._safe_target_path(str(invalid))
+
+    def test_upload_preserves_link_target_and_failed_replace_preserves_mode(self):
+        original = Path(self.info["image"])
+        original.chmod(0o444)
+        link = self.root / "linked.bin"
+        link.symlink_to(original)
+        self.info["image"] = str(link)
+        data = b"new image"
+        self.info["sha256"] = studio_server.common.sha256_hex(data)
+        studio_server.api_upload("test", data)
+        self.assertEqual(original.stat().st_mode & 0o777, 0o444)
+        self.assertEqual(original.read_bytes(), b"\x00" * 64)
+        self.assertEqual(link.read_bytes(), data)
+        self.assertFalse(link.is_symlink())
+        self.info["image"] = str(original)
+        with mock.patch.object(os, "replace", side_effect=PermissionError("read-only")):
+            with self.assertRaises(studio_server.ApiError):
+                studio_server.api_upload("test", data)
+        self.assertEqual(original.stat().st_mode & 0o777, 0o444)
+        self.assertEqual(set(self.root.iterdir()), {link, original})
+
+
 class StudioApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -91,6 +331,122 @@ class StudioApiTest(unittest.TestCase):
         self.assertGreaterEqual(parsed["devices"], 1)
         self.assertTrue(parsed.get("version"))
 
+    def test_ad200_verify_rejects_short_images(self):
+        for device_id in ("ad200", "ad200a", "ad200proii_mask"):
+            with self.subTest(device=device_id):
+                mod = studio_server._load_device(device_id)
+                checks = mod.verify(b"\x00" * 8, 0x6B21)
+                self.assertTrue(any(not ok for ok, _ in checks))
+
+    def test_ad200proii_low_power_options_and_filename(self):
+        mod = studio_server._load_device("ad200proii_mask")
+        common = studio_server.common
+        defaults = common.normalize_options(mod.DEVICE)
+        self.assertFalse(defaults["unlock_8192"])
+        self.assertTrue(defaults["unlock_1024"])
+        raw = {"unlock_8192": True, "unlock_1024": False}
+        self.assertEqual(common.normalize_options(mod.DEVICE, raw), {**defaults, "unlock_8192": True})
+        name = common.format_out_name(mod.DEVICE["out_name"], 0x6B21, mod.DEVICE, raw)
+        self.assertTrue(name.endswith("_8192.bin"))
+        self.assertNotIn("no1024", name)
+        self.assertFalse(raw["unlock_1024"])
+
+    def test_ad200proii_pulse_without_stock_image(self):
+        """CI 无需分发原版固件即可执行新增的 Thumb 脉宽分支。"""
+        try:
+            from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS
+        except ImportError:
+            self.skipTest("未安装 Unicorn")
+        mod = studio_server._load_device("ad200proii_mask")
+        for level in ("off", "1.1", "1.3"):
+            opts = mod._norm_options({"unlock_8192": True, "overdrive_level": level})
+            patches, meta = mod._build_all_patches(0x6B21, opts)
+            image = {addr: data for addr, data, _ in patches}
+            start = mod.STYLE_DUP_ADDR
+            uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+            uc.mem_map(start & ~0xFFF, 4096)
+            uc.mem_write(start, image[start])
+            uc.mem_map(0x20000000, 4096)
+            uc.mem_write(mod.RAM_MODE_FLAGS, b"\x01")
+            pulse_fn = meta["labels_extra"]["micro_pulse"]
+            for head, sub, expected in ((1, 6, [35, 28, 22]), (3, 7, [42, 34, 27]),
+                                        (4, 4, [0, 0, 0]), (5, 5, [0, 0, 0])):
+                uc.mem_write(mod.RAM_HEAD_TYPE, bytes([head]))
+                uc.mem_write(mod.RAM_HEAD_SUB, bytes([sub]))
+                codes = (110, 120, 130, 131, 255)
+                pulses = [mod._call(uc, 0x20000F00, pulse_fn, {0: code}) for code in codes]
+                self.assertEqual(pulses, expected + [0, 0], (level, head))
+
+    def test_ad200proii_low_power_image(self):
+        if "ad200proii_mask" not in self.ready_ids:
+            self.skipTest("未放置 AD200 Pro II V1.05 原版固件")
+        mod = studio_server._load_device("ad200proii_mask")
+        original = studio_server.common.read_file(studio_server._resolve(mod.DEVICE["image"]))
+        key = 0x6B21
+        opts = {"unlock_8192": True, "unlock_1024": False, "overdrive_level": "off",
+                "anti_replay": False, "ui_redesign": False, "led_flash_mode": False}
+        status, resp, _, _ = jrequest(self.port, "/api/generate", "POST", {
+            "devices": ["ad200proii_mask"], "key": "6B21", "verify": True, "auto_fetch": False,
+            "options": {"ad200proii_mask": opts},
+        })
+        self.assertEqual(status, 200, resp)
+        entry = resp["build"]["files"][0]
+        self.assertIn("_8192", entry["filename"])
+        self.assertNotIn("no1024", entry["filename"])
+        status, image, _ = request(self.port, entry["download"])
+        self.assertEqual(status, 200)
+        normalized = studio_server.common.normalize_options(mod.DEVICE, opts)
+        self.assertEqual(image, mod.apply(original, key, options={**opts, "unlock_1024": True})[0])
+        checks = mod.verify(image, key, options=normalized)
+        self.assertTrue(checks)
+        self.assertEqual([msg for ok, msg in checks if not ok], [])
+        for addr in (mod.STYLE_DUP_ADDR, mod.PROP_INDEX_LITERAL, mod.FN_HV_CHARGE_WAIT,
+                     0x08019A7A, 0x080177CE):
+            with self.subTest(address=hex(addr)):
+                damaged = bytearray(image)
+                damaged[addr - mod.BASE] ^= 1
+                self.assertTrue(any(not ok for ok, _ in mod.verify(bytes(damaged), key, options=normalized)))
+        self.assertTrue(any(not ok for ok, _ in mod.verify(image, key, options={**opts, "unlock_8192": False})))
+
+    def test_repack_preserves_embedded_model_and_rejects_bad_md5(self):
+        from flasher.firmware_probe import pack_g3_v2_container
+        packed = pack_g3_v2_container(b"firmware", "iT30ProSiT30SV480S_V1.07.bin")
+        for data, expected_status in ((packed, 200), (b"\xff" + packed[1:], 400)):
+            status, inspected, _, _ = jrequest(
+                self.port, "/api/flasher/inspect", "POST", data=data,
+                headers={"Content-Type": "application/octet-stream", "X-Filename": "renamed.bin"})
+            self.assertEqual(status, 200)
+            status, _, raw, _ = jrequest(self.port, "/api/flasher/pack-v2", "POST",
+                                         {"token": inspected["token"]})
+            self.assertEqual(status, expected_status)
+            if status == 200:
+                self.assertEqual(raw, packed)
+
+    def test_ad200_extended_power_verification(self):
+        """两种硬件版均需按原版镜像校验选项、配对密钥及补丁范围。"""
+        target_ids = [i for i in ("ad200", "ad200a") if i in self.ready_ids]
+        if not target_ids:
+            self.skipTest("未放置 AD200 Pro 原版固件")
+        for device_id in target_ids:
+            with self.subTest(device=device_id):
+                mod = studio_server._load_device(device_id)
+                with open(studio_server._resolve(mod.DEVICE["image"]), "rb") as f:
+                    original = f.read()
+                opts = dict(unlock_8192=True, overdrive_level="off", ui_redesign=False,
+                            anti_replay=False)
+                patched, _ = mod.apply(original, 0x6B21, options=opts)
+                default_high, _ = mod.apply(original, 0x6B21, options={"unlock_8192": True})
+                self.assertNotEqual(patched, default_high)
+                for selected in (opts, None):
+                    checks = mod.verify(patched, 0x6B21, options=selected)
+                    self.assertTrue(checks)
+                    self.assertEqual([msg for ok, msg in checks if not ok], [])
+                changed = patched[:4095] + bytes([patched[4095] ^ 1]) + patched[4096:]
+                for image, key in ((patched, 0xD798), (changed, 0x6B21),
+                                   (default_high, 0x6B21), (patched[:-1], 0x6B21)):
+                    checks = mod.verify(image, key, options=opts)
+                    self.assertTrue(any(not ok for ok, _ in checks))
+
     # --------------------------------------------------------------- devices
     def test_devices_registry(self):
         status, parsed, _, _ = jrequest(self.port, "/api/devices")
@@ -117,6 +473,126 @@ class StudioApiTest(unittest.TestCase):
         rules = parsed["key_rules"]
         self.assertEqual(rules["width"], 4)
         self.assertEqual(len(rules["public_sync_values"]), 100)
+
+    def test_it30pros_gr_option(self):
+        """Exercise discovery and the checked-in Gr code even on CI without vendor images."""
+        import hashlib
+        from pathlib import Path
+
+        import common
+        from families import it30pros_gr_code as code
+
+        options = [(row["id"], opt) for row in self.devices.values()
+                   for opt in row.get("options", []) if opt["id"] == "tx_gr_scroll"]
+        self.assertCountEqual([model for model, _ in options], ["it30pros", "v100s"])
+        for _, spec in options:
+            self.assertIs(spec["default"], False)
+        dev = self.devices["it30pros"]
+        for enabled, suffix in ((False, "D798.bin"), (True, "D798_grscroll.bin")):
+            opts = common.normalize_options(dev, {"tx_gr_scroll": enabled})
+            self.assertTrue(common.format_out_name(dev["out_name"], 0xD798, dev, opts).endswith(suffix))
+        source = Path(REPO, "devices/it30pros/gr_scroll/groups.c").read_text(encoding="utf-8")
+        self.assertEqual(hashlib.sha256(source.encode("utf-8")).hexdigest(), code.SOURCE_SHA256)
+        self.assertEqual(hashlib.sha256(code.CODE).hexdigest(), code.CODE_SHA256)
+
+    def test_v100s_gr_overlay(self):
+        """Check the authored code and every patch site without vendor firmware."""
+        import hashlib
+        import common
+        from families import v100s_gr as gr, v100s_gr_code as code
+
+        dev = self.devices["v100s"]
+        for enabled, suffix in ((False, "D798.bin"), (True, "D798_grcontrols.bin")):
+            opts = common.normalize_options(dev, {"tx_gr_scroll": enabled})
+            self.assertTrue(common.format_out_name(dev["out_name"], 0xD798, dev, opts).endswith(suffix))
+        source = Path(REPO, "devices/v100s/gr_controls/groups.c").read_text(encoding="utf-8")
+        self.assertEqual(hashlib.sha256(source.encode("utf-8")).hexdigest(), code.SOURCE_SHA256)
+        end = int(dev["base"], 0)
+        for start, old, new, _ in sorted(gr.patches()):
+            self.assertGreaterEqual(start, end)
+            self.assertEqual(len(old), len(new))
+            self.assertNotEqual(old, new)
+            end = start + len(new)
+        self.assertLessEqual(end, 0x080C6000)
+        with patch.object(code, "CODE", code.CODE[:-1]):
+            with self.assertRaises(ValueError):
+                gr.patches()
+        with patch.dict(code.ENTRIES, {"gr_mount": code.START - 2}):
+            with self.assertRaises(ValueError):
+                gr.patches()
+
+    def test_v100s_gr_generate(self):
+        if "v100s" not in self.ready_ids:
+            self.skipTest("V100S V1.06 原版固件未就位")
+        from families import v100s_gr
+
+        outputs = []
+        for opts in ({}, {"tx_gr_scroll": False}, {"tx_gr_scroll": True}):
+            status, parsed, _, _ = jrequest(self.port, "/api/generate", "POST",
+                                            {"key": "D798", "devices": ["v100s"], "verify": True,
+                                             "options": {"v100s": opts}})
+            self.assertEqual(status, 200, parsed)
+            entry, = parsed["build"]["files"]
+            self.assertTrue(entry["verify_results"])
+            self.assertTrue(all(check["ok"] for check in entry["verify_results"]))
+            self.assertEqual("_grcontrols." in entry["filename"], bool(opts.get("tx_gr_scroll")))
+            status, raw, _ = request(self.port, entry["download"])
+            self.assertEqual(status, 200)
+            outputs.append(raw)
+        self.assertEqual(outputs[0], outputs[1])
+        expected = bytearray(outputs[0])
+        for address, old, new, _ in v100s_gr.patches():
+            offset = address - int(self.devices["v100s"]["base"], 0)
+            self.assertEqual(expected[offset:offset + len(old)], old)
+            expected[offset:offset + len(old)] = new
+        self.assertEqual(outputs[2], expected)
+
+    def test_it30pros_gr_relocations(self):
+        """The overlay must also be verifiable without the vendor image on CI."""
+        import struct
+        from dataclasses import replace
+
+        from devices.it30pros import SPEC
+        from families import it30pros_gr as gr
+
+        symbols = {name: SPEC.ext.ext_cave_va + 4 * i for i, name in enumerate(gr.SLOTS)}
+        linked = gr.bind_code(SPEC, symbols)
+        for name, offset in gr.SLOTS.items():
+            self.assertEqual(struct.unpack_from("<I", linked, offset)[0], symbols[name] | 1)
+        del symbols["cave_sbar_wrap"]
+        stock_bar = gr.bind_code(SPEC, symbols)
+        self.assertEqual(struct.unpack_from("<I", stock_bar, gr.SLOTS["cave_sbar_wrap"])[0],
+                         SPEC.ext.sbar_va | 1)
+        for invalid in (None, SPEC.ext.ext_cave_va + 1, gr.START):
+            with self.assertRaises(ValueError):
+                gr.bind_code(SPEC, dict(symbols, cave_eep_load_pop=invalid))
+        with self.assertRaises(ValueError):
+            gr.bind_code(replace(SPEC, version="V1.06"), symbols)
+
+    def test_it30pros_gr_generate(self):
+        if "it30pros" not in self.ready_ids:
+            self.skipTest("iT30Pro S V1.07 原版固件未就位")
+        from flasher.firmware_probe import inspect_firmware, g3_device_id_matches_firmware
+
+        outputs = []
+        for opts in ({}, {"tx_gr_scroll": False}, {"tx_gr_scroll": True}):
+            status, parsed, _, _ = jrequest(self.port, "/api/generate", "POST",
+                                            {"key": "D798", "devices": ["it30pros"], "verify": True,
+                                             "options": {"it30pros": opts}})
+            self.assertEqual(status, 200, parsed)
+            entry, = parsed["build"]["files"]
+            self.assertTrue(entry["verify_results"])
+            self.assertTrue(all(v["ok"] for v in entry["verify_results"]))
+            status, raw, _ = request(self.port, entry["download"])
+            self.assertEqual(status, 200)
+            fw = inspect_firmware(raw, filename=entry["filename"])
+            self.assertTrue(fw.valid and fw.g3_is_v2_container)
+            self.assertEqual(fw.payload_size, 688128)
+            self.assertTrue(g3_device_id_matches_firmware("iT30ProS", fw))
+            self.assertEqual("_grscroll." in entry["filename"], bool(opts.get("tx_gr_scroll")))
+            outputs.append(raw)
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertNotEqual(outputs[0], outputs[2])
 
     # ------------------------------------------------------------------- key
     def test_key_validate_ok(self):
@@ -268,11 +744,56 @@ class StudioApiTest(unittest.TestCase):
             self.skipTest("容器模块未就绪")
         self.assertEqual(status, 200, parsed)
         entry = parsed["build"]["files"][0]
+        if self.devices[entry["device"]]["container_builtin"]:
+            # With only an iT30Pro S sample the primary file is already a G3
+            # container. A second wrapper would put its footer in the payload.
+            from flasher.firmware_probe import inspect_firmware
+
+            self.assertEqual(entry["extra_files"], [])
+            status, raw, _ = request(self.port, entry["download"])
+            self.assertEqual(status, 200)
+            fw = inspect_firmware(raw, filename=entry["filename"])
+            self.assertTrue(fw.valid and fw.g3_is_v2_container)
+            self.assertFalse(fw.payload.endswith(bytes.fromhex("aa55669977882233")))
+            return
         self.assertTrue(entry["extra_files"], "应生成容器备用件")
         status, raw, _ = request(self.port, "/api/builds/%s/%s"
                                  % (parsed["build"]["id"], entry["extra_files"][0]))
         self.assertEqual(status, 200)
         self.assertTrue(raw.endswith(bytes.fromhex("aa55669977882233")))
+
+    def test_dry_run_never_substitutes_a_virtual_device_for_an_ambiguous_or_missing_target(self):
+        from flasher.usb_transport import DeviceInfo
+        from flasher.firmware_probe import inspect_firmware
+
+        fw = inspect_firmware(bytes(256), filename="example.bin")
+        token = self.httpd.store_flasher_firmware(fw, "test")
+        devs = [DeviceInfo(name, "G3", 0x0483, 0x572B, "mock", "mock://" + name, name)
+                for name in ("left", "right")]
+        with mock.patch.object(self.httpd, "get_remembered_flasher_devices", return_value=devs):
+            for params, expected in (({}, 409), ({"usb_device_id": "gone"}, 400)):
+                status, parsed, _, _ = jrequest(self.port, "/api/flasher/start", "POST",
+                                                {"token": token, "dry_run": True, **params})
+                self.assertEqual(status, expected, parsed)
+            for field in ("force", "user_confirmed_model"):
+                status, parsed, _, _ = jrequest(self.port, "/api/flasher/start", "POST",
+                                                {"token": token, "dry_run": True, field: "false"})
+                self.assertEqual(status, 400, parsed)
+                self.assertIn(field, parsed["error"])
+
+    def test_malformed_options_return_400_before_fetch_or_flash(self):
+        for route, params in (
+            ("/api/generate", {"devices": ["ad200"], "options": {"ad200": []}}),
+            ("/api/flasher/direct-flash", {"device_id": "ad200", "options": 3}),
+            ("/api/flasher/direct-flash", {"device_id": "ad200", "unified_config": "bad"}),
+            ("/api/flasher/direct-flash", {"device_id": "ad200", "unified_config": {"max_power": "bad"}}),
+            ("/api/flasher/direct-flash", {"device_id": "ad200", "unified_config": {"anti_replay": "false"}}),
+        ):
+            with self.subTest(route=route, params=params):
+                status, parsed, _, _ = jrequest(self.port, route, "POST", {
+                    "key": "6B21", "auto_fetch": False, "dry_run": True, **params})
+                self.assertEqual(status, 400, parsed)
+                self.assertRegex(parsed["error"], "options|unified_config")
 
     def test_generate_rejects_bad_input(self):
         self._require_ready()
@@ -353,13 +874,109 @@ class StudioApiTest(unittest.TestCase):
 
         x3c_item = next((it for it in x3u["items"] if it.get("model") == "x3c"), None)
         self.assertIsNotNone(x3c_item)
-        status, bin_raw, _ = request(self.port, "/api/x3-usb/download/x3c")
-        if x3c_item.get("available"):
+        self.assertEqual(x3c_item["download"], "/api/x3-usb/download/x3c")
+        # 没有预生成文件时，把首次下载产生的文件留在临时目录。
+        with tempfile.TemporaryDirectory() as tmp:
+            root = studio_server.KEYPATCH_DIR if x3c_item["available"] else tmp
+            with patch.object(studio_server, "KEYPATCH_DIR", root):
+                status, bin_raw, _ = request(self.port, x3c_item["download"])
+        # available 只表示已有成品。原版固件就绪时，首次下载会即时生成。
+        if x3c_item["available"] or "x3c" in self.ready_ids:
             self.assertEqual(status, 200)
             self.assertEqual(len(bin_raw), 1021468)
+            if x3c_item["available"]:
+                self.assertEqual(studio_server._sha256(bin_raw), x3c_item["sha256"])
+        elif self.devices["x3c"]["firmware"]["present"]:
+            self.assertEqual(status, 400)
         else:
-            # CI 仓库不含原厂固件，无本地预生成固件时接口应明确返回 404
             self.assertEqual(status, 404)
+
+    def test_x3_usb_download_on_demand(self):
+        import x3_usb_trigger
+
+        def x3c_item():
+            status, data, _, _ = jrequest(self.port, "/api/x3-usb/list")
+            self.assertEqual(status, 200)
+            return next(it for it in data["items"] if it["model"] == "x3c")
+
+        # 隔离原版文件和生成目录，让无固件的 CI 也能覆盖首次下载与缓存命中。
+        spec = x3_usb_trigger.SPECS["x3c"]
+        stock = bytearray(b"\xff" * 1021468)
+        hook = spec.hook_out - x3_usb_trigger.APP_BASE
+        main = spec.main_bl - x3_usb_trigger.APP_BASE
+        stock[hook:hook+6] = x3_usb_trigger.ORIG_HOOK_OUT_BYTES
+        stock[main:main+4] = x3_usb_trigger.encode_bl(spec.main_bl, spec.orig_main_fn)
+        stock = bytes(stock)
+        usb, _ = x3_usb_trigger.apply_patch(stock, "x3c")
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(studio_server, "REPO", tmp),
+            patch.object(studio_server, "KEYPATCH_DIR", tmp),
+            patch.dict(studio_server._load_device("x3c").DEVICE, sha256=studio_server._sha256(stock)),
+            patch.object(x3_usb_trigger, "apply_patch", wraps=x3_usb_trigger.apply_patch) as generate,
+        ):
+            item = x3c_item()
+            self.assertFalse(item["available"])
+            url = item["download"]
+            self.assertEqual(request(self.port, url)[0], 404)
+
+            src = studio_server._resolve(x3_usb_trigger.SPECS["x3c"].fw_relpath)
+            studio_server.common.write_file(src, b"stocX")
+            status, error, _, _ = jrequest(self.port, url)
+            self.assertEqual(status, 400)
+            self.assertIn("SHA-256", error["error"])
+            generate.assert_not_called()
+            studio_server.common.write_file(src, stock)
+            self.assertFalse(x3c_item()["available"])
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                downloads = [pool.submit(request, self.port, url) for _ in range(2)]
+                for download in downloads:
+                    self.assertEqual(download.result()[:2], (200, usb))
+
+            cached = x3c_item()
+            self.assertTrue(cached["available"])
+            self.assertEqual(cached["size"], len(usb))
+            self.assertEqual(cached["sha256"], studio_server._sha256(usb))
+            os.remove(src)
+            self.assertEqual(request(self.port, url)[:2], (200, usb))
+            generate.assert_called_once_with(stock, "x3c")
+
+            dst = os.path.join(tmp, "out", "usb_trigger", cached["filename"])
+            for pos in (hook, 0):
+                broken = bytearray(usb)
+                broken[pos] ^= 1
+                studio_server.common.write_file(dst, broken)
+                self.assertFalse(x3c_item()["available"])
+                self.assertEqual(request(self.port, url)[0], 404)
+            studio_server.common.write_file(dst, usb[:100])
+            studio_server.common.write_file(src, stock)
+            self.assertEqual(request(self.port, url)[:2], (200, usb))
+            self.assertEqual(studio_server.common.read_file(dst), usb)
+            self.assertEqual(generate.call_count, 2)
+
+    def test_x3_usb_interrupted_write_does_not_publish_partial_image(self):
+        import x3_usb_trigger
+
+        write = studio_server.common.write_file
+
+        def interrupted(path, data):
+            write(path, data[:1])
+            raise OSError("interrupted")
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(studio_server._load_device("x3c").DEVICE, sha256=studio_server._sha256(b"stock")),
+            patch.object(x3_usb_trigger, "apply_patch", return_value=(b"usb", {})),
+        ):
+            src = os.path.join(tmp, "stock.bin")
+            dst = os.path.join(tmp, "out", "usb.bin")
+            write(src, b"stock")
+            with patch.object(studio_server.common, "write_file", side_effect=interrupted):
+                with self.assertRaisesRegex(OSError, "interrupted"):
+                    studio_server._x3_usb_image("x3c", src, dst)
+            self.assertFalse(os.path.exists(dst))
+            self.assertEqual(studio_server._x3_usb_image("x3c", src, dst), b"usb")
+            self.assertEqual(studio_server.common.read_file(dst), b"usb")
 
     def test_ble_bridge_amaran_pano60c_control_and_import_db(self):
         status, info, _, _ = jrequest(self.port, "/api/ble/status")
@@ -753,6 +1370,10 @@ class StudioApiTest(unittest.TestCase):
             self.assertEqual(mapped.get("min_power"), "stock",
                              "%s 的 stock 应原样下发，实际 %r"
                              % (dev_id, mapped.get("min_power")))
+        for dev_id in x3_ids + trig_ids:
+            with self.subTest(device=dev_id, minimum=512):
+                mapped = map_unified_options(self.devices[dev_id], {"min_power": "512"})
+                self.assertEqual(mapped.get("min_power"), "stock" if dev_id in x3_ids else "512")
 
 
 if __name__ == "__main__":

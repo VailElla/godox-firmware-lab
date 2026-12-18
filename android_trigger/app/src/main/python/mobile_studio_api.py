@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import importlib
-import inspect
 import json
 import os
 import pkgutil
@@ -75,22 +74,6 @@ def _serialize_option(opt: dict[str, Any]) -> dict[str, Any]:
     if "max" in opt:
         out["max"] = int(opt["max"])
     return out
-
-
-def _append_ar_tag(fname: str, ar_secret: str) -> str:
-    sec_meta = antireplay.classify_ar_secret(ar_secret)
-    fp = sec_meta.get("fingerprint") or ""
-    if not fp:
-        return fname
-    stem, ext = os.path.splitext(fname)
-    return f"{stem}_s{fp}{ext}"
-
-
-def _call_with_options(fn, *args, dev_options=None):
-    sig = inspect.signature(fn)
-    if "options" in sig.parameters:
-        return fn(*args, options=dev_options)
-    return fn(*args)
 
 
 def list_devices_json() -> str:
@@ -202,47 +185,25 @@ def generate_firmware(
     try:
         dev_opts = json.loads(options_json) if options_json else {}
         if not isinstance(dev_opts, dict):
-            dev_opts = {}
-    except Exception:
-        dev_opts = {}
-
-    ar_norm = antireplay.normalize_ar_secret(ar_secret)
-    try:
-        common.validate_key(int(key16))
+            return {"ok": False, "error": "options 必须是 JSON 对象"}
+        norm = common.normalize_options(info, dev_opts)
+        ar_norm = antireplay.normalize_ar_secret(ar_secret)
+        key = common.validate_key(int(key16))
         with antireplay.ar_secret_context(ar_norm):
-            patched, patch_log = _call_with_options(mod.apply, src, int(key16), dev_options=dev_opts)
+            patched, patch_log = common.call_with_options(mod.apply, src, key, options=norm or None)
+        common.validate_patch_output(info, src, patched)
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 
-    out_size = info.get("out_size", len(src))
-    if len(patched) != out_size:
-        return {
-            "ok": False,
-            "error": f"{device_id} 输出长度 {len(patched)} 与期望 {out_size} 不符",
-        }
-
-    tpl = info.get("out_name", f"{device_id}_key{{key:04X}}.bin")
-    if hasattr(common, "format_out_name") and hasattr(common, "normalize_options"):
-        try:
-            norm_opts = common.normalize_options(info, dev_opts)
-            fname = common.format_out_name(tpl, int(key16), info, norm_opts)
-        except Exception:
-            fname = tpl.format(key=int(key16))
-    else:
-        fname = tpl.format(key=int(key16))
-    fname = os.path.basename(_append_ar_tag(fname, ar_norm))
-
+    fp = antireplay.classify_ar_secret(ar_norm)["fingerprint"]
+    fname, cname = common.format_output_names(info, key, norm, fp)
     out_bytes = bytes(patched)
     out_fname = fname
     warning = ""
     if make_container:
-        if info.get("container_builtin"):
-            warning = "固件本身已是 G3 V2.0 容器（已自动重算容器 MD5，无需重复封装）"
+        if cname is None:
+            warning = "仅 G3 裸 .bin 固件需要备用容器，已保留原格式"
         else:
-            cname = info.get("container_name") or (
-                (fname[:-4] if fname.lower().endswith(".bin") else fname) + "_container.bin"
-            )
-            cname = os.path.basename(_append_ar_tag(cname.format(key=int(key16)), ar_norm))
             out_bytes = g3_container.build(out_bytes, cname)
             out_fname = cname
 

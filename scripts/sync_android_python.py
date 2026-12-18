@@ -38,7 +38,10 @@ def sync() -> None:
     (fl_dst / "usb_transport.py").write_text(
         "class TransportError(RuntimeError): pass\n"
         "class DfuControlTransport: pass\n"
-        "class HidTransport: pass\n",
+        "class HidTransport: pass\n"
+        # proto_g2 也在导入时引用 usb_step。手机端 Python 只做匹配和生成，不能操作 USB。
+        "def usb_step(label):\n"
+        "    raise TransportError(f'Android Python 不支持 USB 传输（{label}）')\n",
         encoding="utf-8",
     )
     for fname in ("firmware_probe.py", "proto_g2.py", "auto_match.py"):

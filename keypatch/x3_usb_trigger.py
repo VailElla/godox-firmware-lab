@@ -437,39 +437,41 @@ def build_injection(spec: X3UsbSpec) -> tuple[bytes, dict[str, int]]:
     return code, labels
 
 
+def _usb_edits(spec: X3UsbSpec):
+    """生成和校验缓存共用同一组等长修改。"""
+    code, labels = build_injection(spec)
+    edits = (
+        ("hook_out", spec.hook_out, ORIG_HOOK_OUT_BYTES,
+         encode_bw(spec.hook_out, labels["inj_usb_out"]) + b"\x00\xbf"),
+        ("main_bl", spec.main_bl, encode_bl(spec.main_bl, spec.orig_main_fn),
+         encode_bl(spec.main_bl, labels["inj_usb_poll"])),
+        ("Flash cave", INJ_BASE, b"\xff" * len(code), code),
+    )
+    return edits, labels, len(code)
+
+
+def valid_usb_image(data: bytes, model: str, stock_sha256: str) -> bool:
+    """逐处核对补丁，再恢复初始字节校验完整镜像，无需另存原版文件。"""
+    edits, _, _ = _usb_edits(SPECS[model])
+    stock = bytearray(data)
+    for _, addr, original, patched in edits:
+        off = addr - APP_BASE
+        if data[off:off + len(patched)] != patched:
+            return False
+        stock[off:off + len(original)] = original
+    return hashlib.sha256(stock).hexdigest() == stock_sha256
+
+
 def apply_patch(data: bytes, model: str) -> tuple[bytes, dict]:
     if model not in SPECS:
         raise ValueError(f"Unsupported model: {model} (choices: {list(SPECS)})")
-    spec = SPECS[model]
+    edits, labels, inj_len = _usb_edits(SPECS[model])
     buf = bytearray(data)
-
-    # 1. Verify hook_out original bytes
-    off_out = spec.hook_out - APP_BASE
-    if buf[off_out:off_out + 6] != ORIG_HOOK_OUT_BYTES:
-        raise ValueError(
-            f"[{model}] hook_out @0x{spec.hook_out:08X} mismatch: "
-            f"got {buf[off_out:off_out+6].hex()}, expected {ORIG_HOOK_OUT_BYTES.hex()}"
-        )
-
-    # 2. Verify main_bl original bytes
-    off_bl = spec.main_bl - APP_BASE
-    expected_bl = encode_bl(spec.main_bl, spec.orig_main_fn)
-    if buf[off_bl:off_bl + 4] != expected_bl:
-        raise ValueError(
-            f"[{model}] main_bl @0x{spec.main_bl:08X} mismatch: "
-            f"got {buf[off_bl:off_bl+4].hex()}, expected {expected_bl.hex()}"
-        )
-
-    # 3. Verify injection cave is erased (0xFF)
-    code, labels = build_injection(spec)
-    off_inj = INJ_BASE - APP_BASE
-    if buf[off_inj:off_inj + len(code)] != b"\xff" * len(code):
-        raise ValueError(f"[{model}] Flash cave @0x{INJ_BASE:08X} is not erased 0xFF")
-
-    # 4. Apply patches
-    buf[off_out:off_out + 6] = encode_bw(spec.hook_out, labels["inj_usb_out"]) + b"\x00\xbf"
-    buf[off_bl:off_bl + 4] = encode_bl(spec.main_bl, labels["inj_usb_poll"])
-    buf[off_inj:off_inj + len(code)] = code
+    for name, addr, original, patched in edits:
+        off = addr - APP_BASE
+        if data[off:off + len(original)] != original:
+            raise ValueError(f"[{model}] {name} @0x{addr:08X} mismatch")
+        buf[off:off + len(patched)] = patched
 
     out = bytes(buf)
     diff_count = sum(1 for a, b in zip(data, out) if a != b)
@@ -478,7 +480,7 @@ def apply_patch(data: bytes, model: str) -> tuple[bytes, dict]:
         "size": len(out),
         "diff_bytes": diff_count,
         "inj_base": INJ_BASE,
-        "inj_len": len(code),
+        "inj_len": inj_len,
         "labels": labels,
         "sha256": hashlib.sha256(out).hexdigest(),
     }
