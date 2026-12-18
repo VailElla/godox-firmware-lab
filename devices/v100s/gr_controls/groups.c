@@ -35,7 +35,8 @@ void *memset(void *dst, int value, size_t n) {
 enum { TTL, MANUAL, OFF };
 enum { LIST_VIEW, PICK, DETAIL };
 enum { TAP, TRACKING, NO_TAP, HELD };
-enum { IDLE, OPEN_PENDING, MOVED, SWIPING, LONG_PENDING, SWITCHED };
+enum { IDLE, OPEN_PENDING, MOVED, SWIPING, LONG_PENDING, ARMED };
+enum { POWER_SLOP = 4 };
 enum { POWER_VALUE = 2, MODE_KEY = 4, ZOOM_VALUE = 6, LED_VALUE = 9, CCT_VALUE = 12, DETAIL_KEYS = 14 };
 enum { UNKNOWN, DARK, FREE, PROP };
 enum { LAMP = 1, TEMP = 2, ZOOM = 4, FLASH = 8, RETIRE = 16 };
@@ -1082,7 +1083,8 @@ static void panel_event(Event *e) {
         /* Capture the original row through release. Vertical drift rules
          * out a tap, but cannot cancel a horizontal adjustment. */
         if (is_slider) {
-            if (S->drag != HELD && (S->drag == TRACKING || dx >= 7))
+            int threshold = id == POWER_VALUE ? POWER_SLOP : 7;
+            if (S->drag != HELD && (S->drag == TRACKING || dx >= threshold))
                 track(id, x);
             else if (S->drag == TAP && (dy > 12 || !same))
                 S->drag = NO_TAP;
@@ -1092,14 +1094,10 @@ static void panel_event(Event *e) {
             S->pressed = NONE;
             if (S->drag != TRACKING)
                 invalidate(e->current);
+            /* A stationary power press (short or long) commits only here. */
             if (S->drag == TAP && same)
                 activate(id);
         }
-    } else if (code == REPEAT && v == DETAIL && (id == POWER_VALUE || id == MODE_KEY) && same &&
-               S->drag == TAP) {
-        /* V1.06 switches on the first long-press repeat. Consume release. */
-        S->drag = HELD;
-        activate(id);
     } else if (code == LONG && v == DETAIL && id == LED_VALUE && same && S->drag == TAP) {
         S->drag = HELD;
         change(id, 0, -1, 1);
@@ -1184,6 +1182,14 @@ static void list_event(Event *e) {
             box(e->param, 46, y + 72, span, 8, on ? RGB(0xffa500) : RGB(0x393939), 0);
             continue;
         }
+        /* The native bar bottoms out at 100. Match the single-group scale
+         * over the entire range, including both sides of the boundary. */
+        if (*mode(i) == MANUAL && remote_max() == 130) {
+            int span = (130 - limit(output(i), 0, 130)) * 432 / 130;
+            int on = (H((u32)row + 32) & 2) != 0;
+            box(e->param, 46, y + 72, 432, 8, RGB(0x282829), 0);
+            box(e->param, 46, y + 72, span, 8, on ? RGB(0xffa500) : RGB(0x393939), 0);
+        }
         if (S->mono)
             box(e->param, 18, y + 62, 14, 4, WHITE, 1);
         if ((CHINESE && flash_mode(i) == OFF) ||
@@ -1266,25 +1272,16 @@ static int extended_step(unsigned i, int dim) {
     invalidate(child(LIST, i + 1));
     return 1;
 }
-/* Once a group is at the OEM lower limit, further relative swipes use
- * the remote-only power code. Never feed an extended index to LVGL or
- * to the native power tables. Keep every other slider on its old path. */
-static int extended_drag(Obj obj) {
+/* Use one relative scale from touch-down to release. VALUE is generated
+ * by the native slider only while its own shorter range can still move. */
+static void extended_drag(Obj obj, const Pointer *p) {
     unsigned i = S->selected;
     int e_ttl = i == 4 && metered(i);
-    if (i >= 16 || !(S->mask & BIT(i)) || (!e_ttl && (*mode(i) != MANUAL || remote_max() != 130)))
-        return 0;
-    const Pointer *p = TOUCH;
-    if (!p)
-        return 0;
-    if (S->opening == SWITCHED || S->opening == LONG_PENDING)
-        return 1;
-    if (distance(p->x - S->x) < 7 && S->opening == OPEN_PENDING)
-        return 1;
-    if (distance(p->y - S->y) > distance(p->x - S->x) && S->opening != SWIPING)
-        return 1;
-    S->opening = SWIPING;
     int dx = p->x - S->x;
+    if (S->opening != SWIPING &&
+        (distance(dx) < POWER_SLOP || distance(p->y - S->y) > distance(dx)))
+        return;
+    S->opening = SWIPING;
     if (e_ttl) {
         int delta = (distance(dx) * 18 + 215) / 430;
         int value = limit((int8_t)S->start + (dx < 0 ? delta : -delta) * 2, -18, 18);
@@ -1294,14 +1291,20 @@ static int extended_drag(Obj obj) {
             focus(row);
             invalidate(row);
         }
-        return 1;
+        return;
     }
-    int inc = (distance(dx) * (S->step ? 30 : 100) + 215) / 430;
+    int ticks = S->step ? 39 : 130;
+    int inc = (distance(dx) * ticks + 215) / 430;
     int start = S->start;
     if (S->step)
         start = (start * 3 + 5) / 10;
-    int pos = limit(start + (dx < 0 ? inc : -inc), 0, S->step ? 39 : 130);
+    int pos = limit(start + (dx < 0 ? inc : -inc), 0, ticks);
     unsigned value = S->step ? thirds(pos) : pos;
+    /* Discard travel past either stop so reversing responds immediately. */
+    if ((pos == 0 && dx > 0) || (pos == ticks && dx < 0)) {
+        S->x = p->x;
+        S->start = value;
+    }
     if (value != output(i)) {
         unsigned irq = lock();
         set_power(i, value);
@@ -1310,11 +1313,10 @@ static int extended_drag(Obj obj) {
         focus(row);
         invalidate(row);
     }
-    return 1;
 }
 int gr_event(Obj obj, unsigned event, void *param) {
     if (event == VALUE && obj && obj == S->slider && S->opening && !S->view && live() && !zooming() &&
-        !B(0x200005ea) && extended_drag(obj))
+        !B(0x200005ea))
         return 1;
     if (event <= RELEASE && param && param == TOUCH && obj && live() && !zooming() && !B(0x200005ea)) {
         if (S->view && obj == S->panel)
@@ -1326,15 +1328,17 @@ int gr_event(Obj obj, unsigned event, void *param) {
                 S->slider = 0;
                 if (p->x >= 114 && p->x < 410 && p->y >= 42 && p->y < 296) {
                     unsigned i = row_of(obj);
-                    if (i < 16) {
+                    int slider = W((u32)obj) == 0x080bc3c4;
+                    /* The first row is the local flash. Keep its native power
+                     * and mode handlers, but guard against long drags too. */
+                    if (i < 16 || (slider && PTR((u32)obj + 4) == child(LIST, 0))) {
                         S->x = p->x;
                         S->y = p->y;
                         S->selected = i;
                         S->opening = OPEN_PENDING;
                         int e_ttl = i == 4 && metered(i);
-                        if ((e_ttl ||
-                             (*mode(i) == MANUAL && *power(i) == 100 && remote_max() == 130)) &&
-                            W((u32)obj) == 0x080bc3c4) {
+                        if (slider && i < 16 &&
+                            (e_ttl || (*mode(i) == MANUAL && remote_max() == 130))) {
                             S->slider = obj;
                             S->start = e_ttl ? S->e_fec : output(i);
                             S->step = B(0x2000005a);
@@ -1342,23 +1346,33 @@ int gr_event(Obj obj, unsigned event, void *param) {
                     }
                 }
             } else if (S->opening) {
-                if (event == PRESSING && obj == S->slider && S->selected == 4 && metered(4))
-                    extended_drag(obj);
-                if (event == LOST || event == RELEASE)
-                    S->slider = 0;
-                if ((S->opening == OPEN_PENDING || S->opening == LONG_PENDING) &&
-                    (event == LOST || distance(p->x - S->x) >= 7 || distance(p->y - S->y) > 7))
-                    S->opening = MOVED;
+                unsigned i = S->selected;
+                if (event == LOST || distance(p->x - S->x) >= POWER_SLOP ||
+                    distance(p->y - S->y) > 7) {
+                    if (S->opening != SWIPING)
+                        S->opening = MOVED;
+                }
+                if ((event == PRESSING || event == RELEASE) && obj == S->slider)
+                    extended_drag(obj, p);
                 if (event == LONG || event == REPEAT) {
-                    unsigned i = S->selected;
+                    /* Consume native repeats on A-C and the local row, even
+                     * after movement. Never send OFF while a finger is down. */
                     if (event == LONG && S->opening == OPEN_PENDING)
                         S->opening = LONG_PENDING;
-                    /* A-C already switch on the first repeat. D through 3
-                     * need the same action, respecting the group's limits. */
-                    if (i >= 3 && i < 16 && row_of(obj) == i) {
-                        if (event == REPEAT && S->opening == LONG_PENDING) {
-                            S->opening = SWITCHED;
-                            S->slider = 0;
+                    if (event == REPEAT && S->opening == LONG_PENDING)
+                        S->opening = ARMED;
+                    return 1;
+                }
+                if (event == LOST || event == RELEASE) {
+                    S->slider = 0;
+                    if (event == LOST)
+                        S->opening = IDLE;
+                    else if (S->opening == ARMED) {
+                        S->opening = MOVED;
+                        if (i == NONE && PTR((u32)obj + 4) == child(LIST, 0)) {
+                            FN(0x08083484, int, Obj, unsigned, void *)(obj, LONG, param);
+                            FN(0x08083484, int, Obj, unsigned, void *)(obj, REPEAT, param);
+                        } else if (i < 16 && row_of(obj) == i) {
                             unsigned irq = lock();
                             cycle_mode(i);
                             unlock(irq);
@@ -1366,21 +1380,20 @@ int gr_event(Obj obj, unsigned event, void *param) {
                             focus(row);
                             invalidate(row);
                         }
-                        return 1;
                     }
                 }
                 if (event == SHORT) {
-                    unsigned i = S->selected;
                     int open = S->opening == OPEN_PENDING && row_of(obj) == i;
                     S->opening = IDLE;
-                    if (open) {
+                    if (open && i < 16) {
                         focus(child(LIST, i + 1));
                         open_panel(DETAIL, i);
                     }
-                    return 1;
+                    if (!open || i < 16)
+                        return 1;
                 }
                 if (event == CLICK)
-                    S->opening = 0;
+                    S->opening = IDLE;
             } else if ((event == SHORT || event == LONG || event == REPEAT) &&
                        ((p->x >= 46 && p->x < 114) || (p->x >= 410 && p->x < 456))) {
                 unsigned i = row_of(obj);

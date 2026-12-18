@@ -141,6 +141,76 @@ def verify_display(image, screens):
     print("LVGL render, touch, cancel, hide/remove/restore, group 1 addressing and ZOOM passed")
 
 
+def verify_power_drag(image):
+    """Run real touch timers through LONG/REPEAT, including a delayed first move."""
+    q = Board(image)
+    q.sync(4)
+
+    def pause(x, y):
+        for delay in (q.long + 10, 145, 145):
+            q.input(x, y, 1, delay)
+
+    # Local row: a drag followed by a pause must not turn the flash off.
+    y = q.rect(q.row(-1))[1] + 40
+    q.input(240, y, 1)
+    q.input(260, y, 1)
+    pause(310, y)
+    q.input(310, y, 0)
+    assert q.rd(0x20000514, 1) == 1
+    q.input(250, y, 1)
+    pause(250, y)
+    assert q.rd(0x20000514, 1) == 1
+    q.input(250, y, 0)
+    assert q.rd(0x20000514, 1) == 2
+
+    # Native and compact rows, including a full round trip in one gesture.
+    for i in (0, 1, 2, 3, 4, 5):
+        radio = f"a9{i + 10:02x}bc"
+        for step in (0, 1):
+            q.open(i)
+            if mode(q, i) == 2:
+                q.tap(70, 145)
+            q.wr(0x2000005A, step)
+            q.input(280, 45, 1)
+            pause(280, 45)
+            assert mode(q, i) == 1
+            q.input(221, 45, 1)
+            q.input(221, 45, 0)
+            assert mode(q, i) == 1 and power(q, i) == 97
+            q.tap(23, 52)
+            y = q.rect(q.row(i))[1] + 40
+            q.sync(5)
+            q.input(370, y, 1)
+            pause(370, y)
+            assert mode(q, i) == 1 and power(q, i) == 97
+            grid = [v for v in range(97, 131) if not step or v % 10 in (0, 3, 7)]
+            ticks = 39 if step else 130
+            for n, value in enumerate(grid[1:], 1):
+                x = 370 - max(4, round(n * 430 / ticks))
+                q.input(x, y, 1)
+                if value == 100:
+                    pause(x, y)
+                assert (mode(q, i), power(q, i)) == (1, value), (i, step, value, power(q, i))
+                frames = [f for f in q.sync(3) if f.startswith(radio)]
+                assert set(frames) == {radio + f"{value:02x}"}, (i, value, frames)
+            q.input(180, y, 1)  # Beyond minimum. Reverse without dead travel.
+            for n, value in enumerate(reversed(grid[:-1]), 1):
+                x = 180 + round(n * 430 / ticks)
+                q.input(x, y, 1)
+                assert (mode(q, i), power(q, i)) == (1, value), (i, step, value)
+            pause(x, y)
+            q.input(x, y, 0)
+            assert not q.rd(S + 7, 1) and mode(q, i) == 1 and power(q, i) == 97
+            assert radio + "ff" not in q.sync(3)
+            # Returning to touch-down never re-arms a long press.
+            q.input(240, y, 1)
+            q.input(280, y, 1)
+            pause(240, y)
+            q.input(240, y, 0)
+            assert mode(q, i) == 1 and power(q, i) == 97 and not q.rd(S + 7, 1)
+    print("Local and A-F: paused drags, repeats, all 1/1024 to 1/8192 steps and reverse passed")
+
+
 def verify_steps(image):
     q = Board(image)
     q.sync(4)
@@ -348,6 +418,7 @@ def main():
     verify_switches(image, gr=True, screens=args.screens)
     verify_languages(image, args.screens)
     verify_metering(image, baseline)
+    verify_power_drag(image)
     verify_steps(image)
     verify_settings(image, baseline, stock)
     if args.matrix:
