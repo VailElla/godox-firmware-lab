@@ -114,6 +114,7 @@ SPEC = x3pro_family.X3ProSpec(
     inj_size=0x6000,
     extras=x3pro_family.X3ProExtras(
         ver_id="x3pro_o",
+        scan_rssi_swap=0x0802F37C,
         g_groups=0x2000164C,
         g_sys_cfg=0x2000174C,
         snprintf_fn=0x0809EB72,
