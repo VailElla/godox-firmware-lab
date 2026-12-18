@@ -19,6 +19,7 @@ import os
 import shutil
 import stat
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -960,6 +961,31 @@ def _is_loopback_origin(raw_url: str) -> bool:
     return host in _LOOPBACK_HOSTS
 
 
+_X3_USB_BUILD_LOCK = threading.Lock()
+
+
+def _x3_usb_image(model: str, src_path: str, dst_path: str) -> bytes:
+    """已有成品可独立下载。首次生成时校验实际读入的原厂字节，完整写入后才发布。"""
+    import x3_usb_trigger
+
+    with _X3_USB_BUILD_LOCK:
+        if os.path.isfile(dst_path):
+            return common.read_file(dst_path)
+        if not os.path.isfile(src_path):
+            raise ApiError(f"缺少 {model} 原厂固件，请先在首页拉取", status=404)
+        src = common.read_file(src_path)
+        if _sha256(src) != _load_device(model).DEVICE.get("sha256"):
+            raise ApiError(f"{model} 原厂固件 SHA-256 不匹配，请重新拉取")
+        patched, _ = x3_usb_trigger.apply_patch(src, model)
+        out_dir = os.path.dirname(dst_path)
+        os.makedirs(out_dir, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
+            staged = os.path.join(tmp, os.path.basename(dst_path))
+            common.write_file(staged, patched)
+            os.replace(staged, dst_path)
+        return patched
+
+
 # --------------------------------------------------------------------------- #
 # HTTP
 # --------------------------------------------------------------------------- #
@@ -1805,15 +1831,7 @@ class Handler(BaseHTTPRequestHandler):
             stem = os.path.splitext(os.path.basename(spec.fw_relpath))[0]
             fname = f"{stem}_usb_trigger.bin"
             fpath = os.path.join(out_dir, fname)
-            if not os.path.isfile(fpath):
-                src_path = _resolve(spec.fw_relpath)
-                if not os.path.isfile(src_path):
-                    raise ApiError(f"缺少 {model} 原厂固件，请先在首页拉取", status=404)
-                os.makedirs(out_dir, exist_ok=True)
-                patched_bytes, _ = _x3usb.apply_patch(common.read_file(src_path), model)
-                common.write_file(fpath, patched_bytes)
-            with open(fpath, "rb") as fh:
-                data = fh.read()
+            data = _x3_usb_image(model, _resolve(spec.fw_relpath), fpath)
             self._send_bytes(data, "application/octet-stream", 200, fname)
             return
         if path == "/api/builds":

@@ -165,6 +165,10 @@ sha256 与原厂不符（HTTP 400）：
 
 把该次生成的所有文件打包成 zip 下载。
 
+### `GET /api/x3-usb/list` 与 `GET /api/x3-usb/download/{model}`
+
+列表中的 `available` 表示已有 USB 引闪固件缓存。即使为 `false`，仍可请求 `download` 地址。首次下载时，服务器校验原厂文件的 SHA-256，生成完整固件后返回 200。并发请求复用同一份成品。原厂文件校验不符时返回 400，型号不支持或原厂文件和缓存均缺失时返回 404。已有缓存时无需原厂文件。
+
 ## 5. 静态资源
 
 | 路径 | 内容 |
@@ -177,5 +181,5 @@ sha256 与原厂不符（HTTP 400）：
 
 - `build id` 只允许 `[0-9A-Za-z_.-]`，文件名只允许 basename，禁止 `..` 穿越。
 - 原厂固件只保存在各设备目录的 `firmware/` 下（`.gitignore` 已忽略）。
-- 生成物只保存在 `studio/builds/`（`.gitignore` 已忽略）。
+- 源码运行时，批量生成物保存在 `studio/builds/`，X3 USB 引闪固件缓存保存在 `keypatch/out/usb_trigger/`。两处均由 Git 忽略。
 - 后端不持久化密钥；密钥只出现在本次生成目录的 `manifest.json` 与文件名中（本机）。

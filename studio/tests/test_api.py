@@ -24,6 +24,7 @@ import unittest
 import urllib.error
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -354,11 +355,20 @@ class StudioApiTest(unittest.TestCase):
 
         x3c_item = next((it for it in x3u["items"] if it.get("model") == "x3c"), None)
         self.assertIsNotNone(x3c_item)
-        status, bin_raw, _ = request(self.port, x3c_item["download"])
+        self.assertEqual(x3c_item["download"], "/api/x3-usb/download/x3c")
+        # 没有预生成文件时，把首次下载产生的文件留在临时目录。
+        with tempfile.TemporaryDirectory() as tmp:
+            root = studio_server.KEYPATCH_DIR if x3c_item["available"] else tmp
+            with patch.object(studio_server, "KEYPATCH_DIR", root):
+                status, bin_raw, _ = request(self.port, x3c_item["download"])
         # available 只表示已有成品。原厂固件就绪时，首次下载会即时生成。
         if x3c_item["available"] or "x3c" in self.ready_ids:
             self.assertEqual(status, 200)
             self.assertEqual(len(bin_raw), 1021468)
+            if x3c_item["available"]:
+                self.assertEqual(studio_server._sha256(bin_raw), x3c_item["sha256"])
+        elif self.devices["x3c"]["firmware"]["present"]:
+            self.assertEqual(status, 400)
         else:
             self.assertEqual(status, 404)
 
@@ -375,6 +385,7 @@ class StudioApiTest(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
             patch.object(studio_server, "REPO", tmp),
             patch.object(studio_server, "KEYPATCH_DIR", tmp),
+            patch.dict(studio_server._load_device("x3c").DEVICE, sha256=studio_server._sha256(b"stock")),
             patch.object(x3_usb_trigger, "apply_patch", return_value=(b"usb", {})) as generate,
         ):
             item = x3c_item()
@@ -383,15 +394,49 @@ class StudioApiTest(unittest.TestCase):
             self.assertEqual(request(self.port, url)[0], 404)
 
             src = studio_server._resolve(x3_usb_trigger.SPECS["x3c"].fw_relpath)
+            studio_server.common.write_file(src, b"stocX")
+            status, error, _, _ = jrequest(self.port, url)
+            self.assertEqual(status, 400)
+            self.assertIn("SHA-256", error["error"])
+            generate.assert_not_called()
             studio_server.common.write_file(src, b"stock")
             self.assertFalse(x3c_item()["available"])
-            self.assertEqual(request(self.port, url)[:2], (200, b"usb"))
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                downloads = [pool.submit(request, self.port, url) for _ in range(2)]
+                for download in downloads:
+                    self.assertEqual(download.result()[:2], (200, b"usb"))
 
             cached = x3c_item()
             self.assertTrue(cached["available"])
+            self.assertEqual(cached["size"], 3)
             self.assertEqual(cached["sha256"], studio_server._sha256(b"usb"))
+            os.remove(src)
             self.assertEqual(request(self.port, url)[:2], (200, b"usb"))
             generate.assert_called_once_with(b"stock", "x3c")
+
+    def test_x3_usb_interrupted_write_does_not_publish_partial_image(self):
+        import x3_usb_trigger
+
+        write = studio_server.common.write_file
+
+        def interrupted(path, data):
+            write(path, data[:1])
+            raise OSError("interrupted")
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(studio_server._load_device("x3c").DEVICE, sha256=studio_server._sha256(b"stock")),
+            patch.object(x3_usb_trigger, "apply_patch", return_value=(b"usb", {})),
+        ):
+            src = os.path.join(tmp, "stock.bin")
+            dst = os.path.join(tmp, "out", "usb.bin")
+            write(src, b"stock")
+            with patch.object(studio_server.common, "write_file", side_effect=interrupted):
+                with self.assertRaisesRegex(OSError, "interrupted"):
+                    studio_server._x3_usb_image("x3c", src, dst)
+            self.assertFalse(os.path.exists(dst))
+            self.assertEqual(studio_server._x3_usb_image("x3c", src, dst), b"usb")
+            self.assertEqual(studio_server.common.read_file(dst), b"usb")
 
     def test_ble_bridge_amaran_pano60c_control_and_import_db(self):
         status, info, _, _ = jrequest(self.port, "/api/ble/status")
