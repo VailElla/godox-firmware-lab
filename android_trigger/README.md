@@ -1,9 +1,9 @@
-# OpenFlash 全能工作站（Android · v4.0.0）
+# OpenFlash 全能工作站（Android · v4.3.1）
 
-纯原生 Kotlin Android 旗舰一体化应用（无 WebView / H5 依赖），完整整合 **124 款神牛设备定制固件生成 + G1/G2/G3 USB-C OTG 防变砖直刷 + 手机引闪拍摄悬浮窗 + 五品牌 BLE 常亮灯协同 + 16 步灯光编程 + AI 修图**：
+纯原生 Kotlin Android 旗舰一体化应用（无 WebView / H5 依赖），完整整合 **125 款神牛设备定制固件生成 + G1/G2/G3 USB-C OTG 防变砖直刷 + 手机引闪拍摄悬浮窗 + 五品牌 BLE 常亮灯协同 + 16 步灯光编程 + AI 修图**：
 
-- **全系 124 款神牛设备手机端离线固件生成 + USB-C OTG 一键直刷（`FlashStudioActivity`）**：
-  - 内置全系 124 款开源补丁蓝图（零原厂版权字节），自动从神牛官网拉取对应原厂固件并 SHA-256 校验本地缓存（也支持手动导入本地原厂固件）；
+- **全系 125 款神牛设备手机端离线固件生成 + USB-C OTG 一键直刷（`FlashStudioActivity`）**：
+  - 内置全系 125 款开源补丁蓝图（零原厂版权字节），自动从神牛官网拉取对应原厂固件并 SHA-256 校验本地缓存（也支持手动导入本地原厂固件）；
   - 支持 16-bit 私有密钥（冲突校验 / 随机生成 / 口令派生）、128-bit AR 独立加密密钥（SPECK-64/128 滚动码 + CC2500 频偏）、多组密钥预设持久化；
   - 毫秒级生成与 PC 端 `OpenFlashStudio.exe` 100% 逐字节一致的定制固件，支持直接导出保存或内存中一键直刷；
   - 完整原生 USB-C OTG 刷机台，覆盖 **G1 (`.fri` Atmel XMEGA DFU)**、**G2 (`.dfu` STM32 ST DfuSe + Bootloader 保护)**、**G3 V2.0 & Legacy (`.bin`/`.zip` USB HID IAP + 实时 `0xA0->0xA1` 握手防降级与严格主干防碰撞)**。
@@ -11,7 +11,7 @@
 - **五品牌原生 BLE 常亮灯中控**：神牛 Godox BLE Mesh、智云 Zhiyun ZYBL、斯丹德 Sidande SIS / Nor_Photo、爱图仕 Amaran Telink BLE SIG Mesh、**影器 INKEE 金乌无连接 BLE 广播 (`0x004E`)**，支持 Group A–F 绑定、HYBRID 快门爆闪同步与 16 步时间轴编程。
 
 > [!TIP]
-> **从神牛密钥工坊（`studio`）一站式下载**：启动 `启动神牛密钥工坊.bat` 后，点击页面右上角 **「手机协同 App · X3 固件」** 即可一键下载最新版 APK（[`out/GodoxX3FloatingTrigger-debug.apk`](out/GodoxX3FloatingTrigger-debug.apk)）以及 X3 全系双向固件。
+> **从神牛密钥工坊（`studio`）一站式下载**：启动 `启动神牛密钥工坊.bat` 后，点击页面右上角 **「手机协同 App · X3 固件」** 即可一键下载最新版 APK（或从 [GitHub Releases](https://github.com/shengmojiaogexing/godox-firmware-lab/releases) 获取 `OpenFlashStudio-Android-v4.3.x.apk`）以及 X3 全系双向固件。
 
 ---
 

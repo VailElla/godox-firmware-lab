@@ -30,22 +30,27 @@ Godox **X3-S** TTL 引闪器（Sony 热靴版，与 **X3-C** 同属 X3 平台）
 7. **设备信息页电池电量行（`Battery: NN%`）**：在原生「设置 → 设备信息」页（Page 13）的 `Model` / `Firmware` 两行下方 `y=144` 处新增一行电量，复用原厂 permille 链（`permille = ch0*1000/ch1`）换算，**每帧刷新 + 整数去抖**（仅百分比变化才重绘），不新增采样、不改电压门限、不做图标改造。
    **主屏顶栏电量数字已按需求移除**（`batt_ratio_hook=0` → `has_batt_num=False`，顶栏注入段/几何/去抖断言整体退出构建；恢复只需把该字段改回 `0x08005E94`）；
    **原厂电量显示（电池图标 + 分档）完好保留**——`0x08005E94` 钩是**透明旁路**：存 `r0` 到 RAM → 原样重放 `ldr r1,[pc,#0x10c]`/`ldrb r2,[r1]` → 回 `0x08005E98`。实测 5 组输入（`r0=300/700/900/1100/5000`，初始档 0/1/2/3/3）下 orig 与 patched 的 `r0-r7+sp` 及 16 B 状态块**逐字段完全一致**；4 套原厂字库（`0x0806F02C` 电池图标 / `0x0804BAC0` CH+数字 / `0x08048880` font_16 / `0x0804EC30` / `0x08067AF8`）前 128 B 零改动。
-8. **可选兼容变体**：当前实测 **默认 `104/104 PASS`（`keypatch.py patch --verify`，逐字节差异 19,044 B）**；
-   `devinfo_batt=false` **89/89 PASS**（18,719 B）。
+8. **顶栏等间隙重排（默认启用，spec 级开关）**：电池图标冻结在原厂 `x=299`，其余图标按相邻 ink 边缘等间隙 8 px 从右向左补位；运行期按对象 `flags` 读取真实可见性，隐藏图标不占位（`ic267` / `ic239` / `ic138` 亦按可见性条件步进）；5 图标瞬时态回退原厂布局。当前版本未把 `topbar_reflow` 暴露为 Studio/CLI 选项（`topbar_reflow=false` 仅可在机型 spec 中关闭）。
+9. **可选兼容变体**：当前实测 **默认 `107/107 PASS`（`keypatch.py patch --verify`，逐字节差异 19,125 B）**；
+   `devinfo_batt=false` **92/92 PASS**（18,800 B）。
    `selftest.py --test-options` 按选项组合逐个重跑，项数随选项与断言增加而变化，**以命令输出为准**（`fixed` 模式保持历史对照）。
+
+### 精准线性 TTL 与 Sony HSS（issue #32）
+
+X3-S 的 `x3_brand_ttl` 引擎与 X3 Pro-S 同源。本版补齐 Sony 热靴 `sync=0x08` 回退 HSS 判定：`hss_aux(fp[17])==1` 且（`aux_70(fp[19])==1` 或 `aux_70==0 && mi_rx9(fp[20])!=0x3C`）。此前精准线性协议下 M 档 + HSS 会被当作普通同步，不置 HSS 标志也不发预装帧，表现为快门 >1/320 不引闪；现在与 `sync=0x1A` 一样正确置位并预装热靴高速同步触发。离线正反例见 `keypatch/x3_brand_ttl.py` 的 `verify_brand_ttl_suite`（`Sony(sync=0x08 回退 HSS + 反例)`）。
 
 ### 电量行开关（`devinfo_batt`）
 
 第 7 条电量行是**可选功能**，由 `DEVICE["options"]` 的 `devinfo_batt`（`type=bool`，**默认 `True`**）控制，
-工坊「设备增强选项」与「G1-G3 刷机 · 统一配置」两处都会自动渲染对应开关（数据驱动，无前端特判）。
+工坊「设备增强选项」会自动渲染对应开关（数据驱动，无前端特判）；「G1-G3 刷机 · 统一配置」**不再**映射 `battery_pct`，统一刷入时走设备默认值。
 
 | 项 | 启用（默认） | 关闭（`--opt devinfo_batt=false`） |
 |---|---|---|
 | 补丁点 | 写入注入段 `0x080F5A00`（314 B）+ 3 个挂载点 `B.W` | **一个都不写**，三个挂载点保持原厂字节 |
-| 预期差异 | 19,044 B | **18,719 B**（= 19,044 − 325 = 少 325 B；325 = 注入段实际差异 313 B + 3×4 B，注入段 314 B 中 1 B 本身即 `0xFF`） |
+| 预期差异 | 19,125 B | **18,800 B**（= 19,125 − 325 = 少 325 B；325 = 注入段实际差异 313 B + 3×4 B，注入段 314 B 中 1 B 本身即 `0xFF`） |
 | 产物名 | `X3_S_v1.25_app_keyAE2D.bin` | `X3_S_v1.25_app_keyAE2D_**nobatt**.bin`（`filename_tag: {False: "nobatt"}`） |
 | 验证套件 | `verify_devinfo_batt_suite`（19 条功能断言） | `verify_devinfo_batt_disabled`（4 条洁净性断言，**不跳过**） |
-| 断言总数 | 104 PASS | 89 PASS |
+| 断言总数 | 107 PASS | 92 PASS |
 
 **关闭态洁净性断言**（对应「关闭必须完全等同于此功能从未存在」）：
 
@@ -61,7 +66,7 @@ Godox **X3-S** TTL 引闪器（Sony 热靴版，与 **X3-C** 同属 X3 平台）
 统一刷入路径不写 `devinfo_batt`（走设备默认值），电量行开关**只在「单独设备设置」**提供，
 旧存档/旧脚本即使仍带 `battery_pct` 也会被忽略。
 
-### 补丁点（全部原位，文件长度不变 1,012,268 B，默认 `touch_ui=True, led_mgr=True` 共 19,044 字节差异）
+### 补丁点（全部原位，文件长度不变 1,012,268 B，默认 `touch_ui=True, led_mgr=True` 共 19,125 字节差异）
 
 | # | 地址 | 内容 | 说明 |
 |---|---|---|---|
@@ -228,7 +233,7 @@ LVGL `lv_draw_letter` 直接不绘制 —— 比豆腐块更隐蔽，改文案�
 注：#8「差异字节」断言曾只比偏移集合，已升级为**逐字节比期望值**（注入区 314 B + 3 个 B.W）。
 
 **关闭态另有一套 4 条洁净性断言**（`verify_devinfo_batt_disabled`，见「电量行开关」节）：注入区全 `0xFF` / 三个挂载点等于原厂字节 /
-应比启用态少改 330 B / 结论行。**它不是「跳过」而是换了判据** —— 用户明确要求「关闭要真验证而不是不验」。
+应比启用态少改 325 B / 结论行。**它不是「跳过」而是换了判据** —— 用户明确要求「关闭要真验证而不是不验」。
 
 ## 生成固件
 
@@ -271,7 +276,7 @@ tools\python\python.exe keypatch\dev\x3s\boot_regression.py   # 原厂 vs 补丁
 tools\python\python.exe keypatch\dev\x3s\analyze.py           # 静态地址映射/反汇编证据
 ```
 
-* **模块 verify 104 项 PASS**（`keypatch.py patch --verify`，逐字节差异 19,044 B；关闭 `devinfo_batt` 时为 89 项 / 18,719 B；`selftest --test-options` 的项数随选项组合与断言增加而变化，以命令输出为准）：入口跳转、注入区、差异范围、原厂长按阈值未改、
+* **模块 verify 107 项 PASS**（`keypatch.py patch --verify`，逐字节差异 19,125 B；关闭 `devinfo_batt` 时为 92 项 / 18,800 B；`selftest --test-options` 的项数随选项组合与断言增加而变化，以命令输出为准）：入口跳转、注入区、差异范围、原厂长按阈值未改、
   原厂自证、KEY 关单发 / KEY 开双发 / **KEY^eff_id CH+ID 双区分矩阵(`0/1/5/37/99/OFF`)** / LED 开关与 `0x19` 双发 / 白名单外单发 / property 双发 / ID=99 兼容 / 长按切换与 `[D5 00]` `KEY^eff_id` 同步 /
   触屏点击 `KEY ON`/`KEY OFF` 提示音(`KEY^eff_id`)+SYNC+`save_wrap` / 非点击与忙碌屏蔽 / CC2500 PA `0x3E==0xFF` 实跑 /
   4 套字库（EN/CN/Big45/Font16）零缺字 / **常亮灯 Tile 13 + Page 14 + HYBRID 闪灯模式(`09/19/1A/21` 自动恢复 `saved_dim`) + 主屏顶部 `KEY` 徽章 + `1/1024~1/1~1.1/1` 双向不跳档全功率测试 + 设备信息页 `Battery: NN%` **19 条**专项断言（挂载/数据源守卫 / 静态 3 挂载点 / 逐字节期望值 / 字库码点 / 字库-语言匹配 / 横向几何 / 纵向几何 + **负控与边界正控** / permille 端到端落盘 / 建标 + **parent 来源** + **来源隔离** + **负控** / 守卫零副作用 / 每帧段 r6 现场保护 / 换算含 dirty 双分支 / 去抖 + 句柄失效 / **端到端升级按钮未被挤出** / **原厂分档链透明性** / 顶栏停用说明）PASS**；

@@ -4,7 +4,7 @@
 三品牌蓝牙协议 SDK + X3 Pro 扩展串口 + BLE 网关 + ESP32 C99 协处理器 端到端全量测试套件
 ========================================================================================
 运行方式：
-    e:\\01-项目库\\神牛\\tools\\python\\python.exe e:\\01-项目库\\神牛\\ble_bridge\\tests\\test_e2e.py -v
+    python ble_bridge/tests/test_e2e.py -v
 """
 
 from __future__ import annotations

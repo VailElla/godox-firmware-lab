@@ -56,7 +56,7 @@
 在已激活 ESP-IDF v5.x 环境的终端中执行：
 
 ```powershell
-cd e:\01-项目库\神牛\ble_bridge\esp32_coprocessor
+cd ble_bridge\esp32_coprocessor
 
 # 方式 A：面向 ESP32-C3（超小体积推荐，适合塞入 X3 Pro 机身）
 idf.py set-target esp32c3

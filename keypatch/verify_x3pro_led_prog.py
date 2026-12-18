@@ -3,7 +3,7 @@
 
 执行方式::
 
-    e:\\01-项目库\\神牛\\tools\\python\\python.exe e:\\01-项目库\\神牛\\keypatch\\verify_x3pro_led_prog.py
+    python keypatch/verify_x3pro_led_prog.py
 
 验证内容：
   1. 批量构建全 5 版原位补丁固件 + G3 V2.0 容器到 `keypatch/out/led_prog/`；

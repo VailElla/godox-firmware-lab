@@ -35,7 +35,7 @@
 ## 📌 项目维护状态与更新政策
 
 > [!IMPORTANT]
-> - **当前支持状态**：下方列表中的全部 **125 款神牛闪光灯、引闪器与接收器** 均已**完美支持**（私有密钥 `KEY` + 三层抗重放 `AR` + 16 分组 + 功率扩展 + 精准线性 TTL + G1-G3 统一刷机台，125/125 离线仿真验收通过）。
+> - **当前支持状态**：下方列表中的全部 **125 款神牛闪光灯、引闪器与接收器** 均已收录支持（私有密钥 `KEY` + 三层抗重放 `AR` + 16 分组 + 功率扩展 + 精准线性 TTL + G1-G3 统一刷机台）。本地已就绪的 **124 款原厂镜像全部通过严格自检**；`AD100 Pro II` 需自备官方 V1.07 镜像后参与自检（详见下方测试节与 [`docs/设备清单.md`](docs/设备清单.md)）。
 > - **后续更新说明**：**在神牛官方发布新版原厂固件之前，本项目后续将仅修复 Bug，暂时不再新增其他功能性更新。**
 > - **Bug 反馈与维护**：使用过程中如遇到任何 Bug，请直接前往 **[GitHub Issues（问题界面）](https://github.com/shengmojiaogexing/godox-firmware-lab/issues)** 提交（写清机型/卡口/硬件版本 + 复现场景 + 照片/视频），**作者看到后会及时跟进维护**。
 > - **完整中文百科**：更详细的机型说明、刷机与救砖指南、抗重放与精准 TTL 原理见 **[GitHub Wiki](https://github.com/shengmojiaogexing/godox-firmware-lab/wiki)**。
@@ -107,7 +107,7 @@
 ## 🌟 十大核心亮点
 
 1. **📱 手机 Type-C OTG 直连引闪专业闪光灯（X3 / X2T / XProII 全系 22 款）**：支持手机通过 **Type-C OTG 数据线直连 X3（6 款）、X2T（10 款）或 XProII（6 款）引闪器**（统一 `VID 0x0483 / PID 0x572B` 片上 USB 2.0 FS HID 协议栈，**亚毫秒级无感低延迟触发**），配合悬浮窗 / 联动手机原生相机快门即可直接引闪全系闪光灯，并实时调节 `A–F / 0–9` 功率、开关造型灯与切换 CH/ID（X3 更支持 EP1 IN 机身旋钮/快门双向反向联动常亮灯）；关机仍 100% 保留官方 G3 固件升级。
-2. **🎛️ 全系列打通 `A–F + 0–9` 16 分组**：全系 124 款闪光灯与引闪器统一对齐 AD200 Pro II 线协议（`0..9 / A..F / ALL`），让多代新老灯具在复杂多组布光中无缝互通。
+2. **🎛️ 全系列打通 `A–F + 0–9` 16 分组**：全系 125 款闪光灯与引闪器统一对齐 AD200 Pro II 线协议（`0..9 / A..F / ALL`），让多代新老灯具在复杂多组布光中无缝互通。
 3. **⚡ 全系列扩展 `1/1024 – 1.1/1` 全功率段（主力引闪器与外拍灯支持 `1/8192` 与 `1.3/1` 自选）**：向下支持大光圈近距补光所需的 `1/512`、`1/1024` 超微功率，**X3 / X3 Pro / X2T / XProII 全系 27 款主力引闪器 + AD100 Pro / AD200 Pro / VerA / AD200 Pro II（普通 M 实验档） / AD200 一代** 更支持自选下探至 **`1/2048`、`1/4096`、`1/8192`**；向上采用 **途径 A（不改动高压电容充电目标电压、绝不跳过 `1/1`）** 提供 `1.1/1` 默认满放档，上述主力机型还支持自选高风险 **`1.3/1` 娱乐超频档**（仅作个人娱乐测试，严禁高频连闪，烧机自负）。
 4. **🛡️ 防扫频爆闪**：独立新增 `KEY` 菜单支持 16 位私有同步字（`KEY ^ ID`，保留 CH + ID 00–99 双维度隔离）+ 密钥派生合法 ISM 频点偏移 + CC2500 硬件白化，让遍历原厂 100 个同步字的扫频爆闪干扰器彻底“变瞎”，远离漫展/活动现场乱闪。
 5. **🔐 防重放爆闪（支持独立 128-bit AR 密钥）**：内置独立 **`AR`（抗重放）** 开关，采用 **`12B SPECK-64/128` 滚动码 + 32-bit MAC**（支持 Studio / CLI 配置独立 128-bit AR 安全密钥抗离线穷举，全系接收端内置计数器顶格防永锁与冷启动魔数加固）并封堵原厂 `0x1A` 1 字节盲闪旁路——**同一条无线信号第二次出现立即作废并触发 `ATK` 攻击告警**，彻底阻断录制重放爆闪攻击。
@@ -115,7 +115,7 @@
 7. **💡 X3 Pro / Studio / 手机端统控智云 / 神牛 / 斯丹德 / 爱图仕 Amaran / 影器 INKEE 五品牌常亮灯 + 开启闪光模式**：X3 Pro 全 5 卡口内置常亮灯编程与多品牌 BLE 联控引擎，打通 **智云（Zhiyun）、神牛（Godox）、斯丹德（Sidande）、爱图仕 / Amaran（Sidus Link Telink BLE SIG Mesh，支持 Pano 60c / 120c / 150c / T2c / Ace 等，原生 2300–10000K / G-M / HSI 全彩，支持从本机 Amaran Desktop `amaran.db` 一键读取 Mesh 密钥）、影器 / INKEE（Gold Crow 金乌无连接 BLE 广播 `0x004E`，覆盖 GC30 / GC60 / GC150 / GCA12 / GCA20U / GCA30C / CC700，支持开机 10 秒配对、开关、0–150% 超频亮度、2700–6500K、HSI、FX 与 Turbo）** 五大品牌常亮灯，还可**一键开启常亮灯闪光模式（HYBRID 闪光同步：平时自动压至 0% 不晃眼省电，按下快门瞬间恢复目标亮度同步曝光，拍完即归 0%）**！
    - **GC150 实测边界** · [X3 Pro S 免拆直控实验与复现文件](research/x3pro_gc150/README.md)记录了主控回传、iPhone 广播和两轮实灯测试。原装机内蓝牙直接控灯尚未验证成功。
 8. **🔌 G1 / G2 / G3 三代合一免导出自动直刷（告别三套官方升级软件）**：自研兼容 G1（`.fri` ATxmega DFU）、G2（`.dfu` ST DfuSe）与 G3（Legacy / V2.0 USB HID）的全协议刷机引擎，支持统一设定密钥、抗重放、`TX_ID` 与**最低/最高功率自选**，加入待刷队列后插线自动识别对应设备并在内存中直接刷写（同代多机严格防误刷拦截，支持一键恢复原厂；提供 Windows `.exe` 与 macOS `.app`/`.dmg` 一键打包脚本）。
-9. **🎯 全系 94 款精准线性 TTL 协议引擎（Direct EV TTL · `0xE0..0xE5`）**：基于各主流卡口热靴测光物理规律重写精准线性 TTL 计算与无线发射/接收管线，覆盖 **28 款引闪器 + 35 款热靴机顶闪 + 31 款外拍/影室灯与接收器（共 94 款）**——采用 32-bit 有符号饱和运算彻底消除负 FEC `+3 EV` 下溢爆闪、8-bit 回绕黑片、高 ISO 强制归零与 HSS 预闪超界等原版固件测光缺陷，并支持 `1/1–1/8192` 全段线性 TCM；2.4G 空口同时发射 **Direct EV TTL（`0xE0..0xE5`，统一 `8 units/EV` 线性标度）** 与 **修复版原版 `0xB9`**，已改机灯具直吃精准线性帧、未改机灯具直吃修复版 `0xB9` 无感双兼容；触屏机型更支持在机内设置页掉电持久热切换「标准原版协议 / 精准线性协议」。
+9. **🎯 全系 94 款精准线性 TTL 协议引擎（Direct EV TTL · `0xE0..0xE5`）**：基于各主流卡口热靴测光物理规律重写精准线性 TTL 计算与无线发射/接收管线，覆盖 **28 款引闪器 + 35 款热靴机顶闪 + 31 款外拍/影室灯与接收器（共 94 款）**——采用 32-bit 有符号饱和运算彻底消除负 FEC `+3 EV` 下溢爆闪、8-bit 回绕黑片、高 ISO 强制归零与 HSS 预闪超界等原版固件测光缺陷，并支持 `1/1–1/8192` 全段线性 TCM。**X3（6 款）/ X3 Pro（5 款）引闪器**在机内设置页提供「标准原版协议 / 精准线性协议」掉电持久热切换：精准线性模式空口发 `0xE0..0xE5` 给已刷配套灯端固件的灯具；**未改机/未刷精准灯端固件的老灯（如 V860II 等）请切回「标准原版协议」**。机顶灯主控/部分接收端同时发/收修复版 `0xB9` 与 `0xE0..0xE5`，实现原厂从灯与改机从灯双兼容；V480 / V100 / V1mid 与机顶灯**没有独立的 TTL 协议热切换菜单**，由工坊生成选项 `native_ttl`（默认开启）决定。
 10. **🚀 主力引闪器全能力大满贯（`1/8192–1.3/1` + 机内多槽位预设 + `A–F & 0–9` 16 分组 + Type-C 手机直连）**：**X3（6 款）、X3 Pro（5 款）、X2T（10 款）、XProII（6 款）** 全部齐平支持 **`1/8192–1.3/1`** 宽功率调节（上下限完全自选）、**机内多槽位掉电原子预设**（X3/X3 Pro 8 槽 P1–P8 快捷入口、X2T 独立 2 KB Flash 页 5 槽 SAVE/LOAD、XProII 原生 5 槽 PRE SETTING 加固防回滚）以及完整的 **`A–F + 0–9` 16 分组**；同时 **X3（6 款）、X2T（10 款）、XProII（6 款）共 22 款引闪器全线支持 Type-C OTG 线直连手机引闪与实时调参**（零外接硬件、片上全速 USB HID 协议栈、零文件长度变化；注：一代 `.dfu` XPro 与 AVR X1T 受 64 KB/14 KB 芯片 Flash 物理空间限制，保留 `1/1024–1.1/1` + 16 组 + 精准线性 TTL）。
 
 ---
@@ -147,18 +147,18 @@ KEY = AR   →  KEY ^ ID + 12B SPECK-64/128 滚动码 + MAC    # 三层纵深抗
 
 | 维度 | 核心能力 | 相比原厂 / 旧版改版的优势 |
 |---|---|---|
-| 📱 **124 款全系互通** | 覆盖 **78 款闪光灯 + 46 款引闪器/接收器**（含最新接入的 **AD600BM G3 / V860II-N G3 / AD100 Pro II V1.07**，横跨 ARM Cortex-M0/M4、ST DfuSe `.dfu`、G3 V2.0 容器、ATxmega AVR `.fri`） | 从 14 款跃升至全系 124 款，跨代新老灯具与引闪器用同一把密钥无缝互联 |
+| 📱 **125 款全系互通** | 覆盖 **79 款闪光灯 + 46 款引闪器/接收器**（含 **AD600BM G3 / V860II-N G3 / AD100 Pro II V1.07 / iT32R**，横跨 ARM Cortex-M0/M4、ST DfuSe `.dfu`、G3 V2.0 容器、ATxmega AVR `.fri`） | 从 14 款跃升至全系 125 款，跨代新老灯具与引闪器用同一把密钥无缝互联 |
 | 📲 **手机 Type-C 直连引闪** | **X3（6 款）+ X2T（10 款）+ XProII（6 款）共 22 款**内置统一 Type-C USB 2.0 FS HID 引擎（`0x0483:0x572B`），手机 OTG 直连悬浮窗/系统相机即可亚毫秒引闪 | 无需外接桥接盒，开机插线即可实时引闪、调 `A–F/0–9` 功率、控造型灯与切 CH/ID，关机 100% 保留官方 G3 刷机 |
-| 🎯 **精准线性 TTL（Direct EV TTL）** | 覆盖 94 款引闪器与闪光灯，32-bit 饱和防下溢/上溢 + `0xE0..0xE5` 线性协议（`8 units/EV`）+ 修复版 `0xB9` 双兼容发射 | 根治负 FEC `+3 EV` 爆闪、高 ISO 归零与 HSS 越界等测光缺陷，同时兼容改机灯与原厂未改机灯，支持 `1/1–1/8192` 线性 TCM |
-| 🧩 **独立 KEY 菜单 · 零占用原厂** | 全系扩展独立新增菜单槽位（`KEY: OFF / ON / AR`） | 告别“劫持背光/蜂鸣/蒙版/引闪距离”，**110 / 124 款原厂功能 100% 零占用**，其余 14 款硬件限制透明标注（见 [`docs/设备清单.md`](docs/设备清单.md)） |
+| 🎯 **精准线性 TTL（Direct EV TTL）** | 覆盖 94 款引闪器与闪光灯，32-bit 饱和防下溢/上溢 + `0xE0..0xE5` 线性协议（`8 units/EV`）；机顶灯主控/接收端同时支持修复版 `0xB9` | 根治负 FEC `+3 EV` 爆闪、高 ISO 归零与 HSS 越界等测光缺陷；已改机灯用线性帧、未改机灯切回「标准原版协议」或机顶灯 `0xB9` 兼容取电，支持 `1/1–1/8192` 线性 TCM |
+| 🧩 **独立 KEY 菜单 · 零占用原厂** | 全系扩展独立新增菜单槽位（`KEY: OFF / ON / AR`） | 告别“劫持背光/蜂鸣/蒙版/引闪距离”，**110 / 125 款原厂功能 100% 零占用**，其余 15 款硬件限制透明标注（见 [`docs/设备清单.md`](docs/设备清单.md)） |
 | 🛡️ **三层纵深抗重放（AR）** | `SPECK-64/128` 12B 滚动码 + 32-bit MAC + 封堵 `0x1A` 盲闪 + `WHITE_DATA=1` + 密钥频偏 + `W=4096` / KeeLoq 双帧重同步 + 4 机位 `TX_ID (0..3)` + `ATK` 告警 | 不仅防陌生人误触，更抵御 SDR 录制重放；`640–768µs` 空口帧长直接突破 ESP32-S3 片上 `403.2µs` IQ 缓冲硬上限 |
 | 🎛️ **16 分组全系互通** | 全系支持 `A–F` + `0–9` 共 16 分组 | 统一对齐 AD200 Pro II 线协议（`0..9=0x00..0x09`、`A..F=0x0A..0x0F`、`ALL=0x50`），多灯复杂布光彻底打通 |
 | ⚡ **1/1024 .. 1/1 .. 1.1/1（可选 1/8192 & 1.3/1）** | 支持 `1/512`、`1/1024` 超微功率（10 款主力实验支持至 `1/8192`），以及 `1.1/1` 满放档与可选高风险 `1.3/1` 娱乐超频档 | 采用**途径 A（不改动高压电容目标电压）**，严格单调阶梯绝不跳过 `1/1`，彩屏/触屏动态缩字防溢屏；`1.3/1` 明确标注娱乐自负 |
 | 🚫 **独立关闭光控（NO-OPT）** | 热靴机顶闪专属 C.Fn `NO-OPT / 关闭光控` 开关 | 模式切换一键跳过/隐藏 S1/S2 光敏与光学主从，防止现场他人闪光误触发 |
 | 🔤 **术语与版本现代化** | 全系点阵/彩屏 `MASTER → TX`、`SLAVE → RX`，统一显示版本号 `V9.1.2`（段码 `9.1`） | 界面直观现代，刷入后开机/菜单一眼确认改版状态 |
-| 💡 **智云 / 神牛 / 斯丹德 / 爱图仕 Amaran 四品牌常亮灯联控 + 闪光模式** | X3 Pro / Studio / Android 统控四品牌常亮灯（含 **Amaran Pano 60c** Telink BLE SIG Mesh 2300–10000K / G-M / HSI & `amaran.db` 密钥一键导入）与 HYBRID 闪光同步；AD Pro II / V100 等支持造型灯闪光模式 | 一台 X3 Pro 或电脑/手机同时控闪光灯与**智云 / 神牛 / 斯丹德 / 爱图仕 Amaran** 常亮灯，开启闪光模式后空闲自动压至 0% 不晃眼省电、快门瞬间恢复目标亮度同步曝光 |
-| 🖥️ **Aurora 极光版四工作区一体化中控** | 集成 **「固件定制」「G1-G3 刷机」「协同中控」「设备清单」** 四大工作区，支持统一配置最低/最高功率、USB 自动侦测与免导出内存连刷；提供独立打包的 `OpenFlashStudio.exe` / macOS `.app` | 告别安装官方 G1/G2/G3 三套升级软件及手动导出文件，124 款设备秒级响应，跨代协议防误刷拦截 + 同代多机确认防变砖 |
-| 🔬 **真机级离线安全验证** | Unicorn 2.1.4 真实机器码仿真 + 静态字节/CRC32/MD5 校验（无 Unicorn 环境自动降级静态验证不报错）+ 全系 ARM **叶函数 `BL` 零缺陷审计** | 杜绝叶函数覆写 `LR` 导致的真机黑屏死机风险，全系 **124 / 124**（含多选项变体）严格自检 100% PASS |
+| 💡 **智云 / 神牛 / 斯丹德 / 爱图仕 Amaran / 影器 INKEE 五品牌常亮灯联控 + 闪光模式** | X3 Pro / Studio / Android 统控五品牌常亮灯（含 **Amaran Pano 60c** Telink BLE SIG Mesh 2300–10000K / G-M / HSI & `amaran.db` 密钥一键导入，以及 **INKEE 金乌 GC30–GC150 / GCA / CC700** 无连接 BLE 广播）与 HYBRID 闪光同步；AD Pro II / V100 等支持造型灯闪光模式 | 一台 X3 Pro 或电脑/手机同时控闪光灯与**智云 / 神牛 / 斯丹德 / 爱图仕 Amaran / 影器 INKEE** 常亮灯，开启闪光模式后空闲自动压至 0% 不晃眼省电、快门瞬间恢复目标亮度同步曝光 |
+| 🖥️ **Aurora 极光版四工作区一体化中控** | 集成 **「固件定制」「G1-G3 刷机」「协同中控」「设备清单」** 四大工作区，支持统一配置最低/最高功率、USB 自动侦测与免导出内存连刷；提供独立打包的 `OpenFlashStudio.exe` / macOS `.app` | 告别安装官方 G1/G2/G3 三套升级软件及手动导出文件，125 款设备秒级响应，跨代协议防误刷拦截 + 同代多机确认防变砖 |
+| 🔬 **真机级离线安全验证** | Unicorn 2.1.4 真实机器码仿真 + 静态字节/CRC32/MD5 校验（无 Unicorn 环境自动降级静态验证不报错）+ 全系 ARM **叶函数 `BL` 零缺陷审计** | 杜绝叶函数覆写 `LR` 导致的真机黑屏死机风险，本地就绪的 **124 款原厂镜像（含多选项变体）严格自检全部 PASS**；`AD100 Pro II` 需自备 V1.07 镜像后纳入自检 |
 
 ### 与神牛官方原厂固件核心差异对比
 
@@ -167,10 +167,10 @@ KEY = AR   →  KEY ^ ID + 12B SPECK-64/128 滚动码 + MAC    # 三层纵深抗
 | **无线隔离与防串闪** | 仅 `ID 00–99`（全球共用 100 个公开同步字），漫展/多机位易串闪 | 独立 `KEY` 菜单支持自定义 16 位私有密钥（`KEY ^ ID` 双维隔离）+ 频偏 + 硬件白化，一键切 `OFF` 随时兼容原厂 |
 | **防录制重放爆闪** | 4B 静态明文无加密，易被低成本 ESP32-S3 / SDR 录制重放 | 独立 `AR` 开关：`12B SPECK-64/128` 滚动码 + 32-bit MAC + 封堵 `0x1A` 盲闪，空口 `640–768µs` 硬反制 ESP32-S3 抓包重放 |
 | **最低 / 最高功率与机内预设** | 多数仅 `1/128` 或 `1/256` 起步，最高 `1/1`；X3 / X2T 无机内分组预设 | 刷机自选最低（原厂 / `1/512` / `1/1024` / 主力引闪器与外拍灯实验 `1/8192`）与最高（`1/1` / `1.1/1` / `1.3/1`）；X3 / X3 Pro / X2T / XProII 全面支持多槽位掉电预设 |
-| **多灯分组协议** | 新老代际分组数不统一，混用受限 | 全系 124 款统一对齐 AD200 Pro II 线协议，打通 `A–F + 0–9` 共 **16 分组** |
-| **TTL 测光与无线协议** | 原版多卡口存在负 FEC 下溢爆闪、8-bit 回绕黑片、高 ISO 归零及阶梯非线性误差 | 94 款升级 **Direct EV TTL（`0xE0..0xE5` + 修复版 `0xB9` 双发）**，32-bit 饱和防爆闪/黑片，全段线性兼容改机与未改机灯具 |
+| **多灯分组协议** | 新老代际分组数不统一，混用受限 | 全系 125 款统一对齐 AD200 Pro II 线协议，打通 `A–F + 0–9` 共 **16 分组** |
+| **TTL 测光与无线协议** | 原版多卡口存在负 FEC 下溢爆闪、8-bit 回绕黑片、高 ISO 归零及阶梯非线性误差 | 94 款升级 **Direct EV TTL（`0xE0..0xE5`；机顶灯主控/接收端另兼容修复版 `0xB9`）**，32-bit 饱和防爆闪/黑片；引闪器精准模式需配套灯端固件，未改机灯切回标准原版协议即可 |
 | **手机直连专业闪光灯** | 无原生 USB 直连触发方案 | **X3 / X2T / XProII 全系 22 款**内置 Type-C USB HID 亚毫秒触发（X3 Pro 等亦支持 BLE），手机原相机/悬浮窗直闪全系闪光灯 |
-| **跨品牌常亮灯与造型灯** | 仅单品牌基础控制，造型灯无同步闪光 | X3 Pro 统控**神牛 / 智云 / 斯丹德**常亮灯 + 16 步编程；支持常亮灯/造型灯 **HYBRID 闪光同步模式**（空闲 0%，快门瞬亮） |
+| **跨品牌常亮灯与造型灯** | 仅单品牌基础控制，造型灯无同步闪光 | X3 Pro 统控**神牛 / 智云 / 斯丹德 / 爱图仕 Amaran / 影器 INKEE** 五品牌常亮灯 + 16 步编程；支持常亮灯/造型灯 **HYBRID 闪光同步模式**（空闲 0%，快门瞬亮） |
 | **机顶闪防光敏误触 & UI** | 切换模式需反复经过 S1/S2 光控；老款称 `MASTER/SLAVE` | 热靴闪专属独立 **屏蔽光控（NO-OPT）**；全系术语统一现代化为 `TX / RX`，版本显示 `V9.1.2` |
 | **刷机升级方式** | 需按代际分别安装官方 G1 / G2 / G3 三套软件并手动选包 | 自研 **G1 / G2 / G3 三代合一免导出直刷台**，统一配好密钥与功率后插线自动识别连刷，支持一键恢复原厂 |
 
@@ -186,9 +186,9 @@ KEY = AR   →  KEY ^ ID + 12B SPECK-64/128 滚动码 + MAC    # 三层纵深抗
 
 <br>
 
-| 124 款固件定制与筛选 | 密钥设定与设备增强开关 | 手机直闪与三品牌协同中控 |
+| 125 款固件定制与筛选 | 密钥设定与设备增强开关 | 手机直闪与五品牌协同中控 |
 |---|---|---|
-| <img alt="124 款设备固件定制" src="docs/images/studio_ui.png" width="280"> | <img alt="密钥与增强选项" src="docs/images/studio_key_step.png" width="280"> | <img alt="三品牌协同中控" src="docs/images/studio_synergy.png" width="280"> |
+| <img alt="125 款设备固件定制" src="docs/images/studio_ui.png" width="280"> | <img alt="密钥与增强选项" src="docs/images/studio_key_step.png" width="280"> | <img alt="五品牌协同中控" src="docs/images/studio_synergy.png" width="280"> |
 
 > 没有原厂固件也能先体验界面：<http://127.0.0.1:18780/?mock=1>（内置示例数据，不生成真实文件）
 
@@ -266,7 +266,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 | 类别 | 系列 | 完美支持的具体型号与卡口 | 数量 | 说明 |
 |---|---|---|:---:|---|
 | **无线引闪器** | **X3 系列** | `X3-C`、`X3-N`、`X3-S`、`X3-F`、`X3-O`、`X3-L` | 6 | 完美支持 · Type-C 手机引闪 + 8 槽预设 + `1/8192–1.3/1` + 精准线性 TTL |
-| **无线引闪器** | **X3 Pro 系列** | `X3 Pro-C`、`X3 Pro-N`、`X3 Pro S`、`X3 Pro-F`、`X3 Pro-O` | 5 | 完美支持 · 四品牌常亮灯联控 + 8 槽预设 + `1/8192–1.3/1` + 精准线性 TTL |
+| **无线引闪器** | **X3 Pro 系列** | `X3 Pro-C`、`X3 Pro-N`、`X3 Pro S`、`X3 Pro-F`、`X3 Pro-O` | 5 | 完美支持 · 五品牌常亮灯联控 + 8 槽预设 + `1/8192–1.3/1` + 精准线性 TTL |
 | **无线引闪器** | **XProII 系列** | `XProII-C`、`XProII-N`、`XProII-S`、`XProII-F`、`XProII-O`、`XProII-L` | 6 | 完美支持 · Type-C 手机引闪 + 5 槽预设 + `1/8192–1.3/1` + 精准线性 TTL |
 | **无线引闪器** | **XPro 一代** | `XPro-C`、`XPro-N`、`XPro-S`、`XPro-F`、`XPro-O`、`XPro-P` | 6 | 完美支持（C/N/S/F/O 为 `.dfu`，P 为 `.bin`） |
 | **无线引闪器** | **X2T 系列** | `X2T-C Z02`、`X2T-C Z01`、`X2T-C`、`X2T-N Z01`、`X2T-N`、`X2T-S Z01`、`X2T-S`、`X2T-F`、`X2T-O`、`X2T-P` | 10 | 完美支持 · 全系 Type-C 手机引闪 + 5 槽预设 + `1/8192–1.3/1` + 精准线性 TTL |
@@ -275,17 +275,17 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 
 每台设备的**新增功能、具体作用、原始功能影响（零占用/注意事项）与机内开关位置**均已整理在完整总表：
 
-👉 **[查看完整 124 款设备新增功能与原始功能影响清单（`docs/设备清单.md`）](docs/设备清单.md)**（在 Studio 网页端顶栏「功能与影响清单」也可直接搜索筛选）
+👉 **[查看完整 125 款设备新增功能与原始功能影响清单（`docs/设备清单.md`）](docs/设备清单.md)**（在 Studio 网页端顶栏「功能与影响清单」也可直接搜索筛选）
 
 | 设备家族 | 数量 | 代表机型 | 架构 / 格式 | 机内 KEY 开关（独立槽位） | 核心增强能力 |
 |---|:---:|---|---|---|---|
-| **X3 / X3 Pro 系列** | 11 | X3-C/S/N/F/O/L、X3 Pro-C/S/N/F/O | Cortex-M4 (`.bin`) | 触屏独立「KEY模式」`OFF / ON / 抗重放`（掉电记忆） | Type-C / BLE 手机引闪 + 8 槽预设 + 精准线性 TTL + 三层 AR + 16 组 + `1/8192..1.3/1` + X3 Pro 四品牌常亮灯编程 |
+| **X3 / X3 Pro 系列** | 11 | X3-C/S/N/F/O/L、X3 Pro-C/S/N/F/O | Cortex-M4 (`.bin`) | 触屏独立「KEY模式」`OFF / ON / 抗重放`（掉电记忆） | Type-C / BLE 手机引闪 + 8 槽预设 + 精准线性 TTL + 三层 AR + 16 组 + `1/8192..1.3/1` + X3 Pro 五品牌常亮灯编程 + X3 顶栏重排/电量行 |
 | **XProII / X2T / XR 系列** | 22 | XProII 全系（6）、X2T 全系（10）、XR/XRS | Cortex-M0/M4 (`.bin` / G3) | C.Fn 末尾独立 `KEY` 项（原厂 LIGHT/BEEP 100% 保留） | **X2T×10 & XProII×6 全线支持 Type-C OTG 手机直连引闪（USB HID）** + 5 槽预设 + 精准线性 TTL + 三层 AR + 16 组 + `1/8192..1.3/1` + V9.1.2 |
 | **AD100 / AD200 / AD300 Pro** | 3 | AD100 Pro、AD200 Pro、AD300 Pro | Cortex-M0 (`.bin`) | C.Fn 独立 `KEY` / `F9`（即时生效，掉电保存） | 三层 AR + 16 组 + 1/1024..1.1/1（AD100/200 可选 1/8192 & 1.3/1）+ TX/RX |
 | **AD100/200/300/400/600 ProII & iT 系列** | 15 | AD100ProII、AD200ProII³、AD300/400/600ProII、AD600BMII、iT30Pro 全系、iT32⁴、iT32R⁴ | Cortex-M4 (`.bin` / G3) | 主菜单末尾独立 `KEY` 项（AD100ProII 复用 Delay / iT32R 复用 Trigger Dist） | 三层 AR + 16 组 + 1/1024..1.1/1（AD200ProII 普通 M 可选 1/8192 实验档，最高可选 1.3/1）+ 造型灯闪光模式 + 动态缩字 |
 | **V100 / V480 / LuxMaster / V1mid** | 12 | V100 全系、V480 全系、V1midN、LuxMaster | Cortex-M4 (`.bin` / G3) | 独立菜单 `KEY` + 独立 `关闭光控` 开关 | 三层 AR + 16 组 + 1/1024..1.1/1 + NO-OPT + 造型灯闪光模式 |
 | **V1 / V1Pro / V860III 系列** | 16 | V1 全系、V1Pro 全系、V860III 全系 | Cortex-M0 (`.bin`) | C.Fn 末尾独立 `KEY` + 独立 `NO-OPT`（原厂 LIGHT 保留） | 三层 AR + 16 组 + 1/1024..1.1/1 + NO-OPT + TX/RX |
-| **AD400/1200/P2400/AD200A/TT350P/G3 新板** | 7 | AD200 Pro VerA、AD400 Pro、AD1200 Pro、P2400、TT350P、**AD600BM (G3)**、**V860II-N (G3)** | Cortex-M0 (`.bin`) | C.Fn 末尾独立 `KEY`（原厂 STBY/LIGHT 100% 保留） | 三层 AR（V860II-N G3 支持 Master TX+Slave RX 双端）+ 16 组 + 1/1024..1.1/1（AD200A 可选 1/8192 & 1.3/1）+ TX/RX |
+| **AD400/1200/P2400/AD200A/TT350P/G3 新板** | 7 | AD200 Pro VerA、AD400 Pro、AD1200 Pro、P2400、TT350P、**AD600BM (G3)**、**V860II-N (G3)** | Cortex-M0 (`.bin`) | C.Fn 末尾独立 `KEY`（原厂 STBY/LIGHT 100% 保留） | 三层 AR（V860II-N G3 支持 Master TX+Slave RX 双端）+ 16 组 + 1/1024..1.1/1（AD200A 可选 1/8192 & 1.3/1）+ TX/RX；**AD600BM (G3) / V860II-N (G3) 仅提供 KEY/AR/版本与菜单旋钮修复，保持原厂 M 档功率序列（不含 1/1024 与 1.1/1 扩档）** |
 | **ST DfuSe 系列** | 19 | AD200(v1)、AD600Pro、TT350×5、V350×5、XPro×5、X1T-F/O | Cortex-M0 (`.dfu`) | C.Fn 末尾独立 `KEY` + 机顶闪独立 `oP` 关光控 | 三层 AR + 16 组（X1T 为 A–F+ALL）+ 1/1024..1.1/1（AD200 v1 可选 1/8192 & 1.3/1）+ DFU CRC32 |
 | **G1 老芯片 AVR 系列** | 20 | AD600/M、AD360II、V860II×5、TT685×5、X1T×3、X1R×3 | ATxmega (`.fri`) | C.Fn 独立 `KEY` 项（原厂项完整保留） | SPECK/物理层 AR + 16 组 + 1/1024..1.1/1 + Intel HEX/MD5 |
 
@@ -319,6 +319,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 | **`⚡H` / `HSS`** | **高速同步** | 突破相机闪光同步速度限制（最高 1/8000s，需引闪器与灯具均开启） |
 | **`S1` / `S2`** | **光敏引闪模式** | `S1` 见光即闪（适配手动主灯）；`S2` 忽略 TTL 预闪后同步引闪 |
 | **`NO-OPT` / `oP` / `关闭光控` / `隐藏光控`** | **屏蔽光敏误触开关** | 开启后跳过或隐藏 `S1/S2` 与光学主从模式，避免漫展/棚拍现场被他人闪光误触发 |
+| **`TTL协议` / `TTL Protocol`**（X3 / X3 Pro 设置页） | **标准原版 / 精准线性协议热切换** | 仅 X3（6 款）与 X3 Pro（5 款）引闪器机内有此菜单（掉电记忆）；闪光灯、V480 / V100 / V1mid 与 X2T / XProII 无此机内项，由工坊生成选项 `native_ttl` 决定（默认开启） |
 | **`FL` / `Flash`**（造型灯状态） | **造型灯闪光同步** | 造型灯/常亮灯空闲压暗至 0% 省电不晃眼，按快门瞬间点亮同步曝光，拍完归零 |
 | **`1/512` ~ `1/8192`** | **扩展超微功率档** | 大光圈近距补光微输出档位（`1/2048–1/8192` 属高风险实验档，见顶部风险提示） |
 | **`1.1/1` / `1.3/1`** | **满放 / 娱乐超频档** | `1.1/1` 为默认安全满放档（不升压）；`1.3/1` 为高风险娱乐超频档，严禁高频连闪 |
@@ -369,7 +370,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 > 灯与引闪器必须刷入**同一把密钥**的固件；若开启 **`AR`（抗重放）**，参与联动的引闪器与闪光灯需同时切换至 `AR` 档。
 > 详细刷机步骤与救砖方法见 [`keypatch/README.md`](keypatch/README.md)。
 >
-> **📱 Android 手机悬浮引闪器 & 幻梦 AI 修图 App**：预编译安装包位于 [`android_trigger/out/GodoxX3FloatingTrigger-debug.apk`](android_trigger/out/GodoxX3FloatingTrigger-debug.apk)，使用与编译说明见 [`android_trigger/README.md`](android_trigger/README.md)。
+> **📱 Android 手机悬浮引闪器 & 幻梦 AI 修图 App**：预编译 APK 请从 [GitHub Releases](https://github.com/shengmojiaogexing/godox-firmware-lab/releases) 下载（`OpenFlashStudio-Android-v4.3.x.apk`），使用与编译说明见 [`android_trigger/README.md`](android_trigger/README.md)。
 
 ---
 
@@ -378,7 +379,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 不依赖浏览器界面时可直接使用 CLI：
 
 ```bash
-python keypatch/keypatch.py list                                                      # 列出全系 124 款设备与固件就绪状态
+python keypatch/keypatch.py list                                                      # 列出全系 125 款设备与固件就绪状态
 python keypatch/keypatch.py info --device x3c                                         # 查看单台设备详情与可选开关
 python keypatch/keypatch.py keygen                                                    # 随机生成合法 16 位密钥
 python keypatch/keypatch.py keygen --passphrase "我的专属口令"                          # 由口令确定性派生密钥
@@ -388,7 +389,7 @@ python keypatch/keypatch.py patch --device ad200 --key 0xD798 --opt unlock_8192=
 python keypatch/keypatch.py patch --device ad200 --key 0xD798 --opt overdrive_level=1.3 --verify # 娱乐 1.3/1（烧机自负）
 python keypatch/keypatch.py patch-all --key 0xD798 --verify                           # 全系批量生成同一把密钥
 python keypatch/antireplay.py                                                         # 独立运行 SPECK-64/128 + Thumb-1 防重放内核自检
-python keypatch/selftest.py --key 0xD798 --test-options --strict                      # 全系 124 款 + 多选项变体严格总自检
+python keypatch/selftest.py --key 0xD798 --test-options --strict                      # 全系 125 款（就绪镜像 124 款）+ 多选项变体严格总自检
 ```
 
 产物默认输出到 `keypatch/out/`（已 gitignore）。设备模块开发接口见 [`keypatch/INTERFACE.md`](keypatch/INTERFACE.md)。
@@ -406,26 +407,26 @@ godox-firmware-lab/
 │   ├── usb_transport.py      #   Win32 原生 HID/STTub30/libusb0/WinUSB 与 macOS/Linux 传输层
 │   ├── auto_match.py         #   统一配置（功率/特性）跨机型映射与防误刷硬件自动匹配引擎
 │   ├── desktop_launcher.py   #   独立单文件桌面应用入口（Windows .exe / macOS .app）
-│   └── tests/test_flasher.py #   三代虚拟 Bootloader 硬件仿真与 HTTP 接口测试套件（15/15）
+│   └── tests/test_flasher.py #   三代虚拟 Bootloader 硬件仿真与 HTTP 接口测试套件（45 项）
 ├── scripts/build_flasher_exe.py  # 跨平台一键打包脚本（Windows .exe / macOS .app + .dmg）
 ├── studio/                   # ★ Aurora 极光版四工作区一体化中控（纯标准库后端 + 零构建前端）
 │   ├── server.py             #   本地 HTTP API（含 stat 缓存 + 结构化功能影响聚合）
 │   ├── fw_fetcher.py         #   官方固件自动拉取与 SHA-256 校验器
-│   ├── static/               #   极简前端（固件定制 3 步向导 + 简洁/详情选项切换 + 124 款功能清单）
+│   ├── static/               #   极简前端（固件定制 3 步向导 + 简洁/详情选项切换 + 125 款功能清单）
 │   └── tests/                #   API 与单元测试套件
-├── keypatch/                 # 原位补丁与验证引擎（124 款设备 + 9 大架构家族）
+├── keypatch/                 # 原位补丁与验证引擎（125 款设备 + 9 大架构家族）
 │   ├── antireplay.py         #   三层防重放核心（SPECK-64/128 + Thumb-1 88B 生成器）
 │   ├── ext_8192.py           #   1/8192 实验超低功率 & 1.3/1 娱乐超频共享扩展引擎
 │   ├── keypatch.py           #   CLI 入口（list / info / keygen / patch / verify）
 │   ├── families/             #   9 大硬件家族共享引擎（CM0/CM4/DfuSe/X3/X3Pro/G1 AVR 等）
-│   ├── devices/              #   124 个设备补丁规格与验证模块
+│   ├── devices/              #   125 个设备补丁规格与验证模块
 │   ├── container.py · dfuse.py · fri.py  # G3 V2.0 / ST DfuSe / G1 .fri 容器编解码
 │   ├── x3pro_led_prog.py     #   X3 Pro 全 5 版常亮灯编程 + 闪光同步四合一引擎
-│   └── selftest.py           #   124 款机型 + 多选项变体严格回归自检
-├── ble_bridge/               # X3 Pro 三品牌 BLE 常亮灯协议网关与 ESP32 协处理器代码
+│   └── selftest.py           #   125 款机型 + 多选项变体严格回归自检
+├── ble_bridge/               # X3 Pro 五品牌 BLE 常亮灯协议网关与 ESP32 协处理器代码
 ├── android_trigger/          # ★ Android 悬浮引闪器 & 幻梦 AI 修图 App（Kotlin 原生，含预编译 APK）
 ├── devices/                  # 各机型逆向档案、协议文档与独立模拟器资料
-├── docs/                     # 总览、124 款设备清单（设备清单.md）、新增设备指南、截图
+├── docs/                     # 总览、125 款设备清单（设备清单.md）、新增设备指南、截图
 ├── tools/                    # 便携运行时安装脚本（大体积二进制已 gitignore）
 └── .github/workflows/        # CI：语法检查、设备注册、API 与前端回归
 ```
@@ -436,7 +437,8 @@ godox-firmware-lab/
 
 | 文档 | 内容 |
 |---|---|
-| [`docs/设备清单.md`](docs/设备清单.md) | **全系 124 款设备**新增功能、作用、原始功能影响与机内开关总表（自动同步） |
+| [`docs/设备清单.md`](docs/设备清单.md) | **全系 125 款设备**新增功能、作用、原始功能影响与机内开关总表（自动同步） |
+| [`docs/X3Pro频道扫描.md`](docs/X3Pro频道扫描.md) | X3 Pro 频道扫描 RSSI 截尾均值采样顺序修复说明与验证方法 |
 | [`docs/逆向总览.md`](docs/逆向总览.md) | X3-C 固件逆向总报告：机型判定、启动链、显示/射频、模拟器 |
 | [`docs/新增设备指南.md`](docs/新增设备指南.md) | 接入新设备的完整步骤、代码洞规范与叶函数 `BL` 防踩坑清单 |
 | [`keypatch/INTERFACE.md`](keypatch/INTERFACE.md) | 设备模块标准接口与 `options` 协议规范 |
@@ -463,7 +465,7 @@ godox-firmware-lab/
 # 1. 三层防重放内核独立自检（NSA SPECK-64/128 + Thumb-1 Unicorn）
 python keypatch/antireplay.py
 
-# 2. 全系 124 款机型 + 选项变体严格回归（Unicorn 2.1.4 真实机器码）
+# 2. 全系 125 款已注册机型（就绪镜像 124 款）+ 选项变体严格回归（Unicorn 2.1.4 真实机器码）
 python keypatch/selftest.py --key 0xD798 --test-options --strict
 
 # 3. X3 Pro 全 5 版四合一常亮灯引擎 + keypatch 零冲突叠加验证（173/173）
@@ -473,17 +475,22 @@ python keypatch/verify_x3pro_led_prog.py
 python studio/tests/test_api.py -v
 python studio/tests/test_sim_api.py -v
 
-# 5. 三品牌 BLE 常亮灯网关与 ESP32 C99 交叉验证（17/17）
+# 5. 五品牌 BLE 常亮灯网关与 ESP32 C99 交叉验证（17/17）
 python ble_bridge/tests/test_e2e.py -v
 
-# 6. G1 / G2 / G3 统一刷机协议仿真、自动匹配与防误刷回归（15/15）
+# 6. G1 / G2 / G3 统一刷机协议仿真、自动匹配与防误刷回归（45/45）
 python flasher/tests/test_flasher.py -v
 
 # 7. V100 五卡口 M 档滑动回归。有原版镜像时还会对比修复前后的完整事件回调。
 python keypatch/verify_v100_slider.py -v
+
+# 8. 前端语法、最低功率文案与刷机台可靠性探针（需 Node.js）
+node --check studio/static/app.js
+node studio/tests/probe_min_power_ui.mjs
+node studio/tests/probe_usb_reliability.mjs
 ```
 
-CI 会在每次推送时自动执行语法检查、设备注册、抗重放内核自检、刷机与安全（防 CSRF / DNS Rebinding）回归、API 测试与前端冒烟测试（见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)）。
+CI 会在每次推送时自动执行语法检查、设备注册、抗重放内核自检、刷机与安全（防 CSRF / DNS Rebinding）回归、Studio API / 模拟器测试、Node 前端探针与前端冒烟测试（见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)）。
 
 ---
 
@@ -495,6 +502,36 @@ CI 会在每次推送时自动执行语法检查、设备注册、抗重放内�
 V100C、S、F、O 使用旧版 RC9 增强固件时，主控 Gr 页的 M 档滑条在 0.3 EV 步进下可能触发死机。例如从 1/1 调暗一格到 1/2 + 0.7 EV 时，旧代码会跳进一条 32 位指令的后半段。更新前可先切换到 0.1 EV 步进。V100N 的主控跳转原本正确。
 
 请用更新后的工坊从对应卡口的原版文件重新生成固件，沿用原有配对参数。五个卡口的机顶和从灯滑条也会遵守设定的最低功率。机内版本仍显示 V9.1.2，可在生成记录中查找 `V100 RC9` 滑动修复项。离线回放已覆盖双向拖动、跨档和下限，实机表现待复测。
+
+</details>
+
+<details>
+<summary><b>为什么 V480N / V100 / 机顶闪光灯找不到「TTL协议」开关？</b></summary>
+
+只有 **X3（6 款）与 X3 Pro（5 款）引闪器**在机内设置页提供「TTL协议 / TTL Protocol」热切换（标准原版协议 / 精准线性协议，掉电记忆）。**闪光灯（V480N、V100、V1midN、机顶闪等）与 X2T / XProII** 没有这个机内菜单：精准线性 TTL 的发送/接收修复由生成固件时的 `native_ttl` 生成选项决定，默认开启即常驻生效；需要回退原厂行为时，在 Studio「设备增强选项」关闭 `native_ttl` 后重新生成即可。V480N 机内新增的是 `KEY`、`Anti-Replay` 与 `No Optical`（下拉磁贴），并非 TTL 协议菜单。
+
+</details>
+
+<details>
+<summary><b>X3 Pro N 控制 AD200 Pro II 造型灯色温没反应？</b></summary>
+
+AD200 Pro II V1.05 原厂两路无线处理会忽略 X3 Pro 发出的 `A9 <组> D8 <百K>` 调温指令；本版灯端已补上 D8 接收并映射到 2800–6000 K。X3 Pro 全 5 卡口（C/S/N/F/O）的造型灯拨轮都会发送该指令，本轮仅 S 版滑条做了跟手性优化并完成实机配对验证，N/C/F/O 为离线链路验证、待实机复测。请同时更新 **AD200 Pro II** 与 **X3 Pro** 到 V9.1.2-r3 构建，确保同一 CH/ID/组与 KEY，造型灯设为 FREE 固定亮度，再依次试 2800 / 4200 / 6000 K。若仍无效，请附 X3 Pro 与灯端固件版本、灯头型号（H200 II / H200J II 等）与操作视频。
+
+</details>
+
+<details>
+<summary><b>V860II-N (G3) / AD600BM (G3) 为什么没有 1/1024 或 1.1/1？M 档为什么只能到 1/2？</b></summary>
+
+旧增强版把 `0x08005130` 的 `r1=8` 改成 9，这个寄存器同时被 M 档功率码使用，导致功率码从 6 跳到 9、跳过原有的 8，表现为 M 档在 1/2 以下卡住；同时 KEY 行画在多页共用出口，造成 C.Fn 首页 APO / 第二页 LIGHT 文字重叠。本版已改为仅在 C.Fn 首项回绕时跳转、KEY 行只在第三页绘制，M 档逐档恢复原厂序列。
+
+V860II-N (G3) / AD600BM (G3) 保持原厂 M 档功率序列，**不另加 1/1024 / 1.1/1 扩展档**（根 README 此前误把它们列入 1/1024..1.1/1，已更正）。若需要新增扩展功率档，请单独反馈，我们评估逆向与实机安全后再排期。请务必使用原版 V2.0 / V1.3 重新生成，旧增强版与新版顶栏都显示 V9.1.2，需查看生成记录确认。
+
+</details>
+
+<details>
+<summary><b>X3 + Sony 机身精准线性 TTL 在 HSS 快门 &gt; 1/320 不引闪？</b></summary>
+
+本版修复了 X3-S 精准线性 TTL 在 Sony `sync=0x08` 回退握手时漏判 HSS 的问题（与 X3 Pro-S 同源逻辑）：M 档 + HSS 现在会正确置 HSS 标志并预装热靴高速同步触发。临时验证可先把 X3 切到「标准原版协议」。升级后若仍不引闪，请提供机身/灯型/固件版本、灯组为 TTL 还是 M、KEY 与抗重放是否关闭，以及 HSS 图标状态。
 
 </details>
 
@@ -608,12 +645,20 @@ V100C、S、F、O 使用旧版 RC9 增强固件时，主控 Gr 页的 M 档滑�
 
 ## 更新日志（Changelog · v1.0.0 -> v9.1.2-r3）
 
-### v9.1.2-r3（2026-12-18 · 工具修订）
+### v9.1.2-r3（2026-12-18 · 社区协作与工具修订）
 
-- **AD200 Pro** 标准版使用同一段代码生成各档功率，修复 `1/8192` 下的按键覆盖与 HSS 返回异常。最高功率、UI、抗重放可分别设置。标准版与 Ver.A 都会核对密钥和镜像改动，Pro II 会先检查输入长度。
-- **引闪器与机顶灯** 统一选择 `1/512` 时，X3 系列映射至默认档，X2T 与 XPro II 映射至独立的 `512` 档。模拟器按热靴灯的无线模式和 TX ID 发送试闪帧。
-- **G3 刷写与导出** 修复 V100S、V860III-S、iT30Pro S 的型号识别和 X3 Pro 的向量表解析。刷写前重新读取 V2 设备型号。多镜像 ZIP 需先解压并选择单个文件。重新封装保留原嵌入名，校验失败停止导出。
-- **复现与版本** 用 `python keypatch/keypatch.py --version` 或 Studio 的构建清单查看工具修订号。机内显示沿用 `V9.1.2` 或段码 `9.1`。可用 [按机型自检](keypatch/README.md#二命令行速查) 验证已有原版镜像。
+- **社区协作合入**：合并 [PR #47](https://github.com/shengmojiaogexing/godox-firmware-lab/pull/47)（[@VailElla](https://github.com/VailElla)：USB 刷写与固件校验、iT30Pro S 四槽预设、V100/V100S 设置与滑动修复、X3 Pro S 单组调节）与 [PR #28](https://github.com/shengmojiaogexing/godox-firmware-lab/pull/28)（[@Eiranya](https://github.com/Eiranya)：X3 全 6 卡口顶栏等间隙重排、设备信息页 `Battery: NN%` 电量行、POSIX 只读固件上传修复）。
+- **X3 全系界面增强**：顶栏按相邻 ink 边缘等间隙 8 px 重排（电池图标冻结原位；隐藏图标按可见集合补位，5 图标瞬时态回退原厂）；设备信息页新增实时 `Battery: NN%` 行（复用原厂 permille 链、整数百分比去抖）；`--opt devinfo_batt=false` 可关闭并逐字节还原。
+- **iT30Pro S / V100S 主控 Gr 与单组调节（实验，默认关闭）**：iT30Pro S 新增 P1–P4 四槽布光预设、主控 Gr 滑动选组、拍摄/单触点/常亮灯/TTL 收发菜单与单组遥控；V100S 支持主控 Gr 滑动选组、A–E TTL、状态栏恢复与设置重入死机修复；均支持 0.1 / 0.3 EV 步进与最低功率联动。
+- **X3 Pro S 单组同屏调节（实验，默认关闭）**：单组页直接调 ZOOM、造型灯亮度与色温；保留组开关、上下切组与拨轮；`--opt group_controls=true` 开启。
+- **造型灯调温与 X3 Pro**：AD200 Pro II 两路无线接收新增 `A9 <组> D8 <百K>` 调温（2800–6000 K），X3 Pro 全 5 卡口拨轮均可发送；X3 Pro S 色温滑条改为按手指位移换算并保留取整余量；修复频道扫描 RSSI 截尾均值受采样顺序影响；X3/X3 Pro 首次初始化/恢复出厂默认中文，载入预设保留当前语言与亮度。
+- **V860II-N (G3) / AD600BM (G3) 菜单与旋钮修复（#29）**：KEY 行移至第三页独立绘制，消除首页 APO / 第二页 LIGHT 文字重叠；C.Fn 回绕不再改写 M 档共享寄存器，M 档恢复原厂逐档序列。两款保持原厂 M 档功率序列，不含 1/1024 / 1.1/1 扩展档。
+- **X3-S 精准线性 TTL Sony HSS 修复（#32）**：补上 Sony `sync=0x08` 回退 HSS 判定（`hss_aux` / `aux_70` / `mi_rx9`），M 档 + HSS 正确置 HSS 标志并预装热靴高速同步触发，修复快门 >1/320 不引闪。
+- **刷机、USB 与导出加固**：G3 开刷前实时 A0 复检、空型号 ID 拒绝、短写即停、G2 擦除不重发、扫描/刷写互斥；X3 USB 首次下载/缓存与中断保护；G1–G3 型号识别、X2T-S / V100S / V860III-S / iT30Pro S 识别与 X3 Pro 向量表基址；多镜像 ZIP 必须解压选择单文件；G3 V2.0 容器保留内嵌名并校验 MD5，校验失败停止导出。
+- **V100 / V480 / V1mid N 与模拟器**：中文菜单显示「抗重放」「关闭光控」；V100S / RC9 滑动与设置重入修复；模拟器按热靴灯无线模式与 TX ID 发送试闪帧；Android 端 V100 生成器独立加载修复。
+- **AD200 Pro**：标准版统一脉宽生成并修复 1/8192 按键覆盖与 HSS 返回异常；标准版 / Ver.A 校验密钥与镜像，Pro II 先检查输入长度；AD200 Pro II 普通 M 可选实验下限 1/8192。
+- **测试与 CI**：新增 X3 Pro S 单组、iT30Pro S / V100S 界面、V100 滑动、G3 旋钮、AD200 Pro II 调温、X3 USB 可靠性与 Studio 模拟器测试；CI 增加 Node 语法检查、最低功率 / 刷机台探针与模拟器 API 测试；修复 Windows 下 G2 超时单测的时序偶发误报，并让 G1 接受 `dfuDNLOAD-SYNC` 过渡态。
+- **复现与版本**：用 `python keypatch/keypatch.py --version` 或 Studio 构建清单查看工具修订号；机内显示沿用 `V9.1.2` 或段码 `9.1`。可用 [按机型自检](keypatch/README.md#二命令行速查) 验证已有原版镜像。
 
 ### v9.1.2（2026-12-08 ~ 2026-12-09）
 

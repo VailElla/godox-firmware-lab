@@ -76,7 +76,7 @@ ble_bridge/
 
 ### 3.1 轨道 A：离线全流程仿真（零硬件、零第三方依赖）
 ```powershell
-e:\01-项目库\神牛\tools\python\python.exe e:\01-项目库\神牛\ble_bridge\gateway.py --simulate
+python ble_bridge\gateway.py --simulate
 ```
 该命令将依次演示：
 1. 读取 `examples/sample_timeline_16step.json` 并编译为 22 条标准 X3 Pro `0xF0 0xB0/B5/B4/B3/B2/B6` 下发帧（全部通过 MCU 流式解析器与 `LEN<=16` 检查）；
@@ -85,32 +85,32 @@ e:\01-项目库\神牛\tools\python\python.exe e:\01-项目库\神牛\ble_bridge
 
 ### 3.2 编译自定义灯光编程 JSON 为 X3 Pro 下发指令序列
 ```powershell
-e:\01-项目库\神牛\tools\python\python.exe e:\01-项目库\神牛\ble_bridge\gateway.py compile e:\01-项目库\神牛\ble_bridge\examples\sample_timeline_16step.json --out frames.hex
+python ble_bridge\gateway.py compile ble_bridge\examples\sample_timeline_16step.json --out frames.hex
 ```
 
 ### 3.3 轨道 A：实机 BLE / 串口网关模式
 需先安装可选依赖：
 ```powershell
-e:\01-项目库\神牛\tools\python\python.exe -m pip install bleak pyserial
+python -m pip install bleak pyserial
 ```
 然后扫描并启动实机网关（未安装依赖时脚本会给出友好提示而不会崩溃）：
 ```powershell
 # 扫描周围神牛 / 智云 / 斯丹德常亮灯与 X3 Pro
-e:\01-项目库\神牛\tools\python\python.exe e:\01-项目库\神牛\ble_bridge\gateway.py scan --timeout 6
+python ble_bridge\gateway.py scan --timeout 6
 
 # 启动串口或 BLE 实时网关并下发 16 步灯光编程脚本
-e:\01-项目库\神牛\tools\python\python.exe e:\01-项目库\神牛\ble_bridge\gateway.py run --serial COM3 --program e:\01-项目库\神牛\ble_bridge\examples\sample_timeline_16step.json
+python ble_bridge\gateway.py run --serial COM3 --program ble_bridge\examples\sample_timeline_16step.json
 ```
 
 ### 3.4 轨道 B：ESP32-C3 / ESP32-S3 蓝牙协处理器
-详见 [esp32_coprocessor/README.md](file:///e:/01-项目库/神牛/ble_bridge/esp32_coprocessor/README.md) 获取完整 4 线接线图、LDO 供电规范、ESP-IDF v5.x 编译烧录步骤与实机排错清单。
+详见 [esp32_coprocessor/README.md](esp32_coprocessor/README.md) 获取完整 4 线接线图、LDO 供电规范、ESP-IDF v5.x 编译烧录步骤与实机排错清单。
 
 ---
 
 ## 四、运行端到端全量测试套件
 
 ```powershell
-e:\01-项目库\神牛\tools\python\python.exe e:\01-项目库\神牛\ble_bridge\tests\test_e2e.py -v
+python ble_bridge\tests\test_e2e.py -v
 ```
 
 测试套件完整覆盖：

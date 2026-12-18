@@ -6,7 +6,7 @@
 > 本目录位于仓库 `devices/x3pros/`；仓库根的便携 Python 为 `tools\python\python.exe`
 > （含 capstone 5.0.7 / unicorn 2.1.4）。
 >
-> ⚠️ **状态：静态 + TouchGFX 字形/渲染 + Unicorn 2.1.4 调用级验证通过（双密钥 `0xD798` / `0x6B21` 默认 `keybtn, touch_ui=True, led_mgr=True, led_prog=True` `verify()` **145/145 PASS** / `id99` 86 项 / `notouch` 112 项 / `noled` 113 项 / `nolp` 137 项，0 FAIL）；无实机验证。**
+> ⚠️ **状态：静态 + TouchGFX 字形/渲染 + Unicorn 2.1.4 调用级验证通过（双密钥 `0xD798` / `0x6B21` 默认 `keybtn, touch_ui=True, led_mgr=True, led_prog=True` `verify()` **238/238 PASS**，0 FAIL；其余变体项数以命令输出为准）；除造型灯色温滑条 / AD200 Pro II 遥控调温已实机复测外，其余功能为离线验证。**
 > 只研究你本人合法拥有的设备；刷机前务必确认官方 G3 能识别设备、手上有同版本原厂固件可回滚。
 
 ---
@@ -29,7 +29,7 @@ X3 Pro S 的「ID → 同步字」函数是 **`0x0802F0C0`**（**92 字节**，�
   - `0 -> 1`（点击 `KEY ON`）：主屏切金黄 `KEY`，发 `[D5 00]`（使用 `KEY^ID`）提示音并双发 `KEY^ID` + 当前 ID 普通帧；
   - `-> 0`（点击 `KEY OFF`）：静默关闭、主屏恢复白色 `CH` 并切回 `50024/(ID+1)`；
 - **满功率锁定**：旁路 `PA_POWER_FN`（`0x0802F11C`）的 `0x0802F128` 分支（`ac b1 -> 15 e0`），锁定 `PATABLE = 0xFF`（100% 满功率）；
-- 兼容选项：`--opt touch_ui=false`（`_notouch`）、`--opt led_mgr=false`（`_noled`）、`--opt led_prog=false`（`_nolp`）、`--opt mode=id99`（`_id99`，仍支持功率拓展与 `led_prog` HYBRID 联合双发）。
+- 兼容选项：`--opt touch_ui=false`（`_notouch`）、`--opt led_mgr=false`（`_noled`）、`--opt led_prog=false`（`_nolp`）、`--opt mode=id99`（`_id99`，仍支持功率拓展与 `led_prog` HYBRID 联合双发）、`--opt group_controls=true`（实验：单组同屏调节 ZOOM / 造型灯亮度与色温，默认关闭）。
 
 | 项目 | 结论 |
 |---|---|
@@ -38,9 +38,9 @@ X3 Pro S 的「ID → 同步字」函数是 **`0x0802F0C0`**（**92 字节**，�
 | 镜像基址 / 范围 | **`0x08020000`** / `0x08020000–0x081F7A5C`（`0x081EC000..EOF` 含 `0x081F4000` Sony 热靴子镜像 0 改动） |
 | 开关与设置 | `SETTINGS=0x20001768`：`[+1]=ID`、`[+2]=KEY_ON`（`0x2000176A` 掉电记忆）；PA6/队列辅助 `0x20001096..0x2000109B` |
 | 主屏 KEY / 功率拓展 / UI / 字体 | `PA_POWER_FN=0x0802F11C`（`0x0802F128: ac b1 -> 15 e0`）；`UI_DIST_SET_FN=0x08088A98`（`Model::setSetting=0x0807E29C`）；`tid_ch=638` / `TopBar=0x0808678C`（`inv_bw=0x080869C8`） / `ModelListener=0x080B9484->0x08082475`；`RF_PUMP=0x0802EF1C`；`Font[4/33/43]`（`0x0803988C/88/5C`、`0x0803A194/90/56`、`0x0803A214/10/D6`）；功率 `PWR_ADJ=0x0802BDC4`、`sgp=0x0807E060`、`minp=0x0807EB9A`、`str_512=0x081C83EC`、`GroupCard=0x08078244`（`shift=0x58`）、`pm=0x080829F0`、`fmt=0x08083310` |
-| 注入区与防碰撞洞 | 密钥代码位于 `0x081CA000..0x081D0000`。开启 `led_prog` 后，S 版引擎从 `0x081D0000` 起占 **3,460 B**，共 45 处补丁，输出长度不变。 |
-| 补丁模块 | [`keypatch/devices/x3pros.py`](../../keypatch/devices/x3pros.py) + [`keypatch/families/x3pro_family.py`](../../keypatch/families/x3pro_family.py) + 只读叠加 [`keypatch/x3pro_led_prog.py`](../../keypatch/x3pro_led_prog.py) |
-| 验证状态 | 双密钥（`0xD798` / `0x6B21`）`verify()` **145/145 PASS**（默认）/ **86 PASS**（`id99`）/ **112 PASS**（`notouch`）/ **113 PASS**（`noled`）/ **137 PASS**（`nolp`），自动选项检测 100% PASS |
+| 注入区与防碰撞洞 | 密钥代码位于 `0x081CA000..0x081D0000`。开启 `led_prog` 后，S 版引擎从 `0x081D0000` 起占 **3,460 B**，共 45 处补丁；实验选项 `group_controls` 从 `0x081E0000` 起注入（实占至 `0x081E1932`），与 `led_prog` 当前使用范围 `0x081D0000..0x081D0D84` 零字节重叠。输出长度不变。 |
+| 补丁模块 | [`keypatch/devices/x3pros.py`](../../keypatch/devices/x3pros.py) + [`keypatch/families/x3pro_family.py`](../../keypatch/families/x3pro_family.py) + 只读叠加 [`keypatch/x3pro_led_prog.py`](../../keypatch/x3pro_led_prog.py) + 可选 [`keypatch/families/x3pros_group.py`](../../keypatch/families/x3pros_group.py) |
+| 验证状态 | 双密钥（`0xD798` / `0x6B21`）`verify()` 默认 **238/238 PASS**；`group_controls` / `min_power` 等组合变体按命令输出计数，自动选项检测 100% PASS；单组页另有 26,880 次边缘/间隙点按回放 |
 
 ---
 
