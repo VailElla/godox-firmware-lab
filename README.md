@@ -388,9 +388,9 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 
 ### 5. 安装版、自动更新与更新中心（r6）
 
-- **Windows 安装版**：下载 `OpenFlashStudio-Setup-9.1.2-r6.exe`（官网下载区 / GitHub Releases），按用户安装到 `%LOCALAPPDATA%\Programs\OpenFlashStudio`，无需管理员权限，自带开始菜单/桌面快捷方式与卸载入口；默认数据与内容包在 `%LOCALAPPDATA%\OpenFlashStudio`。便携版 `OpenFlashStudio.exe` 继续保留。
+- **Windows 安装版**：下载 `OpenFlashStudio-Setup-9.1.2-r6.exe`（官网下载区 / GitHub Releases），按用户安装到 `%LOCALAPPDATA%\Programs\OpenFlashStudio`，无需管理员权限，自带开始菜单/桌面快捷方式与卸载入口；默认数据与内容包在 `%LOCALAPPDATA%\OpenFlashStudio`。对外仅分发安装版（便携构建仅留作开发/应急）。
 - **自动更新**：启动 Studio 后右下角「更新」会自动检查 `https://studio.zero-ai.cloud/openflash`：自动下载并验证固件内容包（下次启动生效，可一键重启）、弹出未读更新公告、提示 Core 新版本（下载安装版并静默升级、自动重启）；Android v4.4.0 同样在启动时检查公告与内容包，并引导下载 APK 覆盖安装。
-- **更新中心**：`https://studio.zero-ai.cloud/openflash/admin`（中控台侧栏「OpenFlash 更新中心」）。管理员 = 中控台 `ADMIN_USER`（管理更新者账号、Core 发布/回滚、全部发布权限）；更新者账号由管理员创建，可直接发布公告与固件内容包、触发同步。
+- **更新中心**：`https://studio.zero-ai.cloud/openflash/admin`（中控台侧栏「OpenFlash 更新中心」；误输入 `https://zero-ai.cloud/openflash/admin` 也会自动跳转到这里）。管理员 = 中控台 `ADMIN_USER`（管理更新者账号、Core 发布/回滚、全部发布权限）；更新者账号由管理员创建，可直接发布公告与固件内容包、触发同步。
 - **固件内容包**：`keypatch/` 运行模块（设备规格/补丁家族/规则）以 RSA-2048 签名发布，客户端验签 + SHA-256 + 文件清单校验后原子安装；日常固件规则更新 **无需重打 EXE/APK**。Core/UI/Kotlin 改动仍需发新 Core，由客户端自更新。
 - **GitHub 自动同步**：服务器每 10 分钟拉取 `main`，通过 GitHub Actions 全绿 + 本地 `compileall`/设备注册表校验后自动生成签名内容包、发布并生成公告；支持后台手动同步与版本回滚。完整部署、接口、签名格式与风险边界见 [`docs/UPDATE_CENTER.md`](docs/UPDATE_CENTER.md)。
 
@@ -766,7 +766,7 @@ V860II-N (G3) / AD600BM (G3) 保持原厂 M 档功率序列，**不另加 1/1024
 - **Android v4.4.0**：新增更新公告弹窗、内容包自动检查与安装、APK 新版本下载与系统安装器引导；沿用既有签名以支持覆盖升级。
 - **GitHub 自动同步**：服务器定时拉取 `main`，通过 CI 状态检查与本地编译/设备注册校验后自动生成签名内容包、发布并生成更新公告；支持手动触发与版本回滚。
 - **安全边界**：内容包签名私钥仅保存在服务器；客户端内置公钥并校验签名、SHA-256 与文件清单；上传与同步均需通过设备注册表校验；低功率实验档等硬件风险提示保持不变。
-- **本轮构建**：Windows 主推 `OpenFlashStudio-Setup-9.1.2-r6.exe`（18,135,867 B，SHA-256 `45994B8FD3FADDBADC4C8F76517B643AC5A11821A5AFEE0AD7662A1419DF7735`）；便携版 `OpenFlashStudio.exe`（16,250,839 B，SHA-256 `98DF290B1BE0DAA84B1836CF044178D1C38D99A5D8F460C53CD57E7836551801`）；Android `OpenFlashStudio-Android-v4.4.0.apk`（versionCode=19 / versionName=4.4.0，32,026,660 B，SHA-256 `420565B1FBFCED4A85981A1A025178E5BC34FE94DC368B381569E949ABA84AE3`）。已同步 GitHub Release、官网下载区与 `studio.zero-ai.cloud/openflash` 更新中心。
+- **本轮构建**：Windows 仅提供安装版 `OpenFlashStudio-Setup-9.1.2-r6.exe`（18,135,867 B，SHA-256 `45994B8FD3FADDBADC4C8F76517B643AC5A11821A5AFEE0AD7662A1419DF7735`，便携版已从官网/Release 下架）；Android `OpenFlashStudio-Android-v4.4.0.apk`（versionCode=19 / versionName=4.4.0，32,026,660 B，SHA-256 `420565B1FBFCED4A85981A1A025178E5BC34FE94DC368B381569E949ABA84AE3`）。已同步 GitHub Release、官网下载区与 `studio.zero-ai.cloud/openflash` 更新中心。
 - **本轮验证**：Inno Setup 静默安装/启动/卸载通过；安装版 EXE `/api/health` 返回 `9.1.2-r6`，`/api/update/check` 成功并自动安装内容包；APK `testDebugUnitTest` + `assembleDebug` 通过、`aapt2` 确认 `versionCode=19 / versionName=4.4.0`；更新中心管理员/更新者权限、公告/内容包/Core 上传发布、内容包与 Core 签名校验、GitHub main 自动同步、公网下载 SHA 校验均通过；低功率/HSS 实机验证边界不变。
 
 ### v9.1.2-r5（2026-12-20 · PR #52/#56 全卡口主控、All-Shoot 群拍与 HSS / Direct EV 修复 + EXE/APK 重建）

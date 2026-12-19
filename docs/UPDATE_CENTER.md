@@ -1,7 +1,7 @@
 # OpenFlash 更新中心与免重打包更新
 
 > r6 新增：EXE 安装版 / 客户端自动更新 / 固件内容包 / 服务器更新公告 / 管理员与更新者角色 / GitHub 自动同步。
-> 服务地址：`https://studio.zero-ai.cloud/openflash/`（控制台入口：`/openflash/admin`，中控台侧栏「OpenFlash 更新中心」）。
+> 服务地址：`https://studio.zero-ai.cloud/openflash/`（控制台入口：`https://studio.zero-ai.cloud/openflash/admin`，中控台侧栏「OpenFlash 更新中心」；`zero-ai.cloud/openflash/admin` 与 `www.zero-ai.cloud/openflash/admin` 也会 302 跳转到 studio 域名）。
 
 ## 一、为什么要分 Core 与 Content
 
@@ -66,7 +66,7 @@
 - 安装版：Inno Setup 按用户安装（`%LOCALAPPDATA%\Programs\OpenFlashStudio`，无需管理员）；开始菜单/桌面快捷方式、卸载入口；数据与内容包在 `%LOCALAPPDATA%\OpenFlashStudio`。
 - 启动/运行期间：Studio 右下角「更新」；自动检查 manifest → 自动下载/验签/安装内容包（提示重启生效）→ 展示未读公告 → 若有 Core 更新，提示「下载并安装」。
 - 安装 Core：下载安装器 → 校验签名/SHA → 静默安装 → 自动重启新版本。
-- 便携版仍保留；便携版数据/内容包在 EXE 所在目录（存在 `devices/`）或数据目录。
+- 当前对外仅分发按用户安装版；便携构建只保留用于开发/应急，不再在官网或 GitHub Release 提供。
 - 安装脚本：`installer/OpenFlashStudio.iss`；构建：`ISCC.exe installer\OpenFlashStudio.iss`。
 
 ### APK（Android v4.4.0）
