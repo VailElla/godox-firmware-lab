@@ -1099,6 +1099,21 @@ _STEP_SETUP_SPECS: dict[str, tuple[int, str, int]] = {
 }
 
 
+def _list_bar_site(ex: X3ProExtras, image: bytes, base: int) -> int:
+    # Screen1_1View::vt[0x70] formats the list row, then computes
+    # 10 + 370 * (limit - power) / limit. Check the surrounding math
+    # on both stock and patched images. The region checks the SUB itself.
+    slot = ex.s1_tick_slot - 0x24 + 0x70
+    entry, = struct.unpack_from("<I", image, slot - base)
+    site = (entry & ~1) + 0xA2
+    i = site - base
+    if ((entry & 1) == 0 or not 8 <= i <= len(image) - 12
+            or image[i-8:i] != bytes.fromhex("4ff4b9725ffa8afa")
+            or image[i+4:i+12] != bytes.fromhex("02fb06f696fbfaf1")):
+        raise ValueError(f"{ex.ver_id}: unknown list power bar at {site:#x}")
+    return site
+
+
 def _resolve_x3pro_power_opts(min_power: str = "1024",
                               overdrive_level: str = "1.1") -> tuple[str, int, int, str, bool]:
     mp = str(min_power or "1024").strip()
@@ -1322,6 +1337,16 @@ def build_extras_blob(ex: X3ProExtras, orig_image: bytes, base: int,
             a.label("siu_minp")
             a.cmp_imm(1, n_stops * 2)
             a.bcs("siu_ret")
+            # The dimming mask spans x=46..165. Leave the number in place,
+            # moving only "1/" for four digits. Recycled rows need a reset.
+            a.movs(2, 52)
+            a.cmp_imm(1, 3)
+            a.bcc("siu_layout")
+            a.cmp_imm(1, n_stops)
+            a.bcs("siu_layout")
+            a.movs(2, 35)
+            a.label("siu_layout")
+            a.strh_w_imm12(2, 4, 0x7C)
             a.push(0x60)                          # push {r5, r6}（保持 8B 栈对齐）
             a.mov(5, 1)
             a.cmp_imm(5, n_stops)
@@ -1561,6 +1586,12 @@ def build_extras_blob(ex: X3ProExtras, orig_image: bytes, base: int,
         #     所有 4 位分母与负小数均动态切换 Font[16]（已实证含 '-0123456789.' 且宽 <= 254px，零裁切零缺字！）
         sh = ex.gc_shift
         has_gc_scale = bool(ex.gc_orig_tid and ex.gc_small_tid)
+
+        def _card_xy(offset: int, x: int, y: int) -> None:
+            a.movw(3, x)
+            a.movt(3, y & 0xFFFF)
+            a.str_w_imm12(3, 4, offset + sh)
+
         a.label("inj_gc_render")
         a.cmp_imm(5, 0xFE)
         a.bne("gc_not_fe")
@@ -1597,8 +1628,8 @@ def build_extras_blob(ex: X3ProExtras, orig_image: bytes, base: int,
         a.strb_w_imm12(3, 4, 0x1DD + sh)
         a.strb_w_imm12(3, 4, 0x2BD + sh)
         a.strb_w_imm12(3, 4, 0x271 + sh)
-        _emit_addr(3, 0x001A0052 if has_gc_scale else 0x000A005D)
-        a.str_w_imm12(3, 4, 0x204 + sh)
+        # Center the smaller signed value on the native decimal line.
+        _card_xy(0x204, 95 if has_gc_scale else 93, 53 if has_gc_scale else 10)
         a.b_w("gc_bar_clamp")
 
         a.label("gc_ext_frac")
@@ -1627,10 +1658,10 @@ def build_extras_blob(ex: X3ProExtras, orig_image: bytes, base: int,
         a.movs(3, 0)
         a.strb_w_imm12(3, 4, 0x2BD + sh)          # '+' visible = 0
         a.strb_w_imm12(3, 4, 0x271 + sh)          # dec visible = 0
-        _emit_addr(3, 0x00330020)
-        a.str_w_imm12(3, 4, 0x1BC + sh)           # '1/' xy=(32, 51)
-        _emit_addr(3, 0x001A0052 if has_gc_scale else 0xFFF70052)
-        a.str_w_imm12(3, 4, 0x204 + sh)           # '1024..8192' Font[16] xy=(82, 26)
+        # Align Font[16] digits with the native "1/" before any optional
+        # group controls replace them with the larger numeric wildcard.
+        _card_xy(0x1BC, 116 if has_gc_scale else 32, 51)
+        _card_xy(0x204, 121 if has_gc_scale else 82, 56 if has_gc_scale else -9)
         a.b_w("gc_bar_clamp")
 
         a.label("gc_ext_frac_plus")
@@ -1642,14 +1673,10 @@ def build_extras_blob(ex: X3ProExtras, orig_image: bytes, base: int,
         a.movs(3, 1)
         a.strb_w_imm12(3, 4, 0x2BD + sh)          # '+' visible = 1
         a.strb_w_imm12(3, 4, 0x271 + sh)          # '0.x' visible = 1
-        _emit_addr(3, 0x0033001A)
-        a.str_w_imm12(3, 4, 0x1BC + sh)           # '1/' xy=(26, 51)
-        _emit_addr(3, 0x001A003C if has_gc_scale else 0xFFF7004C)
-        a.str_w_imm12(3, 4, 0x204 + sh)           # '1024..8192' xy=(60, 26)
-        _emit_addr(3, 0x0040012A)
-        a.str_w_imm12(3, 4, 0x29C + sh)           # '+' xy=(298, 64)
-        _emit_addr(3, 0x00330148)
-        a.str_w_imm12(3, 4, 0x250 + sh)           # '0.x' xy=(328, 51)
+        _card_xy(0x1BC, 57 if has_gc_scale else 26, 51)      # 1/
+        _card_xy(0x204, 60 if has_gc_scale else 76, 56 if has_gc_scale else -9)
+        _card_xy(0x29C, 263 if has_gc_scale else 298, 64)    # +
+        _card_xy(0x250, 293 if has_gc_scale else 328, 51)    # tenths
         a.label("gc_bar_clamp")
         a.cmp_reg(5, 7)
         a.bls("gc_bar")
@@ -1677,10 +1704,8 @@ def build_extras_blob(ex: X3ProExtras, orig_image: bytes, base: int,
         a.strb_w_imm12(3, 4, 0x2BD + sh)          # '+' visible = 0
         a.movs(3, 1)
         a.strb_w_imm12(3, 4, 0x271 + sh)          # '/1' (dec widget, Font[30]) visible = 1
-        _emit_addr(3, 0xFFF70048)
-        a.str_w_imm12(3, 4, 0x204 + sh)
-        _emit_addr(3, 0x00330128)
-        a.str_w_imm12(3, 4, 0x250 + sh)
+        _card_xy(0x204, 72, -9)
+        _card_xy(0x250, 296 if overdrive_en else 234, 51)
         a.movs(5, 0)                              # 进度条满格
         a.b_w(ex.gc_fn + 0x9E)
 
@@ -1882,11 +1907,14 @@ def build_extras_blob(ex: X3ProExtras, orig_image: bytes, base: int,
                 a.movs(3, 1)
                 a.strb_w_imm12(3, 4, 0x1F9)       # '/' widget visible = 1 (原版原生 '/' 字形!)
                 a.strb_w_imm12(3, 4, 0x2D5)       # '1' suffix visible = 1
-                _emit_addr(3, 0x000C00AE)         # main "1.1"/"1.3" xy=(174, 12)
+                # "3" extends further right than "1". Open the gap on both
+                # sides of the join without moving the center of the row.
+                gap = 6 if od_lv == "1.3" else 2
+                _emit_addr(3, 0x000C00AE - gap)   # main
                 a.str_w_imm12(3, 4, 0x220)
-                _emit_addr(3, 0x001E00FA)         # '/' xy=(250, 30)
+                _emit_addr(3, 0x001E00FA + gap)   # slash
                 a.str_w_imm12(3, 4, 0x1D8)
-                _emit_addr(3, 0x0021010C)         # '1' xy=(268, 33)
+                _emit_addr(3, 0x0021010C + gap)   # suffix
                 a.str_w_imm12(3, 4, 0x2B4)
                 a.emit(struct.pack("<H", 0xB002)) # add sp, #8
                 a.pop(0x70, pc=True)              # pop {r4, r5, r6, pc}
@@ -1927,6 +1955,21 @@ def build_extras_blob(ex: X3ProExtras, orig_image: bytes, base: int,
             a.movw(2, 0x12D)                      # '+'   x=301 (留足 ~14px 间距，彻底告别 1/10240.7 叠字)
             a.movw(3, 0x141)                      # '0.x' x=321 (止于 ~367，远离右侧 '+' 按钮)
             a.b_w(ex.gl_pwr_fn + 0x70)
+
+            # Only the display uses this delta. 0xFE is above full power,
+            # not a level below the minimum. Clamp stale out-of-range values
+            # before the native multiply/divide sees a negative width.
+            site = _list_bar_site(ex, orig_image, base)
+            info["inj_gl_bar"] = a.here()
+            a.cmp_imm(6, 0xFE)
+            a.bne("gl_delta")
+            a.movs(6, 0)
+            a.label("gl_delta")
+            a.emit(bytes.fromhex("baeb0606"))      # subs.w r6, r10, r6
+            a.bcs("gl_delta_ok")
+            a.movs(6, 0)
+            a.label("gl_delta_ok")
+            a.b_w(site + 4)
 
     # ---- 模块 A3：Font[4] 零拷贝字形扩展（补充 'E'/'K'/'Y' 3 字形，零豆腐块）----
     if touch_ui:
@@ -2154,6 +2197,11 @@ def build_extras_regions(ex: X3ProExtras, orig_image: bytes, base: int,
                 "开机 unpack_settings Multi 功率上限 0x5B -> 0x%02X(1/%s)" % (max_pwr + 1, mp_str),
             ))
         if ex.gl_pwr_fn and "inj_gl_pwr" in extra_info:
+            site = _list_bar_site(ex, orig_image, base)
+            regions.append((
+                site, bytes.fromhex("aaeb0606"), _bw(site, extra_info["inj_gl_bar"]),
+                "四组列表功率条与单组视图使用相同的满功率和最低功率边界",
+            ))
             regions.append((
                 ex.gl_pwr_fn + 0x08, bytes.fromhex("00f5cc60"),
                 _bw(ex.gl_pwr_fn + 0x08, extra_info["inj_gl_pwr"]),
@@ -6481,9 +6529,11 @@ def check_power_ext_common(patched: bytes, base: int, ex: X3ProExtras,
         want_fracs = ["     128", "     256", "     512", "    1024", "    2048", "    4096", "    8192"][:n_stops]
         want_decs = ["  3.0", "  2.0", "  1.0", "  0.0", " -1.0", " -2.0", " -3.0"][:n_stops]
         si_ok = True
+        uc.mem_write(si_obj, b"\x00" * 0x100)
         for i in range(n_stops * 2):
-            uc.mem_write(si_obj, b"\x00" * 0x100)
             _call(ex.step_item_upd, si_obj, i, 0)
+            prefix_x, = struct.unpack("<H", uc.mem_read(si_obj + 0x7C, 2))
+            si_ok &= prefix_x == (35 if 3 <= i < n_stops else 52)
             p_s = _read_u16(si_obj + 0xD8)
             v_s = _read_u16(si_obj + 0xC4)
             if i < n_stops:
@@ -6492,7 +6542,7 @@ def check_power_ext_common(patched: bytes, base: int, ex: X3ProExtras,
             else:
                 if p_s != "" or v_s != want_decs[i - n_stops]:
                     si_ok = False
-        out.append((si_ok, "StepItem::updateItem 全 %d 行滚轮文案实证 (1/128..1/%s & 3.0..%s)"
+        out.append((si_ok, "StepItem::updateItem 全 %d 行滚轮文案及前缀位置 (1/128..1/%s & 3.0..%s)"
                     % (n_stops * 2, mp_str, want_decs[-1].strip())))
 
     if ex.unpack_grp_cmp and ex.preset_grp_cmp:
