@@ -10,9 +10,9 @@
      * ``0x03 SHORT`` ：调用 ``send_short(subcmd=A1)``（如 ``0x89/0x88`` 开关全局造型灯）
      * ``0x04 CH_ID`` ：调用 ``set_channel(A1)`` 与 ``sync_fn(A2)``
      * ``0x05 MIRROR``：保存双向镜像状态并经 EP1 IN 立即回传 64B ``0x85 PONG (protoVer=2)``
-   - 全部射频命令经原厂已打补丁的入口派发，自动继承 KEY / 12B SPECK 抗重放 / 16 组 / 1/8192–1.3/1。
-2. **100% 零长度增量原位嵌入（完全保留原厂 G3 关机刷机 Bootloader）**：
-   - 全 16 款原厂固件 ``MX_GPIO_Init`` 经 Unicorn 仿真确认 ``PA11 (USB_DM)`` 与 ``PA12 (USB_DP)``
+   - 全部射频命令经原版已打补丁的入口派发，自动继承 KEY / 12B SPECK 抗重放 / 16 组 / 1/8192–1.3/1。
+2. **100% 零长度增量原位嵌入（完全保留原版 G3 关机刷机 Bootloader）**：
+   - 全 16 款原版固件 ``MX_GPIO_Init`` 经 Unicorn 仿真确认 ``PA11 (USB_DM)`` 与 ``PA12 (USB_DP)``
      在应用模式下均为未占用模拟输入态，直接归属片上 USB 2.0 FS 外设；
    - 统一纯 Thumb-1 引擎适配三大 MCU：
      * ``f0``（STM32F072xB，XProII×6 + X2T V1×6）：HSI48+CRS（带安全超时回退 PLL）、16-bit PMA、``BCDR.DPPU``；
@@ -98,7 +98,24 @@ SUPPORTED_DEVICE_IDS: frozenset[str] = frozenset(USB_HID_SPECS.keys())
 #   1) STBY (18 字符, 228..232 B -> 释放 ~160 B)
 #   2) LIGHT (17 字符, 206..214 B -> 释放 ~140 B)
 #   3) GROUPS (13 字符, 158 B -> 释放 ~104 B)
-# 像素级逐字复现原厂界面，Unicorn Test 5 逐字节验证！
+# Some stock menu paths use short branch islands embedded *inside*
+# another page's drawing code. The stub must relocate these before
+# replacing the area with glyph data. Each triple is (incoming branch,
+# old intermediate address, final destination) in the pinned image.
+_XPRO2_CFN_ROUTES = {
+    0x08004A40: ((0x0800425A, 0x08004A58, 0x08004EBE),),  # S, overview
+    0x08004B40: (  # S, contrast / presets / reset
+        (0x080043AA, 0x08004BA8, 0x08004C2E),
+        (0x080043AC, 0x08004BAA, 0x08004D1A),
+        (0x080043AE, 0x08004BAC, 0x08004D94),
+    ),
+    0x08004938: (  # F, contrast / presets / reset
+        (0x08004190, 0x08004990, 0x08004A28),
+        (0x08004192, 0x08004992, 0x08004B10),
+        (0x08004194, 0x08004994, 0x08004B8A),
+    ),
+}
+
 _XPRO2_STBY_CALLS: tuple[tuple[int, int, int], ...] = (
     (11, 60, 6), (11, 67, 0), (11, 78, 54), (11, 85, 40), (11, 92, 38),
     (9, 60, 3), (9, 67, 0), (9, 78, 48), (9, 86, 44), (9, 93, 49),
@@ -106,7 +123,7 @@ _XPRO2_STBY_CALLS: tuple[tuple[int, int, int], ...] = (
     (5, 60, 24), (5, 67, 15), (5, 74, 15),
 )
 _XPRO2_LIGHT_CALLS: tuple[tuple[int, int, int], ...] = (
-    (13, 53, 11), (13, 60, 10), (13, 67, 12), (13, 74, 20), (13, 81, 21), (13, 87, 18), (13, 94, 29),
+    (17, 53, 11), (17, 60, 10), (17, 67, 12), (17, 74, 20), (17, 81, 21), (17, 87, 18), (17, 94, 29),
     (11, 60, 1), (11, 67, 2), (11, 78, 54), (11, 85, 40), (11, 92, 38),
     (9, 60, 24), (9, 67, 15), (9, 74, 15),
     (7, 60, 24), (7, 67, 23),
@@ -377,8 +394,8 @@ def build_xpro2_cfn_block_stub(
     helper_va: int,
     *,
     set_sp4: bool = True,
-) -> tuple[bytes, int, int]:
-    """将 XProII 的 STBY / LIGHT / GROUPS 直线字符绘制段压缩为 ``stub + 3B×N 查表``，返回 ``(prefix_bytes, free_va, free_cap)``。"""
+) -> tuple[bytes, int, int, list[tuple[int, bytes, bytes, str]]]:
+    """Return the draw stub, remaining space and guarded incoming branches."""
     a = _T1UsbAsm(block_start)
     if set_sp4:
         a.movs(0, 0x0B)
@@ -386,6 +403,16 @@ def build_xpro2_cfn_block_stub(
     a.adr(0, "tbl")
     a.bl(helper_va)
     a.b_abs(block_end)
+    incoming = []
+    for src, old, target in _XPRO2_CFN_ROUTES.get(block_start, ()):
+        # Place the relay after the unconditional exit, before the table.
+        # Both legs are B.n instructions and must preserve LR and flags.
+        before = _T1UsbAsm(src)
+        before.b_abs(old)
+        after = _T1UsbAsm(src)
+        after.b_abs(a.pc)
+        a.b_abs(target)
+        incoming.append((src, before.finish(), after.finish(), "XPro II C.Fn menu branch"))
     a.align4()
     a.label("tbl")
     raw_tbl = bytearray()
@@ -398,7 +425,7 @@ def build_xpro2_cfn_block_stub(
     free_va = block_start + len(prefix)
     free_cap = block_end - free_va
     assert (free_va & 3) == 0 and free_cap >= 96, (hex(free_va), free_cap)
-    return prefix, free_va, free_cap
+    return prefix, free_va, free_cap, incoming
 
 
 # ===========================================================================
@@ -1245,7 +1272,7 @@ def verify_trigger_usb_hid(
     cmd_ok = (rf_only == expected) and (((ep_regs[1] >> 12) & 3) == 3)
     results.append((cmd_ok, "EP1 射频派发全通: FIRE×2 + PROP(A,BC,32) + SHORT(89) + CH_ID(12,45) + 畸形帧拦截"))
 
-    # --- Test 5 (XProII): 像素级校验 STBY / LIGHT / GROUPS 表驱动压缩 100% 复现原厂字符 ---
+    # --- Test 5 (XProII): 像素级校验 STBY / LIGHT / GROUPS 表驱动压缩 100% 复现原版字符 ---
     if device_id in XPRO2_CFN_CAVES:
         if not cfn_chr_fn:
             import devices as _devs

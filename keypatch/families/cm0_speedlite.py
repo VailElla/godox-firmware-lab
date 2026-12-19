@@ -3073,7 +3073,9 @@ def _build_big_engine_code(
         a.emit16(0x3D0A)
         a.b("b_go")
         a.label("b_1024")
-        a.emit16(0x300B, 0x2101)
+        # Move 1024 two columns toward the slash and its EV suffix
+        # one column right. The 4 and plus sign used to share a column.
+        a.emit16(0x300B, 0x2102)
         a.label("b_go")
         a.emit16(0x9101, 0x2100)
         a.label("b_dp_go")
@@ -3108,7 +3110,7 @@ def _build_big_engine_code(
         a.label("t_btbl")
         a.bytes_data(bytes([
             0, 1, 8, 0x13, 0x10, 0x85, 0x1B, 0x81, 0x26, 0x82, 0xFF,             # 11 B: t_b512 (+0)
-            0, 1, 8, 0x13, 0x0F, 0x81, 0x17, 0x80, 0x21, 0x82, 0x2B, 0x84, 0xFF, # 13 B: t_b1024 (+11)
+            0, 1, 8, 0x13, 0x0D, 0x81, 0x15, 0x80, 0x1F, 0x82, 0x29, 0x84, 0xFF, # 13 B: t_b1024 (+11)
             0x32, 0x10, 0x3C, 0x00, 0x45, 0x12, 0x4A, 0x7E, 0xFF,                # 9 B: t_brem (+24)
         ] + ([0, 1, 7, 0x12, 10, 1, 17, 0x13, 22, 0x81, 0xFF] if overdrive_11 else [])))
     else:
@@ -4845,6 +4847,7 @@ def verify_dotmatrix_and_extended(
                 and pc_1024 == bm_hr
                 and pc_1024_3 == bm_hr
                 and len(cb_1024_3) > len(cb_1024) > len(cb_512) >= 25
+                and all(x not in cb_1024_3 for x in (0x1E + 50, 0x1E + 51))
                 and max(cb_1024_3) <= 0x1E + 84
             ):
                 big_ok = False

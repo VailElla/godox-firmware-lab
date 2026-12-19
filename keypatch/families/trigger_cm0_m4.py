@@ -2440,6 +2440,8 @@ def _build_xpro_patches(
     key_max = 2 if anti_replay else 1
 
     patches: list[tuple[int, bytes, bytes, str]] = []
+    from . import step_display
+    patches.extend(step_display.patches(spec, min_pwr_key))
 
     # =========================================================================
     # 1) 优先构建二级 cave（xprop: draw_power_zoom + unpack_cave；xpro2*: unpack_cave）
@@ -3199,7 +3201,8 @@ def _build_xpro_patches(
 
         a.label("draw_sub_key")
         a.push(0x1F0)
-        a.movs(4, 0x0E); a.movs(5, 0x3E); a.adr(6, "s_KEY"); a.movs(7, 0); a.bl(cfn_puts_addr)
+        # Use the same header row as the other settings, above the rule.
+        a.movs(4, 0x11); a.movs(5, 0x3E); a.adr(6, "s_KEY"); a.movs(7, 0); a.bl(cfn_puts_addr)
         a.movs(4, 0x0B)
         a.label("dsk_lp")
         a.movs(5, 0x3C); a.bl(cfn_puts_addr)
@@ -4935,45 +4938,8 @@ def _build_x2t_patches(
                 ia_addr, ia_orig, bytes([0xFE, ia_orig[1]]),
                 "INC ALL 最大功率上限 0x%02X -> 0xFE(%s)" % (ia_orig[0], od_label),
             ))
-    # 9b) C.Fn STEP 菜单文字同步更新（按最低功率下限更新 3 位分母与小数提示）
-    _X2T_STEP_UI = {
-        "x2tc":     ((0x08006C44, 0x08006C50, 0x08006C5C), (0x08006D1A, 0x08006D26, 0x08006D32), 0x08006D44),
-        "x2ts":     ((0x08004B9A, 0x08004BA6, 0x08004BB2), (0x08004C30, 0x08004C3C, 0x08004C4E), 0x08004C7E),
-        "x2tc_z01": ((0x08004C0E, 0x08004C1A, 0x08004C26), (0x08004CA4, 0x08004CB0, 0x08004CC2), 0x08004CF2),
-        "x2tn_z01": ((0x08004832, 0x0800483E, 0x0800484A), (0x080048C8, 0x080048D4, 0x080048E6), 0x08004916),
-        "x2tc_v1":  ((0x08004AD8, 0x08004AE4, 0x08004AF0), (0x08004B6E, 0x08004B7A, 0x08004B8C), 0x08004BBC),
-        "x2tn":     ((0x080046E4, 0x080046F0, 0x080046FC), (0x0800477A, 0x08004786, 0x08004798), 0x080047C8),
-        "x2ts_v1":  ((0x08004986, 0x08004992, 0x0800499E), (0x08004A1C, 0x08004A28, 0x08004A3A), 0x08004A6A),
-        "x2tf":     ((0x0800486E, 0x0800487A, 0x08004886), (0x08004904, 0x08004910, 0x08004922), 0x08004952),
-        "x2to":     ((0x08004840, 0x0800484C, 0x08004858), (0x080048D6, 0x080048E2, 0x080048F4), 0x08004924),
-        "x2tp":     ((0x080046A8, 0x080046B4, 0x080046C0), (0x0800473E, 0x0800474A, 0x0800475C), 0x0800478C),
-    }
-    _X2T_STEP_DIGITS = {
-        "256":  (2, 5, 6, 2),
-        "512":  (5, 1, 2, 1),
-        "1024": (0, 2, 4, 0),
-        "2048": (0, 4, 8, 1),
-        "4096": (0, 9, 6, 2),
-        "8192": (1, 9, 2, 3),
-    }
-    step_ui = _X2T_STEP_UI.get(spec.device_id)
-    if step_ui is not None:
-        (f3_0, f3_1, f3_2), (f1_0, f1_1, f1_2), dec_a = step_ui
-        d0, d1, d2, dd = _X2T_STEP_DIGITS[min_pwr_key]
-        if spec.x2t_is_9step:
-            orig_t = (bytes.fromhex("0522"), bytes.fromhex("0122"), bytes.fromhex("1a46"))
-            orig_d = bytes.fromhex("0122")
-        else:
-            orig_t = (bytes.fromhex("1a46"), bytes.fromhex("0522"), bytes.fromhex("0622"))
-            orig_d = bytes.fromhex("1a46")
-        new_t = (bytes([d0, 0x22]), bytes([d1, 0x22]), bytes([d2, 0x22]))
-        new_d = bytes([dd, 0x22])
-        for (a0, a1, a2), lbl in (((f3_0, f3_1, f3_2), "0.3"), ((f1_0, f1_1, f1_2), "0.1")):
-            for addr_i, o_b, n_b, pos in ((a0, orig_t[0], new_t[0], "百位"), (a1, orig_t[1], new_t[1], "十位"), (a2, orig_t[2], new_t[2], "个位")):
-                if n_b != o_b:
-                    patches.append((addr_i, o_b, n_b, f"C.Fn STEP {lbl} -> 1/{d0}{d1}{d2} ({pos})"))
-        if new_d != orig_d:
-            patches.append((dec_a, orig_d, new_d, f"C.Fn STEP 小数下限 -> {dd}.0(0.1)"))
+    from . import step_display
+    patches.extend(step_display.patches(spec, min_pwr_key))
     # 10) 16 组全套挂钩（DEC/INC 组范围、拨盘平滑 16 组滚动、SET 选中、RF 轮询/同步、第 2 行 F 组高亮）
     patches.append((
         spec.x2t_dec_gr[0], bytes.fromhex(spec.x2t_dec_gr[1]),
@@ -5128,9 +5094,10 @@ def _compute_patches(
                         ]
                         free_slices: list[tuple[int, int]] = [(pack_free_va, pack_free_cap)]
                         for cname, bs, be, pfx_hex, calls, set_sp4 in trigger_usb_hid.XPRO2_CFN_CAVES[spec.device_id]:
-                            stub_b, fva, fcap = trigger_usb_hid.build_xpro2_cfn_block_stub(
+                            stub_b, fva, fcap, routes = trigger_usb_hid.build_xpro2_cfn_block_stub(
                                 bs, be, calls, helper_va, set_sp4=set_sp4,
                             )
+                            patches.extend(routes)
                             cbuf = bytearray(stub_b)
                             _pad_nop(cbuf, be - bs)
                             xp_caves.append((bs, be - bs, fva - bs, cbuf, cname, pfx_hex))

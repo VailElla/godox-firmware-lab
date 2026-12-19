@@ -32,6 +32,9 @@ jobs:
       - name: Device registry
         run: python keypatch/keypatch.py list
 
+      - name: Menu transitions, C.Fn branches and LCD layout
+        run: python keypatch/verify_panel_ui.py -v
+
       - name: iT32 settings tiles and font records
         run: python keypatch/verify_it32_ui.py -v
 

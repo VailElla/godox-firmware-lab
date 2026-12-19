@@ -1,4 +1,4 @@
-"""V100 RC9 settings, language resources and object lifetimes (LVGL 8)."""
+"""V100 RC9, V480 and V1 mid settings, language resources and object lifetimes (LVGL 8)."""
 
 import base64
 import struct
@@ -10,6 +10,7 @@ DELETE = 33
 MENU = 0x080C6000
 SMALL = 0x080CA000
 POWER = 0x080CD000
+COMPACT = 0x08094000
 
 # RC9 protocol string block, lv_mem_alloc, lv_mem_realloc, compact font.
 # None of these addresses are shared with other speedlight families.
@@ -28,6 +29,14 @@ TRANSITION = {
     "v100n": (0x0801C2A0, None, 0x08030E34, 0x0803A28C),
     "v100f": (0x0801D014, 0x0809F884, 0x080316E4, 0x0803AB3C),
     "v100o": (0x0801C3C8, 0x0809EB40, 0x08030BE8, 0x0803A040),
+    # The compact panels also displace two MOVs. Their Settings root is
+    # the pointer at UI + 0x50, not the one at +0x48 on the larger panel.
+    "v480s": (0x0801D620, None, 0x08032474, 0x0803B8D0),
+    "v480c": (0x0801D5BC, None, 0x080324B8, 0x0803B914),
+    "v480n": (0x0801C73C, None, 0x080319F4, 0x0803AE50),
+    "v480f": (0x0801D3F8, None, 0x08032270, 0x0803B6CC),
+    "v480o": (0x0801C888, None, 0x080316A4, 0x0803AB00),
+    "v1midn": (0x0801C40C, None, 0x080316E8, 0x0803AB44),
 }
 PROTOCOLS = ("标准TTL接收", "自动TTL接收", "标准TTL发送", "线性TTL发送")
 
@@ -103,6 +112,8 @@ def fonts(ext, payload, gr):
         (MENU, SMALL, ext.menu_font, 32, 6, v100_menu_glyphs.MENU),
         (SMALL, POWER, ext.ui_font, 26, 5, v100_menu_glyphs.SMALL),
     ]
+    if not ext.is_v100:
+        resources = [(COMPACT, 0x080A0000, ext.menu_font, 26, 5, v100_menu_glyphs.COMPACT)]
     if gr:
         resources.append((POWER, 0x080CE000, ext.menu_font, 56, 10, v100_menu_glyphs.POWER))
     for start, end, parent, height, baseline, glyphs in resources:
@@ -112,8 +123,8 @@ def fonts(ext, payload, gr):
         )
         struct.pack_into("<I", font, 20, parent)  # lv_font_t.fallback
         if start + len(font) > end:
-            raise ValueError("V100 菜单字形超出预留区")
-        entries.append((start, b"\xff" * len(font), bytes(font), "V100 中文菜单补充字形"))
+            raise ValueError("菜单字形超出预留区")
+        entries.append((start, b"\xff" * len(font), bytes(font), "中文菜单补充字形"))
     return entries
 
 
@@ -188,7 +199,7 @@ def emit_transition(a, spec):
     a.movs_i(0, 0)
     a.bl_abs(screen)
     a.cbz(0, "v100_transition_done")
-    for base, offset in ((5, 0x48), (4, 4)):
+    for base, offset in ((5, 0x48 if ext.is_v100 else 0x50), (4, 4)):
         a.ldr_i(1, base, offset)
         a.cmp_r(0, 1)
         a.bcond("ne", "v100_transition_done")
@@ -207,6 +218,11 @@ def emit_transition(a, spec):
 def patches(spec, labels):
     from .cm4_v100 import _t_bl, _t_bw
 
+    entry, resume, _, _ = TRANSITION[spec.device_id]
+    displaced = _t_bw(entry, resume) if resume else bytes.fromhex("06468a46")
+    transition = (entry, displaced, _t_bw(entry, labels["v100_leave_settings"]), "返回主控前释放设置列表")
+    if not spec.ext_sl.is_v100:
+        return [transition]
     text, alloc, _, face = RC9[spec.device_id]
     ext = spec.ext_sl
     old = "+TTL 接收 OEM\0+TTL 接收 Auto\0+Godox协议\0+精准线性协议\0\0\0".encode()
@@ -215,10 +231,8 @@ def patches(spec, labels):
     # The leading '+' is selected by the existing radio mode bit. Keep all
     # English offsets, the native save function and the selection logic.
     offsets = text + (0x1A4 if spec.device_id in ("v100s", "v100c") else 0x1A0)
-    entry, resume, _, _ = TRANSITION[spec.device_id]
-    displaced = _t_bw(entry, resume) if resume else bytes.fromhex("06468a46")
     patches = [
-        (entry, displaced, _t_bw(entry, labels["v100_leave_settings"]), "V100 返回主控前释放设置列表"),
+        transition,
         (text, old, new, "V100 TTL 收发协议中文选项"),
         (offsets, bytes((0, 16, 33, 46)), bytes((0, 17, 34, 51)), "V100 TTL 收发选项偏移"),
         (text - 0xC4, struct.pack("<I", face), struct.pack("<I", SMALL), "V100 TTL 收发选项字形"),
@@ -243,7 +257,7 @@ def on_delete(a, ext, callback):
     a.bl_abs(ext.lv_add_event_cb)
 
 
-def emit_cleanup(a, ext, topbar, gr, ar_row, ar_value):
+def emit_cleanup(a, ext, topbar, gr, ar_row, ar_value, *, ct=False):
     # An outgoing screen can be deleted *after* the next one has been built.
     # Compare the current target (+4 in the V100 event ABI) before clearing.
     if topbar:
@@ -274,6 +288,12 @@ def emit_cleanup(a, ext, topbar, gr, ar_row, ar_value):
     if gr:
         for off in (4, 8, 12, 0x34, 0x38, 0x3C):
             a.str_i(1, 0, off)
+    elif not ext.is_v100:
+        for off in (0x34, 0x38, 0x3C):  # Shoot
+            a.str_i(1, 0, off)
+        if ct:
+            for off in (0x124, 0x128, 0x12C):  # V480 S CT row, value and title
+                a.str_w_i(1, 0, off)
     a.str_w_i(1, 0, ar_row)
     a.str_w_i(1, 0, ar_value)
     a.label("v100_keep_menu")
@@ -298,8 +318,12 @@ def verify(spec, payload, labels, gr, check):
     ext = spec.ext_sl
     ram, ui = ext.ext_sram, ext.menu_ui_struct
     entry, resume, screen, delete = TRANSITION[spec.device_id]
-    _, alloc, realloc, _ = RC9[spec.device_id]
-    u = _uc_create(spec, payload, [ext.lv_is_valid, screen, delete, alloc, realloc])
+    stubs = [ext.lv_is_valid, screen, delete]
+    alloc = realloc = None
+    if ext.is_v100:
+        _, alloc, realloc, _ = RC9[spec.device_id]
+        stubs += [alloc, realloc]
+    u = _uc_create(spec, payload, stubs)
     event, row, active = 0x20039000, 0x20039100, 0x20039200
 
     def write(addr, value):
@@ -313,10 +337,14 @@ def verify(spec, payload, labels, gr, check):
 
     # A delayed deletion from another screen must leave the whole new
     # screen intact. Match the owner and check all bytes, including flags.
-    seed = bytes(range(256))
+    seed = bytes(range(256)) + bytes(range(48))
     slots = [*range(0x14, 0x34, 4), 0xC4, 0xC8]
     if gr:
         slots += [4, 8, 12, 0x34, 0x38, 0x3C]
+    elif not ext.is_v100:
+        slots += [0x34, 0x38, 0x3C]
+        if spec.device_id == "v480s":
+            slots += [0x124, 0x128, 0x12C]
     cases = [("v100_menu_deleted", slots)]
     if "v100_badge_deleted" in labels:
         cases.extend(("v100_badge_deleted", [off]) for off in (4, 8, 12))
@@ -324,13 +352,13 @@ def verify(spec, payload, labels, gr, check):
     for label, refs in cases:
         u.mem_write(ram, seed)
         write(event + 4, row)
-        ok &= run(labels[label], event) and u.mem_read(ram, 256) == seed
+        ok &= run(labels[label], event) and u.mem_read(ram, len(seed)) == seed
         u.mem_write(event + 4, seed[refs[0] : refs[0] + 4])
         expected = bytearray(seed)
         for off in refs:
             expected[off : off + 4] = bytes(4)
-        ok &= run(labels[label], event) and u.mem_read(ram, 256) == expected
-    check(ok, "V100 只清除已销毁控件的引用，保留新页面、密钥和抗重放状态")
+        ok &= run(labels[label], event) and u.mem_read(ram, len(seed)) == expected
+    check(ok, "只清除已销毁控件的引用，保留新页面、密钥和抗重放状态")
 
     def stub(uc, addr, _size, _ctx):
         if addr == alloc:
@@ -346,13 +374,14 @@ def verify(spec, payload, labels, gr, check):
             deleted.append((uc.reg_read(R0), bytes(uc.mem_read(ui + ext.menu_cont_off, 4))))
 
     u.hook_add(UC_HOOK_CODE, stub)
-    ok = True
-    for result in ((row,), (0, row, active), (0, row, 0), (0, 0)):
-        requests, freed, replies = [], [], iter(result)
-        ok &= run(labels["v100_probe_rows"], 8192) and u.reg_read(R0) == result[-1]
-        ok &= requests == [8192] + [4096] * (len(result) - 1)
-        ok &= freed == ([(row, 0)] if len(result) == 3 else [])
-    check(ok, "V100 协议行内存探测覆盖连续、分散及不足，临时块只释放一次")
+    if ext.is_v100:
+        ok = True
+        for result in ((row,), (0, row, active), (0, row, 0), (0, 0)):
+            requests, freed, replies = [], [], iter(result)
+            ok &= run(labels["v100_probe_rows"], 8192) and u.reg_read(R0) == result[-1]
+            ok &= requests == [8192] + [4096] * (len(result) - 1)
+            ok &= freed == ([(row, 0)] if len(result) == 3 else [])
+        check(ok, "V100 协议行内存探测覆盖连续、分散及不足，临时块只释放一次")
 
     ok = True
     for case in (
@@ -372,15 +401,15 @@ def verify(spec, payload, labels, gr, check):
         u.mem_write(ui + 1, bytes([case == "busy"]))
         u.mem_write(ui + 7, bytes([5 if case == "other_scene" else 3]))
         write(ui + ext.menu_cont_off, menu)
-        write(ui + 0x48, event if case == "old_page" else active)
+        write(ui + (0x48 if ext.is_v100 else 0x50), event if case == "old_page" else active)
         write(row + 4, event if case == "other_parent" else active)
         u.reg_write(R5, ui)
         u.reg_write(R1, 0x7E)
         ok &= run(entry, target, resume or entry + 4)
         ok &= u.reg_read(R0) == target and u.reg_read(R1) == 0x7E and u.reg_read(R5) == ui
-        if resume is None:  # V100N displaced mov r6,r0 and mov r10,r1
+        if resume is None:  # V100N and compact panels displace two MOVs
             ok &= u.reg_read(R6) == target and u.reg_read(R10) == 0x7E
         ok &= deleted == ([(row, bytes(4))] if case == "owned" else [])
         keep = 0 if case == "owned" else menu
         ok &= u.mem_read(ui + ext.menu_cont_off, 4) == struct.pack("<I", keep)
-    check(ok, "V100 直返主控仅释放当前设置列表，切页中或对象不匹配时保留")
+    check(ok, "直返主控仅释放当前设置列表，切页中或对象不匹配时保留")
