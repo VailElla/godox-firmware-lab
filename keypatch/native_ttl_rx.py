@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Godox 全系 ARM 闪光灯与外拍灯「多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5)」统一接收引擎公共定义。
+"""Godox 全系 ARM 闪光灯与外拍灯「多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5)」统一接收引擎公共定义。
 
 协议规范（与 ``keypatch/x3c_canon_ttl.py`` 完全一致，并扩展多品牌高 4 位标识）
 ----------------------------------------------------------------------------
@@ -12,23 +12,23 @@
   - ``bit 2``: ``2nd_curtain``
   - ``bit 1``: ``gr_mode``
   - ``bit 0``: ``is_hss``
-* ``0xE1`` (``group=0x50``): 原厂同步/预闪线码（Normal ``0x3D``, 2nd ``0x2D``, HSS ``0x25``,
+* ``0xE1`` (``group=0x50``): 原版同步/预闪线码（Normal ``0x3D``, 2nd ``0x2D``, HSS ``0x25``,
   Pre ``0x23/0x63/0xA3/0xE3/0x05``）
-* ``0xE2`` / ``0xE3`` / ``0xE4`` (``group=0x0A..0x0E``): 原厂 ``pre_ref`` / ``raw_b0`` / ``fec`` 遥测字节
+* ``0xE2`` / ``0xE3`` / ``0xE4`` (``group=0x0A..0x0E``): 原版 ``pre_ref`` / ``raw_b0`` / ``fec`` 遥测字节
 * ``0xE5``:
   - 当 ``group == 0x50``: 活跃预闪组掩码（记录 ``mask`` 状态，**绝不覆盖** TTL 功率）；
-  - 当 ``group != 0x50`` (已通过原厂/16 组过滤，匹配本灯组 ``0x0A..0x0F`` / ``0x00..0x09``):
+  - 当 ``group != 0x50`` (已通过原版/16 组过滤，匹配本灯组 ``0x0A..0x0F`` / ``0x00..0x09``):
     经 32-bit 有符号饱和运算、零机身偏置的统一 8 units/EV 有效能量 ``eff_b0``
     (``0x00..0xFF``，``0xC0``=1/1, ``0xA0``=1/16, ``0x80``=1/256, ``0x70``=1/1024, ``0x58``=1/8192)。
-    接收端将 ``eff_b0`` 无截断路由至原厂 ``case 0xB9`` TTL 功率路径，并将灯端品牌解码路径
+    接收端将 ``eff_b0`` 无截断路由至原版 ``case 0xB9`` TTL 功率路径，并将灯端品牌解码路径
     同步至 8 units/EV（``brand_ram = 1``），确保 Canon / Sony / Nikon / Fuji / OM / Leica
     任意卡口引闪器发来的 ``0xE5`` 均按统一 8 units/EV 精准执行；切回标准原版协议时，
-    原厂 ``0xC0`` + ``0xB9`` 100% 保持原厂行为零回归。
+    原版 ``0xC0`` + ``0xB9`` 100% 保持原版行为零回归。
 
 紧凑 4 字节 RAM 状态块布局（``nttl_state_ram``，所有支持记录状态的家族共用）
 ----------------------------------------------------------------------------
 * ``+0x00`` (``u8``): ``NTTL_HDR``  —— 最近一帧 ``0xE0`` 品牌会话头（含高 4 位品牌 ID 与 bit0 HSS）
-* ``+0x01`` (``u8``): ``NTTL_WIRE`` —— 最近一帧 ``0xE1`` 原厂线码
+* ``+0x01`` (``u8``): ``NTTL_WIRE`` —— 最近一帧 ``0xE1`` 原版线码
 * ``+0x02`` (``u8``): ``NTTL_MASK`` —— 最近一帧 ``0xE5`` (``group=0x50``) 活跃预闪组掩码
 * ``+0x03`` (``u8``): ``NTTL_EFF``  —— 最近一帧 ``0xE5`` (``group!=0x50``) 有效能量 ``eff_b0``
 
@@ -50,7 +50,7 @@ KEY_RAW_B0 = 0xE3    # group=0x0A..0x0E: raw_b0 telemetry
 KEY_FEC = 0xE4       # group=0x0A..0x0E: fec telemetry
 KEY_EFF = 0xE5       # group=0x50: preflash active mask; group!=0x50: unified 8 units/EV eff_b0
 
-# 原厂兼容键
+# 原版兼容键
 KEY_STOCK_HSS = 0xB3
 KEY_STOCK_SYNC = 0xB4
 KEY_STOCK_TTL = 0xB9
@@ -66,7 +66,7 @@ BRAND_FUJI = 4
 BRAND_OM = 5
 BRAND_LEICA = 6
 
-# 原厂灯端 brand_ram 中 8 units/EV (0x70..0xC0) 解码路径 ID
+# 原版灯端 brand_ram 中 8 units/EV (0x70..0xC0) 解码路径 ID
 STOCK_BRAND_8EV = 1
 
 # 紧凑 4 字节 RAM 状态块偏移
@@ -146,7 +146,7 @@ def cm0_dup_redirect_patches(
     free_callers: tuple[tuple[int, tuple[int, ...]], ...],
     desc_prefix: str = "Native TTL 代码洞复用",
 ) -> list[tuple[int, bytes, bytes, str]]:
-    """将重复函数（如 48B delay_us）的全部原厂 BL 调用点无损重定向至 keep_va。"""
+    """将重复函数（如 48B delay_us）的全部原版 BL 调用点无损重定向至 keep_va。"""
     out: list[tuple[int, bytes, bytes, str]] = []
     for free_va, callers in free_callers:
         for cva in callers:
@@ -161,7 +161,7 @@ def cm0_dup_redirect_patches(
 
 def build_cm0_rx_hook12(hook_va: int, target_va: int) -> bytes:
     """Variant 1 (ad100/ad200/ad200a/ad200_v1/ad1200) 12B 钩子：
-    ldrb r6,[r3]; bl target_va; nop; nop; cmp r3,#0（紧邻原厂未动 bne exit）。"""
+    ldrb r6,[r3]; bl target_va; nop; nop; cmp r3,#0（紧邻原版未动 bne exit）。"""
     out = _u16(0x781E) + t16_bl(hook_va + 2, target_va) + _u16(0xBF00) + _u16(0xBF00) + _u16(0x2B00)
     assert len(out) == 12
     return out
@@ -169,7 +169,7 @@ def build_cm0_rx_hook12(hook_va: int, target_va: int) -> bytes:
 
 def build_cm0_rx_hook10(hook_va: int, target_va: int) -> bytes:
     """Variant 3/4 (ad400/ad600pro/p2400) 10B 钩子：
-    bl target_va; nop; nop; cmp r3,#0（紧邻原厂未动 bne exit）。"""
+    bl target_va; nop; nop; cmp r3,#0（紧邻原版未动 bne exit）。"""
     out = t16_bl(hook_va, target_va) + _u16(0xBF00) + _u16(0xBF00) + _u16(0x2B00)
     assert len(out) == 10
     return out
@@ -222,7 +222,7 @@ def build_cm0_nttl_gr16_single(
     cave_va: int, gr16_va: int, nttl_ram: int, brand_ram: int
 ) -> bytes:
     """Variant 1 单洞版 (ad100/ad200/ad200a/ad200_v1，70..72 B)：
-    调用原厂/补丁 16 组滤波器 gr16_va（输入 r6，返回 r3），处理 0xE0..0xE5；
+    调用原版/补丁 16 组滤波器 gr16_va（输入 r6，返回 r3），处理 0xE0..0xE5；
     使用死寄存器 r4/r5（零压栈、保 r6），返回 r3=0 继续 / r3=1 退出。"""
     c = bytearray()
     c += _u16(0x4675)                                # +00 mov r5, lr

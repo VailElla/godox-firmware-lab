@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 """Godox 单 MCU Cortex-M0 热靴闪光灯（V1×6 / V1Pro×5 / V860III×5，共 16 款）
-机顶原厂热靴 TTL 缺陷根治与 Master 原生 2.4G RF (0xE0..0xE5) 双兼容发射引擎。
+机顶原版热靴 TTL 缺陷根治与 Master 原生 2.4G RF (0xE0..0xE5) 双兼容发射引擎。
 
-核心设计（严格零碰撞、原位同长度、100% 可逆还原原厂 SHA-256）：
+核心设计（严格零碰撞、原位同长度、100% 可逆还原原版 SHA-256）：
 1. **代码洞统一零碰撞复用（仅使用 `dly_hits[0..2]` / Canon&Nikon `dly_hits[0..3]`）**：
    - 全部 16 款镜像尾部 `dly_hits[-1]` 恒为 `spec["delay_us"]`（绝对不覆盖！），将其他重复 48 B `delay_us`
-     的全部原厂 BL 调用点无损重定向至 `spec["delay_us"]`，并严格校验洞内 `ext_refs == []`（零内部 BL/字面量引用）；
+     的全部原版 BL 调用点无损重定向至 `spec["delay_us"]`，并严格校验洞内 `ext_refs == []`（零内部 BL/字面量引用）；
    - 将已有 Slave RX 16 分组 + `0xE0..0xE5` 统一接收核压缩至 `dly_hits[0..1]` 96 B 连续洞内，与本模块 Master TX
      辅助核及 `dly_hits[2]`（48 B）零碰撞共存，**零依赖 `unlock_1024`/`ui_redesign`/`overdrive_11`/`anti_replay`**，
      **零占用额外 SRAM**（完整保留 `0x200000C0..0x200000FF` 既有布局）。
-2. **全 6 品牌原厂机顶热靴 TTL 缺陷根治**：
+2. **全 6 品牌原版机顶热靴 TTL 缺陷根治**：
    - **Sony (`v1s/v1pros/v860iiis`, Proto `0x20`)**：根治 P0 负 FEC 下溢 `+3 EV` 爆闪（`bls pop -> bls movs r0,#0; pop`）
      与后帘同步 `(sync&0xF)!=0xA` / `sync==8` 误丢 FEC，同时严格保留 `cam_fec_flag==2` 防双重补偿；
    - **OM (`v1o/v1proo/v860iiio`, Proto `0x50`)**：根治 P0 负 FEC 下溢 `+3 EV` 爆闪 + 全部 3 处 8-bit `uxtb`
@@ -23,11 +23,11 @@
      与后帘误丢 FEC，同时保留 `cam_mode==2` 防双重补偿；
    - **Pentax (`v1p`, Proto `0x60`)**：根治 `(sync&0xF)!=0xA` / `mode==2` / `sync==8` 误丢 FEC 缺陷。
 3. **Master 2.4G RF 双兼容发射（`0xB9` -> `0xE0` -> `0xE5`）**：
-   - 先发修复后的原厂 `(grp, 0xB9, b9_repaired)`，再发 `(0x50, 0xE0, proto_hi | is_hss)` 与 `(grp, 0xE5, eff_8u_ev)`；
-   - **顺序关键**：未改机原厂从灯接收 `0xB9` 并安静忽略 `0xE0`/`0xE5`；已改机 `0xE0..0xE5` 从灯随后被 `0xE5` 覆盖并切至
+   - 先发修复后的原版 `(grp, 0xB9, b9_repaired)`，再发 `(0x50, 0xE0, proto_hi | is_hss)` 与 `(grp, 0xE5, eff_8u_ev)`；
+   - **顺序关键**：未改机原版从灯接收 `0xB9` 并安静忽略 `0xE0`/`0xE5`；已改机 `0xE0..0xE5` 从灯随后被 `0xE5` 覆盖并切至
      统一 `brand_ram = 1` (8 u/EV)，彻底杜绝后发 `0xB9` 覆盖 8 u/EV 能量的跨端误曝；
    - 精确匹配从灯 `brand_ram = 1` 解码标度（Normal `0x70..0xC0`，HSS `0x55..0xA5` 抵消从灯 Canon HSS `+0x1B` 偏置），
-     与原厂从灯输出误差 `<= 1/100` 档（`< 0.1 EV`），且 100% 不影响手动 M 模式 `0xBC` 发射。
+     与原版从灯输出误差 `<= 1/100` 档（`< 0.1 EV`），且 100% 不影响手动 M 模式 `0xBC` 发射。
 
 导入约定：模块顶层仅依赖标准库与 `native_ttl_rx`；Unicorn 仅在 `verify_native_ttl()` 内部延迟导入。
 """
@@ -46,13 +46,13 @@ NATIVE_TTL_OPTION = {
     "id": "native_ttl",
     "type": "bool",
     "default": True,
-    "label": "机顶原厂热靴 TTL 缺陷修复 + Master 原生 0xE0..0xE5 双兼容发射",
+    "label": "机顶原版热靴 TTL 缺陷修复 + Master 原生 0xE0..0xE5 双兼容发射",
     "description": (
-        "根治全 6 品牌机顶热靴原厂 TTL 缺陷（Sony/OM 负 FEC +3 EV 爆闪与 OM 双重 uxtb 回绕、"
+        "根治全 6 品牌机顶热靴原版 TTL 缺陷（Sony/OM 负 FEC +3 EV 爆闪与 OM 双重 uxtb 回绕、"
         "Canon 机身偏置表/cam_id==9 偏置与 pre_ref/FEC 32-bit 饱和防爆闪、Nikon ISO>0x60 归零与 HSS 回绕、"
         "Fuji Gen1 暗部 +0.67 EV 跳变、Pentax 同步模式误丢 FEC），"
-        "并在主控 Master 模式发射修复后 0xB9 后追加原厂级 0xE0(品牌头) + 0xE5(统一 8 u/EV 能量)，"
-        "同时兼容未改机原厂从灯与原生 0xE0..0xE5 从灯。关闭则恢复原厂机顶与 Master 发射行为。"
+        "并在主控 Master 模式发射修复后 0xB9 后追加原版级 0xE0(品牌头) + 0xE5(统一 8 u/EV 能量)，"
+        "同时兼容未改机原版从灯与原生 0xE0..0xE5 从灯。关闭则恢复原版机顶与 Master 发射行为。"
         "本项是生成时总开关：机顶灯没有「TTL协议」热切换菜单，默认开启即常驻生效；"
         "需要回退请关闭本项重新生成。"
     ),
@@ -273,7 +273,7 @@ def discover_native_ttl_sites(orig_rom: bytes, spec: dict, dm: dict, ext: dict) 
         "b9_sites": b9_sites,
     }
 
-    # 4) 按品牌自动发现机顶/主控原厂 TTL 缺陷点并严格校验原厂字节
+    # 4) 按品牌自动发现机顶/主控原版 TTL 缺陷点并严格校验原版字节
     if brand != "canon":
         nh = _dec_bl(orig_rom, b9_sites[0]["mov_va"] - 10)
         hh = _dec_bl(orig_rom, b9_sites[1]["mov_va"] - 10)
@@ -501,7 +501,7 @@ def _emit_rx_unified_code(a: _Asm) -> None:
     a.label("rx_grp_ok")
     a.emit16(0x000B, 0x3B00 | nttl_rx.KEY_MIN)       # +12 movs r3, r1; subs r3, #0xE0
     a.emit16(0x2B00 | (nttl_rx.KEY_MAX - nttl_rx.KEY_MIN))  # +16 cmp r3, #5
-    a.bcc(8, "rx_cont")                              # +18 bhi rx_cont (原厂键直通)
+    a.bcc(8, "rx_cont")                              # +18 bhi rx_cont (原版键直通)
     a.emit16(0x2B01)                                 # +1A cmp r3, #1
     a.bcc(8, "rx_chk_e5")                            # +1C bhi rx_chk_e5
     a.emit16(0x54E2)                                 # +1E strb r2, [r4, r3] (0xE0->+0, 0xE1->+1)
@@ -518,7 +518,7 @@ def _emit_rx_unified_code(a: _Asm) -> None:
     a.emit16(0x7162)                                 # +30 strb r2, [r4, #5] (NTTL_EFF)
     a.ldr_lit(4, "lit_brand")                        # +32 r4 = brand_ram
     a.emit16(0x2300 | nttl_rx.STOCK_BRAND_8EV, 0x7023)  # +34 movs r3, #1; strb r3, [r4]
-    a.emit16(0x2100 | nttl_rx.KEY_STOCK_TTL)         # +38 movs r1, #0xB9 (直通原厂 case 0xB9)
+    a.emit16(0x2100 | nttl_rx.KEY_STOCK_TTL)         # +38 movs r1, #0xB9 (直通原版 case 0xB9)
     a.label("rx_cont")
     a.emit16(0x2300, 0x4770)                         # +3A movs r3, #0; bx lr
     assert a.pc - a.base == 62, a.pc - a.base
@@ -736,13 +736,13 @@ def build_native_ttl_patches(
     dm: dict,
     ext: dict,
 ) -> tuple[list[tuple[int, bytes, bytes, str]], dict]:
-    """构建完整机顶原厂 TTL 修复 + 统一 Slave RX + Master 0xB9/0xE0/0xE5 发射补丁列表。"""
+    """构建完整机顶原版 TTL 修复 + 统一 Slave RX + Master 0xB9/0xE0/0xE5 发射补丁列表。"""
     info = discover_native_ttl_sites(orig_rom, spec, dm, ext)
     brand = info["brand"]
     keep_dly = info["keep_dly"]
     patches: list[tuple[int, bytes, bytes, str]] = []
 
-    # 1) 重定向已复用 delay_us 副本的全部原厂 BL 调用点至 spec["delay_us"]
+    # 1) 重定向已复用 delay_us 副本的全部原版 BL 调用点至 spec["delay_us"]
     for caller_va, old_tgt in info["cave_callers"]:
         patches.append((
             caller_va,
@@ -759,10 +759,10 @@ def build_native_ttl_patches(
         ext["rx_a9"] + 2,
         orig_rom[_off(ext["rx_a9"] + 2) : _off(ext["rx_a9"] + 14)],
         nttl_rx.t16_bl(ext["rx_a9"] + 2, labels["nttl_rx_unified"]) + b"\x00\xbf" * 3 + b"\x00\x2b",
-        f"2.4G RX 0xA9 16分组 + 多品牌原厂 TTL (0xE0..0xE5) 统一挂钩 @0x{ext['rx_a9'] + 2:08X}",
+        f"2.4G RX 0xA9 16分组 + 多品牌原版 TTL (0xE0..0xE5) 统一挂钩 @0x{ext['rx_a9'] + 2:08X}",
     ))
 
-    # 3) 按品牌写入机顶/主控原厂 TTL 缺陷原位修复补丁
+    # 3) 按品牌写入机顶/主控原版 TTL 缺陷原位修复补丁
     if brand == "sony":
         patches.append((
             info["bug_3ev_bls"],
@@ -1021,7 +1021,7 @@ def detect_native_ttl_option(patched: bytes, orig_rom: bytes, spec: dict, dm: di
 # 全 16 款真实 ARMv6-M Unicorn 机器码验证套件（仅在 verify 内部延迟导入 unicorn）
 # ---------------------------------------------------------------------------
 def _slave_stock_idx(brand: str, is_hss: int, b9: int) -> int:
-    """原厂从灯对应品牌解码路径（10 u/EV IGBT LUT 索引 0..100，用于与 0xE5 交叉比对）。"""
+    """原版从灯对应品牌解码路径（10 u/EV IGBT LUT 索引 0..100，用于与 0xE5 交叉比对）。"""
     if brand == "canon":
         r = b9
         if is_hss:
@@ -1059,7 +1059,7 @@ def verify_native_ttl(
     nttl_on: bool,
     patch_log: list[dict] | None = None,
 ) -> list[tuple[bool, str]]:
-    """对单款 cm0_speedlite 机型执行全链路 Unicorn 原厂 TTL 缺陷修复 + Master 0xB9/0xE0/0xE5 + 环回与可逆还原校验。"""
+    """对单款 cm0_speedlite 机型执行全链路 Unicorn 原版 TTL 缺陷修复 + Master 0xB9/0xE0/0xE5 + 环回与可逆还原校验。"""
     from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE  # noqa: PLC0415
     from unicorn.arm_const import (  # noqa: PLC0415
         UC_ARM_REG_LR, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
@@ -1080,7 +1080,7 @@ def verify_native_ttl(
             patched[_off(mv0) : _off(mv0) + 2] == b"\xb9\x21"
             and patched[_off(mv1) : _off(mv1) + 2] == b"\xb9\x21"
         )
-        res.append((intact, f"native_ttl=False: Master 0xB9 与机顶 TTL 保持原厂 ({intact})"))
+        res.append((intact, f"native_ttl=False: Master 0xB9 与机顶 TTL 保持原版 ({intact})"))
         return res
 
     UC_SENT = 0x20003800
@@ -1108,7 +1108,7 @@ def verify_native_ttl(
         return uc.reg_read(UC_ARM_REG_R0) & 0xFFFFFFFF
 
     # =====================================================================
-    # 1) 逐品牌机顶/主控原厂 TTL 缺陷复现（orig 触发缺陷 -> patched 彻底修复）
+    # 1) 逐品牌机顶/主控原版 TTL 缺陷复现（orig 触发缺陷 -> patched 彻底修复）
     # =====================================================================
     if brand == "sony":
         nh = info["norm_helper"]
@@ -1173,7 +1173,7 @@ def verify_native_ttl(
         }
         orig_seq = [_call_fn(orig_rom, nh, {UC_ARM_REG_R0: bias + d, UC_ARM_REG_R1: 0x00}, m_fj) for d in range(0x0C, 0x13)]
         pat_seq = [_call_fn(patched, nh, {UC_ARM_REG_R0: bias + d, UC_ARM_REG_R1: 0x00}, m_fj) for d in range(0x0C, 0x13)]
-        # 原厂在 d=0x10->0x11 从 0 断崖跳 8；补丁单调平滑最大相邻差 <= 2
+        # 原版在 d=0x10->0x11 从 0 断崖跳 8；补丁单调平滑最大相邻差 <= 2
         orig_cliff = max(orig_seq[i + 1] - orig_seq[i] for i in range(len(orig_seq) - 1))
         pat_max_step = max(pat_seq[i + 1] - pat_seq[i] for i in range(len(pat_seq) - 1))
         pat_mono = all(pat_seq[i] <= pat_seq[i + 1] for i in range(len(pat_seq) - 1))
@@ -1220,7 +1220,7 @@ def verify_native_ttl(
         o_h_hi = _call_fn(orig_rom, hh, {UC_ARM_REG_R0: 0xE8, UC_ARM_REG_R1: 0x00}, m_hi)
         p_h_hi = _call_fn(patched, hh, {UC_ARM_REG_R0: 0xE8, UC_ARM_REG_R1: 0x00}, m_hi)
         p_h_ex = _call_fn(patched, hh, {UC_ARM_REG_R0: 0x10, UC_ARM_REG_R1: 0x00}, m_ex)
-        # 3) 机顶本地 Normal & HSS ISO=0x6C 单段执行实证（原厂直接 bhi -> movs r0,#0，补丁算出连续正值）
+        # 3) 机顶本地 Normal & HSS ISO=0x6C 单段执行实证（原版直接 bhi -> movs r0,#0，补丁算出连续正值）
         def _run_oncam_iso(img: bytes, va: int, iso_reg: int, end_off: int, raw_e12: int, iso_val: int) -> int:
             uc = _mk_uc(img)
             uc.reg_write(UC_ARM_REG_R0, raw_e12)
@@ -1248,7 +1248,7 @@ def verify_native_ttl(
         ))
 
     elif brand == "canon":
-        # 1) P0 机顶 NORM_CAM_TBL & HSS_CAM_TBL 绕过（测试 cam_id=0x25 落入 canon_caves 机器码区 + cam_id=0x07 原厂+3偏置）
+        # 1) P0 机顶 NORM_CAM_TBL & HSS_CAM_TBL 绕过（测试 cam_id=0x25 落入 canon_caves 机器码区 + cam_id=0x07 原版+3偏置）
         def _run_slice(img: bytes, start_va: int, end_va: int, regs: dict[int, int], mem: dict[int, bytes] | None = None) -> dict[int, int]:
             uc = _mk_uc(img)
             if mem:
@@ -1266,7 +1266,7 @@ def verify_native_ttl(
         # 执行 ldr r_tbl; ldrb cam_id; [ldrb+adds]; uxtb (nt_va-4 .. nt_va+6)
         cid_mem_25 = {info["canon_cam_id_ram"]: b"\x25"}
         cid_mem_07 = {info["canon_cam_id_ram"]: b"\x07"}
-        # 原厂(已打 canon_caves 补丁前读 0x07=+3)，打补丁后无论 cam_id=0x07 或 0x25(指向 canon_caves 机器码!) 均零偏置!
+        # 原版(已打 canon_caves 补丁前读 0x07=+3)，打补丁后无论 cam_id=0x07 或 0x25(指向 canon_caves 机器码!) 均零偏置!
         p_nt25 = _run_slice(patched, nt_va - 8, nt_va + 6, {UC_ARM_REG_R0: 0x90, UC_ARM_REG_R1: 0}, cid_mem_25)[UC_ARM_REG_R0]
         o_nt07 = _run_slice(orig_rom, nt_va - 8, nt_va + 6, {UC_ARM_REG_R0: 0x90, UC_ARM_REG_R1: 0}, cid_mem_07)[UC_ARM_REG_R0]
         p_nt07 = _run_slice(patched, nt_va - 8, nt_va + 6, {UC_ARM_REG_R0: 0x90, UC_ARM_REG_R1: 0}, cid_mem_07)[UC_ARM_REG_R0]
@@ -1405,7 +1405,7 @@ def verify_native_ttl(
             master_ok = False
         # 端到端环回：1) 喂给 patched 自身从灯 rx_a9；2) 喂给未改机 orig_rom 从灯 rx_a9；3) 比对解码档位误差 <= 1/100!
         p_ttl, p_br, p_st = _run_slave_rx_seq(patched, grp_i, frames, init_brand=stock_brand)
-        # 未改机 orig_rom 用原厂 rx_a9+6 组匹配缓存（Canon 0..4 / 非Canon 1..5）与 nttl_cur_g=0
+        # 未改机 orig_rom 用原版 rx_a9+6 组匹配缓存（Canon 0..4 / 非Canon 1..5）与 nttl_cur_g=0
         o_uc = _mk_uc(orig_rom)
         orig_grp_cmp = _dec_ldr_pc(orig_rom, ext["rx_a9"] + 6)
         assert orig_grp_cmp is not None
@@ -1469,7 +1469,7 @@ def verify_native_ttl(
     ))
 
     # =====================================================================
-    # 3) 可逆还原原厂 SHA-256 自证（当提供 patch_log 时验证逆向回滚 100% 比特一致）
+    # 3) 可逆还原原版 SHA-256 自证（当提供 patch_log 时验证逆向回滚 100% 比特一致）
     # =====================================================================
     if patch_log is not None:
         restored = bytearray(patched)
@@ -1486,7 +1486,7 @@ def verify_native_ttl(
         rev_ok = (len(restored) == len(orig_rom) and got_sha == want_sha)
         res.append((
             rev_ok,
-            f"补丁可逆还原自证 (unpatch -> SHA256={got_sha[:12]}.. == 原厂): {'PASS' if rev_ok else 'FAIL'}",
+            f"补丁可逆还原自证 (unpatch -> SHA256={got_sha[:12]}.. == 原版): {'PASS' if rev_ok else 'FAIL'}",
         ))
 
     return res

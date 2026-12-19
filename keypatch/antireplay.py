@@ -4,7 +4,7 @@
 设计目标
 --------
 1. **密码学根治（第一层）**：保留 CC2500 `SYNC1/SYNC0 = KEY ^ (ID & 0x7F)` 作为硬件一级门禁，
-   将载荷从原厂 4 B 扩展为 **12 B 安全帧**（`PKTLEN = 12`）：
+   将载荷从原版 4 B 扩展为 **12 B 安全帧**（`PKTLEN = 12`）：
 
        [ C0  C1  C2  C3 | CTR_LO  CTR_MID  CTR_HI | META | TAG0  TAG1  TAG2  TAG3 ]
          └─ 加密 4B 载荷 ─┘   └── 24-bit 单调计数 ──┘  └TX_ID┘ └──── 32-bit MAC ────┘
@@ -21,7 +21,7 @@
      （启用 8 B 前导 `MDMCFG1 = 0x42` 更达 `768 µs`），直接物理击穿 ESP32-S3 发射缓冲；
    - 开启 CC2500 硬件白化（`PKTCTRL0 |= 0x40`, `WHITE_DATA = 1`），消除空口明文特征；
    - 基于 `KEY` 在合法 2402–2480 MHz ISM 频段内对 32 信道施加确定性微偏移，令现成扫频脚本失效；
-   - 引闪器开启「抗重放」后强制关闭兼容双发（纯私有单发），杜绝原厂帧泄露信道。
+   - 引闪器开启「抗重放」后强制关闭兼容双发（纯私有单发），杜绝原版帧泄露信道。
 
 3. **摄影实战工程闭环（第三层）**：
    - `CTR = (EPOCH << 6) | SEQ`（每 64 闪或每次开机 `EPOCH += 1`，顺序磨损均衡写 Flash，抗断电/换电池）；
@@ -141,7 +141,7 @@ ANTI_REPLAY_OPTION = {
     "default": True,
     "label": "抗重放保护（KEY 选框独立开关：12B SPECK-64/128 滚动码 + 白化 + 频偏）",
     "description": (
-        "在 KEY 模式选框内增加独立的「抗重放」开关（默认关闭以保持原厂/普通 KEY 兼容，可随时在机内一键开关）。"
+        "在 KEY 模式选框内增加独立的「抗重放」开关（默认关闭以保持原版/普通 KEY 兼容，可随时在机内一键开关）。"
         "开启后切换为 12 字节 SPECK-64/128 滚动码+32 位 MAC + CC2500 硬件白化 + 密钥频偏 + 纯单发（640us 空口物理打穿 "
         "ESP32-S3 403.2us 发射缓存并彻底拦截 HackRF/CC2500 录包重放，检测到重放弹出 ATK 告警）。"
     ),
@@ -253,7 +253,7 @@ def derive_master_key_128(
 def derive_freq_offset_steps(key16: int, secret: str | None = None) -> int:
     """派生 CC2500 合法 ISM 频点微偏移步数（范围 -6..+6 且非 0，步进约 199.95 kHz）。
 
-    原厂 32 信道位于 2412.996..2464.500 MHz（留足上下各 >=10 MHz ISM 保护带），
+    原版 32 信道位于 2412.996..2464.500 MHz（留足上下各 >=10 MHz ISM 保护带），
     ±6 步 = ±1.20 MHz 仍严格落在 2402..2480 MHz 全球免执照 ISM 频段内。
     当提供独立 AR 安全密钥时，频偏同步与高熵主密钥绑定，防止攻击者仅凭 16-bit SYNC 反推频点。
     """
@@ -284,7 +284,7 @@ def apply_cc2500_freq_offset(
     key16: int,
     secret: str | None = None,
 ) -> tuple[int, int, int]:
-    """对原厂 CC2500 (FREQ2, FREQ1, FREQ0) 施加确定性密钥微偏移。"""
+    """对原版 CC2500 (FREQ2, FREQ1, FREQ0) 施加确定性密钥微偏移。"""
     val = ((freq2 & 0xFF) << 16) | ((freq1 & 0xFF) << 8) | (freq0 & 0xFF)
     val = (val + derive_cc2500_freq_delta(key16, secret=secret)) & 0xFFFFFF
     return (val >> 16) & 0xFF, (val >> 8) & 0xFF, val & 0xFF
@@ -341,7 +341,7 @@ def pack_secure_frame(
     flags: int = 0,
     k128: tuple[int, int, int, int] | None = None,
 ) -> bytes:
-    """将 4B 原厂载荷封装为 12B SPECK-64/128 抗重放安全帧。"""
+    """将 4B 原版载荷封装为 12B SPECK-64/128 抗重放安全帧。"""
     if len(payload4) != 4:
         raise ValueError(f"payload4 必须是 4 字节，实际 {len(payload4)}")
     ctr24 = ctr & 0xFFFFFF

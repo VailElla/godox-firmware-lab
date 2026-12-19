@@ -142,7 +142,7 @@ def _sha256_file(path: str) -> str:
 
 
 def _firmware_info(info: dict) -> dict:
-    """探测 DEVICE["image"] 指向的原厂固件，返回 studio 需要的 firmware 子结构。
+    """探测 DEVICE["image"] 指向的原版固件，返回 studio 需要的 firmware 子结构。
 
     键：present / path / path_abs / size / sha256_actual / matches（+ 可选 error）。
     - matches 为 None 表示模块没声明预期 sha256，无法判断；
@@ -165,7 +165,7 @@ def _firmware_info(info: dict) -> dict:
     }
     try:
         if not os.path.isfile(path_abs):
-            out["error"] = "原厂固件不存在"
+            out["error"] = "原版固件不存在"
             return out
         out["present"] = True
         out["size"] = os.path.getsize(path_abs)
@@ -191,7 +191,7 @@ def list_devices() -> list[dict]:
     约定：
     - `base` 是 int（补丁引擎用），`base_hex` 是 "0x08004800" 字符串（studio JSON API 用）；
     - `sha256` 与 `original_sha256` 同值（后者是 studio API 的字段名）；
-    - `available` = 模块加载成功 + 原厂固件存在 + sha256 匹配（没声明 sha256 时只要存在）；
+    - `available` = 模块加载成功 + 原版固件存在 + sha256 匹配（没声明 sha256 时只要存在）；
     - `kind` / `model` / `firmware_version` 原样透传 DEVICE 字段，缺省为 None，由 studio 兜底；
     - 加载失败的设备不出现，错误见 `list_load_errors()`。
     """
@@ -238,7 +238,7 @@ def list_devices() -> list[dict]:
                 # 现在就能生成补丁：模块在 + 固件在 + sha256 对得上（未声明 sha256 时只要求存在）
                 "available": bool(present and matches is not False),
                 "firmware": firmware,
-                # 原厂文件本身即 G3 V2.0 容器（如 X2T-C）：apply() 已就地重算 MD5 封好，
+                # 原版文件本身即 G3 V2.0 容器（如 X2T-C）：apply() 已就地重算 MD5 封好，
                 # CLI/studio 不应再套一层容器。
                 "container_builtin": bool(info.get("container_builtin")),
                 "features": {

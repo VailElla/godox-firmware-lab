@@ -3,7 +3,7 @@
 Godox X3 全系（C / S / N / F / O / L）Type-C USB HID 手机引闪固件补丁。
 
 设计原则：
-1. 100% 保留原厂 USB HID IAP（G3 固件升级）功能：非魔术头帧原样透传。
+1. 100% 保留原版 USB HID IAP（G3 固件升级）功能：非魔术头帧原样透传。
 2. 100% 与现有 keypatch（私有密钥 / 常亮灯 / 抗重放）0 字节冲突：
    - 独占安全空闲 Flash 区 0x080F5000..0x080F5FFF（4 KiB，全 6 型号均为 0xFF 擦除态）
    - 独占空白高区 RAM 0x2005FD80..0x2005FD8F（位于 PRESET_STATE_RAM 之后，全 6 型号 0 引用，与 LED_STATE_RAM 0x200010A0..0x200010F7 零重叠）

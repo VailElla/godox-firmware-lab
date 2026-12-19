@@ -142,7 +142,7 @@ UI_SPEC = x3_family.X3Spec(
     #   建标收尾 0x0800731E = `add sp,#0x10` + `mov r0,r4`（构建函数 0x08006FD4 收尾）
     #     其后 0x08007322 = `pop.w {r4,r5,r6,r7,r8,lr}`
     #   每帧汇合 0x08015384 = `ldrb r0,[r6,#7]` + `cmp r0,#0`，r0!=0 续跑 0x0801538C，
-    #     r0==0 走原厂 `beq.w 0x08014C22`
+    #     r0==0 走原版 `beq.w 0x08014C22`
     #   permille 落盘 0x08005E90 = `ldr r1,[pc,#0x10c]` + `ldrb r2,[r1]`（pool 目标
     #     0x08005FA0 = 0x20000068），续跑 0x08005E94（与 x3s 同址尾链）
     # ★★★ parent 寄存器是 **r6**，不是 x3s 的 r7：
@@ -175,7 +175,7 @@ UI_SPEC = x3_family.X3Spec(
     devinfo_inj_base=0x080F5A00,                 # 全 0xFF 空闲区（该段 0x080ECF20..0x080F7FFF 连续 44.2KB）
     devinfo_inj_size=0x600,
     # 以下三项为设备信息页换算/格式化共用（x3c 原先未配置）
-    batt_gate_ram=0x20000068,                    # 原厂 permille pool 目标（门控字节），与 x3s 相同
+    batt_gate_ram=0x20000068,                    # 原版 permille pool 目标（门控字节），与 x3s 相同
     batt_snprintf=0x08004C48,                    # 与 x3s 逐字节相同（0x08004C48 起 16B 完全一致）
     batt_txt_lo=630,                             # 低电门限 0x276（沿用同平台标定，待真机复核）
     batt_txt_hi=820,                             # 满格门限 0x334
@@ -2385,7 +2385,7 @@ def _unpatch_keys(patched: bytes, key: int, mode: str = "keybtn2",
         for addr, before, _after, _desc in x3_family._usb_trigger_patched_regions(UI_SPEC):
             o = _off(addr)
             buf[o:o + len(before)] = before
-    # 设备信息页电量行：关闭态注入区本来就是 0xFF，无条件还原同样安全（before=原厂字节）。
+    # 设备信息页电量行：关闭态注入区本来就是 0xFF，无条件还原同样安全（before=原版字节）。
     if UI_SPEC.has_devinfo_batt:
         for addr, before, _after, _desc in x3_family._devinfo_batt_patched_regions(UI_SPEC):
             o = _off(addr)
@@ -2451,7 +2451,7 @@ def _key_expected_diff_offsets(key: int, mode: str = "keybtn2",
         UI_SPEC, flag_ram=flag_ram, overdrive_en=overdrive_en, min_stops=min_stops,
     )
     regions = regions + x3_family._version_patched_regions(UI_SPEC)
-    # ★ 只在启用态计入：关闭时注入区保持 0xFF、三个挂载点保持原厂字节，
+    # ★ 只在启用态计入：关闭时注入区保持 0xFF、三个挂载点保持原版字节，
     #   **不产生任何差异**；若仍计入 expected，会多出 313 个不存在的偏移 → 假 FAIL。
     if UI_SPEC.has_devinfo_batt and devinfo_batt:
         regions = regions + x3_family._devinfo_batt_patched_regions(UI_SPEC)
@@ -3441,7 +3441,7 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
             UI_SPEC, orig, patched, key, canon_ttl_page_id=cttl_pg_id))
     results.append(x3_family.verify_language_settings(UI_SPEC, patched))
     # 5n-5) 设备信息页电池电量行：与 x3s 同一套断言（19 条 / 关闭态 4 条）
-    #   端到端断言需要**真原厂镜像**（完整跑原厂页面构建函数），不能用 _unpatch_keys
+    #   端到端断言需要**真原版镜像**（完整跑原版页面构建函数），不能用 _unpatch_keys
     #   反推的近似镜像 —— 后者若漏还原某个补丁点，端到端对比会失真。
     if UI_SPEC.has_devinfo_batt:
         _orig_full = _original_image()

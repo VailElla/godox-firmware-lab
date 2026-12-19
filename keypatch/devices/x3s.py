@@ -158,7 +158,7 @@ UI_SPEC = x3_family.X3Spec(
     batt_ratio_hook=0,                           # 0 = 停用顶栏电量（原值 0x08005E94）
     batt_ratio_hook_orig=bytes.fromhex("43490a78"),
     batt_ratio_resume=0x08005E98,
-    batt_gate_ram=0x20000068,                    # 原厂 0x08005E94 的 pool 目标（门控字节）
+    batt_gate_ram=0x20000068,                    # 原版 0x08005E94 的 pool 目标（门控字节）
     batt_permille_ram=0x20001244,                # 该 32-bit word 在全镜像无真实 PC 相对引用
     batt_lbl_ram=0x20001248,
     batt_last_ram=0x2000124C,
@@ -173,7 +173,7 @@ UI_SPEC = x3_family.X3Spec(
     # ---- 设备信息页「电池电量」行（Battery: NN%）----
     # 建标挂载点：0x08007348 = `add sp,#0x10` + `mov r0,r4`（合计 4B），
     # 它是设备信息页构建函数 0x08006FD8 在「创建升级按钮 + 设定背景」之后的收尾。
-    # ★★★ parent 必须取寄存器 r7（原厂全函数 18 处 `mov r0,r7` 同源），
+    # ★★★ parent 必须取寄存器 r7（原版全函数 18 处 `mov r0,r7` 同源），
     #     绝不可读 [devinfo_page_ram]=0x2000050C —— 该对象在 0x08014B6E 被
     #     lv_obj_clean 清空，属屏幕级对象，挂错层级会让升级按钮消失（2026-12-13 真机回归）。
     # 注入后重放两条原指令，再 B.W 回 0x0800734C（`pop.w {r4,r5,r6,r7,r8,lr}`）续跑。
@@ -184,15 +184,15 @@ UI_SPEC = x3_family.X3Spec(
     devinfo_build_resume=0x0800734C,
     # 刷新挂载点：page 13（设备信息页）每帧段的**唯一出口**——全镜像 22 处分支
     # （08014B8C/08014C08/08014C78/…/08015248）全部汇入 0x0801526C，
-    # 因此挂这里可覆盖所有分支。原厂结构：
+    # 因此挂这里可覆盖所有分支。原版结构：
     #   0801526C  ldrb r0,[r6,#7]     <- 被替换的 4B 对
     #   0801526E  cmp  r0,#0
     #   08015270  beq.w 0x8014b0a
     #   08015274  ldr r0,[pc,#0x78] …
     devinfo_frame_hook=0x0801526C,
     devinfo_frame_hook_orig=bytes.fromhex("f0790028"),
-    devinfo_frame_resume=0x08015274,              # r0 != 0 -> 原厂 `ldr r0,[pc,#0x78]` 处
-    devinfo_frame_zero_target=0x08014B0A,         # r0 == 0 -> 原厂 `beq.w 0x8014b0a`
+    devinfo_frame_resume=0x08015274,              # r0 != 0 -> 原版 `ldr r0,[pc,#0x78]` 处
+    devinfo_frame_zero_target=0x08014B0A,         # r0 == 0 -> 原版 `beq.w 0x8014b0a`
     # page 13 根容器句柄槽：全镜像仅 1 处字面量引用（0x08014E3C 的 pool）
     devinfo_page_ram=0x2000050C,
     # RAM 槽：0x20012B00.. 位于 0x20012709（唯一引用来自我们自己的 USB 注入区）
@@ -260,22 +260,22 @@ UI_SPEC = x3_family.X3Spec(
     calc_all_headroom=0x080095B0,
     all_step_top2_orig=bytes.fromhex("49b20ff084fd88f80100"),
     # ---- 顶栏图标区间收紧重排（消除 KEY 徽章与 ic138 的 12px 重叠）----
-    # ★ 原厂电池图标 batt 位置**冻结**在 x=299，永不参与重排（用户明确要求）。
+    # ★ 原版电池图标 batt 位置**冻结**在 x=299，永不参与重排（用户明确要求）。
     # 5 个图标在窗口 [KEY_R=150, BATT_L=299) 内右端锚定、**相邻 ink 间隙恒为 8px** 布排
     # （含喇叭 ic267 → 电池 batt 这一对，全链同值）。以下坐标为**实测**值：
     #   隐 ic172（稳态最紧，4 个）  ic138=176  —[隐]        ic204=208  ic239=244  ic267=268  batt=299
     #   隐 ic204（稳态，4 个）      ic138=181  ic172=213    —[隐]      ic239=244  ic267=268  batt=299
     #   隐两者（稳态，3 个）        ic138=211  —[隐]        —[隐]      ic239=244  ic267=268  batt=299
-    #   5 图标（瞬时态，不重排）    回退原厂：138/172/204/239/267/batt=299
-    # ★ 原厂可见性互斥：ic138 可见要求 [0x2000005A]==0，ic172 可见要求 !=0
+    #   5 图标（瞬时态，不重排）    回退原版：138/172/204/239/267/batt=299
+    # ★ 原版可见性互斥：ic138 可见要求 [0x2000005A]==0，ic172 可见要求 !=0
     #   => 稳态最多 4 个图标（不存在「ic172 与 ic204 都在」的 4 图标组合，
     #      因为 ic138 恒显 + ic172 显 + ic204 显 + ic239 + ic267 就是 5 个）。
     #   若运行期出现 5 个同时可见（create 期 5A==1 之后被写成 0，
-    #   而 update 从不隐藏 ic172），g=8 会越界 KEY => 该帧**回退原厂、不重排**。
+    #   而 update 从不隐藏 ic172），g=8 会越界 KEY => 该帧**回退原版、不重排**。
     # 稳态最紧组合 ink 区间：ic138 176..201 / ic204 209..235 / ic239 245..260 / ic267 269..291 / batt 299..328
     # 左端呼吸位（KEY 右缘 150 → ic138 ink 176）= 26px；补位时空档全部堆到左端。
     # CH(43)/30(78)/KEY(112)/batt(299) 四者零改动。详见 docs/PLAN-TOPBAR-REFLOW.md。
-    # 置 False = 保持原厂左端固定（逐字节一致），供考古/调试与 verify 切换。
+    # 置 False = 保持原版左端固定（逐字节一致），供考古/调试与 verify 切换。
     topbar_reflow=True,
     # 度量真源：(name, slot_off, orig_x, box_w, ofs_x)；slot_off 对应 [0x200422F8 + off]。
     # ★ 槽位顺序**不是**从左到右（ic204 在 +0x08，ic138 在 +0x0c，ic172 在 +0x10）。
@@ -292,11 +292,11 @@ UI_SPEC = x3_family.X3Spec(
     topbar_key_w=38,
     # ★ 相邻图标的 **ink 边缘** 间距（含 ic267→batt）。不用 x 坐标 pitch：
     #   各 box_w/ofs_x 不同，那样 ink 间隙必然发散（旧方案实测 7/7/4/9/3）。
-    #   ★★ 单档设计（2026-12-13 定稿）：原厂 ic138 与 ic172 的可见性互斥
+    #   ★★ 单档设计（2026-12-13 定稿）：原版 ic138 与 ic172 的可见性互斥
     #     （[0x2000005A]==0 才显 ic138、!=0 才显 ic172），「5 图标满载」物理不可达，
     #     两档的前提不成立且方向相反（可达的 4 图标态反而拿更紧的档）。
     #     => 统一 8px。任一可达组合下 ic138 左缘 >= 176，距 KEY 右缘 150 有 26px 余量。
-    #   预算：Σbox_w=113，5 图标窗口 149 → 5g 后剩余 36-5g；g=8 时为 -4 => 故 5 图标回退原厂。
+    #   预算：Σbox_w=113，5 图标窗口 149 → 5g 后剩余 36-5g；g=8 时为 -4 => 故 5 图标回退原版。
     topbar_icon_gap=8,                           # 唯一档位（等 ink 间隙）
     topbar_gap_to_key=3,                         # 左端呼吸位下限（构建期校验，不参与布排）
     topbar_reflow_align_fn=0x0802DA2C,           # lv_obj_align(obj, align, x, y)

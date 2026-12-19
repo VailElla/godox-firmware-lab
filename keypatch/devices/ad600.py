@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """Godox AD600/AD600B V2.6（Godox G1 `.fri` / ATxmega AVR）—— 私有密钥、抗重放与全功能增强补丁模块。
 
-100% 保留原厂 C.Fn `LIGHT`，C.Fn 菜单由 12 项扩展至 13 项，新增独立 `KEY` 项（SRAM `0x340B`，`OFF`/`ON`/`AR` 抗重放三态，
+100% 保留原版 C.Fn `LIGHT`，C.Fn 菜单由 12 项扩展至 13 项，新增独立 `KEY` 项（SRAM `0x340B`，`OFF`/`ON`/`AR` 抗重放三态，
 EEPROM Page 1[0] 持久化），集成三层纵深抗重放（AVR SPECK-64/128 12B 滚动码验签 + 32-bit MAC + 4096 滑动窗 + KeeLoq
 双帧重同步 + CC2500 白化/8B前导/密钥频偏/PKTLEN=12 锁 + [AR]/[ATK] 徽标）、16 组扩展（A..F/0..9，EEPROM Page 1[1]）、
 版本显示 `Ver 9.1.2`、`SLAVE`->`RX`、全发火路径 1/1024 + 途径 A 1.1/1。
-输入与输出均为原厂 Godox G1 `.fri` 容器格式（`container_builtin=True`，原位同长度，自动重算
+输入与输出均为原版 Godox G1 `.fri` 容器格式（`container_builtin=True`，原位同长度，自动重算
 Intel HEX 行校验和与头部 MD5）。
 """
 from __future__ import annotations

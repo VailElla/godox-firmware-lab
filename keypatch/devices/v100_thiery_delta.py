@@ -11419,7 +11419,7 @@ def apply_v100_baseline(device_id: str, stock_image: bytes) -> bytes:
     info = V100_DELTAS[device_id]
     if hashlib.sha256(stock_image).hexdigest() != info["stock_sha256"]:
         raise ValueError(
-            "输入不是原厂 %s 镜像，拒绝应用 T.hiery V100 RC9 基线" % info["model"]
+            "输入不是原版 %s 镜像，拒绝应用 T.hiery V100 RC9 基线" % info["model"]
         )
     buf = bytearray(stock_image)
     raw = zlib.decompress(base64.b64decode(info["delta_b64"]))

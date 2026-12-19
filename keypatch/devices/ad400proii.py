@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Godox AD400Pro II V9.1.2（基于原厂 V1.21）—— 独立 KEY 菜单 + 3 层抗重放 + 全功能增强补丁模块。
+"""Godox AD400Pro II V9.1.2（基于原版 V1.21）—— 独立 KEY 菜单 + 3 层抗重放 + 全功能增强补丁模块。
 
 在菜单末尾独立新增第 16 行 **KEY模式 / KEY**（独立持久化字节 ``settings[+0x15]`` = RAM ``0x20000EAD``，
-100% 完整保留原厂 **Mask 蒙版** 功能）：
-* ``0 = 关 / Off``（出厂默认）-> 原厂公式 ``50024 // (ID + 1)``；
+100% 完整保留原版 **Mask 蒙版** 功能）：
+* ``0 = 关 / Off``（出厂默认）-> 原版公式 ``50024 // (ID + 1)``；
 * ``1 = 开 / On`` -> CC2500 同步字 = ``KEY ^ (ID & 0x7F)``；
 * ``2 = 抗重放 / AR-ON`` -> 3 层物理层+加密滚动码抗重放（SPECK-64/128 + 32-bit MAC + W=4096 + KeeLoq 重同步 + 红字 ATK 告警）。
 
@@ -46,8 +46,8 @@ DEVICE = {
     "out_name": 'AD400ProII_APP_v9.1.2_key{key:04X}.bin',
     "container_name": 'AD400ProII_V9.1.2_key{key:04X}_container.bin',
     "notes": (
-        "独立第 16 行菜单 KEY模式/KEY（RAM 0x20000EAD，EEPROM +0x1A 持久化，完整保留原厂 Mask 蒙版）："
-        "关(0) -> 原厂 50024/(ID+1)；开(1) -> SYNC=KEY^(ID&0x7F)；抗重放(2) -> 12B SPECK-64/128 滚动码 + 白化 + 24位私钥频偏 + ATK 告警。"
+        "独立第 16 行菜单 KEY模式/KEY（RAM 0x20000EAD，EEPROM +0x1A 持久化，完整保留原版 Mask 蒙版）："
+        "关(0) -> 原版 50024/(ID+1)；开(1) -> SYNC=KEY^(ID&0x7F)；抗重放(2) -> 12B SPECK-64/128 滚动码 + 白化 + 24位私钥频偏 + ATK 告警。"
         "版本号显示 v9.1.2；支持 1/1024 动态 FONT_39 防溢出显示、1.1/1 安全满放(含 RF 0xFE 遥控)、主屏独立 KEY/AR/ATK 徽标与 LED 闪光模式。"
     ),
     "options": PROII_OPTIONS,
@@ -56,9 +56,9 @@ DEVICE = {
         "tip": "不占用 Mask 蒙版、CH 与 ID；改值毫秒级即时重配 CC2500 且断电自动保存至 Flash",
         "toggle": "第 16 行 KEY模式/KEY 一键循环 关(Off) / 开(On) / 抗重放(AR-ON)，按 SET 即时生效并清除 ATK 告警",
         "on_state": "开: 同步字=KEY^(ID&0x7F)；抗重放: 额外开启 CC2500 白化+12B+私钥频偏+SPECK-64/128 滚动码验签",
-        "off_state": "恢复原厂同步字公式 50024/(ID+1) 与标准 4B 明文帧",
+        "off_state": "恢复原版同步字公式 50024/(ID+1) 与标准 4B 明文帧",
         "indicator": "主屏状态栏独立渲染 金色 KEY / 青色 AR / 红色 ATK 告警徽标（保留 Mask 图标与前置色灯）；版本显示 v9.1.2",
-        "side_effect": "无（原厂 Mask 蒙版功能 100% 完整保留）",
+        "side_effect": "无（原版 Mask 蒙版功能 100% 完整保留）",
         "persistence": "是（独立保存至 EEPROM +0x1A，恢复出厂复位为 关/Off）",
     },
 }
@@ -95,7 +95,7 @@ SPEC = ProIIStudioSpec(
     poll_nop_va=None,
     poll_nop_orig_2b=None,
     mask_gates=(),
-    power_note="复用原厂 TTL101 出厂校准脉宽表安全解锁 1/1024，并支持途径 A 安全满放档 1.1/1（绝不升压）。",
+    power_note="复用原版 TTL101 出厂校准脉宽表安全解锁 1/1024，并支持途径 A 安全满放档 1.1/1（绝不升压）。",
     ext=ProIIExtSpec(
         reset_main_lit_va=0x0800C2AC,
         dedup_fns=((0x08010C60, 0x20), (0x08014FC4, 0x16), (0x080181F0, 0x18), (0x08018458, 0x30), (0x0801A6CC, 0x2F)),

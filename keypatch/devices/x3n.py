@@ -162,10 +162,10 @@ SPEC = x3_family.X3Spec(
     devinfo_inj_base=0x080F5A00,
     devinfo_inj_size=0x600,
     devinfo_parent_reg=7,
-    # ★ batt_snprintf 必须保留：设备信息页电量行共用原厂 snprintf。
+    # ★ batt_snprintf 必须保留：设备信息页电量行共用原版 snprintf。
     #   实测 0x08004C48 起 16 B 与 X3-S / X3-C / X3-L / X3-N / X3-O **逐字节相同**。
     batt_snprintf=0x08004C48,
-    batt_gate_ram=0x20000068,                    # 原厂 permille 钩重放所读门控字节（literal@0x08005FA4）
+    batt_gate_ram=0x20000068,                    # 原版 permille 钩重放所读门控字节（literal@0x08005FA4）
     batt_ratio_hook=0,                           # 顶栏电量数字停用（沿用 X3-S 决策）
     batt_ratio_hook_orig=bytes.fromhex("43490a78"),
     lv_obj_is_valid=0x080302A0,
