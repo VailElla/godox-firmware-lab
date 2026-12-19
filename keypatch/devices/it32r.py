@@ -6,10 +6,10 @@
 Gr 主控 TTL 快慢拖动、模式定向刷新、``E6`` 补偿从灯同步、待机计时修正与 Direct EV TTL (``0xE0..0xE6``)。
 
 本工坊在其主 Flash 末尾仅剩的 180 B 零引用纯 ``0xFF`` 空洞 ``0x080ABF4C..0x080AC000`` 中无损叠加：
-* 复用 **Trigger Dist（引闪距离）**：``0-30m`` -> CC2500 同步字 = 私有 ``KEY ^ (ID & 0x7F)``；``1-80m`` -> 原厂 ``50024 // (ID + 1)``；
+* 将 **Trigger Dist** 改为 **引闪 KEY**：``KEY ON`` -> CC2500 同步字 = 私有 ``KEY ^ (ID & 0x7F)``；``KEY OFF`` -> 标准 ``50024 // (ID + 1)``；
 * 旁路 PA 衰减分支保持满功率射频输出；主循环 TX/RX 轮询毫秒级即时切换；
 * 同步通过磁吸 pogo-pin（ID 字节 bit7）联动全部 7 份内嵌 X5 无线热靴子固件（``Sub#0..#6``），主控与离机链路 100% 一致；
-* 原厂 G3 V2.0 容器（内嵌名 ``iT32R_V1.02.bin``）等长重算 MD5 封回（``container_builtin=True``）。
+* 标准 G3 V2.0 容器（内嵌名 ``iT32R_V1.02.bin``）等长重算 MD5 封回（``container_builtin=True``）。
 
 共用引擎：``keypatch/families/cm4_proii.py``（Cortex-M4 真实基址 ``0x0800C000``）。
 """
@@ -52,19 +52,19 @@ DEVICE = {
         "模式定向刷新、E6 补偿从灯同步、待机计时修正与 Direct EV TTL 0xE0..0xE6）"
         "融合本工坊私有密钥（CC2500 16 位硬件同步字）+ 7 份内嵌 X5 子固件同步字："
         "因 iT32R 主 Flash 已被圆头环灯素材与 T.hiery 完整功能占满（仅余 180 B 空洞 0x080ABF4C..0x080AC000），"
-        "复用 Trigger Dist 引闪距离（0-30m=私有密钥 KEY^(ID&0x7F)，1-80m=原厂 50024/(ID+1)）并旁路 PA 衰减保持满功率发射，"
-        "磁吸 pogo-pin 自动同步 bit7 与全部 7 份 X5 子固件；原厂 G3 V2.0 容器等长重算 MD5 封回。"
+        "将引闪距离改为引闪 KEY（KEY ON=私有密钥 KEY^(ID&0x7F)，KEY OFF=标准 50024/(ID+1)）并旁路 PA 衰减保持满功率发射，"
+        "磁吸 pogo-pin 自动同步 bit7 与全部 7 份 X5 子固件；标准 G3 V2.0 容器等长重算 MD5 封回。"
     ),
     "options": [],
     "usage": {
-        "on": "Settings -> Trigger Dist（引闪距离）切换至 0-30m 开启私有密钥（已旁路 PA 衰减，保持满功率射频输出）",
+        "on": "设置 → 引闪 KEY（Wireless KEY）→ KEY ON",
         "tip": "由 T.hiery (@ggssghatsys-beep) 开发圆头版 iT32R V1.02 Test5 功能基线（1/1024、16 组、左缘快选、双列预设、TTL 快慢拖动、模式刷新、E6 从灯同步与待机修复）；本工坊在剩余 180 B 空洞无损叠加私有密钥 + 7 份 X5 子固件同步字（支持一键从 T.hiery 仓库拉取基线）",
-        "toggle": "Settings -> Trigger Dist（0-30m = 私有密钥 ON / 1-80m = 原厂同步字 OFF，毫秒级即时生效）",
+        "toggle": "选择 KEY ON 启用私有密钥，选择 KEY OFF 切回标准模式。保留原有选择。",
         "on_state": "CC2500 同步字 = KEY^(ID&0x7F)（保留 CH 与 ID 00–99 双维度隔离），磁吸 X5 自动同步 bit7 与 7 份 X5 子固件",
-        "off_state": "恢复原厂 50024/(ID+1) 同步字，完整保留 T.hiery 开发的全部 iT32R Test5 增强功能",
-        "indicator": "Trigger Dist 显示 0-30m 表示私有密钥已启用，1-80m 表示原厂模式",
-        "side_effect": "占用 Trigger Dist 开关（0-30m 不再衰减 PA 功率，始终保持满功率发射）；受 iT32R 剩余 180 B 主 Flash 限制不含 12B AR 扩展引擎",
-        "persistence": "是（随原厂 Trigger Dist 设置自动 Flash 持久化保存）",
+        "off_state": "恢复标准 50024/(ID+1) 同步字，完整保留 T.hiery 开发的全部 iT32R Test5 增强功能",
+        "indicator": "引闪 KEY 菜单中的勾选标记表示当前状态。旧版 0-30m 对应 KEY ON，1-80m 对应 KEY OFF。",
+        "side_effect": "沿用引闪距离的存储位，切换时不改变射频功率。iT32R 不提供 AR 开关。",
+        "persistence": "随其他机内设置自动保存。",
     },
 }
 

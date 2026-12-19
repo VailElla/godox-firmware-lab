@@ -1888,8 +1888,8 @@ def _build_speedlight_ext(
 
     # 0) 冷启动 SRAM 初始化守卫 + UI 脏检查缓存失效辅助函数
     gr_menu = ext.is_v100 and bool(opts.get("tx_gr_scroll"))
-    if ext.is_v100:
-        from . import v100_menu
+    from . import v100_menu
+    menu_face = v100_menu.MENU if ext.is_v100 else v100_menu.COMPACT
     if gr_menu:
         from . import v100s_gr_menu
     _emit_ext_ensure_init(a, ext.ext_sram, clear_menu_ptrs=True, has_ar=ar_on,
@@ -2401,10 +2401,11 @@ def _build_speedlight_ext(
     # 4) 顶栏 UI 重构 + 触屏直点切换 KEY / Mode / LED Flash
     # ------------------------------------------------------------------
     need_topbar = (ui or touch or led_fl) and not gr_menu
+    v100_menu.emit_cleanup(a, ext, need_topbar, gr_menu, AR_OFF_ROW, AR_OFF_VAL,
+                            ct=spec.device_id == "v480s")
     if ext.is_v100:
-        v100_menu.emit_cleanup(a, ext, need_topbar, gr_menu, AR_OFF_ROW, AR_OFF_VAL)
         v100_menu.emit_protocol(a, spec)
-        v100_menu.emit_transition(a, spec)
+    v100_menu.emit_transition(a, spec)
     if need_topbar:
         def badge_text(dest, en, cn, tag):
             if ext.is_v100:
@@ -2453,9 +2454,8 @@ def _build_speedlight_ext(
         a.movs_i(1, 255)                # LV_OPA_COVER
         a.movs_i(2, 0)
         a.bl_abs(ext.lv_bg_opa)
-        if ext.is_v100:
-            a.mov(0, 8)
-            v100_menu.on_delete(a, ext, "v100_badge_deleted")
+        a.mov(0, 8)
+        v100_menu.on_delete(a, ext, "v100_badge_deleted")
         a.mov(0, 8)
         a.pop_w(0x81F0)                 # pop.w {r4, r5, r6, r7, r8, pc}
 
@@ -3197,15 +3197,14 @@ def _build_speedlight_ext(
     a.push([4, 5], lr=True)
     a.bl("ext_ensure_init")
     a.ldr_lit(4, ext.ext_sram)
-    if ext.is_v100:
-        a.ldr_i(5, 4, 0x1C)
-        a.cbz(5, "umr_key_val")
-        a.mov(0, 5)
-        a.bl_abs(ext.lv_is_valid)
-        a.cbz(0, "umr_key_val")
-        a.mov(0, 5)
-        menu_text("KEY", "无线密钥", "umr_key_title")
-        a.label("umr_key_val")
+    a.ldr_i(5, 4, 0x1C)
+    a.cbz(5, "umr_key_val")
+    a.mov(0, 5)
+    a.bl_abs(ext.lv_is_valid)
+    a.cbz(0, "umr_key_val")
+    a.mov(0, 5)
+    menu_text("KEY", "无线密钥", "umr_key_title")
+    a.label("umr_key_val")
     # 7a) KEY 行值刷新（开启抗重放时同步显示 ON+AR）
     a.ldr_i(5, 4, 0x18)                 # KEY_VAL_PTR
     a.cmp_i(5, 0)
@@ -3214,7 +3213,7 @@ def _build_speedlight_ext(
     a.bl_abs(ext.lv_is_valid)
     a.cmp_i(0, 0)
     a.bcond_w("eq", "umr_ar_val")
-    if ext.is_v100 and ar_on:
+    if ar_on:
         a.ldrb_w_i(0, 4, AR_OFF_ATK)
         a.cbz(0, "umr_gr_no_atk")
         a.mov(0, 5)
@@ -3231,7 +3230,7 @@ def _build_speedlight_ext(
         a.ldrb_w_i(0, 4, AR_OFF_FLAG)
         a.cbz(0, "umr_key_plain")
         a.mov(0, 5)
-        menu_text("ON+AR", "已保护" if ext.is_v100 else "开+AR", "umr_key_ar_text")
+        menu_text("ON+AR", "已保护", "umr_key_ar_text")
         a.mov(0, 5)
         a.movw(1, COL_CYAN)
         a.movs_i(2, 0)
@@ -3272,7 +3271,10 @@ def _build_speedlight_ext(
         a.adr_str(1, "Anti-Replay")
         a.b("umr_ar_set")
         a.label("umr_ar_cn")
-        a.ldr_label(1, "ar_cn_font")
+        if ext.is_v100:
+            a.ldr_label(1, "ar_cn_font")
+        else:
+            a.ldr_lit(1, menu_face)
         a.mov(0, 5)
         a.movs_i(2, 0)
         a.bl_abs(ext.lv_text_font)
@@ -3291,18 +3293,17 @@ def _build_speedlight_ext(
         a.bcond_w("eq", "umr_opt_ttl")
         a.ldrb_w_i(0, 4, AR_OFF_FLAG)
         a.cbz(0, "umr_ar_off")
-        if ext.is_v100:
-            # Keep the saved preference but show that protection is inactive without KEY.
-            a.ldrb_i(0, 4, 0x10)
-            a.cbnz(0, "umr_ar_active")
-            a.mov(0, 5)
-            menu_text("Paused", "已暂停", "umr_paused")
-            a.mov(0, 5)
-            a.movw(1, COL_AMBER)
-            a.movs_i(2, 0)
-            a.bl_abs(ext.lv_text_color)
-            a.b("umr_opt_ttl")
-            a.label("umr_ar_active")
+        # Keep the saved preference but show that protection is inactive without KEY.
+        a.ldrb_i(0, 4, 0x10)
+        a.cbnz(0, "umr_ar_active")
+        a.mov(0, 5)
+        menu_text("Paused", "已暂停", "umr_paused")
+        a.mov(0, 5)
+        a.movw(1, COL_AMBER)
+        a.movs_i(2, 0)
+        a.bl_abs(ext.lv_text_color)
+        a.b("umr_opt_ttl")
+        a.label("umr_ar_active")
         a.mov(0, 5)
         menu_text("ON", "开", "umr_ar_on_text")
         a.mov(0, 5)
@@ -3354,6 +3355,14 @@ def _build_speedlight_ext(
 
     a.label("umr_opt_apply")
     if not ext.is_v100:
+        a.ldr_i(5, 4, shoot_touch.TITLE)
+        a.cbz(5, "umr_shoot_value")
+        a.mov(0, 5)
+        a.bl_abs(ext.lv_is_valid)
+        a.cbz(0, "umr_shoot_value")
+        a.mov(0, 5)
+        menu_text("Shoot", "拍摄模式", "umr_shoot_title")
+        a.label("umr_shoot_value")
         a.ldr_i(5, 4, shoot_touch.VALUE)
         a.cbz(5, "umr_shoot_end")
         a.mov(0, 5)
@@ -3361,13 +3370,12 @@ def _build_speedlight_ext(
         a.cbz(0, "umr_shoot_end")
         a.ldrb_w_i(1, 4, shoot_touch.FLAG)
         a.cbz(1, "umr_shoot_one")
-        a.adr_str(1, "ALL")
-        a.b("umr_shoot_set")
-        a.label("umr_shoot_one")
-        a.adr_str(1, "ONE")
-        a.label("umr_shoot_set")
         a.mov(0, 5)
-        a.bl_abs(ext.lv_set_text)
+        menu_text("ALL", "群拍", "umr_shoot_all_text")
+        a.b("umr_shoot_end")
+        a.label("umr_shoot_one")
+        a.mov(0, 5)
+        menu_text("ONE", "单拍", "umr_shoot_one_text")
         a.label("umr_shoot_end")
     if gr_menu:
         v100s_gr_menu.refresh(a, ext, touch, led_fl, menu_text)
@@ -3394,18 +3402,13 @@ def _build_speedlight_ext(
     a.bl_abs(ext.menu_create_row_va)
     a.ldr_w_i(0, 4, off_row)
     a.str_i(0, 5, 0x14)                 # KEY_ROW_PTR
-    if ext.is_v100:
-        v100_menu.on_delete(a, ext, "v100_menu_deleted")
+    v100_menu.on_delete(a, ext, "v100_menu_deleted")
     a.ldr_w_i(0, 4, off_val)
     a.str_i(0, 5, 0x18)                 # KEY_VAL_PTR
-    menu_value_font(v100_menu.MENU if ext.is_v100 else ext.menu_font)
+    menu_value_font(menu_face)
     a.ldr_w_i(0, 4, off_ttl)
     a.str_i(0, 5, 0x1C)                 # KEY_TTL_PTR
-    if ext.is_v100:
-        menu_value_font(v100_menu.MENU)
-    else:
-        a.adr_str(1, "KEY")
-        a.bl_abs(ext.lv_set_text)
+    menu_value_font(menu_face)
     a.ldr_w_i(0, 4, off_ibox)
     a.movw(1, COL_GREEN)
     a.movs_i(2, 0)
@@ -3433,7 +3436,7 @@ def _build_speedlight_ext(
         a.str_w_i(0, 5, AR_OFF_ROW)     # AR_ROW_PTR
         a.ldr_w_i(0, 4, off_val)
         a.str_w_i(0, 5, AR_OFF_VAL)     # AR_VAL_PTR
-        menu_value_font(v100_menu.MENU if ext.is_v100 else ext.menu_font)
+        menu_value_font(menu_face)
         a.ldr_w_i(0, 4, off_ttl)
         a.str_i(0, 5, AR_OFF_TITLE)
         a.ldr_w_i(0, 4, off_ibox)
@@ -3483,8 +3486,7 @@ def _build_speedlight_ext(
     a.bl_abs(ext.lv_set_text)
 
     if not ext.is_v100:
-        # A normal scrollable settings row. The shipped compact menu font
-        # has the Latin Shoot/ALL/ONE glyphs in both languages.
+        # The language-dependent Shoot title and value share the settings face.
         a.ldr_w_i(0, 4, ext.menu_cont_off)
         a.movw(1, ext.menu_row_w)
         a.movs_i(2, ext.menu_row_h)
@@ -3493,11 +3495,10 @@ def _build_speedlight_ext(
         a.str_i(0, 5, shoot_touch.ROW)
         a.ldr_w_i(0, 4, off_val)
         a.str_i(0, 5, shoot_touch.VALUE)
-        menu_value_font()
+        menu_value_font(menu_face)
         a.ldr_w_i(0, 4, off_ttl)
         a.str_i(0, 5, shoot_touch.TITLE)
-        a.adr_str(1, "Shoot")
-        a.bl_abs(ext.lv_set_text)
+        menu_value_font(menu_face)
         a.ldr_w_i(0, 4, off_ibox)
         a.movw(1, COL_VIOLET)
         a.movs_i(2, 0)
@@ -3540,7 +3541,7 @@ def _build_speedlight_ext(
     a.cmp_r(4, 1)
     a.bcond("ne", "cmc_chk_ar")
     # 点击 KEY 行 -> 翻转 KEY_FLAG + prev_id=0xFF + save_flag=1 + 刷新菜单/顶栏
-    if ext.is_v100 and ar_on:
+    if ar_on:
         # 在菜单内确认重放告警时不误关 KEY。
         a.ldrb_w_i(1, 0, AR_OFF_ATK)
         a.cbz(1, "cmc_gr_no_atk")
@@ -3561,10 +3562,8 @@ def _build_speedlight_ext(
     a.movs_i(1, 1)
     a.strb_i(1, 2, 0)
     a.bl("upd_menu_rows")
-    # V100 Settings and the status strip belong to different screens.
+    # Settings and the status strip belong to different screens.
     # Each refreshes on entry. A valid address can now belong to a new widget.
-    if need_topbar and not ext.is_v100:
-        a.bl("update_badges")
     a.pop_w(0x81F0)
 
     a.label("cmc_chk_ar")
@@ -3591,8 +3590,6 @@ def _build_speedlight_ext(
         a.movs_i(1, 1)
         a.strb_i(1, 2, 0)
         a.bl("upd_menu_rows")
-        if need_topbar and not ext.is_v100:
-            a.bl("update_badges")
         a.pop_w(0x81F0)
 
     a.label("cmc_chk_opt")
@@ -4114,7 +4111,7 @@ def _build_speedlight_ext(
         shoot_v100.emit(a, spec)
     else:
         shoot_touch.emit_v(a, spec)
-    if ar_on:
+    if ext.is_v100 and ar_on:
         a.flush_pool()
         a.align(4)
         a.label("ar_cn_font")  # 由 _patch_entries 根据本机型原版菜单字库头追加
@@ -4131,6 +4128,7 @@ def _build_speedlight_ext(
         patches.extend(shoot_v100.patches(spec.device_id, labels, _t_bl))
     else:
         patches.extend(shoot_touch.patches(spec.device_id, labels, 0, _t_bl))
+        patches.extend(v100_menu.patches(spec, labels))
     # V100 的 1/1024 由 RC9 自带，设备层固定关闭通用 unlock_1024。
     if ext.thiery_unpack_va:
         patches.extend(_rc9_slider_patches(spec.device_id))
@@ -4866,7 +4864,28 @@ def _build_luxmaster_ext(
 
     a.flush_pool()
 
-    # 5) Lux Master 顶栏 KEY 锁定徽章（240×240 圆屏右上安全区 x=136, y=20, w=46, h=24）
+    # 5) The stock mode strip starts at y=36. Keep the entire 46x24
+    # badge inside the 240 px circle and above the strip.
+    from . import v100_menu
+
+    # LVGL can recycle the previous screen's memory during a transition.
+    # An address can be valid again but no longer refer to a label.
+    for owner, slots in ((4, (4,)), (8, (8, 12, AR_OFF_ROW, AR_OFF_VAL))):
+        if owner == 4 and not ui:
+            continue
+        a.label(f"lm_delete_{owner}")
+        a.ldr_i(1, 0, 4)  # current_target
+        a.ldr_lit(0, ext.ext_sram)
+        a.ldr_i(2, 0, owner)
+        a.cmp_r(1, 2)
+        a.bcond("ne", f"lm_keep_{owner}")
+        a.movs_i(1, 0)
+        for slot in slots:
+            if slot < AR_OFF_ROW or ar_on:
+                a.str_w_i(1, 0, slot)
+        a.label(f"lm_keep_{owner}")
+        a.bx_lr()
+
     if ui:
         a.label("lm_tc_tramp")
         a.push_w(0x41F0)                # displaced `push.w {r4,r5,r6,r7,r8,lr}`
@@ -4883,8 +4902,10 @@ def _build_luxmaster_ext(
         a.bl_abs(ext.lv_lbl_create)
         a.mov(5, 0)                     # r5 = badge obj
         a.str_i(5, 4, 4)                # ext_sram[+4] = KEY_BADGE_PTR
-        a.movs_i(1, 136)
-        a.movs_i(2, 20)
+        v100_menu.on_delete(a, ext, "lm_delete_4")
+        a.mov(0, 5)
+        a.movs_i(1, 120)
+        a.movs_i(2, 11)
         a.bl_abs(ext.lv_set_pos)
         a.mov(0, 5)
         a.movs_i(1, 46)
@@ -5084,6 +5105,22 @@ def _build_luxmaster_ext(
     a.bl_abs(ext.lv_is_valid)
     a.cmp_i(0, 0)
     a.bcond_w("eq", "lmuk_ar")
+    if ar_on:
+        a.ldrb_w_i(0, 4, AR_OFF_ATK)
+        a.cbz(0, "lmuk_normal")
+        a.mov(0, 5)
+        a.movw(1, COL_RED)
+        a.movs_i(2, 0)
+        a.bl_abs(ext.lv_bg_color)
+        a.mov(0, 6)
+        a.movw(1, COL_WHITE)
+        a.movs_i(2, 0)
+        a.bl_abs(ext.lv_text_color)
+        a.mov(0, 6)
+        a.adr_str(1, "KEY\nATK")
+        a.bl_abs(ext.lv_set_text)
+        a.b("lmuk_ar")
+        a.label("lmuk_normal")
     a.ldrb_i(0, 4, 0x10)                # KEY_FLAG
     a.cbz(0, "lmuk_off")
     a.mov(0, 5)
@@ -5129,6 +5166,21 @@ def _build_luxmaster_ext(
         a.bcond_w("eq", "lmuk_done")
         a.ldrb_w_i(0, 4, AR_OFF_FLAG)
         a.cbz(0, "lmukar_off")
+        a.ldrb_i(0, 4, 0x10)
+        a.cbnz(0, "lmukar_active")
+        a.mov(0, 5)
+        a.movw(1, COL_GOLD)
+        a.movs_i(2, 0)
+        a.bl_abs(ext.lv_bg_color)
+        a.mov(0, 6)
+        a.movs_i(1, COL_BLACK)
+        a.movs_i(2, 0)
+        a.bl_abs(ext.lv_text_color)
+        a.mov(0, 6)
+        a.adr_str(1, "AR\nPAUSE")
+        a.bl_abs(ext.lv_set_text)
+        a.b("lmuk_done")
+        a.label("lmukar_active")
         a.mov(0, 5)
         a.movw(1, COL_CYAN)
         a.movs_i(2, 0)
@@ -5163,6 +5215,13 @@ def _build_luxmaster_ext(
     a.bcond("ne", "clkb_ret")
     a.bl("ext_ensure_init")
     a.ldr_lit(4, ext.ext_sram)
+    if ar_on:
+        a.ldrb_w_i(0, 4, AR_OFF_ATK)
+        a.cbz(0, "clkb_toggle")
+        a.movs_i(0, 0)
+        a.strb_w_i(0, 4, AR_OFF_ATK)
+        a.b("clkb_update")
+        a.label("clkb_toggle")
     a.ldrb_i(0, 4, 0x10)
     a.eor_i(0, 0, 1)
     a.strb_i(0, 4, 0x10)
@@ -5174,6 +5233,7 @@ def _build_luxmaster_ext(
     a.ldr_lit(4, ext.save_flag_addr)
     a.movs_i(0, 1)
     a.strb_i(0, 4, 0)
+    a.label("clkb_update")
     a.bl("lm_upd_key_btn")
     if ui:
         a.bl("lm_upd_badge")
@@ -5219,6 +5279,8 @@ def _build_luxmaster_ext(
     a.mov(5, 0)                         # r5 = KEY btn
     a.ldr_lit(7, ext.ext_sram)
     a.str_i(5, 7, 8)                    # LM_KEY_BTN_PTR
+    v100_menu.on_delete(a, ext, "lm_delete_8")
+    a.mov(0, 5)
     a.movs_i(1, 80)
     a.movs_i(2, 80)
     a.bl_abs(ext.lv_set_size)
@@ -5597,6 +5659,17 @@ def _build_luxmaster_ext(
             _t_bw(ext.multi_render_rsb50_va, labels["lm_multirender_calc"]),
             "LM Multi_render 分母改 1024>>((100-pwr)/10)",
         ))
+        # The denominator shrinks from 67 to 42 px at 1/1024. Align the
+        # adjacent labels to its bottom (-3 px) in both sizes, preserving
+        # the old 67 px baseline. MOVS r3,2 / RSBS r3,r3,0 / SUBS rd,r3,1
+        # supplies x=-2 and y=-3 (rd=r4 for M, r0 for Multi).
+        for va, before, after in (
+            (0x0800C5FA, "0f2400946ff001031122", "02235b425c1e00941222"),  # OUT_LEFT_BOTTOM
+            (0x0800C610, "1422", "1522"),                                    # OUT_RIGHT_BOTTOM
+            (0x0800C954, "0f2000906ff001031122", "02235b42581e00901222"),
+        ):
+            patches.append((va, bytes.fromhex(before), bytes.fromhex(after),
+                            "LM 分数前缀与补偿值随分母缩放对齐"))
         for va, orig_b, new_b, tag in ext.imm_patches:
             patches.append((va, orig_b, new_b, "LM unlock_1024 限幅/滚轮/无线拓展 (%s)" % tag))
 
@@ -5834,11 +5907,10 @@ def _patch_entries(
     ext_patches: list[tuple[int, bytes, bytes, str]] = []
     if spec.ext_sl is not None:
         ext_blob, ext_labels, ext_patches = _build_speedlight_ext(spec, key, eff_opts)
-        if spec.ext_sl.is_v100:
-            from . import v100_menu
-            assert payload_in is not None
-            gr = bool(eff_opts.get("tx_gr_scroll"))
-            ext_patches.extend(v100_menu.fonts(spec.ext_sl, payload_in, gr))
+        from . import v100_menu
+        assert payload_in is not None
+        gr = bool(eff_opts.get("tx_gr_scroll"))
+        ext_patches.extend(v100_menu.fonts(spec.ext_sl, payload_in, gr))
         if "ar_cn_font" in ext_labels:
             assert payload_in is not None
             font_va = ext_labels["ar_cn_font"]
@@ -6938,9 +7010,8 @@ def _verify_speedlight_ext(
         check(len(created_objs) == want_pills and reg_cbs == want_cbs,
               "topbar_create 实跑: 创建 %d 个顶栏胶囊, 注册触屏回调 %d 个 (精确匹配)"
               % (len(created_objs), len(reg_cbs)))
-        if ext.is_v100:
-            check(delete_cbs == [(obj, labels["v100_badge_deleted"] | 1) for obj in created_objs],
-                  "V100 顶栏对象释放前清除缓存")
+        check(delete_cbs == [(obj, labels["v100_badge_deleted"] | 1) for obj in created_objs],
+              "顶栏对象释放前清除缓存")
 
         def run_upd(flag_val: int, mode_val: int = 1, led_en: int = 0, led_cnt: int = 0, lang: int = 1) -> dict:
             u = _uc_create(spec, payload, extra_stubs=lv_stubs)
@@ -7324,8 +7395,7 @@ def _verify_speedlight_ext(
         ext.lv_text_font, ext.lv_add_flag, ext.lv_clear_flag, ext.lv_get_child_va,
         ext.menu_create_row_va, ext.menu_titles_va, ext.menu_val_upd_va,
     ]
-    if ext.is_v100:
-        menu_stubs.append(ext.lv_add_event_cb)
+    menu_stubs.append(ext.lv_add_event_cb)
     if ext.qt_titles_va:
         menu_stubs.append(ext.qt_titles_va)
     u_ma = _uc_create(spec, payload, extra_stubs=menu_stubs)
@@ -7346,15 +7416,19 @@ def _verify_speedlight_ext(
         menu_glyphs += "ShootONEALL"
     check(not _uc_check_font_glyphs(spec, payload, ext.menu_font, menu_glyphs),
           "设置菜单中文标题和开关值字形齐全")
+    from . import v100_menu
     if ext.is_v100:
-        from . import v100_menu
         required = [(v100_menu.MENU, "无线密钥已保护告警手动频闪跟随暂停"),
                     (v100_menu.SMALL, "密钥防护告警灯手动频闪色温标准自动接收发送线性保存失败<")]
         if gr_menu:
             required.append((v100_menu.POWER, "关闭"))
         check(all(not _uc_check_font_glyphs(spec, payload, font, chars) for font, chars in required),
               "V100 增补字形覆盖协议、开关、告警与返回键")
-        v100_menu.verify(spec, payload, labels, gr_menu, check)
+    else:
+        check(not _uc_check_font_glyphs(spec, payload, v100_menu.COMPACT,
+                                        "无线密钥已保护暂停告警拍摄模式单群抗重放"),
+              "小屏新增菜单字形齐全")
+    v100_menu.verify(spec, payload, labels, gr_menu, check)
     row_seq = [0]
     m_texts: dict[int, str] = {}
     m_fonts: dict[int, int] = {}
@@ -7391,9 +7465,8 @@ def _verify_speedlight_ext(
     u_ma.hook_add(UC_HOOK_CODE, hk_ma)
     u_ma.emu_start(labels["cave_menu_append"] | 1, 0, 0, 15000)
     key_row_ptr = struct.unpack_from("<I", u_ma.mem_read(ext.ext_sram + 0x14, 4), 0)[0]
-    if ext.is_v100:
-        check(menu_callbacks == [(key_row_ptr, labels["v100_menu_deleted"] | 1, 33)],
-              "V100 菜单对象释放前清除缓存")
+    check(menu_callbacks == [(key_row_ptr, labels["v100_menu_deleted"] | 1, 33)],
+          "菜单对象释放前清除缓存")
     ar_row_ptr = struct.unpack_from("<I", u_ma.mem_read(ext.ext_sram + AR_OFF_ROW, 4), 0)[0] if ar_on else 0
     opt_row_ptr = struct.unpack_from("<I", u_ma.mem_read(ext.ext_sram + 0x20, 4), 0)[0]
     opt_ttl_obj = 0x2003C330 if ar_on else 0x2003C230
@@ -7415,13 +7488,14 @@ def _verify_speedlight_ext(
         return state
 
     en = ("KEY", "OFF", "No Optical", "OFF")
-    cn = ("无线密钥" if ext.is_v100 else "KEY", "关", "关闭光控", "关")
+    cn = ("无线密钥", "关", "关闭光控", "关")
     if ar_on:
         en += ("Anti-Replay", "OFF", ext.menu_font)
-        cn += ("抗重放", "关", labels["ar_cn_font"])
+        ar_font = labels["ar_cn_font"] if ext.is_v100 else v100_menu.COMPACT
+        cn += ("抗重放", "关", ar_font)
     if not ext.is_v100:
         en += ("Shoot", "ONE")
-        cn += ("Shoot", "ONE")
+        cn += ("拍摄模式", "单拍")
     if gr_menu and touch:
         en += ("Flash mode", "TTL")
         cn += ("本机闪光", "TTL")
@@ -7444,6 +7518,11 @@ def _verify_speedlight_ext(
             value_fonts[0x2003C240] = v100_menu.MENU
         if gr_menu and touch:
             value_fonts[gr_rows[v100s_gr_menu.MODE] + 0x40] = v100_menu.MENU
+    else:
+        value_fonts[0x2003C140] = v100_menu.COMPACT
+        value_fonts[want_opt_row + 0x140] = v100_menu.COMPACT
+        if ar_on:
+            value_fonts[0x2003C240] = v100_menu.COMPACT
     check(row_seq[0] == want_rows and key_row_ptr == 0x2003C100 and opt_row_ptr == want_opt_row
           and (not ar_on or ar_row_ptr == 0x2003C200) and m_texts.get(0x2003C130) == "KEY"
           and snapshots == [en, cn, en]
@@ -7521,7 +7600,7 @@ def _verify_speedlight_ext(
 
     if not ext.is_v100:
         obj = want_opt_row + 0x100
-        for start, label in ((0, "ALL"), (1, "ONE")):
+        for start, label in ((0, "群拍"), (1, "单拍")):
             row = run_menu_click(obj, init_key=1, init_opt=1, init_ar=int(ar_on), shoot=start)
             check(row["pc"] == UC_SENTINEL and row["save"] == row["key"] == row["opt"] == 1
                   and row["shoot"] == 1 - start and row["ar"] == int(ar_on)
@@ -7537,7 +7616,7 @@ def _verify_speedlight_ext(
         rar = run_menu_click(0x2003C200, init_key=0, init_ar=0, atk=1)
         ar_clk_ok = (rar["ar"] == 1 and rar["key"] == 1 and rar["atk"] == 0
                      and rar["prev_id"] == 0xFF and rar["save"] == 1
-                     and rar["texts"].get(0x2003C140) == ("已保护" if ext.is_v100 else "开+AR")
+                     and rar["texts"].get(0x2003C140) == "已保护"
                      and rar["texts"].get(0x2003C240) == "开")
     check(rk["key"] == 1 and rk["prev_id"] == 0xFF and rk["save"] == 1 and ar_clk_ok
           and rk["texts"].get(0x2003C140) == "开"
@@ -7547,14 +7626,14 @@ def _verify_speedlight_ext(
           and rfact["pc"] == ext.menu_click_hook_va + 6,
           "设置菜单点击验证: 密钥翻转%s + 光控隐藏与恢复(S1/S2归零) + 其他行正常响应"
           % (" + 抗重放联动密钥" if ar_on else ""))
-    if ext.is_v100 and ar_on:
+    if ar_on:
         ack = run_menu_click(key_row_ptr, init_key=1, init_ar=1, atk=1)
         check(ack["atk"] == 0 and ack["key"] == ack["ar"] == 1 and ack["save"] == 0
               and ack["texts"].get(key_row_ptr + 0x40) == "已保护",
-              "V100 设置中点密钥只确认当前告警，保留密钥和抗重放")
+              "设置中点密钥只确认当前告警，保留密钥和抗重放")
         paused = run_menu_click(key_row_ptr, init_key=1, init_ar=1)
         check(not paused["key"] and paused["ar"] and paused["texts"].get(ar_row_ptr + 0x40) == "已暂停",
-              "V100 密钥关闭时抗重放显示已暂停，保留开关偏好")
+              "密钥关闭时抗重放显示已暂停，保留开关偏好")
     if gr_menu and touch:
         row = gr_rows[v100s_gr_menu.MODE]
         modes = [run_menu_click(row, mode=0xA0 + n) for n in range(3)]
@@ -7683,12 +7762,14 @@ def _verify_speedlight_ext(
     # 12) 三层抗重放（抗重放 UI 零豆腐块 + 顶栏 AR/ATK 告警消警 + SPECK/CC2500 全闭环）
     if ar_on:
         assert ext.ar is not None
-        ar_font = labels["ar_cn_font"]
         width_cn = _uc_measure_text_width(spec, payload, ar_font, "抗重放")
         bitmap_fn = struct.unpack_from("<I", payload, _off(ar_font) + 4)[0]
         u_font = _uc_create(spec, payload)
         font_off = _off(ext.menu_font)
-        font_end = ar_font + len(build_ar_title_font(ar_font, payload[font_off:font_off + 12]))
+        if ext.is_v100:
+            font_end = ar_font + len(build_ar_title_font(ar_font, payload[font_off:font_off + 12]))
+        else:
+            font_end = ar_font + len(v100_menu.fonts(ext, payload, False)[0][2])
         bitmaps = set()
         for ch in "抗重放":
             u_font.reg_write(UC_ARM_REG_R0, ar_font)
@@ -8105,7 +8186,7 @@ def _verify_luxmaster_ext(
             ext.lv_add_flag, ext.lv_clear_flag,
         ]
 
-        u_tc = _uc_create(spec, payload, extra_stubs=lv_stubs + [labels["lm_tc_tramp"]])
+        u_tc = _uc_create(spec, payload, extra_stubs=lv_stubs + [ext.lv_add_event_cb, labels["lm_tc_tramp"]])
         u_tc.mem_write(ext.ext_sram + 0x13, bytes([PERSIST_MAGIC]))
         u_tc.mem_write(spec.flag_addr, bytes([spec.flag_on_val]))
         tc_pos = []
@@ -8124,8 +8205,8 @@ def _verify_luxmaster_ext(
         u_tc.reg_write(UC_ARM_REG_R0, 0x2003A000)
         u_tc.emu_start(ext.topbar_create_va | 1, 0, 0, 10000)
         saved_ptr = struct.unpack_from("<I", u_tc.mem_read(ext.ext_sram + 4, 4), 0)[0]
-        check(saved_ptr == 0x2003A100 and tc_pos == [(136, 20)],
-              "LM topbar_create 实跑: 创建右上圆屏安全区 (136,20) KEY 徽章")
+        check(saved_ptr == 0x2003A100 and tc_pos == [(120, 11)],
+              "LM topbar_create 实跑: 创建圆屏模式栏上方 (120,11) KEY 徽章")
 
         def run_lm_upd(flag_val: int) -> dict:
             u = _uc_create(spec, payload, extra_stubs=lv_stubs)
@@ -8252,7 +8333,7 @@ def _verify_luxmaster_ext(
             kb_pos.append((_uc.reg_read(UC_ARM_REG_R1), _uc.reg_read(UC_ARM_REG_R2)))
         elif addr == ext.lv_set_text:
             kb_txt.append(_uc_read_cstr(_uc, _uc.reg_read(UC_ARM_REG_R1)))
-        elif addr == ext.lv_add_event_cb:
+        elif addr == ext.lv_add_event_cb and _uc.reg_read(UC_ARM_REG_R2) == 4:
             kb_cb.append(_uc.reg_read(UC_ARM_REG_R1))
 
     u_kb.hook_add(UC_HOOK_CODE, hk_kb)
@@ -8406,7 +8487,7 @@ def _verify_luxmaster_ext(
     # 9) LM 三层抗重放（抗重放字库/徽章 AR & ATK + CC2500/SPECK RX 全闭环）
     if ar_on:
         assert ext.ar is not None
-        miss_lm_ar = _uc_check_font_glyphs(spec, payload, ext.ui_font, "ARATKONFKEY")
+        miss_lm_ar = _uc_check_font_glyphs(spec, payload, ext.ui_font, "ARATKONFKEYPAUSE")
         w_atk = _uc_measure_text_width(spec, payload, ext.ui_font, "ATK")
         check(not miss_lm_ar and w_atk <= 46,
               "LM AR 字库与防裁剪校验: 0 缺字, ATK=%dpx<=46px" % w_atk)

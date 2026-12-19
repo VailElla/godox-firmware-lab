@@ -233,7 +233,7 @@ def _build_power_patches(
         2, 0, 0,
         1, 0, 0,
         0, 0,
-        0x01, 16 - 9,
+        0x01, 16 - 11,  # keep two blank columns before the slash
         0x0D, 16 + 1,
         0x81, 16 + 6,
         0x80, 16 + 23,
@@ -871,8 +871,15 @@ def _build_options(_data: bytes, opts: dict) -> list[tuple[int, bytes, bytes, st
     elif is_512:
         patches.extend(_build_power_patches(_data, is_1024=False, is_od11=is_od11))
 
+    # The Set 2 HSS display path writes its clamped value back to the
+    # active group. Keep the same bound as the selected power table, and
+    # leave the 0xFF (disabled) branch and group selector untouched.
+    max_pwr = 0x64 if is_1024 else (0x5A if is_512 else 0x50)
+    for site, op in ((0x08006904, 0x2A), (0x0800690C, 0x22)):
+        patches.append((site, bytes((60, op)), bytes((max_pwr, op)),
+                        "Set 2 高速同步刷新沿用当前 M 功率下限"))
+
     if is_od11:
-        max_pwr = 0x64 if is_1024 else (0x5A if is_512 else 0x50)
         patches.extend(_build_od11_patches(max_pwr, power_active=power_active))
 
     if opts.get("ui_redesign"):

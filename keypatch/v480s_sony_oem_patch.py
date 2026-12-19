@@ -2012,7 +2012,7 @@ def verify_v480s_sony_oem(
                 raw = bytes(uc.mem_read(uc.reg_read(UC_ARM_REG_R1), 32)).split(b"\x00", 1)[0]
                 txts[uc.reg_read(UC_ARM_REG_R0)] = raw.decode("utf-8", errors="replace")
                 uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR) | 1)
-            elif addr in (MAIN_LV_TEXT_COLOR, MAIN_LV_BG_COLOR, MAIN_LV_TEXT_FONT, 0x0804FAB0, 0x0804603C, 0x0803AE6E, 0x0803B796, 0x0803C298):
+            elif addr in (MAIN_LV_TEXT_COLOR, MAIN_LV_BG_COLOR, MAIN_LV_TEXT_FONT, 0x0804FAB0, 0x0804603C, 0x0803AE6E, 0x0803B796, 0x0803C298, 0x0803ADD0):
                 uc.reg_write(UC_ARM_REG_R0, 0)
                 uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR) | 1)
 

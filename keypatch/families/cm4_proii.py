@@ -2148,6 +2148,17 @@ def _detect_it_tx_extra(
     return out or None
 
 
+# The display driver transfers 320 px, but the AD300 Pro II UI reserves
+# the last 24 px. Each native 16 px face fits KEY and ATK in 28 px.
+# Values: status font, right inset including the battery, EV gap at creation and refresh.
+_STUDIO_DISPLAY = {
+    "ad300proii": (0x0803EA64, 59, 0x08039BE2, 0x08015E1A),
+    "ad400proii": (0x08040448, 35, 0x0803A74C, 0x080172EA),
+    "ad600proii": (0x0803EC10, 35, 0x08039D18, 0x08016CF6),
+    "ad600bmii": (0x0803C1E8, 35, 0x080374B8, 0x08015776),
+}
+
+
 def _plan_proii_ext(
     spec: ProIIStudioSpec,
     key: int,
@@ -3355,6 +3366,8 @@ def _plan_proii_ext(
         units.append(("bm_hss", u_bm_hss))
 
     if (ui or ar) and ext.home_create_img_va:
+        face, inset, _, _ = _STUDIO_DISPLAY[spec.device_id]
+
         def u_ui_badge_create(a: _ThumbAsm, _s: dict[str, int]) -> None:
             # 1) 完整保留原版 Mask 图标：先转发 5 参调用原版 create_img，再创建独立状态栏标签 EXT_RAM_TKEY_LBL
             a.label("create_key_badge")
@@ -3373,7 +3386,7 @@ def _plan_proii_ext(
             a.ldr_lit(1, EXT_RAM_TKEY_LBL)
             a.str_i(5, 1, 0)
             a.movs(2, 0)
-            a.ldr_lit(1, ext.font_en_va or ext.font_ascii_va)
+            a.ldr_lit(1, face)
             a.bl(ext.lv_set_text_font_va)
             a.movs(1, 1)
             a.mov_r(0, 5)
@@ -3428,14 +3441,16 @@ def _plan_proii_ext(
             a.movs(1, 1)
             a.mov_r(0, 4)
             a.bl(ext.lv_obj_clear_flag_va)
+            # The cursor excludes the battery. Match the native
+            # right-aligned icon column, including its reserved inset.
             a.ldrsh_i(2, 5, ext.href_x_off)
-            a.subs_i(2, 18)
+            a.subs_i(2, inset)
             a.movs(3, 12)
             a.movs(1, 3)                    # LV_ALIGN_TOP_RIGHT
             a.mov_r(0, 4)
             a.bl(ext.lv_obj_align_va)
             a.ldrh_i(0, 5, ext.href_x_off)
-            a.subs_i(0, 42)
+            a.subs_i(0, 34)
             a.strh_i(0, 5, ext.href_x_off)
             a.label("hbr_ret")
             a.ldr_lit(0, ext.mod_on_ram)
@@ -3993,6 +4008,30 @@ def _plan_proii_ext(
                 t32_bl(ext.mtask_prop_va, syms["prop_clamp_helper"]),
                 "mtask PROP 造型灯功率查表索引钳位 <= 0x5A（保护 1/1024 无越界）",
             ))
+
+    if u1024:
+        for gap in _STUDIO_DISPLAY[spec.device_id][2:]:
+            patches.append((_off(gap), b"\x04\x23", b"\x08\x23", "主屏分母与补偿值间距 8 px"))
+
+    if spec.device_id == "ad600bmii":
+        # On this panel +0x20 can be NULL even on the first refresh. Save
+        # the eight bytes for the guard by removing a redundant clear:
+        # the two blink paths reaching 3577A already cleared HIDDEN at
+        # 35742. The hide path at 35770 and the cursor update stay intact.
+        guard = (
+            bytes.fromhex("206a")                 # ldr r0, [r4, #0x20]
+            + t16_cbz(0, 0x0803577C, 0x08035782)
+            + t16_ldrb_imm(0, 7, 1)               # displaced setting read
+            + t16_b(0x08035780, 0x08035726)
+        )
+        for va, before, after in (
+            (0x08035724, "7878", t16_b(0x08035724, 0x0803577A)),
+            (0x08035760, "58b1", t16_cbz(0, 0x08035760, 0x08035782)),
+            (0x0803576E, "04d8", t16_bcc(8, 0x0803576E, 0x08035782)),
+            (0x0803577A, "0121206af9f742f9", guard),
+        ):
+            patches.append((_off(va), bytes.fromhex(before), after,
+                            "AD600BM II 省略未创建的状态图标"))
 
     # 5) ui_redesign / anti_replay: 主屏独立状态栏徽标（完整保留原版 Mask 图标）
     if (ui or ar) and ext.home_create_img_va:
@@ -7076,11 +7115,11 @@ def _plan_it(
     s2_jump = t32_bw(spec.s2.movw, addrs["h2"]) + b"\x00\xbf" * 3
     patches.append((
         _off(spec.s1.movw), spec.s1.orig10, s1_jump,
-        "S1 无线同步/恢复跳至代码洞 0x%08X（独立 KEY_MODE!=0 -> 0x%04X^(ID&0x7F)，不占 Trigger Dist）" % (addrs["h1"], key),
+        "S1 无线同步/恢复跳至代码洞 0x%08X（KEY 开启 -> 0x%04X^(ID&0x7F)）" % (addrs["h1"], key),
     ))
     patches.append((
         _off(spec.s2.movw), spec.s2.orig10, s2_jump,
-        "S2 常规同步字函数跳至代码洞 0x%08X（独立 KEY_MODE!=0 -> 0x%04X^(ID&0x7F)，不占 Trigger Dist）" % (addrs["h2"], key),
+        "S2 常规同步字函数跳至代码洞 0x%08X（KEY 开启 -> 0x%04X^(ID&0x7F)）" % (addrs["h2"], key),
     ))
 
     poll_tgt = addrs.get("cave_it_poll", addrs["poll"])
@@ -7100,6 +7139,22 @@ def _plan_it(
             _off(spec.pa_cbz_va), ORIG_PA_CBZ, t16_b(spec.pa_cbz_va, spec.pa_cbz_target),
             "旁路 Trigger Dist PA 衰减分支 (0-30m 保持满功率发射，与私有密钥开关复用)",
         ))
+
+    if spec.device_id == "it32r":
+        # This board uses the former distance selector as its KEY switch.
+        # Rename the carousel, detail page and choices in place. Value 1
+        # is the FIRST row. Do not change stored bits or the radio path.
+        for va, old, new, size in (
+            (0x08060328, "Trigger Dist", "Wireless KEY", 16),
+            (0x08060284, "引闪距离", "引闪 KEY", 16),
+            (0x08020884, "Trigger Dist", "Wireless KEY", 16),
+            (0x08020894, "引闪距离", "引闪 KEY", 16),
+            (0x080208A4, "0-30m", "KEY ON", 8),
+            (0x080208AC, "1-80m", "KEY OFF", 8),
+        ):
+            assert len(new.encode()) < size
+            patches.append((_off(va), old.encode().ljust(size, b"\0"),
+                            new.encode().ljust(size, b"\0"), "iT32R 引闪 KEY 菜单"))
 
     if spec.pogo_id_va is not None:
         assert spec.pogo_id_orig is not None

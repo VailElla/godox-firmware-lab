@@ -408,9 +408,9 @@ def _build_caves(is_1024: bool) -> tuple[bytes, bytes, dict[str, int]]:
         s_addr = a2.here() + 4
         a2.word(s_addr)
         assert a2.here() == s_addr
-        # 每项 2B: [is_big<<7 | glyph, x_off + 16] (1/1024 -> 49,59,64,81,104,127)
+        # 每项 2B: [is_big<<7 | glyph, x_off + 16] (1/1024 -> 47,59,64,81,104,127)
         a2.emit(bytes([
-            0x01, 16 - 9,
+            0x01, 16 - 11,  # keep two blank columns before the slash
             0x0D, 16 + 1,
             0x81, 16 + 6,
             0x80, 16 + 23,
