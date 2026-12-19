@@ -165,6 +165,22 @@ def _create_announcement(commit: dict[str, Any], version: str) -> None:
     )
 
 
+def _previous_auto_release_matches(sha: str, current_version: str) -> bool:
+    """A manual selection is valid until the next *new* upstream revision.
+
+    github_last_sha can point at a commit still waiting on CI. Compare with
+    the last successfully published automatic release, using its full SHA.
+    """
+    previous = store.state_get("github_last_version")
+    if not previous or previous == current_version:
+        return False
+    with store.db() as con:
+        row = con.execute(
+            "SELECT commit_sha FROM content_releases WHERE version=?", (previous,)
+        ).fetchone()
+    return bool(row and row["commit_sha"] == sha)
+
+
 def sync_once(force: bool = False) -> dict[str, Any]:
     store.ensure_dirs()
     store.init_db()
@@ -185,6 +201,10 @@ def sync_once(force: bool = False) -> dict[str, Any]:
             store.set_github_state(github_last_sha=sha, github_last_sync_at=store.now_iso(),
                                    github_last_result="up_to_date", github_last_error="")
             return {"status": "up_to_date", "sha": sha, "version": cur.get("version"), "time": store.now_iso()}
+        if not force and cur and _previous_auto_release_matches(sha, cur["version"]):
+            store.set_github_state(github_last_sha=sha, github_last_sync_at=store.now_iso(),
+                                   github_last_result="kept_current", github_last_error="")
+            return {"status": "kept_current", "sha": sha, "version": cur["version"], "time": store.now_iso()}
         ok, ci_msg = _ci_green(sha)
         if not ok and not force:
             store.set_github_state(github_last_sha=sha, github_last_sync_at=store.now_iso(),
