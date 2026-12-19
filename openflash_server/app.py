@@ -98,31 +98,34 @@ def _readme_payload(force: bool = False) -> dict[str, Any]:
     source = ""
     commit = ""
     repo_dir = store.DATA_ROOT / "sync" / "repo"
-    readme_path = repo_dir / "README.md"
-    if readme_path.is_file():
-        try:
-            markdown = readme_path.read_text(encoding="utf-8")
-            source = "sync-repo"
-            try:
-                r = subprocess.run(["git", "-C", str(repo_dir), "rev-parse", "--short=12", "HEAD"],
-                                   capture_output=True, text=True, timeout=10)
-                if r.returncode == 0:
-                    commit = r.stdout.strip()
-            except Exception:
-                pass
-        except Exception:
-            markdown = ""
+    # 优先 GitHub main 最新 raw（即使服务器同步暂时落后，README 也是最新版本）
+    try:
+        url = f"https://raw.githubusercontent.com/{store.REPO}/{store.BRANCH}/README.md"
+        req = urllib.request.Request(url, headers={"User-Agent": "OpenFlashUpdateCenter/1.0"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            markdown = resp.read().decode("utf-8", "replace")
+        source = "github-raw"
+    except Exception:
+        markdown = ""
     if not markdown:
-        try:
-            url = f"https://raw.githubusercontent.com/{store.REPO}/{store.BRANCH}/README.md"
-            req = urllib.request.Request(url, headers={"User-Agent": "OpenFlashUpdateCenter/1.0"})
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                markdown = resp.read().decode("utf-8", "replace")
-            source = "github-raw"
-        except Exception as exc:
-            data = {"ok": False, "error": f"README 读取失败: {exc}", "fetched_at": store.now_iso()}
-            _README_CACHE.update({"ts": now, "data": data})
-            return data
+        readme_path = repo_dir / "README.md"
+        if readme_path.is_file():
+            try:
+                markdown = readme_path.read_text(encoding="utf-8")
+                source = "sync-repo"
+                try:
+                    r = subprocess.run(["git", "-C", str(repo_dir), "rev-parse", "--short=12", "HEAD"],
+                                       capture_output=True, text=True, timeout=10)
+                    if r.returncode == 0:
+                        commit = r.stdout.strip()
+                except Exception:
+                    pass
+            except Exception:
+                markdown = ""
+    if not markdown:
+        data = {"ok": False, "error": "README 读取失败：GitHub raw 与同步仓库均不可用", "fetched_at": store.now_iso()}
+        _README_CACHE.update({"ts": now, "data": data})
+        return data
     data = {
         "ok": True, "filename": "README.md", "source": source, "commit": commit,
         "fetched_at": store.now_iso(), "size": len(markdown.encode("utf-8")), "markdown": markdown,

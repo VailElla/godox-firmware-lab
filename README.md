@@ -766,7 +766,7 @@ V860II-N (G3) / AD600BM (G3) 保持原厂 M 档功率序列，**不另加 1/1024
 ### v9.1.2-r7（2026-12-20 · 重启启动异常修复 / README 自动拉取页 / G1 驱动一键安装与 V860II 兼容）
 
 - **重启/自更新启动异常修复**：修复应用内「立即重启」或 Core 更新自动重启时，新实例继承 PyInstaller onefile 的 `_PYI_*` / `_MEI` 环境变量、复用旧实例临时目录；旧实例退出清理后新实例因缺少 `base_library.zip` 报「启动异常」并残留 `Failed to remove temporary directory`。启动新实例前清理环境并设置 `PYINSTALLER_RESET_ENVIRONMENT=1`；静默升级 cmd 脚本先清环境再安装/重启；无头模式保留 `--no-open`。**r6 用户请手动安装一次 r7 安装包（数据/内容保留）**，之后重启与自更新正常。
-- **README 自动拉取页**：更新中心新增 `GET /openflash/api/v1/readme`（取同步仓库 `main` 的 README，回退 GitHub raw）；EXE 新增 `/readme` 页面与顶栏「使用说明」入口，自动拉取并渲染 Markdown（marked，MIT），带目录、来源/commit/更新时间、刷新、相对图片/链接改写为 GitHub 地址与离线内置回退。
+- **README 自动拉取页**：更新中心新增 `GET /openflash/api/v1/readme`（优先 GitHub `main` 最新 raw，回退同步仓库）；EXE 新增 `/readme` 页面与顶栏「使用说明」入口，自动拉取并渲染 Markdown（marked，MIT），带目录、来源/commit/更新时间、刷新、相对图片/链接改写为 GitHub 地址与离线内置回退。
 - **G1 驱动一键安装（V860II 等）**：随包内置 libusb-win32 驱动包（`DUF GODOX`，`03EB:2FED`，覆盖 V860II 全系 `.fri` 等 24 款）及 libwdi installer helper；刷机台新增驱动面板，一键安装（UAC，可离线预装）；`03EB:2FEA` 等其它 G1 型号内置 Zadig 2.9 手动 WinUSB 兜底；驱动来源与许可见 [`flasher/drivers/README.md`](flasher/drivers/README.md)。
 - **G1 刷机兼容加固**：Windows 扫描在驱动服务名未识别时，额外尝试 libusb0 符号链接（`\\.\libusb0-*`）与 WinUSB 接口直连兜底；驱动状态面板同时展示 PID/当前驱动/建议；修复 V860II G1 刷机前需手动装驱动或驱动已装但识别不到的问题。
 - **构建与发布**：Windows 安装版 `OpenFlashStudio-Setup-9.1.2-r7.exe`（大小与 SHA-256 以 Release / `OpenFlashStudio-SHA256SUMS.txt` 为准；内含内置驱动包）；Android 保持 `v4.4.0`（versionCode 19，`32,026,660 B`，SHA-256 `420565B1FBFCED4A85981A1A025178E5BC34FE94DC368B381569E949ABA84AE3`）；便携版继续不对外分发。

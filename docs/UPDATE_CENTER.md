@@ -102,7 +102,7 @@
 - `GET /openflash/health`
 - `GET /openflash/api/v1/manifest?platform=windows|android&core=<version>&channel=stable`
 - `GET /openflash/api/v1/announcements`
-- `GET /openflash/api/v1/readme`（最新 README.md，供 EXE `/readme` 页面自动拉取）
+- `GET /openflash/api/v1/readme`（最新 README.md：优先 GitHub main raw，回退同步仓库；供 EXE `/readme` 页面自动拉取）
 - `GET /openflash/files/content/<version>/<filename>`
 - `GET /openflash/files/core/<platform>/<filename>`
 
