@@ -1385,6 +1385,7 @@ class ITExtSpec:
     ext_cave_segs: tuple[tuple[int, int], ...] = ()
     # 跳过本引擎 0xE0..0xE5 注入（当社区基线已原生内置 Direct EV TTL 接收引擎时）
     skip_nttl: bool = False
+    large_glyphs: bool = False  # LV_FONT_FMT_TXT_LARGE, 16-byte records on iT32.
 
 
 @dataclass(frozen=True)
@@ -1716,14 +1717,13 @@ _IT_FB_GLYPHS: tuple[tuple[int, int, int, int, int, int, bytes], ...] = (
         "00403e20089fc24c30920829ffea000a800291ffa40029000a47fe9020bcac48692a120b8482623f080000"
     )),  # 隐
 )
-_IT_AR_FB_SIZE = 448  # 28B lv_font + 24B dsc + 20B cmap + 64B gdsc[8] + 16B ulist(padded) + 296B bmp(padded)
 
 
-def _build_lvgl_fallback_font_28(fb_va: int, get_dsc_fmt_va: int, get_bmp_va: int) -> bytes:
-    """构造 448 B LVGL v8 1-bpp 中文回退字库（补齐 MENU24 缺失 7 字：模式抗重放隐藏，适配 28 B lv_font_t）。"""
-    blob = build_menu_font(fb_va, get_dsc_fmt_va, get_bmp_va, 24, 5, 1, _IT_FB_GLYPHS)
-    assert len(blob) == _IT_AR_FB_SIZE, len(blob)
-    return blob
+def _build_lvgl_fallback_font_28(fb_va: int, ext: ITExtSpec) -> bytes:
+    return build_menu_font(
+        fb_va, ext.lv_get_glyph_dsc_fmt_va, ext.lv_get_bitmap_fmt_va,
+        24, 5, 1, _IT_FB_GLYPHS, large_glyphs=ext.large_glyphs,
+    )
 
 
 def _find_dup_cluster_patches(
@@ -5060,7 +5060,6 @@ def _plan_it_ext(
         a.raw(ext.fac_rst_pop_orig4)        # pop.w {r4..fp/sl, pc}
 
     # 5) Settings 轮播扩展 N -> N+2：独立 KEY 磁贴 + 独立 隐藏光控 磁贴 + 28 B 回退字库
-    fb_font_in_aux = bool(ext.aux_cave_va and ext.aux_cave_size >= _IT_AR_FB_SIZE)
     if ext.car_before_spacer_va:
         # 5a) 紧接 Spacer 之前创建 2 个新磁贴：child N = KEY, child N+1 = OPT（保留 r2/r3/r4/r5 零破坏！）
         a.label("cave_car_add_tiles")
@@ -6512,25 +6511,25 @@ def _plan_it_ext(
         ext_blob = ext_blob + (b"\xff" * t2_pad) + t2_blob
         syms.update(t2_syms)
 
-    # 28 B LVGL 回退字库放置：若有 aux_cave_va 则放 aux_cave，否则紧跟 ext_blob 尾部（4B 对齐）
-    fb_va = 0
+    # The iT32 table needs 512 bytes, versus 448 for iT30 Pro. Check
+    # the serialized length before writing either the auxiliary slot or tail.
     if ext.car_before_spacer_va and ext.font_menu24_va:
-        if fb_font_in_aux:
-            fb_va = ext.aux_cave_va
-            fb_blob = _build_lvgl_fallback_font_28(fb_va, ext.lv_get_glyph_dsc_fmt_va, ext.lv_get_bitmap_fmt_va)
+        tail = ext.ext_cave_va + len(ext_blob)
+        fb_va = ext.aux_cave_va or ((tail + 3) & ~3)
+        fb_blob = _build_lvgl_fallback_font_28(fb_va, ext)
+        if ext.aux_cave_va:
+            available = ext.aux_cave_size
+        else:
+            available = 0 if use_segs else ext.ext_cave_va + ext.ext_cave_size - fb_va
+        if len(fb_blob) > available:
+            raise ValueError(f"{spec.device_id} MENU24 needs {len(fb_blob)} B, {available} B available")
+        if ext.aux_cave_va:
             patches.append((
                 _off(fb_va), b"\xff" * len(fb_blob), fb_blob,
-                "次级空闲代码洞 0x%08X 写入 448 B MENU24 中文回退字库（模式抗重放隐藏）" % fb_va,
+                f"MENU24 中文回退字库 0x{fb_va:08X} ({len(fb_blob)} B)",
             ))
         else:
-            pad_len = ((len(ext_blob) + 3) & ~3) - len(ext_blob)
-            fb_va = ext.ext_cave_va + len(ext_blob) + pad_len
-            if fb_va + _IT_AR_FB_SIZE > ext.ext_cave_va + ext.ext_cave_size:
-                raise ValueError("%s 扩展代码洞放不下 448 B 中文回退字库（已用 %d B / %d B）" % (
-                    spec.device_id, len(ext_blob), ext.ext_cave_size
-                ))
-            fb_blob = _build_lvgl_fallback_font_28(fb_va, ext.lv_get_glyph_dsc_fmt_va, ext.lv_get_bitmap_fmt_va)
-            ext_blob = ext_blob + (b"\xff" * pad_len) + fb_blob
+            ext_blob += b"\xff" * (fb_va - tail) + fb_blob
         syms["it_fb_font"] = fb_va
         patches.append((
             _off(ext.font_menu24_va + 0x14),
@@ -8400,17 +8399,22 @@ def _verify_it_ext(
 
         menu_chars = "KEY模式: 关开抗重放隐藏光控HideOptOFFONAR-"
         miss_m = [c for c in menu_chars if not query_glyph(ext.font_menu24_va, c)[0]]
-        # 同时真机执行 get_bitmap_fmt 验证回退字库 7 字均返回有效非零位图指针
-        bmp_ok = True
+        # A successful lookup alone is insufficient. Using an 8-byte record
+        # in a large-font build can return success with an 8291 px advance.
         fb_va = syms.get("it_fb_font", 0)
+        bmp_ok = bool(fb_va)
         if fb_va:
-            for c in "模式抗重放隐藏":
+            fb_end = fb_va + len(_build_lvgl_fallback_font_28(fb_va, ext))
+            for cp, adv16, w, h, x, y, ink in _IT_FB_GLYPHS:
+                found, _, _ = query_glyph(fb_va, chr(cp))
+                metrics = struct.unpack("<IHHHhhB", uf.mem_read(0x2001D000, 15))
+                bmp_ok &= found and metrics == (fb_va, (adv16 + 8) // 16, w, h, x, y, 1)
                 uf.reg_write(UC_ARM_REG_R0, fb_va)
-                uf.reg_write(UC_ARM_REG_R1, ord(c))
+                uf.reg_write(UC_ARM_REG_R1, cp)
                 uf.reg_write(UC_ARM_REG_LR, sf | 1)
                 uf.emu_start(ext.lv_get_bitmap_fmt_va | 1, sf, count=8000)
-                if uf.reg_read(UC_ARM_REG_R0) < fb_va:
-                    bmp_ok = False
+                ptr = uf.reg_read(UC_ARM_REG_R0)
+                bmp_ok &= fb_va <= ptr <= fb_end - len(ink) and uf.mem_read(ptr, len(ink)) == ink
         w1024 = sum(query_glyph(ext.font_33_va, c)[1] for c in "1024")
         miss_grp = [c for c in "0123456789ABCDEF" if not query_glyph(ext.font_grp20_va, c)[0]]
         check(
@@ -8721,6 +8725,7 @@ def _verify_it_ext(
         flags_cleared: list[tuple[int, int]] = []
         title_text = [""]
         tile_lbls: dict[int, str] = {}
+        tile_bg: dict[int, int] = {}
 
         def h_car(_uc, addr, _sz, _user):
             if addr == ext.car_create_tile_va:
@@ -8728,8 +8733,8 @@ def _verify_it_ext(
                 tile_seq[0] += 0x40
                 _uc.mem_write(page_ptr + ext.car_spacer_off, struct.pack("<I", t))
                 _uc.mem_write(page_ptr + ext.car_tile_lbl_off, struct.pack("<I", t + 0x10))
-            elif addr == ext.lv_color_hex_va:
-                _uc.reg_write(UC_ARM_REG_R0, _uc.reg_read(UC_ARM_REG_R0) & 0xFFFF)
+            elif addr == ext.lv_set_bg_color_va:
+                tile_bg[_uc.reg_read(UC_ARM_REG_R0)] = _uc.reg_read(UC_ARM_REG_R1)
             elif addr == ext.lv_obj_align_va:
                 aligned[_uc.reg_read(UC_ARM_REG_R0)] = _uc.reg_read(UC_ARM_REG_R2)
             elif addr == ext.lv_obj_get_child_va:
@@ -8747,7 +8752,7 @@ def _verify_it_ext(
                     tile_lbls[obj] = txt
             _uc.reg_write(UC_ARM_REG_PC, _uc.reg_read(UC_ARM_REG_LR))
 
-        for stub in (ext.car_create_tile_va, ext.lv_color_hex_va, ext.lv_set_bg_color_va,
+        for stub in (ext.car_create_tile_va, ext.lv_set_bg_color_va,
                      ext.lv_set_text_font_va, ext.lv_label_set_text_va, ext.lv_obj_align_va,
                      ext.lv_obj_get_child_va, ext.lv_obj_add_flag_va, ext.lv_obj_clear_flag_va):
             uc.hook_add(UC_HOOK_CODE, h_car, begin=stub, end=stub)
@@ -8758,6 +8763,9 @@ def _verify_it_ext(
         uc.emu_start(syms["cave_car_add_tiles"] | 1, st, count=2000)
         t_key = struct.unpack_from("<I", bytes(uc.mem_read(EXT_RAM_TILE_KEY, 4)), 0)[0]
         t_opt = struct.unpack_from("<I", bytes(uc.mem_read(EXT_RAM_TILE_OPT, 4)), 0)[0]
+        # Exercise the device converter, then check RGB565 at the LVGL boundary.
+        check(tile_bg.get(t_key) == 0xCC40 and tile_bg.get(t_opt) == 0x1BCB,
+              "Settings KEY / OPT RGB565: %r" % tile_bg)
         # 恢复 spacer ptr 并运行 layout
         uc.mem_write(page_ptr + ext.car_spacer_off, struct.pack("<I", spacer_ptr))
         uc.mem_write(ext.cur_setting_ram, bytes([n_val]))
@@ -9011,7 +9019,6 @@ def _verify_it_ext(
         lbl_styles: dict[tuple[int, int], int] = {}
         align_to_calls: list[tuple[int, int, int, int, int]] = []
         ev_cbs: dict[int, int] = {}
-        last_color = [0]
         lv_calls = [0]
         tx_refreshes = [0]
 
@@ -9044,11 +9051,8 @@ def _verify_it_ext(
             elif addr == ext.lv_set_text_font_va:
                 lbl_fonts[_uc.reg_read(UC_ARM_REG_R0)] = _uc.reg_read(UC_ARM_REG_R1)
                 lv_calls[0] += 1
-            elif addr == ext.lv_color_hex_va:
-                last_color[0] = _uc.reg_read(UC_ARM_REG_R0)
-                _uc.reg_write(UC_ARM_REG_R0, last_color[0] & 0xFFFF)
             elif addr == ext.lv_set_text_color_va:
-                lbl_colors[_uc.reg_read(UC_ARM_REG_R0)] = last_color[0]
+                lbl_colors[_uc.reg_read(UC_ARM_REG_R0)] = _uc.reg_read(UC_ARM_REG_R1)
                 lv_calls[0] += 1
             elif addr == ext.lv_label_set_text_va:
                 lbl_texts[_uc.reg_read(UC_ARM_REG_R0)] = _read_cstr(_uc, _uc.reg_read(UC_ARM_REG_R1))
@@ -9079,7 +9083,7 @@ def _verify_it_ext(
             _uc.reg_write(UC_ARM_REG_PC, _uc.reg_read(UC_ARM_REG_LR))
 
         stubs = [
-            ext.sbar_va, ext.lv_label_create_va, ext.lv_set_text_font_va, ext.lv_color_hex_va,
+            ext.sbar_va, ext.lv_label_create_va, ext.lv_set_text_font_va,
             ext.lv_set_text_color_va, ext.lv_label_set_text_va, ext.lv_obj_align_va,
             ext.lv_obj_add_flag_va, ext.lv_obj_add_event_cb_va, ext.lv_event_get_code_va,
         ]
@@ -9110,6 +9114,7 @@ def _verify_it_ext(
 
         if touch:
             mode_obj = struct.unpack_from("<I", bytes(uc.mem_read(EXT_RAM_TMODE_LBL, 4)), 0)[0]
+            check(lbl_colors.get(mode_obj) == 0x06BF, "Mode badge RGB565")
             steps = []
             for _ in range(3 if ar else 2):
                 uc.reg_write(UC_ARM_REG_LR, st | 1)
@@ -9117,16 +9122,16 @@ def _verify_it_ext(
                 uc.emu_start(ev_cbs[key_obj] | 1, st, count=1000)
                 steps.append((uc.mem_read(EXT_RAM_KEY_MODE, 1)[0], lbl_texts.get(key_obj), lbl_colors.get(key_obj)))
             want_steps = (
-                [(1, "KEY", 0x00FFD700), (2, "AR", 0x0000E5FF), (0, "STD", 0x00808080)]
-                if ar else [(1, "KEY", 0x00FFD700), (0, "STD", 0x00808080)]
+                [(1, "KEY", 0xFEA0), (2, "AR", 0x073F), (0, "STD", 0x8410)]
+                if ar else [(1, "KEY", 0xFEA0), (0, "STD", 0x8410)]
             )
             check(steps == want_steps, "Unicorn touch_ui 点击 KEY 胶囊: %r" % (steps,))
             # 模拟 ATK 红字告警
             uc.mem_write(EXT_RAM_ATK_ALARM, b"\x01")
             uc.reg_write(UC_ARM_REG_LR, st | 1)
             uc.emu_start(syms["refresh_key_lbl"] | 1, st, count=500)
-            check(lbl_texts.get(key_obj) == "ATK" and lbl_colors.get(key_obj) == 0x00FF2020,
-                  "Unicorn 状态栏 ATK 红色告警: text=%r color=0x%06X" % (lbl_texts.get(key_obj), lbl_colors.get(key_obj, 0)))
+            check(lbl_texts.get(key_obj) == "ATK" and lbl_colors.get(key_obj) == 0xF904,
+                  "Unicorn 状态栏 ATK 红色告警: text=%r RGB565=0x%04X" % (lbl_texts.get(key_obj), lbl_colors.get(key_obj, 0)))
 
             m_seq = []
             for _ in range(3):
@@ -9143,8 +9148,8 @@ def _verify_it_ext(
             uc.reg_write(UC_ARM_REG_LR, st | 1)
             uc.emu_start(syms["refresh_key_lbl"] | 1, st, count=500)
             check(
-                lbl_texts.get(key_obj) == "KEY" and lbl_colors.get(key_obj) == 0x00FFD700,
-                "Unicorn 状态栏 KEY ON 显示: text=%r color=0x%06X" % (lbl_texts.get(key_obj), lbl_colors.get(key_obj, 0)),
+                lbl_texts.get(key_obj) == "KEY" and lbl_colors.get(key_obj) == 0xFEA0,
+                "Unicorn 状态栏 KEY ON 显示: text=%r RGB565=0x%04X" % (lbl_texts.get(key_obj), lbl_colors.get(key_obj, 0)),
             )
 
         # 6b) 切屏销毁悬空指针防 UAF 验证：对象从 valid_objs 移除后，refresh_key/mode/tx16 必须 0 次 LVGL 写入

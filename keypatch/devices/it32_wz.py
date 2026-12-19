@@ -3,12 +3,12 @@
 
 复用设置菜单 **Trigger Dist（引闪距离）**：
 * ``0-30m``（值 ``1``）-> CC2500 同步字 = 私有 ``KEY``（Master 发射与 Receiver 接收双模式生效）；
-* ``1-80m``（值 ``0``，出厂默认）-> 原厂公式 ``50024 // (ID + 1)``。
+* ``1-80m``（值 ``0``，出厂默认）-> 原版公式 ``50024 // (ID + 1)``。
 
 不占用 CH 与 ID，双同步字函数（S1 无线同步 + S2 常规设置）均跳转至空闲 ``0xFF`` 代码洞
-``0x0809DA00`` 保留全部原厂 SCAL/延时尾段；主循环 TX/RX 轮询 hook 实现切档
+``0x0809DA00`` 保留全部原版 SCAL/延时尾段；主循环 TX/RX 轮询 hook 实现切档
 毫秒级即时生效；旁路 PA 衰减分支保持满功率射频输出。同步通过磁吸 pogo-pin（ID 字节 bit7）联动全部 7 份内嵌 X5 无线热靴子固件，主控与离机链路 100% 一致。
-原厂固件为 G3 V2.0 容器（内嵌名 ``iT32_V1.18_王者荣耀.bin``），``apply()`` 自动拆封、重算 MD5
+原版固件为 G3 V2.0 容器（内嵌名 ``iT32_V1.18_王者荣耀.bin``），``apply()`` 自动拆封、重算 MD5
 并等长封回（``container_builtin=True``）。
 
 共用引擎：``keypatch/families/cm4_proii.py``（Cortex-M4 真实基址 ``0x0800C000``）。
@@ -49,20 +49,20 @@ DEVICE = {
     "out_name": 'iT32_V1.18_WZ_key{key:04X}.bin',
     "container_builtin": True,
     "notes": (
-        "Settings 轮播新增独立 KEY 磁贴（关 / 开 / 抗重放）与 隐藏光控 开关（完全保留原厂 Trigger Dist 引闪距离，零占用）："
-        "关(0) -> 原厂 50024/(ID+1)；开(1) -> SYNC=KEY^(ID&0x7F)；抗重放(2) -> 12B SPECK-64/128 滚动码 + 白化 + 24位频偏 + ATK 告警。"
+        "Settings 轮播新增独立 KEY 磁贴（关 / 开 / 抗重放）与 隐藏光控 开关（完全保留原版 Trigger Dist 引闪距离，零占用）："
+        "关(0) -> 原版 50024/(ID+1)；开(1) -> SYNC=KEY^(ID&0x7F)；抗重放(2) -> 12B SPECK-64/128 滚动码 + 白化 + 24位频偏 + ATK 告警。"
         "版本号显示 V9.1.2；全路径(本地 M / 主控 TX / 接收 RX / RF 0xA9)支持 1/1024 动态 FONT_33 防越界显示与 1.1/1 安全满放(RF 0xFE)；"
-        "RX 解锁全 16 分组(0..9, A..F)；原厂 G3 V2.0 容器等长重算 MD5 封回；磁吸热靴 pogo-pin 同步 bit7 及全部 7 份 X5 子固件同步字。"
+        "RX 解锁全 16 分组(0..9, A..F)；原版 G3 V2.0 容器等长重算 MD5 封回；磁吸热靴 pogo-pin 同步 bit7 及全部 7 份 X5 子固件同步字。"
     ),
     "options": IT_OPTIONS,
     "usage": {
         "on": "Settings 轮播滑至独立 KEY 磁贴居中点击循环 关 -> 开 -> 抗重放；或直接点击主屏状态栏 STD/KEY/AR 胶囊",
-        "tip": "完全保留原厂 Trigger Dist 引闪距离，不占 CH/ID；Settings 另有独立 OPT 磁贴一键隐藏并关闭光控 S1/S2",
+        "tip": "完全保留原版 Trigger Dist 引闪距离，不占 CH/ID；Settings 另有独立 OPT 磁贴一键隐藏并关闭光控 S1/S2",
         "toggle": "独立 KEY 磁贴或主屏状态栏胶囊循环 关 / 开 / 抗重放（毫秒级即时重配 CC2500，同时清除 ATK 告警）",
         "on_state": "开: SYNC=KEY^(ID&0x7F)；抗重放: TX/RX 全链路 12B SPECK-64/128 滚动码 + 白化 + 私钥频偏 + 禁 0x1A 盲闪",
-        "off_state": "恢复原厂 50024/(ID+1) 同步字与标准 4B 帧",
+        "off_state": "恢复原版 50024/(ID+1) 同步字与标准 4B 帧",
         "indicator": "主屏状态栏零豆腐块 金色 KEY / 青色 AR / 红色 ATK 告警徽标；版本显示 V9.1.2；1/1024 动态缩字不越界",
-        "side_effect": "无（原厂 Trigger Dist 引闪距离与 PA 功率控制 100% 原厂保留）",
+        "side_effect": "无（原版 Trigger Dist 引闪距离与 PA 功率控制 100% 原版保留）",
         "persistence": "是（独立持久化至 Flash EEPROM 0x4F 槽，恢复出厂复位为 关/显示光控）",
     },
 }
@@ -107,7 +107,7 @@ SPEC = IT30ProSpec(
     poll_mode_off=0x17,
     rf_state_addr=0x20000828,
     cave_addr=0x0809DA00,
-    power_note='原厂 Manual 下限脉宽 23，TTL 101 项脉宽表底端 12 项锁平在硬件下限 19（差值 <0.25 档），无 1/512 有效硬件余量。',
+    power_note='原版 Manual 下限脉宽 23，TTL 101 项脉宽表底端 12 项锁平在硬件下限 19（差值 <0.25 档），无 1/512 有效硬件余量。',
     pogo_id_va=0x0802875E,
     pogo_id_orig=bytes.fromhex('ae480078'),
     id_ram_addr=0x2000082B,
@@ -164,7 +164,8 @@ SPEC = IT30ProSpec(
         lv_label_set_text_fmt_va=0x0804ADCE,
         lv_set_text_font_va=0x080500C8,
         lv_set_text_color_va=0x080500B0,
-        lv_color_hex_va=0x08042D3E,
+        lv_color_hex_va=0x08042C40,  # Same RGB565 converter as the adjacent native tiles.
+        large_glyphs=True,
         lv_obj_align_va=0x0804BA8E,
         lv_obj_add_flag_va=0x0804B956,
         lv_obj_add_event_cb_va=0x0804B8B4,
