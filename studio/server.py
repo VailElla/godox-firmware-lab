@@ -63,7 +63,14 @@ import common  # noqa: E402  (keypatch/common.py)
 import devices as dev_registry  # noqa: E402  (keypatch/devices/__init__.py)
 import fw_fetcher  # noqa: E402  (studio/fw_fetcher.py)
 
-VERSION = common.TOOL_VERSION
+# 核心版本以 EXE/APK 本体为准：内容包里的 keypatch/common.py 不得把核心版本“降级”成内容包版本
+VERSION = getattr(ofs_updater, "CORE_VERSION_WINDOWS", "") if ofs_updater is not None else ""
+if not VERSION:
+    VERSION = common.TOOL_VERSION
+try:
+    common.TOOL_VERSION = VERSION
+except Exception:  # noqa: BLE001
+    pass
 
 try:  # container.py 由 keypatch 提供；缺失时容器功能自动隐藏
     import container as g3_container  # noqa: E402
