@@ -48,7 +48,7 @@
 版本格式建议 `YYYY.MM.DD-<短提交>`；相同版本可重新上传覆盖（会重新签名）。
 
 ### 3. 固件内容包（GitHub 自动同步）
-- 服务器 `openflash-github-sync.timer` **每 10 分钟**拉取 `main`。
+- 服务器 `openflash-github-sync.timer` **每 10 分钟**拉取 `main`（持久浅克隆 + git fetch；网络失败自动重试，必要时重建克隆）。
 - 仅当 GitHub Actions 检查全部通过、且本地 `compileall` + 设备注册表校验通过时，才自动构建、签名并发布内容包。
 - 发布后自动生成一条公告（`固件内容自动更新 · <version>`），并记录 `github_last_sha / result / error`。
 - 可在后台「GitHub 同步」查看状态、手动「立即同步」或强制重建（`github_sync.py --force`）。

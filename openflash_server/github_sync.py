@@ -87,23 +87,47 @@ def _ci_green(sha: str) -> tuple[bool, str]:
 def _git_tree(sha: str) -> Path:
     """优先用 git（比 codeload tarball 在服务器上稳定）：持久浅克隆 + 拉取 main。"""
     repo_dir = store.DATA_ROOT / "sync" / "repo"
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "echo", "LC_ALL": "C"}
+    env = {
+        **os.environ,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_ASKPASS": "echo",
+        "LC_ALL": "C",
+        "GIT_HTTP_LOW_SPEED_LIMIT": "1000",
+        "GIT_HTTP_LOW_SPEED_TIME": "30",
+    }
     url = f"https://github.com/{store.REPO}.git"
 
-    def _git(args: list[str], timeout: int = 120) -> str:
-        r = subprocess.run(["git"] + args, capture_output=True, text=True, timeout=timeout, env=env)
-        if r.returncode != 0:
-            raise RuntimeError("git failed: " + (r.stderr or r.stdout or "")[-800:])
-        return (r.stdout or "").strip()
+    def _git(args: list[str], timeout: int = 120, attempts: int = 3) -> str:
+        last = ""
+        for i in range(attempts):
+            try:
+                r = subprocess.run(["git", "-c", "http.version=HTTP/1.1"] + args,
+                                   capture_output=True, text=True, timeout=timeout, env=env)
+                if r.returncode == 0:
+                    return (r.stdout or "").strip()
+                last = (r.stderr or r.stdout or "")[-800:]
+            except subprocess.TimeoutExpired:
+                last = f"git timeout after {timeout}s"
+            except Exception as exc:
+                last = str(exc)
+            if i + 1 < attempts:
+                time.sleep(2.0 * (i + 1))
+        raise RuntimeError("git failed: " + last)
 
     if not (repo_dir / ".git").exists():
         if repo_dir.exists():
             shutil.rmtree(repo_dir, ignore_errors=True)
         repo_dir.parent.mkdir(parents=True, exist_ok=True)
-        _git(["clone", "--depth", "1", "--branch", store.BRANCH, url, str(repo_dir)], timeout=240)
+        _git(["clone", "--depth", "1", "--branch", store.BRANCH, url, str(repo_dir)], timeout=180, attempts=3)
     else:
-        _git(["-C", str(repo_dir), "fetch", "--depth", "1", "origin", store.BRANCH], timeout=180)
-        _git(["-C", str(repo_dir), "checkout", "-f", "FETCH_HEAD"], timeout=60)
+        try:
+            _git(["-C", str(repo_dir), "fetch", "--depth", "1", "origin", store.BRANCH], timeout=90, attempts=4)
+            _git(["-C", str(repo_dir), "checkout", "-f", "FETCH_HEAD"], timeout=60)
+        except Exception:
+            # 本地浅克隆损坏或长期网络失败：删除后重新浅克隆一次
+            shutil.rmtree(repo_dir, ignore_errors=True)
+            repo_dir.parent.mkdir(parents=True, exist_ok=True)
+            _git(["clone", "--depth", "1", "--branch", store.BRANCH, url, str(repo_dir)], timeout=180, attempts=3)
     # 确保工作区干净并指向目标提交
     try:
         head = _git(["-C", str(repo_dir), "rev-parse", "HEAD"], timeout=30)
