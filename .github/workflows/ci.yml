@@ -66,6 +66,9 @@ jobs:
       - name: Anti-replay core selftest
         run: python keypatch/antireplay.py
 
+      - name: XPro and X1T in-memory DFU inputs
+        run: python keypatch/verify_dfuse_input.py -v
+
       - name: G3 C.Fn and manual power regression
         run: python keypatch/verify_g3_cfn.py -v
 
