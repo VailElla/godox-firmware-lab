@@ -99,7 +99,11 @@ class Board:
         cpu.mem_write(0x20000000, image[hw.data:hw.data + 0x234])  # startup .data
         self.call(hw.ctor)  # static constructors
         self.call(hw.lcd_init, end=hw.lcd_init + 0x32)  # bitmap database, text and fonts
-        self.call(hw.ctor - 0x8DCC, self.HAL + 0x80)  # indexed, compressed bitmaps
+        # Startup registers three sets of bitmap decoders on the LCD.
+        # Registering just one leaves stale pixels in opaque menu icons.
+        lcd = self.read(self.HAL + 8, 4)
+        for offset in (0x8E32, 0x8D44, 0x8D2C):
+            self.call(hw.ctor - offset, lcd)
         self.write(hw.gui - 2, 1, 1)  # double buffered
         self.write(self.HAL + 60, self.FB)
         self.write(self.HAL + 64, self.FB + RGB_SIZE)
