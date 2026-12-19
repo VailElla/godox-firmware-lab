@@ -10,6 +10,7 @@ import fcntl
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -83,27 +84,42 @@ def _ci_green(sha: str) -> tuple[bool, str]:
         return False, f"CI check error: {exc}"
 
 
-def _download_tarball(sha: str, dest: Path) -> None:
-    url = f"https://codeload.github.com/{store.REPO}/tar.gz/{sha}"
-    req = urllib.request.Request(url, headers={"User-Agent": _UA})
-    with urllib.request.urlopen(req, timeout=120) as resp, open(dest, "wb") as out:
-        shutil.copyfileobj(resp, out, length=1024 * 1024)
+def _git_tree(sha: str) -> Path:
+    """优先用 git（比 codeload tarball 在服务器上稳定）：持久浅克隆 + 拉取 main。"""
+    repo_dir = store.DATA_ROOT / "sync" / "repo"
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "echo", "LC_ALL": "C"}
+    url = f"https://github.com/{store.REPO}.git"
 
+    def _git(args: list[str], timeout: int = 120) -> str:
+        r = subprocess.run(["git"] + args, capture_output=True, text=True, timeout=timeout, env=env)
+        if r.returncode != 0:
+            raise RuntimeError("git failed: " + (r.stderr or r.stdout or "")[-800:])
+        return (r.stdout or "").strip()
 
-def _extract_tar(tgz: Path, dest: Path) -> Path:
-    with tarfile.open(tgz, "r:gz") as tf:
-        members = tf.getmembers()
-        for m in members:
-            name = m.name.replace("\\", "/")
-            if name.startswith("/") or ".." in name.split("/"):
-                raise ValueError("unsafe tar path")
-            if m.issym() or m.islnk():
-                raise ValueError("links not allowed in source tarball")
-        tf.extractall(dest)
-    dirs = [p for p in dest.iterdir() if p.is_dir()]
-    if len(dirs) != 1:
-        raise ValueError("unexpected tarball layout")
-    return dirs[0]
+    if not (repo_dir / ".git").exists():
+        if repo_dir.exists():
+            shutil.rmtree(repo_dir, ignore_errors=True)
+        repo_dir.parent.mkdir(parents=True, exist_ok=True)
+        _git(["clone", "--depth", "1", "--branch", store.BRANCH, url, str(repo_dir)], timeout=240)
+    else:
+        _git(["-C", str(repo_dir), "fetch", "--depth", "1", "origin", store.BRANCH], timeout=180)
+        _git(["-C", str(repo_dir), "checkout", "-f", "FETCH_HEAD"], timeout=60)
+    # 确保工作区干净并指向目标提交
+    try:
+        head = _git(["-C", str(repo_dir), "rev-parse", "HEAD"], timeout=30)
+    except Exception:
+        head = ""
+    if head and head != sha:
+        try:
+            _git(["-C", str(repo_dir), "fetch", "--depth", "1", "origin", sha], timeout=120)
+            _git(["-C", str(repo_dir), "checkout", "-f", "FETCH_HEAD"], timeout=60)
+            head = _git(["-C", str(repo_dir), "rev-parse", "HEAD"], timeout=30)
+        except Exception:
+            pass
+    if head and head != sha:
+        raise RuntimeError(f"git HEAD {head[:10]} != expected {sha[:10]}")
+    _git(["-C", str(repo_dir), "clean", "-fdx", "-e", "keypatch/__pycache__"], timeout=60)
+    return repo_dir
 
 
 def _create_announcement(commit: dict[str, Any], version: str) -> None:
@@ -151,9 +167,7 @@ def sync_once(force: bool = False) -> dict[str, Any]:
                                    github_last_result="waiting_ci", github_last_error=ci_msg)
             _log(f"skip {sha[:10]}: {ci_msg}")
             return {"status": "waiting_ci", "sha": sha, "reason": ci_msg, "time": store.now_iso()}
-        tgz = tmp / "main.tar.gz"
-        _download_tarball(sha, tgz)
-        tree = _extract_tar(tgz, tmp / "src")
+        tree = _git_tree(sha)
         v_ok, v_log = store.validate_keypatch_tree(tree)
         if not v_ok:
             raise RuntimeError("validation failed: " + v_log)
