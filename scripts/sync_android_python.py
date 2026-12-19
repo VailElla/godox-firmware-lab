@@ -51,6 +51,8 @@ def sync() -> None:
 
     # 3. studio/official_sources.json
     shutil.copy2(REPO / "studio" / "official_sources.json", DST / "official_sources.json")
+    # 4. 桌面/Android 共用更新客户端
+    shutil.copy2(REPO / "openflash_update.py", DST / "openflash_update.py")
 
     total_files = sum(1 for _ in DST.rglob("*.py"))
     total_kb = sum(p.stat().st_size for p in DST.rglob("*") if p.is_file()) / 1024.0

@@ -3,6 +3,7 @@
 
     <!-- 网络权限（用于幻梦 AI 修图网关请求与官网原厂固件自动拉取） -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- 悬浮窗与前台服务 -->
@@ -30,6 +31,7 @@
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
     <application
+        android:name=".OpenFlashApplication"
         android:allowBackup="true"
         android:largeHeap="true"
         android:usesCleartextTraffic="true"
@@ -97,5 +99,14 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
     </application>
 </manifest>

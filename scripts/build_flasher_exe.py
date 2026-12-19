@@ -190,6 +190,7 @@ def main() -> int:
         "--hidden-import", "flasher.usb_transport",
         "--hidden-import", "flasher.godox_flash",
         "--hidden-import", "server",
+        "--hidden-import", "openflash_update",
         "--hidden-import", "fw_fetcher",
         "--hidden-import", "ble_usbc_bridge",
         "--hidden-import", "protocols",

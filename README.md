@@ -1,15 +1,15 @@
 <div align="center">
 
-# Godox Firmware Lab · 固件研究工坊（V9.1.2-r5）
+# Godox Firmware Lab · 固件研究工坊（V9.1.2-r6）
 
 **全系 125 款神牛闪光灯 / 引闪器开源固件研究、增强与 G1-G3 统一刷机工坊（非官方个人研究项目）：**
-**📱 X3 / X2T / XProII 共 22 款引闪器全线支持 Type-C OTG 直连手机引闪专业闪光灯 · 主力引闪器全能力大满贯（`1/8192–1.3/1` + 机内多槽位预设 + `A–F & 0–9` 16 分组）· 全系 98 发射端 / 83 接收端精准线性 TTL 协议引擎（Direct EV TTL · `0xE0..0xE5`）· All-Shoot 群拍与全卡口主控单组调节 · 防扫频爆闪 · 三层防重放爆闪 · X3 Pro 统控智云 / 神牛 / 斯丹德 / 爱图仕 Amaran / 影器 INKEE 五品牌常亮灯并开启闪光模式 · G1/G2/G3 三代合一免导出自动识别直刷！**
+**📱 X3 / X2T / XProII 共 22 款引闪器全线支持 Type-C OTG 直连手机引闪专业闪光灯 · 主力引闪器全能力大满贯（`1/8192–1.3/1` + 机内多槽位预设 + `A–F & 0–9` 16 分组）· 全系 98 发射端 / 83 接收端精准线性 TTL 协议引擎（Direct EV TTL · `0xE0..0xE5`）· All-Shoot 群拍与全卡口主控单组调节 · 防扫频爆闪 · 三层防重放爆闪 · X3 Pro 统控智云 / 神牛 / 斯丹德 / 爱图仕 Amaran / 影器 INKEE 五品牌常亮灯并开启闪光模式 · G1/G2/G3 三代合一免导出自动识别直刷 · Windows 安装版 / 自动更新 / 固件内容包 / 更新中心！**
 
 双击独立版 `OpenFlashStudio.exe`、`启动神牛密钥工坊.bat`（Windows）或 `启动神牛密钥工坊.command`（macOS 原生启动器 + `tools/macflash`，详见 [`docs/MACOS.md`](docs/MACOS.md)），一次设定密钥与功率配置后即可自动识别接入设备并内存中一键直刷；
 原位补丁、独立菜单零占用原厂功能、容器打包与 Unicorn 2.1.4 离线验证全部在本地完成，原厂固件不改动、支持一键恢复原厂。
 
 [![License](https://img.shields.io/github/license/shengmojiaogexing/godox-firmware-lab?color=blue&cacheSeconds=300)](LICENSE)
-[![Version](https://img.shields.io/badge/version-V9.1.2--r5-orange)](#核心功能与优势)
+[![Version](https://img.shields.io/badge/version-V9.1.2--r6-orange)](#核心功能与优势)
 [![Devices](https://img.shields.io/badge/devices-125%20supported-success)](#-设备支持矩阵全系-125-款完美支持)
 [![Anti-Replay](https://img.shields.io/badge/anti--replay-SPECK--64%2F128%20%2B%20PHY-blueviolet)](#工作原理与三层抗重放架构)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](#快速开始与使用动线)
@@ -132,7 +132,7 @@
 1. **漫展 / 活动现场极易串闪误触**：任何一台同信道同 ID 的原厂引闪器都能触发你的灯；
 2. **极易被廉价 SDR 录制重放**：即便改了静态私有同步字，攻击者只需用 50 元左右的 ESP32-S3（`esp-sdr`）或 HackRF 录制你按一次快门的原始 RF 波形，就能无限次重放闪光。
 
-本项目（**V9.1.2-r5**）在**不改动任何硬件**的前提下，通过纯软件原位固件补丁，为全系 **125 款设备** 同时提供**两级安全防护**与**全套拍摄互操作增强**：
+本项目（**V9.1.2-r6**）在**不改动任何硬件**的前提下，通过纯软件原位固件补丁，为全系 **125 款设备** 同时提供**两级安全防护**与**全套拍摄互操作增强**：
 
 ```text
 KEY = OFF  →  50024 / (ID + 1)                           # 随时一键切回原厂，与未刷机设备无缝混用
@@ -151,6 +151,7 @@ KEY = AR   →  KEY ^ ID + 12B SPECK-64/128 滚动码 + MAC    # 三层纵深抗
 | 📲 **手机 Type-C 直连引闪** | **X3（6 款）+ X2T（10 款）+ XProII（6 款）共 22 款**内置统一 Type-C USB 2.0 FS HID 引擎（`0x0483:0x572B`），手机 OTG 直连悬浮窗/系统相机即可亚毫秒引闪 | 无需外接桥接盒，开机插线即可实时引闪、调 `A–F/0–9` 功率、控造型灯与切 CH/ID，关机 100% 保留官方 G3 刷机 |
 | 🎯 **精准线性 TTL（Direct EV TTL）** | 覆盖 98 个发射端与 83 个接收端（60 款灯兼收发），32-bit 饱和防下溢/上溢 + `0xE0..0xE5` 线性协议（`8 units/EV`）；机顶灯主控/接收端同时支持修复版 `0xB9` | 根治负 FEC `+3 EV` 爆闪、高 ISO 归零与 HSS 越界等测光缺陷；已改机灯用线性帧、未改机灯切回「标准原版协议」或机顶灯 `0xB9` 兼容取电，支持 `1/1–1/8192` 线性 TCM |
 | 🎬 **All-Shoot 群拍 + 全卡口主控单组调节** | **98 个主控**支持机内单拍（ONE）/ 群拍（ALL）切换；X3 Pro / V100 / iT30Pro 共 **16 款**支持主控单组调节（默认关闭），新增 **53 个**机内菜单入口 | 两位摄影师共用一套灯时可各自保留 A–F/0–9 组参数，切回本机重新下发；入口、分组范围与复测见 [`docs/SHOOT.md`](docs/SHOOT.md) |
+| 🔄 **安装版 / 自动更新 / 更新中心** | Windows Inno Setup 按用户安装（无需管理员）；EXE / APK 启动自动检查更新公告、下载并验签固件内容包（免重打 EXE/APK）；Core 更新可下载安装并重启 | 服务器 `studio.zero-ai.cloud/openflash` 提供管理员/更新者后台、公告、内容包与 Core 发布、回滚、审计及 GitHub main 自动同步；详见 [`docs/UPDATE_CENTER.md`](docs/UPDATE_CENTER.md) |
 | 🧩 **独立 KEY 菜单 · 零占用原厂** | 全系扩展独立新增菜单槽位（`KEY: OFF / ON / AR`） | 告别“劫持背光/蜂鸣/蒙版/引闪距离”，**110 / 125 款原厂功能 100% 零占用**，其余 15 款硬件限制透明标注（见 [`docs/设备清单.md`](docs/设备清单.md)） |
 | 🛡️ **三层纵深抗重放（AR）** | `SPECK-64/128` 12B 滚动码 + 32-bit MAC + 封堵 `0x1A` 盲闪 + `WHITE_DATA=1` + 密钥频偏 + `W=4096` / KeeLoq 双帧重同步 + 4 机位 `TX_ID (0..3)` + `ATK` 告警 | 不仅防陌生人误触，更抵御 SDR 录制重放；`640–768µs` 空口帧长直接突破 ESP32-S3 片上 `403.2µs` IQ 缓冲硬上限 |
 | 🎛️ **16 分组全系互通** | 全系支持 `A–F` + `0–9` 共 16 分组 | 统一对齐 AD200 Pro II 线协议（`0..9=0x00..0x09`、`A..F=0x0A..0x0F`、`ALL=0x50`），多灯复杂布光彻底打通 |
@@ -374,7 +375,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 > 灯与引闪器必须刷入**同一把密钥**的固件；若开启 **`AR`（抗重放）**，参与联动的引闪器与闪光灯需同时切换至 `AR` 档。
 > 详细刷机步骤与救砖方法见 [`keypatch/README.md`](keypatch/README.md)。
 >
-> **📱 Android 手机悬浮引闪器 & 幻梦 AI 修图 App**：预编译 APK 请从 [GitHub Releases](https://github.com/shengmojiaogexing/godox-firmware-lab/releases) 下载（当前 `OpenFlashStudio-Android-v4.3.3.apk`），使用与编译说明见 [`android_trigger/README.md`](android_trigger/README.md)。
+> **📱 Android 手机悬浮引闪器 & 幻梦 AI 修图 App**：预编译 APK 请从 [GitHub Releases](https://github.com/shengmojiaogexing/godox-firmware-lab/releases) 下载（当前 `OpenFlashStudio-Android-v4.4.0.apk`），使用与编译说明见 [`android_trigger/README.md`](android_trigger/README.md)。
 
 ### 4. All-Shoot 群拍、全卡口单组调节与 HSS / 低功率
 
@@ -384,6 +385,14 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
   - V100 五卡口：`--opt tx_gr_scroll=true`（`v100c / v100n / v100s / v100f / v100o`）；
   - iT30Pro 六卡口：`--opt tx_gr_scroll=true`（`it30proc / it30pron / it30pros / it30prof / it30proo / it30prol`）。
 - **HSS 快门与低功率**：X3 Pro / AD200 Pro II 的 Direct EV + HSS 使用完整 `D5 19` 快门并保留 B3 同步标志；B6 仅在协议要求时预装快速触发；M HSS 沿用所选功率范围。低功率扩展属于实验档，未经实灯测光标定，相邻档位在硬件下限附近可能无差别或不稳定。
+
+### 5. 安装版、自动更新与更新中心（r6）
+
+- **Windows 安装版**：下载 `OpenFlashStudio-Setup-9.1.2-r6.exe`（官网下载区 / GitHub Releases），按用户安装到 `%LOCALAPPDATA%\Programs\OpenFlashStudio`，无需管理员权限，自带开始菜单/桌面快捷方式与卸载入口；默认数据与内容包在 `%LOCALAPPDATA%\OpenFlashStudio`。便携版 `OpenFlashStudio.exe` 继续保留。
+- **自动更新**：启动 Studio 后右下角「更新」会自动检查 `https://studio.zero-ai.cloud/openflash`：自动下载并验证固件内容包（下次启动生效，可一键重启）、弹出未读更新公告、提示 Core 新版本（下载安装版并静默升级、自动重启）；Android v4.4.0 同样在启动时检查公告与内容包，并引导下载 APK 覆盖安装。
+- **更新中心**：`https://studio.zero-ai.cloud/openflash/admin`（中控台侧栏「OpenFlash 更新中心」）。管理员 = 中控台 `ADMIN_USER`（管理更新者账号、Core 发布/回滚、全部发布权限）；更新者账号由管理员创建，可直接发布公告与固件内容包、触发同步。
+- **固件内容包**：`keypatch/` 运行模块（设备规格/补丁家族/规则）以 RSA-2048 签名发布，客户端验签 + SHA-256 + 文件清单校验后原子安装；日常固件规则更新 **无需重打 EXE/APK**。Core/UI/Kotlin 改动仍需发新 Core，由客户端自更新。
+- **GitHub 自动同步**：服务器每 10 分钟拉取 `main`，通过 GitHub Actions 全绿 + 本地 `compileall`/设备注册表校验后自动生成签名内容包、发布并生成公告；支持后台手动同步与版本回滚。完整部署、接口、签名格式与风险边界见 [`docs/UPDATE_CENTER.md`](docs/UPDATE_CENTER.md)。
 
 ---
 
@@ -426,6 +435,12 @@ godox-firmware-lab/
 │   └── tests/test_flasher.py #   三代虚拟 Bootloader 硬件仿真与 HTTP 接口测试套件（45 项）
 ├── scripts/build_flasher_exe.py  # 跨平台一键打包脚本（Windows .exe / macOS .app + .dmg）
 ├── scripts/control_build.py      # 全卡口主控单组补丁构建助手（压缩共享参考代码）
+├── scripts/sync_android_python.py  # 同步最新 keypatch/flasher/更新客户端到 Android Chaquopy 目录
+├── openflash_update.py           # 桌面/Android 共用更新客户端（manifest/签名验证/内容包安装/Core 下载）
+├── openflash_server/             # 服务器更新中心（FastAPI）：角色/公告/内容包/Core/GitHub 同步
+│   ├── app.py · store.py · github_sync.py · admin.html
+│   └── deploy/                   # systemd unit/timer 与 Nginx 反代模板
+├── installer/OpenFlashStudio.iss # Windows Inno Setup 按用户安装版脚本
 ├── studio/                   # ★ Aurora 极光版四工作区一体化中控（纯标准库后端 + 零构建前端）
 │   ├── server.py             #   本地 HTTP API（含 stat 缓存 + 结构化功能影响聚合）
 │   ├── fw_fetcher.py         #   官方固件自动拉取与 SHA-256 校验器
@@ -458,6 +473,7 @@ godox-firmware-lab/
 |---|---|
 | [`docs/设备清单.md`](docs/设备清单.md) | **全系 125 款设备**新增功能、作用、原始功能影响与机内开关总表（自动同步） |
 | [`docs/SHOOT.md`](docs/SHOOT.md) | 群拍 All-Shoot、HSS 快门与低功率、Direct EV TTL 两端、98 个主控菜单入口与离线复测 |
+| [`docs/UPDATE_CENTER.md`](docs/UPDATE_CENTER.md) | 更新中心架构、管理员/更新者、内容包签名格式、GitHub 自动同步、安装版与客户端自更新、部署与风险边界 |
 | [`docs/X3Pro频道扫描.md`](docs/X3Pro频道扫描.md) | X3 Pro 频道扫描 RSSI 截尾均值采样顺序修复说明与验证方法 |
 | [`docs/逆向总览.md`](docs/逆向总览.md) | X3-C 固件逆向总报告：机型判定、启动链、显示/射频、模拟器 |
 | [`docs/新增设备指南.md`](docs/新增设备指南.md) | 接入新设备的完整步骤、代码洞规范与叶函数 `BL` 防踩坑清单 |
@@ -517,12 +533,16 @@ python keypatch/verify_it32_ui.py -v
 
 # 9. 前端语法、最低功率文案、AR 文件派生与刷机台可靠性探针（需 Node.js）
 node --check studio/static/app.js
+node --check studio/static/openflash-update.js
 node studio/tests/probe_min_power_ui.mjs
 node studio/tests/probe_ar_file.mjs
 node studio/tests/probe_usb_reliability.mjs
+
+# 10. 更新中心客户端检查（需网络；可加 --install-content 验证内容包）
+python openflash_update.py --platform windows --core 9.1.2-r5 --check
 ```
 
-CI 会在每次推送时自动执行语法检查、设备注册、抗重放内核自检、HSS / Direct EV / 群拍 / X3 Pro 显示 / iT32 回放、刷机与安全（防 CSRF / DNS Rebinding）回归、Studio API / 模拟器测试、Node 前端探针与前端冒烟测试（见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)）。
+CI 会在每次推送时自动执行语法检查、设备注册、抗重放内核自检、HSS / Direct EV / 群拍 / X3 Pro 显示 / iT32 回放、刷机与安全（防 CSRF / DNS Rebinding）回归、Studio API / 模拟器测试、Node 前端探针与前端冒烟测试（见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)）；更新中心公开接口在部署后由 `openflash_update.py --check` / manifest 校验覆盖。
 
 ---
 
@@ -736,7 +756,18 @@ V860II-N (G3) / AD600BM (G3) 保持原厂 M 档功率序列，**不另加 1/1024
 
 ---
 
-## 更新日志（Changelog · v1.0.0 -> v9.1.2-r5）
+## 更新日志（Changelog · v1.0.0 -> v9.1.2-r6）
+
+### v9.1.2-r6（2026-12-20 · 更新中心 / Content Pack / 安装版与客户端自更新）
+
+- **OpenFlash 更新中心**：在 `studio.zero-ai.cloud` 中控台新增「OpenFlash 更新中心」（`/openflash/admin`），支持管理员 / 更新者两种角色、更新公告发布、固件内容包管理（上传/发布/回滚/审计）、Core 安装包发布与回滚；公开接口提供 manifest、公告与签名下载。
+- **固件内容包（免重打包更新）**：设备补丁与规则（`keypatch/` 运行模块）作为 RSA-2048 签名的内容包发布；EXE/APK 启动时自动检查、下载、验签并原子安装，下次启动生效；日常固件更新无需重新打包客户端。
+- **EXE 安装版与自更新**：新增 Inno Setup 按用户安装版（无需管理员权限，支持开始菜单/桌面快捷方式与卸载），应用内「更新」面板自动检查公告/内容包/Core，并支持下载安装新版核心程序后自动重启。
+- **Android v4.4.0**：新增更新公告弹窗、内容包自动检查与安装、APK 新版本下载与系统安装器引导；沿用既有签名以支持覆盖升级。
+- **GitHub 自动同步**：服务器定时拉取 `main`，通过 CI 状态检查与本地编译/设备注册校验后自动生成签名内容包、发布并生成更新公告；支持手动触发与版本回滚。
+- **安全边界**：内容包签名私钥仅保存在服务器；客户端内置公钥并校验签名、SHA-256 与文件清单；上传与同步均需通过设备注册表校验；低功率实验档等硬件风险提示保持不变。
+- **本轮构建**：Windows 主推 `OpenFlashStudio-Setup-9.1.2-r6.exe`（18,135,867 B，SHA-256 `45994B8FD3FADDBADC4C8F76517B643AC5A11821A5AFEE0AD7662A1419DF7735`）；便携版 `OpenFlashStudio.exe`（16,250,839 B，SHA-256 `98DF290B1BE0DAA84B1836CF044178D1C38D99A5D8F460C53CD57E7836551801`）；Android `OpenFlashStudio-Android-v4.4.0.apk`（versionCode=19 / versionName=4.4.0，32,026,660 B，SHA-256 `420565B1FBFCED4A85981A1A025178E5BC34FE94DC368B381569E949ABA84AE3`）。已同步 GitHub Release、官网下载区与 `studio.zero-ai.cloud/openflash` 更新中心。
+- **本轮验证**：Inno Setup 静默安装/启动/卸载通过；安装版 EXE `/api/health` 返回 `9.1.2-r6`，`/api/update/check` 成功并自动安装内容包；APK `testDebugUnitTest` + `assembleDebug` 通过、`aapt2` 确认 `versionCode=19 / versionName=4.4.0`；更新中心管理员/更新者权限、公告/内容包/Core 上传发布、内容包与 Core 签名校验、GitHub main 自动同步、公网下载 SHA 校验均通过；低功率/HSS 实机验证边界不变。
 
 ### v9.1.2-r5（2026-12-20 · PR #52/#56 全卡口主控、All-Shoot 群拍与 HSS / Direct EV 修复 + EXE/APK 重建）
 

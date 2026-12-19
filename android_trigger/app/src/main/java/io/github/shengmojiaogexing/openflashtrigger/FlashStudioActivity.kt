@@ -199,6 +199,7 @@ class FlashStudioActivity : AppCompatActivity() {
 
         presets = FirmwarePatcher.loadPresets(this).toMutableList()
         buildRootUi()
+        UpdateManager.ensureChecked(this)
 
         val (lastKey, lastAr) = FirmwarePatcher.loadLastKeys(this)
         etKey16.setText(lastKey)

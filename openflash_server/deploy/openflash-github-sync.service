@@ -1,0 +1,14 @@
+[Unit]
+Description=OpenFlash GitHub content sync (pull main -> validate -> sign -> publish)
+After=network-online.target openflash-update.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/zero-studio/apps/openflash-update
+Environment=OPENFLASH_DATA_ROOT=/opt/zero-studio/shared/openflash
+Environment=OPENFLASH_ENV_FILE=/opt/zero-studio/.env
+Environment=OPENFLASH_PUBLIC_BASE=https://studio.zero-ai.cloud/openflash
+Environment=PYTHONUTF8=1
+ExecStart=/opt/zero-studio/.venv/bin/python github_sync.py --once
+TimeoutStartSec=300

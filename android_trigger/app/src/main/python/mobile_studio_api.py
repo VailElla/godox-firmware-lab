@@ -17,6 +17,10 @@ for _p in (str(_HERE), str(_KP_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import openflash_update  # noqa: E402
+
+openflash_update.activate_content()
+
 import antireplay  # noqa: E402
 import common  # noqa: E402
 import container as g3_container  # noqa: E402
@@ -218,3 +222,64 @@ def generate_firmware(
         "warning": warning,
         "log_lines": list(patch_log) if isinstance(patch_log, (list, tuple)) else [],
     }
+
+
+# --------------------------------------------------------------------------- #
+# OpenFlash Update Center（Android 启动公告 / 内容包 / APK 自更新）
+# --------------------------------------------------------------------------- #
+def _update_module():
+    import openflash_update
+    return openflash_update
+
+
+def update_bootstrap_json(data_dir: str = "") -> str:
+    """Kotlin Application 启动时调用：设定数据目录并启用已安装内容包。"""
+    try:
+        u = _update_module()
+        if data_dir:
+            u.set_data_dir(data_dir)
+        u.activate_content()
+        return json.dumps({"ok": True, "content_version": u.active_content_version(), "core_version": u.CORE_VERSION_ANDROID}, ensure_ascii=False)
+    except Exception as exc:
+        return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
+
+
+def update_check_json(data_dir: str, core_version: str, channel: str = "stable") -> str:
+    """检查更新：自动下载/验签/安装内容包；返回公告、内容包结果与 APK 更新信息。"""
+    try:
+        u = _update_module()
+        if data_dir:
+            u.set_data_dir(data_dir)
+        res = u.check_updates("android", core_version or u.CORE_VERSION_ANDROID, channel=channel)
+        out: dict[str, Any] = {
+            "ok": bool(res.get("ok")),
+            "core_version": core_version or u.CORE_VERSION_ANDROID,
+            "current_content": res.get("current_content", ""),
+            "announcements": res.get("announcements", []),
+        }
+        if not res.get("ok"):
+            out["error"] = res.get("error", "检查更新失败")
+            return json.dumps(out, ensure_ascii=False)
+        out["content_update"] = res.get("content_update")
+        out["core_update"] = res.get("core_update")
+        if res.get("content_update"):
+            try:
+                out["content_install"] = u.install_content_pack(res["manifest"], "android", core_version or u.CORE_VERSION_ANDROID)
+            except Exception as exc:
+                out["content_install_error"] = str(exc)
+        return json.dumps(out, ensure_ascii=False)
+    except Exception as exc:
+        return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
+
+
+def update_download_core_json(data_dir: str, core_version: str, channel: str = "stable") -> str:
+    """下载 Android APK 更新包（校验 SHA-256 + Core 清单签名），返回本地路径。"""
+    try:
+        u = _update_module()
+        if data_dir:
+            u.set_data_dir(data_dir)
+        out = u.download_core_update("android", core_version or u.CORE_VERSION_ANDROID, channel=channel)
+        out["ok"] = True
+        return json.dumps(out, ensure_ascii=False)
+    except Exception as exc:
+        return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)

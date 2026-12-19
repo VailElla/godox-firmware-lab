@@ -1,4 +1,4 @@
-# OpenFlash 全能工作站（Android · v4.3.3）
+# OpenFlash 全能工作站（Android · v4.4.0）
 
 纯原生 Kotlin Android 旗舰一体化应用（无 WebView / H5 依赖），完整整合 **125 款神牛设备定制固件生成 + G1/G2/G3 USB-C OTG 防变砖直刷 + 手机引闪拍摄悬浮窗 + 五品牌 BLE 常亮灯协同 + 16 步灯光编程 + AI 修图**：
 

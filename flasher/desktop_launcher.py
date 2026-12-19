@@ -50,6 +50,14 @@ def _choose_data_dir() -> str:
             return mac_dir
 
         # Windows / Linux：如果 exe 放在仓库根目录或 dist/ 下，优先复用旁边的 devices/
+        if os.path.isfile(os.path.join(exe_dir, "installed.flag")):
+            # Inno Setup 安装版：程序目录只读/可升级替换，用户数据与内容包统一放 LOCALAPPDATA
+            appdata = os.path.join(
+                os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
+                "OpenFlashStudio",
+            )
+            os.makedirs(appdata, exist_ok=True)
+            return appdata
         for cand in (exe_dir, os.path.dirname(exe_dir)):
             if os.path.isdir(os.path.join(cand, "devices")) and os.access(cand, os.W_OK):
                 return cand
@@ -141,6 +149,13 @@ def main(argv: list[str] | None = None) -> int:
     for p in (bundle_root, os.path.join(bundle_root, "keypatch"), os.path.join(bundle_root, "studio")):
         if p not in sys.path:
             sys.path.insert(0, p)
+
+    # 启用已安装的固件内容包（必须在导入 keypatch / server 之前）
+    try:
+        import openflash_update as _ofs_updater
+        _ofs_updater.activate_content()
+    except Exception:  # noqa: BLE001
+        pass
 
     # 支持命令行直调模式（OpenFlashStudio.exe --cli scan / flash ...）
     if args and args[0] == "--cli":

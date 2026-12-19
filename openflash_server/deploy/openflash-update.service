@@ -1,0 +1,18 @@
+[Unit]
+Description=OpenFlash Update Center (manifest / content packs / announcements)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/zero-studio/apps/openflash-update
+Environment=OPENFLASH_DATA_ROOT=/opt/zero-studio/shared/openflash
+Environment=OPENFLASH_ENV_FILE=/opt/zero-studio/.env
+Environment=OPENFLASH_PUBLIC_BASE=https://studio.zero-ai.cloud/openflash
+Environment=OPENFLASH_COOKIE_SECURE=1
+Environment=PYTHONUTF8=1
+ExecStart=/opt/zero-studio/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 18092
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

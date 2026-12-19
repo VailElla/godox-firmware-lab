@@ -28,6 +28,8 @@ jobs:
             test -f "$f" && python -m compileall -q "$f"
           done
           python -m compileall -q flasher studio ble_bridge
+          python -m compileall -q openflash_update.py openflash_server
+          node --check studio/static/openflash-update.js
 
       - name: Device registry
         run: python keypatch/keypatch.py list

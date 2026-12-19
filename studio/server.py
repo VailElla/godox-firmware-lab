@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -48,6 +49,13 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 if KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, KEYPATCH_DIR)
+
+# 固件内容包：在导入 keypatch 之前启用已安装的内容包（优先于内置版本）
+try:
+    import openflash_update as ofs_updater  # noqa: E402
+    ofs_updater.activate_content(REPO)
+except Exception:  # noqa: BLE001
+    ofs_updater = None
 
 import antireplay  # noqa: E402  (keypatch/antireplay.py)
 import common  # noqa: E402  (keypatch/common.py)
@@ -949,6 +957,110 @@ def api_health() -> dict:
     return {"ok": True, "version": VERSION, "python": sys.version.split()[0], "devices": count}
 
 
+
+# --------------------------------------------------------------------------- #
+# 自动更新 / 更新公告（OpenFlash Update Center）
+# --------------------------------------------------------------------------- #
+_UPDATE_CACHE = {"ts": 0.0, "data": None}
+
+
+def api_update_check(force: bool = False) -> dict:
+    if ofs_updater is None:
+        return {"ok": False, "error": "更新模块不可用"}
+    now = time.time()
+    if not force and _UPDATE_CACHE["data"] is not None and now - _UPDATE_CACHE["ts"] < 20:
+        return _UPDATE_CACHE["data"]
+    res = ofs_updater.check_updates("windows", VERSION, root=REPO)
+    if res.get("ok"):
+        res = {k: v for k, v in res.items() if k != "manifest"}
+    _UPDATE_CACHE.update({"ts": now, "data": res})
+    return res
+
+
+def api_update_install_content() -> dict:
+    if ofs_updater is None:
+        raise ApiError("更新模块不可用", status=503)
+    res = ofs_updater.check_updates("windows", VERSION, root=REPO)
+    if not res.get("ok"):
+        raise ApiError("检查更新失败: %s" % res.get("error", ""), status=502)
+    cur = res.get("current_content") or ""
+    upd = res.get("content_update")
+    if not upd:
+        return {"ok": True, "updated": False, "current_content": cur}
+    try:
+        out = ofs_updater.install_content_pack(res["manifest"], "windows", VERSION, root=REPO)
+    except Exception as exc:  # noqa: BLE001
+        raise ApiError("安装内容包失败: %s" % exc, status=500)
+    _UPDATE_CACHE["data"] = None
+    return {"ok": True, "updated": bool(out.get("changed")), **out}
+
+
+def _detached_flags() -> int:
+    if sys.platform == "win32":
+        return getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    return 0
+
+
+def _exit_after(delay: float = 1.5) -> None:
+    def _go() -> None:
+        time.sleep(delay)
+        os._exit(0)
+    threading.Thread(target=_go, daemon=True).start()
+
+
+def _relaunch_after(delay: float = 3.0, args: list[str] | None = None) -> None:
+    def _go() -> None:
+        time.sleep(delay)
+        try:
+            cmd = [sys.executable] + list(args or ["--port", "0"])
+            subprocess.Popen(cmd, close_fds=True, creationflags=_detached_flags())
+        except Exception:
+            pass
+        os._exit(0)
+    threading.Thread(target=_go, daemon=True).start()
+
+
+def api_update_install_core() -> dict:
+    if ofs_updater is None:
+        raise ApiError("更新模块不可用", status=503)
+    try:
+        out = ofs_updater.download_core_update("windows", VERSION, root=REPO)
+    except Exception as exc:  # noqa: BLE001
+        raise ApiError("下载 Core 更新失败: %s" % exc, status=500)
+    if not out.get("available"):
+        return {"ok": True, "updated": False}
+    path = out.get("path") or ""
+    if not getattr(sys, "frozen", False):
+        return {"ok": True, "downloaded": True, "path": path, "restart": False,
+                "note": "源码模式仅下载安装包，请手动运行安装器。"}
+    if sys.platform == "win32" and path.lower().endswith(".exe"):
+        # 由脱离当前进程的 cmd 脚本等待本应用退出后再静默安装并重启，
+        # 避免安装器与仍占用 EXE 的旧进程相互等待。
+        upd_dir = os.path.join(REPO, "openflash", "updates")
+        os.makedirs(upd_dir, exist_ok=True)
+        cmd_path = os.path.join(upd_dir, "apply-core-%d.cmd" % os.getpid())
+        CRLF = chr(13) + chr(10)
+        lines = [
+            "@echo off",
+            "timeout /t 2 /nobreak >nul",
+            '"%s" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS' % path,
+            'start "" "%s"' % sys.executable,
+        ]
+        with open(cmd_path, "w", encoding="ascii", errors="replace", newline="") as fh:
+            fh.write(CRLF.join(lines) + CRLF)
+        subprocess.Popen(["cmd.exe", "/c", cmd_path], close_fds=True, creationflags=_detached_flags())
+        _exit_after(1.5)
+        return {"ok": True, "started": True, "version": out.get("version"), "path": path}
+    return {"ok": True, "downloaded": True, "path": path, "restart": False}
+
+
+def api_update_restart() -> dict:
+    if not getattr(sys, "frozen", False):
+        return {"ok": False, "error": "源码模式请手动重启服务；安装版支持一键重启。"}
+    _relaunch_after(0.5, ["--port", "0"])
+    return {"ok": True, "restarting": True}
+
+
 # --------------------------------------------------------------------------- #
 # HTTP 安全防线（防 DNS Rebinding 窃取密钥 + 防恶意网页跨站 CSRF 静默刷机）
 # --------------------------------------------------------------------------- #
@@ -1738,6 +1850,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._send_json(api_health())
             return
+        if path == "/api/update/check":
+            self._send_json(api_update_check((query.get("force") or ["0"])[0] in ("1", "true", "True")))
+            return
         if path == "/api/app/ping":
             self.server.touch_client_ping()  # type: ignore[attr-defined]
             self._send_json({"ok": True})
@@ -1894,6 +2009,18 @@ class Handler(BaseHTTPRequestHandler):
             self._dispatch_flasher("POST", path, query)
             return
 
+        if path == "/api/update/install-content":
+            self._read_body()
+            self._send_json(api_update_install_content())
+            return
+        if path == "/api/update/install-core":
+            self._read_body()
+            self._send_json(api_update_install_core())
+            return
+        if path == "/api/update/restart":
+            self._read_body()
+            self._send_json(api_update_restart())
+            return
         if path == "/api/app/bye":
             self._read_body()
             self.server.mark_client_bye()  # type: ignore[attr-defined]

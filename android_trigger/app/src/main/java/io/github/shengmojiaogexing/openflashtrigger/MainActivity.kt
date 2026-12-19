@@ -62,6 +62,7 @@ class MainActivity : AppCompatActivity() {
         window.navigationBarColor = Color.parseColor(CyberUi.BG)
         LightSynergyEngine.init(applicationContext)
         buildUi()
+        UpdateManager.ensureChecked(this)
         TriggerHub.addListener(statusListener)
         LightSynergyEngine.addListener(lightStateListener)
         BleLightManager.addListener(lightStateListener)

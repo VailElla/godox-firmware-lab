@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenFlash 更新中心 · ZERO STUDIO</title>
+<style>
+:root{--bg:#0b0f14;--panel:#111821;--panel2:#0e151d;--line:rgba(255,255,255,.08);--text:#e8eef5;--sub:#8b92a5;--teal:#6fa8a5;--teal2:#84c5c1;--gold:#c4c698;--red:#f87171;--green:#34d399}
+*{box-sizing:border-box}body{margin:0;font-family:ui-sans-serif,system-ui,"Segoe UI","Microsoft YaHei",sans-serif;background:radial-gradient(1200px 600px at 80% -10%,rgba(111,168,165,.14),transparent),var(--bg);color:var(--text);min-height:100vh}
+a{color:var(--teal2)}button{font:inherit;cursor:pointer}input,select,textarea{font:inherit;color:var(--text);background:#0a1017;border:1px solid var(--line);border-radius:10px;padding:9px 11px;outline:none}input:focus,textarea:focus,select:focus{border-color:var(--teal)}
+.wrap{max-width:1180px;margin:0 auto;padding:24px 18px 60px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}.brand{display:flex;align-items:center;gap:12px}.logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#1a2630,#0e151d);border:1px solid rgba(111,168,165,.45);display:grid;place-items:center;color:var(--teal2);font-weight:900}.brand h1{font-size:18px;margin:0;letter-spacing:.02em}.brand p{margin:2px 0 0;color:var(--sub);font-size:12px}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:11px;border:1px solid var(--line);color:var(--sub)}.pill.ok{color:var(--green);border-color:rgba(52,211,153,.35)}.pill.warn{color:#fbbf24;border-color:rgba(251,191,36,.35)}
+.card{background:linear-gradient(180deg,rgba(18,26,36,.96),rgba(12,18,25,.96));border:1px solid var(--line);border-radius:18px;padding:18px;margin-bottom:14px;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.grow{flex:1;min-width:180px}.muted{color:var(--sub);font-size:12px;line-height:1.7}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.stat{background:#0b121a;border:1px solid var(--line);border-radius:12px;padding:12px}.stat b{display:block;font-size:15px;margin-top:4px;word-break:break-all}.label{font-size:11px;color:var(--sub);letter-spacing:.08em;text-transform:uppercase}
+.btn{border:1px solid rgba(111,168,165,.4);background:rgba(111,168,165,.16);color:var(--teal2);padding:8px 13px;border-radius:10px;font-size:13px;font-weight:700}.btn:hover{background:rgba(111,168,165,.26)}.btn.primary{background:var(--teal);color:#0b1117;border-color:var(--teal)}.btn.primary:hover{filter:brightness(1.06)}.btn.danger{border-color:rgba(248,113,113,.35);background:rgba(248,113,113,.12);color:#fca5a5}.btn.ghost{background:transparent;border-color:var(--line);color:var(--sub)}.btn.sm{padding:5px 9px;font-size:11px;border-radius:8px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 16px}.tab{padding:8px 14px;border-radius:999px;border:1px solid var(--line);color:var(--sub);background:rgba(255,255,255,.02);font-size:13px}.tab.on{color:#0b1117;background:var(--teal2);border-color:var(--teal2);font-weight:800}
+table{width:100%;border-collapse:collapse;font-size:12px}th{text-align:left;color:var(--sub);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}td{padding:9px 10px;border-bottom:1px solid rgba(255,255,255,.045);vertical-align:top}tr:last-child td{border-bottom:0}
+.tag{display:inline-block;padding:2px 7px;border-radius:999px;font-size:10px;border:1px solid var(--line);color:var(--sub)}.tag.on{color:var(--green);border-color:rgba(52,211,153,.35)}.tag.off{color:var(--sub)}.tag.hot{color:#fbbf24;border-color:rgba(251,191,36,.35)}
+.login{max-width:430px;margin:9vh auto}.login h2{margin:0 0 6px}.field{margin:12px 0}.field label{display:block;font-size:12px;color:var(--sub);margin-bottom:6px}.field input,.field textarea,.field select{width:100%}.toast{position:fixed;right:18px;bottom:18px;max-width:460px;padding:12px 14px;border-radius:12px;background:#111b26;border:1px solid rgba(111,168,165,.45);color:var(--text);font-size:13px;box-shadow:0 12px 40px rgba(0,0,0,.45);z-index:99;display:none;white-space:pre-wrap}.toast.err{border-color:rgba(248,113,113,.55)}.toast.ok{border-color:rgba(52,211,153,.55)}
+pre{white-space:pre-wrap;word-break:break-word;background:#0a1017;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:11px;max-height:220px;overflow:auto;color:#b9c4d0}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:820px){.split{grid-template-columns:1fr}}.hidden{display:none!important}
+.ann{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.05)}.ann:last-child{border-bottom:0}.ann b{font-size:13px}.ann .meta{font-size:11px;color:var(--sub);margin-top:3px}.ann .body{font-size:12px;color:#c4cdd8;white-space:pre-wrap;margin-top:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brand"><div class="logo">OF</div><div><h1>OpenFlash 更新中心</h1><p>ZERO STUDIO · 固件内容包 / Core 版本 / 公告 / GitHub 同步</p></div></div>
+    <div class="row"><span id="who" class="pill"></span><a class="btn ghost sm" href="/">返回中控台</a><button id="logoutBtn" class="btn ghost sm hidden" onclick="logout()">退出登录</button></div>
+  </div>
+
+  <div id="loginView" class="card login hidden">
+    <h2>登录更新中心</h2>
+    <p class="muted">管理员使用控制台 ADMIN_USER / ADMIN_PASSWORD；更新者使用管理员分配的账号。</p>
+    <div class="field"><label>用户名</label><input id="loginUser" autocomplete="username"></div>
+    <div class="field"><label>密码</label><input id="loginPass" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')login()"></div>
+    <button class="btn primary" onclick="login()">登录</button>
+    <div id="loginMsg" class="muted" style="margin-top:10px"></div>
+  </div>
+
+  <div id="appView" class="hidden">
+    <div class="tabs" id="tabs">
+      <button class="tab on" data-tab="overview" onclick="showTab('overview')">概览</button>
+      <button class="tab" data-tab="ann" onclick="showTab('ann')">更新公告</button>
+      <button class="tab" data-tab="content" onclick="showTab('content')">固件内容包</button>
+      <button class="tab adminOnly" data-tab="core" onclick="showTab('core')">Core 安装包</button>
+      <button class="tab adminOnly" data-tab="users" onclick="showTab('users')">更新者账号</button>
+      <button class="tab" data-tab="sync" onclick="showTab('sync')">GitHub 同步</button>
+      <button class="tab" data-tab="audit" onclick="showTab('audit')">审计日志</button>
+    </div>
+
+    <section id="tab-overview">
+      <div class="card"><div class="grid" id="statGrid"></div></div>
+      <div class="card"><div class="row" style="justify-content:space-between"><b>当前状态</b><button class="btn sm" onclick="refresh()">刷新</button></div><div id="overviewNote" class="muted" style="margin-top:10px"></div></div>
+    </section>
+
+    <section id="tab-ann" class="hidden">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px"><b>发布更新公告</b><span class="muted">管理员与更新者均可发布</span></div>
+        <div class="split">
+          <div>
+            <div class="field"><label>标题</label><input id="annTitle" maxlength="160" placeholder="例如：X3 Pro HSS 修复与群拍使用说明"></div>
+            <div class="field"><label>正文（纯文本，支持换行）</label><textarea id="annBody" rows="7" placeholder="公告内容..."></textarea></div>
+            <div class="row">
+              <div class="field grow"><label>级别</label><select id="annSeverity"><option value="info">普通</option><option value="important">重要</option><option value="critical">紧急</option></select></div>
+              <div class="field grow"><label>平台</label><select id="annPlatform"><option value="">全部</option><option value="windows">Windows</option><option value="android">Android</option></select></div>
+            </div>
+            <div class="row">
+              <label class="row" style="gap:6px"><input type="checkbox" id="annPinned"> 置顶</label>
+              <label class="row" style="gap:6px"><input type="checkbox" id="annPublished" checked> 立即发布</label>
+              <button class="btn primary" onclick="saveAnn()">保存公告</button>
+              <button class="btn ghost" onclick="resetAnnForm()">清空</button>
+            </div>
+            <input type="hidden" id="annId">
+          </div>
+          <div><div class="muted" style="margin-bottom:6px">已有公告</div><div id="annList"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-content" class="hidden">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px"><b>上传固件内容包</b><span class="muted">zip 内含 keypatch/（devices、families 与运行模块）；上传后服务端验签、校验、保存</span></div>
+        <div class="row">
+          <input type="file" id="contentFile" accept=".zip" class="grow">
+          <input id="contentVersion" placeholder="版本（留空自动生成）" style="width:170px">
+          <input id="contentNotes" placeholder="更新说明" class="grow">
+        </div>
+        <div class="row" style="margin-top:10px"><label class="row" style="gap:6px"><input type="checkbox" id="contentPublish" checked> 上传后立即发布</label><button class="btn primary" onclick="uploadContent()">上传并保存</button><span id="contentUploadMsg" class="muted"></span></div>
+        <p class="muted">当前线上内容包：<b id="curContent">-</b>；GitHub 自动同步也会生成内容包（版本形如 2026.12.20-abcdef1）。</p>
+      </div>
+      <div class="card"><b>内容包版本</b><div style="overflow:auto;margin-top:8px"><table><thead><tr><th>版本</th><th>状态</th><th>大小</th><th>提交</th><th>发布时间</th><th>操作</th></tr></thead><tbody id="contentRows"></tbody></table></div></div>
+    </section>
+
+    <section id="tab-core" class="hidden">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px"><b>发布 Core 安装包（仅管理员）</b><span class="muted">Windows 安装器 / Android APK；发布后客户端可自更新</span></div>
+        <div class="row">
+          <select id="corePlatform"><option value="windows">Windows 安装器</option><option value="android">Android APK</option></select>
+          <input id="coreVersion" placeholder="版本，如 9.1.2-r7 / 4.4.1" style="width:170px">
+          <input id="coreCode" placeholder="versionCode（Android）" style="width:160px" value="0">
+          <input id="coreNotes" placeholder="更新说明" class="grow">
+        </div>
+        <div class="row" style="margin-top:10px"><input type="file" id="coreFile" class="grow"><button class="btn primary" onclick="uploadCore()">上传并发布</button><span id="coreMsg" class="muted"></span></div>
+      </div>
+      <div class="card"><b>Core 版本</b><div id="coreLists" style="margin-top:8px"></div></div>
+    </section>
+
+    <section id="tab-users" class="hidden">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px"><b>更新者账号（仅管理员）</b><span class="muted">更新者可直接发布公告与固件内容包；不能管理账号/Core/回滚</span></div>
+        <div class="row"><input id="uName" placeholder="用户名（3-32位）"><input id="uPass" type="password" placeholder="初始密码（≥8位）"><input id="uDisplay" placeholder="显示名称" class="grow"><button class="btn primary" onclick="createUser()">创建更新者</button></div>
+        <div style="overflow:auto;margin-top:10px"><table><thead><tr><th>用户名</th><th>显示名</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody id="userRows"></tbody></table></div>
+      </div>
+    </section>
+
+    <section id="tab-sync" class="hidden">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px"><b>GitHub 自动同步</b><span class="muted">服务器每 10 分钟拉取 main；CI 通过且本地校验通过后自动发布内容包并生成公告</span></div>
+        <div class="grid" id="syncGrid"></div>
+        <div class="row" style="margin-top:10px"><button class="btn primary" onclick="runSync()">立即同步 GitHub</button><span id="syncMsg" class="muted"></span></div>
+        <div id="syncOut" class="muted" style="margin-top:10px"></div>
+      </div>
+    </section>
+
+    <section id="tab-audit" class="hidden">
+      <div class="card"><b>最近操作</b><div style="overflow:auto;margin-top:8px"><table><thead><tr><th>时间</th><th>操作者</th><th>角色</th><th>动作</th><th>详情</th></tr></thead><tbody id="auditRows"></tbody></table></div></div>
+    </section>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+<script>
+let STATE=null, USER=null;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(msg,kind='ok'){const t=$('toast');t.textContent=msg;t.className='toast '+kind;t.style.display='block';clearTimeout(toast._t);toast._t=setTimeout(()=>t.style.display='none',5000);}
+async function api(path,opts={}){const r=await fetch('/openflash'+path,{credentials:'same-origin',...opts});let d={};try{d=await r.json()}catch(e){}if(r.status===401){showLogin();throw new Error(d.detail||'请先登录')}if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));return d;}
+function showLogin(){$('loginView').classList.remove('hidden');$('appView').classList.add('hidden');$('who').textContent='未登录';$('logoutBtn').classList.add('hidden');}
+function showApp(u){USER=u;$('loginView').classList.add('hidden');$('appView').classList.remove('hidden');$('who').textContent=(u.display_name||u.username)+' · '+(u.role==='admin'?'管理员':'更新者');$('who').className='pill ok';$('logoutBtn').classList.remove('hidden');document.querySelectorAll('.adminOnly').forEach(el=>el.classList.toggle('hidden',u.role!=='admin'));}
+async function login(){try{const r=await api('/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:$('loginUser').value.trim(),password:$('loginPass').value})});showApp(r.user);await refresh();}catch(e){$('loginMsg').textContent=e.message;}}
+async function logout(){try{await api('/api/admin/logout',{method:'POST'})}catch(e){}USER=null;showLogin();}
+function showTab(name){document.querySelectorAll('#tabs .tab').forEach(b=>b.classList.toggle('on',b.dataset.tab===name));document.querySelectorAll('#appView section').forEach(s=>s.classList.toggle('hidden',s.id!=='tab-'+name));}
+async function refresh(){try{const d=await api('/api/admin/overview');STATE=d;if(!USER&&d.user)showApp(d.user);renderOverview();renderAnn();renderContent();renderCore();renderUsers();renderSync();renderAudit();if(!d.user)showLogin();}catch(e){if(!/登录/.test(e.message))toast(e.message,'err');}}
+function renderOverview(){const d=STATE;const cur=d.content.find(c=>c.current);const cc={windows:(d.core.windows||[]).find(c=>c.current),android:(d.core.android||[]).find(c=>c.current)};const s=d.sync||{};const g=(label,val)=>`<div class="stat"><div class="label">${esc(label)}</div><b>${esc(val||'-')}</b></div>`;$('statGrid').innerHTML=g('当前内容包',cur?cur.version:'未发布')+g('Windows Core',cc.windows?cc.windows.version:'未发布')+g('Android Core',cc.android?cc.android.version+' / '+cc.android.version_code:'未发布')+g('更新者账号',(d.users||[]).length)+g('最近同步',s.github_last_sync_at||'从未')+g('同步结果',s.github_last_result||'-')+g('最新提交',(s.github_last_sha||'-').slice(0,10))+g('内容最低 Core',Object.entries(d.limits.min_core).map(([k,v])=>k+' '+v).join(' / '));$('overviewNote').textContent=(s.github_last_error?('最近错误：'+s.github_last_error):'运行正常；客户端将在启动时检查 manifest、自动安装内容包并显示公告。');}
+function renderAnn(){const rows=(STATE.announcements||[]);$('annList').innerHTML=rows.length?rows.map(a=>`<div class="ann"><div><b>${esc(a.title)}</b> <span class="tag ${a.published?'on':'off'}">${a.published?'已发布':'草稿'}</span> ${a.pinned?'<span class="tag hot">置顶</span>':''} <span class="tag">${esc(a.severity)}</span><div class="meta">#${a.id} · ${esc(a.created_by||'-')} · ${esc(a.updated_at||'')}</div><div class="body">${esc((a.body||'').slice(0,300))}</div><div class="row" style="margin-top:6px"><button class="btn sm" onclick="editAnn(${a.id})">编辑</button><button class="btn sm danger" onclick="delAnn(${a.id})">删除</button></div></div></div>`).join(''):'<div class="muted">暂无公告</div>';}
+function resetAnnForm(){$('annId').value='';$('annTitle').value='';$('annBody').value='';$('annSeverity').value='info';$('annPlatform').value='';$('annPinned').checked=false;$('annPublished').checked=true;}
+function editAnn(id){const a=(STATE.announcements||[]).find(x=>x.id===id);if(!a)return;$('annId').value=a.id;$('annTitle').value=a.title||'';$('annBody').value=a.body||'';$('annSeverity').value=a.severity||'info';$('annPlatform').value=a.platform||'';$('annPinned').checked=!!a.pinned;$('annPublished').checked=!!a.published;showTab('ann');window.scrollTo(0,0);}
+async function saveAnn(){try{const id=$('annId').value;const body={title:$('annTitle').value,body:$('annBody').value,severity:$('annSeverity').value,platform:$('annPlatform').value,pinned:$('annPinned').checked,published:$('annPublished').checked};if(id)await api('/api/admin/announcements/'+id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});else await api('/api/admin/announcements',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});toast('公告已保存');resetAnnForm();await refresh();}catch(e){toast(e.message,'err');}}
+async function delAnn(id){if(!confirm('删除这条公告？'))return;try{await api('/api/admin/announcements/'+id,{method:'DELETE'});toast('已删除');await refresh();}catch(e){toast(e.message,'err');}}
+function renderContent(){const cur=(STATE.content||[]).find(c=>c.current);$('curContent').textContent=cur?cur.version:'未发布';$('contentRows').innerHTML=(STATE.content||[]).map(c=>`<tr><td><b>${esc(c.version)}</b> ${c.current?'<span class="tag on">当前</span>':''}</td><td>${esc(c.status)}</td><td>${(c.size/1048576).toFixed(2)} MB</td><td>${esc((c.commit_sha||'-').slice(0,10))}</td><td>${esc(c.published_at||'')}</td><td><button class="btn sm" onclick="publishContent('${esc(c.version)}')">设为当前</button> ${USER&&USER.role==='admin'?`<button class="btn sm" onclick="rollbackContent('${esc(c.version)}')">回滚到此</button>`:''}</td></tr>`).join('')||'<tr><td colspan="6" class="muted">暂无内容包；可等待 GitHub 自动同步或手动上传</td></tr>';}
+async function uploadContent(){const f=$('contentFile').files[0];if(!f)return toast('请选择 zip 文件','err');$('contentUploadMsg').textContent='上传并校验中...';try{const buf=await f.arrayBuffer();const qs=new URLSearchParams({version:$('contentVersion').value.trim(),notes:$('contentNotes').value.trim(),publish:$('contentPublish').checked?'1':'0'});const r=await api('/api/admin/content/upload?'+qs.toString(),{method:'POST',headers:{'Content-Type':'application/zip'},body:buf});$('contentUploadMsg').textContent='已保存：'+r.pack.version;toast('内容包已保存'+(r.published?'并发布':''));await refresh();}catch(e){$('contentUploadMsg').textContent='';toast(e.message,'err');}}
+async function publishContent(v){if(!confirm('把 '+v+' 设为线上当前内容包？'))return;try{await api('/api/admin/content/'+encodeURIComponent(v)+'/publish',{method:'POST'});toast('已发布 '+v);await refresh();}catch(e){toast(e.message,'err');}}
+async function rollbackContent(v){if(!confirm('回滚内容包到 '+v+'？'))return;try{await api('/api/admin/content/'+encodeURIComponent(v)+'/rollback',{method:'POST'});toast('已回滚到 '+v);await refresh();}catch(e){toast(e.message,'err');}}
+function renderCore(){const d=STATE.core||{};const block=(p,label)=>{const rows=d[p]||[];return `<div style="margin-bottom:12px"><b>${label}</b><table style="margin-top:6px"><thead><tr><th>版本</th><th>versionCode</th><th>文件</th><th>大小</th><th>发布时间</th><th>操作</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.version)} ${r.current?'<span class="tag on">当前</span>':''}</td><td>${esc(r.version_code)}</td><td>${esc(r.filename)}</td><td>${(r.size/1048576).toFixed(2)} MB</td><td>${esc(r.published_at)}</td><td>${USER&&USER.role==='admin'?`<button class="btn sm" onclick="rollbackCore('${p}','${esc(r.version)}')">回滚到此</button>`:''}</td></tr>`).join('')||'<tr><td colspan="6" class="muted">暂无</td></tr>'}</tbody></table></div>`;};$('coreLists').innerHTML=block('windows','Windows 安装器')+block('android','Android APK');}
+async function uploadCore(){const f=$('coreFile').files[0];if(!f)return toast('请选择文件','err');const p=$('corePlatform').value,v=$('coreVersion').value.trim();if(!v)return toast('请填写版本','err');$('coreMsg').textContent='上传中...';try{const buf=await f.arrayBuffer();const qs=new URLSearchParams({platform:p,version:v,version_code:$('coreCode').value||'0',notes:$('coreNotes').value.trim(),filename:f.name});const r=await api('/api/admin/core/upload?'+qs.toString(),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:buf});$('coreMsg').textContent='已发布 '+p+' '+v;toast('Core 已上传并发布');await refresh();}catch(e){$('coreMsg').textContent='';toast(e.message,'err');}}
+async function rollbackCore(p,v){if(!confirm('回滚 '+p+' 到 '+v+'？'))return;try{await api('/api/admin/core/'+p+'/'+encodeURIComponent(v)+'/rollback',{method:'POST'});toast('已回滚');await refresh();}catch(e){toast(e.message,'err');}}
+function renderUsers(){if(!USER||USER.role!=='admin')return;$('userRows').innerHTML=(STATE.users||[]).map(u=>`<tr><td>${esc(u.username)}</td><td>${esc(u.display_name||'-')}</td><td>更新者</td><td>${u.disabled?'<span class="tag hot">已停用</span>':'<span class="tag on">正常</span>'}</td><td>${esc(u.created_at)}</td><td><button class="btn sm" onclick="resetUserPwd(${u.id})">重置密码</button> <button class="btn sm" onclick="toggleUser(${u.id},${u.disabled?0:1})">${u.disabled?'启用':'停用'}</button> <button class="btn sm danger" onclick="delUser(${u.id})">删除</button></td></tr>`).join('')||'<tr><td colspan="6" class="muted">暂无更新者账号</td></tr>';}
+async function createUser(){try{await api('/api/admin/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:$('uName').value.trim(),password:$('uPass').value,display_name:$('uDisplay').value.trim()})});toast('更新者已创建');$('uName').value='';$('uPass').value='';$('uDisplay').value='';await refresh();}catch(e){toast(e.message,'err');}}
+async function resetUserPwd(id){const p=prompt('新密码（至少 8 位）：');if(!p)return;try{await api('/api/admin/users/'+id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:p})});toast('密码已重置');}catch(e){toast(e.message,'err');}}
+async function toggleUser(id,d){try{await api('/api/admin/users/'+id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({disabled:d})});toast('已更新');await refresh();}catch(e){toast(e.message,'err');}}
+async function delUser(id){if(!confirm('删除该更新者账号？'))return;try{await api('/api/admin/users/'+id,{method:'DELETE'});toast('已删除');await refresh();}catch(e){toast(e.message,'err');}}
+function renderSync(){const s=STATE.sync||{};$('syncGrid').innerHTML=`<div class="stat"><div class="label">最近同步</div><b>${esc(s.github_last_sync_at||'从未')}</b></div><div class="stat"><div class="label">结果</div><b>${esc(s.github_last_result||'-')}</b></div><div class="stat"><div class="label">最近提交</div><b>${esc(s.github_last_sha||'-')}</b></div><div class="stat"><div class="label">发布内容包</div><b>${esc(s.github_last_version||'-')}</b></div>`;$('syncOut').textContent=s.github_last_error?('错误：'+s.github_last_error):'';}
+async function runSync(){const b=$('syncMsg');b.textContent='同步中（拉取/校验/签名/发布）...';try{const r=await api('/api/admin/sync/run',{method:'POST'});b.textContent='完成：'+(r.result.status||r.returncode);toast('同步完成：'+(r.result.status||''));$('syncOut').textContent=JSON.stringify(r.result,null,2);await refresh();}catch(e){b.textContent='';toast(e.message,'err');}}
+function renderAudit(){const rows=STATE.audit||[];$('auditRows').innerHTML=rows.map(a=>`<tr><td>${esc(a.ts)}</td><td>${esc(a.actor)}</td><td>${esc(a.role)}</td><td>${esc(a.action)}</td><td>${esc(a.detail)}</td></tr>`).join('')||'<tr><td colspan="5" class="muted">暂无记录</td></tr>';}
+document.addEventListener('DOMContentLoaded',async()=>{try{const m=await api('/api/admin/me');showApp(m.user);await refresh();}catch(e){showLogin();}});
+</script>
+</body>
+</html>
