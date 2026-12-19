@@ -3,7 +3,7 @@
 
 固件格式
 --------
-* 原厂文件：``devices/ad200_v1/firmware/AD200 V2.6.dfu``（40,921 B，ST DfuSe v1.1a 容器，
+* 原版文件：``devices/ad200_v1/firmware/AD200 V2.6.dfu``（40,921 B，ST DfuSe v1.1a 容器，
   裸 Cortex-M0 payload 40,612 B，加载基址 ``0x08003000``）。
 * 输出保持 ST DfuSe v1.1a 容器格式与总长度并重算 USB DFU CRC32，可直接用官方 Godox G2 刷入。
 
@@ -11,16 +11,16 @@
 --------
 1. **独立新增 C.Fn F8 (KEY) 三态密钥/抗重放开关**（``settings[7] = RAM 0x20000333``，持久化至
    ``EEPROM[0x27]``）：
-   * 100% 恢复原厂 ``F6 (t.1)`` 闪光时长显示功能（不再劫持/屏蔽任何原厂菜单项）；
+   * 100% 恢复原版 ``F6 (t.1)`` 闪光时长显示功能（不再劫持/屏蔽任何原版菜单项）；
    * C.Fn 菜单项数由 7 项 (``F1..F7``) 扩展至 8 项 (``F1..F8``)，``F8`` 显示 ``OFF / On / Ar``（抗重放）；
-   * ``F8 = OFF (0)`` -> 原厂 ``50024 // (ID + 1)``；``On (1)`` -> ``KEY ^ (ID & 0x7F)``；
+   * ``F8 = OFF (0)`` -> 原版 ``50024 // (ID + 1)``；``On (1)`` -> ``KEY ^ (ID & 0x7F)``；
      ``Ar (2)`` -> 启用 CC2500 SPECK-64/128 抗重放（``WHITE_DATA=1`` + 8B 前导 + ``PKTLEN=12`` +
      密钥频偏 + 12B 滚动码验签 + ``W=4096`` + KeeLoq 双帧重同步 + 4 槽 ``TX_ID`` + 封堵 0x1A/PKTLEN=1）；
    * ``F7 (ID 0..99)`` 与 ``F8 (KEY)`` 改值均即时刷新同步字与抗重放 PHY。
-2. **机内固件版本号显示 ``U 9.1``**（原厂 2 位段码版本屏 ``U 2.6`` -> ``U 9.1``）。
+2. **机内固件版本号显示 ``U 9.1``**（原版 2 位段码版本屏 ``U 2.6`` -> ``U 9.1``）。
 3. **16 组无线扩展（``A..F, 0..9``，兼容 AD200 Pro II / X3 协议）**：
    * ``GR`` 键循环 ``A..F, 0..9``（16 组），独立持久化至 ``EEPROM[0x2C]``；
-   * 原厂 10 段字母数字组别位 (``0x0800C4D4``) 完整渲染 ``A..F, 0..9``；
+   * 原版 10 段字母数字组别位 (``0x0800C4D4``) 完整渲染 ``A..F, 0..9``；
    * 2.4G ``0xA9`` 接收精确匹配 ``0..9=0x00..0x09``, ``A..F=0x0A..0x0F``, ``ALL=0x50``，
      同时安全维持内部 6 槽功率数组索引不越界。
 4. **1/1024 超低功率 + Path A 独立 1.1/1 满放压榨档（本地 + 无线接收引闪双模式）**：
@@ -43,6 +43,7 @@ if _KEYPATCH_DIR not in sys.path:
 import common  # noqa: E402
 import ext_8192  # noqa: E402
 import native_ttl_rx  # noqa: E402
+from families import hss_cm0
 from families import cm0_dfuse as fam  # noqa: E402
 
 DEVICE = {
@@ -58,20 +59,20 @@ DEVICE = {
     "container_builtin": True,
     "dfuse_builtin": True,
     "notes": (
-        "独立新增 C.Fn F8 (KEY) 三态开关(settings[7]=0x20000333, EEPROM[0x27])，100% 保留原厂 F6(t.1)："
-        "OFF(0) -> 原厂 50024/(ID+1)，On(1) -> SYNC=KEY^(ID&0x7F)，Ar(2) -> CC2500 SPECK-64/128 抗重放"
+        "独立新增 C.Fn F8 (KEY) 三态开关(settings[7]=0x20000333, EEPROM[0x27])，100% 保留原版 F6(t.1)："
+        "OFF(0) -> 原版 50024/(ID+1)，On(1) -> SYNC=KEY^(ID&0x7F)，Ar(2) -> CC2500 SPECK-64/128 抗重放"
         "(12B 滚动码+32bit MAC+白化+8B前导+密钥频偏+封堵 0x1A 盲闪)。支持全 16 组 (A..F, 0..9)、"
         "版本号 U 9.1、本地与无线接收 1/1024 + 独立 1.1/1 (含 RF 0xFE) 与 HT1621B C.Fn KEY 徽章，"
         "ST DfuSe .dfu 原位重封。"
     ),
     "usage": {
-        "on": "C.Fn 菜单新增 F8 (KEY)：OFF(0)=原厂，On(1)=密钥模式，Ar(2)=抗重放(SPECK-64/128 滚动码+防盲闪)",
-        "tip": "F6(t.1) 100% 保留原厂功能；支持 16 组(A..F, 0..9)、ID 01..99、本地与无线接收 1/1024 及 1.1/1(RF 0xFE)",
+        "on": "C.Fn 菜单新增 F8 (KEY)：OFF(0)=原版，On(1)=密钥模式，Ar(2)=抗重放(SPECK-64/128 滚动码+防盲闪)",
+        "tip": "F6(t.1) 100% 保留原版功能；支持 16 组(A..F, 0..9)、ID 01..99、本地与无线接收 1/1024 及 1.1/1(RF 0xFE)",
         "toggle": "C.Fn 菜单 F8 (KEY) 在 OFF(0) / On(1) / Ar(2, 抗重放) 间切换并即时刷新同步字与射频 PHY",
         "on_state": "On(1)：同步字 = KEY ^ (ID & 0x7F)；Ar(2)：叠加抗重放(12B SPECK 滚动码 + 白化 + 8B 前导 + 密钥频偏 + 封堵 0x1A)，面板 C.Fn 徽章点亮",
-        "off_state": "恢复原厂公式 50024/(ID+1) 及 4B/无白化/原频点；面板 C.Fn 徽章熄灭",
+        "off_state": "恢复原版公式 50024/(ID+1) 及 4B/无白化/原频点；面板 C.Fn 徽章熄灭",
         "indicator": "C.Fn F8 (KEY)=On/Ar（开启 ui_redesign 时主屏同步点亮 C.Fn 徽章）；版本屏显示 U 9.1",
-        "side_effect": "无（F6 t.1 等全部原厂 C.Fn 项 100% 保留）",
+        "side_effect": "无（F6 t.1 等全部原版 C.Fn 项 100% 保留）",
         "persistence": "是（F8 KEY/抗重放写入独立 EEPROM[0x27]，16 组写入 EEPROM[0x2C]）",
     },
     "options": [
@@ -80,7 +81,7 @@ DEVICE = {
             "id": "unlock_1024",
             "type": "bool",
             "default": True,
-            "label": "解锁 1/1024 超低功率档（2.7..0.0 清晰档位 + 原厂 T101 低脉冲，含无线接收）",
+            "label": "解锁 1/1024 超低功率档（2.7..0.0 清晰档位 + 原版 T101 低脉冲，含无线接收）",
             "description": "将本地 M/Multi 与 2.4G 无线接收最低功率从 1/128 延伸至 1/1024；1/256..1/1024 在段码屏以 2.7..0.0 清晰无乱码显示",
             "filename_tag": "1024",
         },
@@ -180,18 +181,7 @@ def _pad4(code: bytearray) -> None:
         code += fam.t_nop()
 
 
-def _ad200_orig_bytes(offset_va: int, length: int, *, allow_missing: bool = False) -> bytes:
-    import dfuse
-    root = os.environ.get("GODOX_DATA_DIR") or os.path.dirname(_KEYPATCH_DIR)
-    fw_path = os.path.join(root, DEVICE["image"])
-    if not os.path.isfile(fw_path):
-        if allow_missing:
-            return b""
-        raise FileNotFoundError(f"缺少 AD200 原厂固件: {fw_path}")
-    with open(fw_path, "rb") as f:
-        pay = dfuse.unpack_dfu(f.read())["targets"][0]["elements"][0]["data"]
-    off = offset_va - fam.BASE
-    return pay[off:off + length]
+_ad200_orig_bytes = fam.OriginalDfu(DEVICE)
 
 
 def _build_f8_disp_hook(ar_on: bool) -> bytes:
@@ -218,7 +208,7 @@ def _build_f8_disp_hook(ar_on: bool) -> bytes:
     if ar_on:
         c += fam.t_cmp_imm(0, 2)
         beq_ar = len(c); c += b"\x00\x00"
-    ldr_fn = len(c); c += b"\x00\x00"                    # ldr r1, =0x08003FE7 (原厂 On/OFF 渲染)
+    ldr_fn = len(c); c += b"\x00\x00"                    # ldr r1, =0x08003FE7 (原版 On/OFF 渲染)
     c += struct.pack("<H", 0x4708)                       # bx r1
     if ar_on:
         ar_va = a + len(c)
@@ -690,7 +680,7 @@ def _build_h22_clamp() -> bytes:
 
 
 def _build_m31_table() -> bytes:
-    """由原厂 T101 低脉冲与原厂 M_tbl[0..21] 拼接 3 组灯头 x 31 档 (186 B)。"""
+    """由原版 T101 低脉冲与原版 M_tbl[0..21] 拼接 3 组灯头 x 31 档 (186 B)。"""
     out = bytearray()
     for head in range(3):
         row = list(_LOW9_T101[head]) + list(_M22_ORIG[head])
@@ -930,7 +920,7 @@ def _ad200_extra_patches(spec: fam.ModelSpec, norm_opts: dict) -> list[tuple[int
     ar_on = bool(norm_opts.get("anti_replay", True))
     out: list[tuple[int, bytes, bytes, str]] = []
 
-    # 1) 独立 C.Fn F8 (KEY) 菜单扩展 (7->8 项，EEPROM[0x27]，恢复原厂 F6 t.1)
+    # 1) 独立 C.Fn F8 (KEY) 菜单扩展 (7->8 项，EEPROM[0x27]，恢复原版 F6 t.1)
     out.append((0x080042E8, b"\x06\x20", b"\x07\x20", "cfn_f8: KeyDown C.Fn 项数回绕 6->7 (新增 F8 KEY)"))
     out.append((0x08007CBC, b"\x06\x28", b"\x07\x28", "cfn_f8: KeyUp C.Fn 项数上限 6->7 (新增 F8 KEY)"))
     out.append((0x0800A372, b"\x07\x2a", b"\x08\x2a", "cfn_f8: EE_Load 循环扩展 7->8 (加载 settings[7] <- EEPROM[0x27])"))
@@ -1102,7 +1092,7 @@ def _ad200_extra_patches(spec: fam.ModelSpec, norm_opts: dict) -> list[tuple[int
         out.append((0x08007D14, _ad200_orig_bytes(0x08007D14, 158), ku_blob,
                     "key: KeyUp 步进 + M 1.1 Scale hook (..->9.7->1/1%s)" % ("->1.1" if od_on else "")))
 
-    # 8) unlock_512 / unlock_1024: M31 表 + Multi 步进 + 钳位点 + 8 处灯头表指针与 8 处 HSS 钳位
+    # 8) unlock_512 / unlock_1024: M31 表 + Multi 步进 + 钳位点 + 8 处灯头表指针与 7 路 HSS 和热累计保护
     if u512:
         tramp = (
             fam.t_ldr_lit(2, _HELPER56_VA, _HELPER56_VA + 4)
@@ -1147,10 +1137,10 @@ def _ad200_extra_patches(spec: fam.ModelSpec, norm_opts: dict) -> list[tuple[int
             out.append((h1_a, h1_o, h1_n, "%s: 头1偏移 #0x2C -> #0x3E @0x%08X" % (tier_tag, h1_a)))
             out.append((h2_a, h2_o, h2_n, "%s: 头2偏移 #0x18 -> #0x3C @0x%08X" % (tier_tag, h2_a)))
 
-        for bl_a in (0x08003C7A, 0x0800545E, 0x080079C0, 0x08008402,
-                     0x080095D0, 0x08009936, 0x08009C52, 0x0800ADAE):
-            out.append((bl_a, fam.t_bl(bl_a, _HELPER56_VA), fam.t_bl(bl_a, _CAVE_H22_VA),
-                        "%s: HSS/频闪限制调用钳位兼容 helper @0x%08X" % (tier_tag, bl_a)))
+        out.extend(hss_cm0.first_gen(_ad200_orig_bytes, _CAVE_H22_VA))
+        thermal = 0x080079C0
+        out.append((thermal, fam.t_bl(thermal, _HELPER56_VA), fam.t_bl(thermal, _CAVE_H22_VA),
+                    "Thermal accounting stays on the 22-entry table"))
 
     return out
 
@@ -1166,14 +1156,14 @@ def _ad200_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: bytes
     ar_on = bool(norm_opts.get("anti_replay", True))
     results: list[tuple[bool, str]] = []
 
-    # 0) 静态安全自证：vec[18] 与 .data 初始区 100% 未被篡改，F6(t.1) 读者已恢复原厂
+    # 0) 静态安全自证：vec[18] 与 .data 初始区 100% 未被篡改，F6(t.1) 读者已恢复原版
     vec18 = struct.unpack_from("<I", patched_pay, 18 * 4)[0]
     data_orig = orig_pay[0x0800CDA0 - fam.BASE:0x0800CEA4 - fam.BASE]
     data_pat = patched_pay[0x0800CDA0 - fam.BASE:0x0800CEA4 - fam.BASE]
     f6_insn = patched_pay[0x0800490C - fam.BASE:0x0800490E - fam.BASE]
     results.append((
         vec18 == 0x0800A0ED and data_pat == data_orig and f6_insn == bytes.fromhex("4979"),
-        "安全完整性：vec[18]=0x%08X 完好, .data 初始区 0 改动, F6(t.1) 原厂读者 4979 已恢复" % vec18,
+        "安全完整性：vec[18]=0x%08X 完好, .data 初始区 0 改动, F6(t.1) 原版读者 4979 已恢复" % vec18,
     ))
 
     if ui_on:
@@ -1261,7 +1251,7 @@ def _ad200_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: bytes
     ))
 
     if ar_on:
-        # A2) 验证压缩后的 KeyDown FEC 与 EE_Load Multi/FEC 与原厂 100% 逐值等价
+        # A2) 验证压缩后的 KeyDown FEC 与 EE_Load Multi/FEC 与原版 100% 逐值等价
         fec_eq = True
         for v in list(_FEC_VALID_19) + [0x01, 0x55, 0xFF]:
             outs = []
@@ -1397,7 +1387,7 @@ def _ad200_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: bytes
         % (cyc_ok, draw_ok, rx_grp_ok, ee_grp_ok),
     ))
 
-    # C2) 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) + 原厂 0xB9 回归 Unicorn 实证
+    # C2) 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) + 原版 0xB9 回归 Unicorn 实证
     def _rx_nttl(wire: int, key_b: int, val_b: int, *,
                  eg: int = 1, slot: int = 1, init_ttl: int = 0x77, init_brand: int = 3):
         un = new_uc()
@@ -1476,7 +1466,7 @@ def _ad200_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: bytes
     if not (u512 or od_on):
         return results
 
-    # 1) 测试 1/1 原厂脉宽(OD11=0) vs 1.1 独立脉宽(OD11=1, 三灯头) + 0x0800A71C 缩放钳位
+    # 1) 测试 1/1 原版脉宽(OD11=0) vs 1.1 独立脉宽(OD11=1, 三灯头) + 0x0800A71C 缩放钳位
     exp_oem = {0: 5000, 2: 5000, 4: 5600}
     exp_od = {0: 8000 if od_on else 5000, 2: 8000 if od_on else 5000, 4: 8600 if od_on else 5600}
     exp_lo = {0: 36, 2: 50, 4: 143} if u1024 else {0: 46, 2: 61, 4: 143}
@@ -1578,7 +1568,7 @@ def _ad200_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: bytes
         else:
             results.append((
                 ok_1_1 and b0_od == b0_oem,
-                "M_disp[%s] 原厂 1/1 段码实测：有'1/'斜杠=%s" % (w_lbl, seg_on(b0_oem, 0x16, 0)),
+                "M_disp[%s] 原版 1/1 段码实测：有'1/'斜杠=%s" % (w_lbl, seg_on(b0_oem, 0x16, 0)),
             ))
 
     # 3.5) 显式验证拨轮往返链路（本地 grp=0 与无线接收 grp=1）
@@ -1672,13 +1662,14 @@ def _ad200_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: bytes
             "KeyUp 0x%02X->0x00 全 %d 档步进=%s" % (max_mp, len(base_stops), seq_up == exp_up),
         ))
 
+        results.append(hss_cm0.verify_first_gen(patched_pay, max_mp))
         h22_vals = []
         for mp in (max_mp, 0x38, 0x35, 0x00):
             u_h = new_uc()
             u_h.reg_write(UC_ARM_REG_R0, mp)
             u_h.emu_start(_CAVE_H22_VA | 1, spec.uc_sentinel, 0, 500)
             h22_vals.append(u_h.reg_read(UC_ARM_REG_R0))
-        results.append((h22_vals == [0, 0, 1, 21], "HSS 22 档兼容 %s" % h22_vals))
+        results.append((h22_vals == [0, 0, 1, 21], "热累计 22 档兼容 %s" % h22_vals))
 
     return results
 
@@ -1756,6 +1747,7 @@ def _ensure_ar_spec() -> None:
 
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+    _ad200_orig_bytes.load(data)
     _ensure_ar_spec()
     norm = common.normalize_options(DEVICE, options)
     if norm.get("unlock_8192"):
@@ -1792,8 +1784,10 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
         eff_opts = None
     if unlock_8192:
         res8 = [(len(patched) == SPEC.dfu_size,
-                 "输出长度 %d 与原厂 %d 一致" % (len(patched), SPEC.dfu_size))]
+                 "输出长度 %d 与原版 %d 一致" % (len(patched), SPEC.dfu_size))]
+        import dfuse
         res8.extend(ext_8192.verify_ad200_v1_8192(patched))
+        res8.append(hss_cm0.verify_first_gen(dfuse.unpack_dfu(patched)["payload"], 104))
         return res8
     is_od13, patched_chk, od13_res = ext_8192.check_and_revert_ad200_v1_od13(patched)
     if is_od13:

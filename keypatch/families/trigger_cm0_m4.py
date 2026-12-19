@@ -5,17 +5,17 @@
 
 1. ``cm0_cfn``（13 台，Cortex-M0 基址 0x08003000）：
    XProII 全卡口（C/N/S/F/O/L）、XPro-P、X2T V1 全卡口（C/N/S/F/O/P）。
-   * 开关：C.Fn 菜单 ``LIGHT`` 项（``ON=2`` 开启密钥，``12sec=0 / OFF=1`` 恢复原厂公式），
+   * 开关：C.Fn 菜单 ``LIGHT`` 项（``ON=2`` 开启密钥，``12sec=0 / OFF=1`` 恢复原版公式），
      原背光读者改常数 0（背光锁定 12sec 档，零副作用）。
    * 同步字函数：原位 56 B 改写，末尾 2 B ``b.n tail_helper`` 复用紧邻前函数尾部
-     ``delay_us(20) + strobe(0x33) + delay_us(1000) + pop {r4,pc}``，100% 保留原厂射频时序。
+     ``delay_us(20) + strobe(0x33) + delay_us(1000) + pop {r4,pc}``，100% 保留原版射频时序。
    * 即时/保存生效：参数打包函数 ``pack_fn + 2``（位于 ``push {...,lr}`` 之后，不破坏调用者 LR）
      跳转到向量表保留槽 ``vec[4..10]``（0x08003010，28 B 全 0）执行 ``rf_set_sync(ID)`` 后回原函数继续。
 
 2. ``cm4_cfn``（2 台，Cortex-M4 基址 0x08003000）：
    X2T-C Z01 / X2T-N Z01。
    * 开关：C.Fn 菜单 ``LIGHT`` 项（``ON=2`` 开启，背光读者改常数 0 锁定 12sec）。
-   * 同步字函数：原位 52 B Thumb-2 改写，末尾 ``b.w tail_helper`` 100% 保留原厂 ``delay(20)+SCAL+delay(1000)``。
+   * 同步字函数：原位 52 B Thumb-2 改写，末尾 ``b.w tail_helper`` 100% 保留原版 ``delay(20)+SCAL+delay(1000)``。
    * 即时/保存生效：``pack_fn + 4``（在 ``push {r4,lr}`` 之后）跳转至未使用中断陷阱槽 ``0x0800306C``（24 B）刷新同步字。
 
 3. ``cm0_x1r``（3 台，Cortex-M0 基址 0x08003000，STM32L0/L1 带字节寻址 Data EEPROM）：
@@ -23,12 +23,12 @@
    * 开关：复用出厂隐藏的「按住 CH 键开机（原全屏段码测试）」分支，切换 STM32 Data EEPROM
      空闲字节 ``0x08080006``（``1``=KEY ON，``0``=KEY OFF），直接内存映射可读（零 RAM 占用、零开机 hook）。
      切换为 ON 时触发 1 秒全屏段码亮灯提示，切换为 OFF 时跳过段码测试直接进入正常界面，并立即刷新同步字。
-   * 恢复出厂：按住 TEST 键开机（``reset_fn``）同步清零 ``EEPROM[6] = 0``，确保复位后回到原厂模式。
+   * 恢复出厂：按住 TEST 键开机（``reset_fn``）同步清零 ``EEPROM[6] = 0``，确保复位后回到原版模式。
 
-4. ``cm4_xr``（2 台，Cortex-M4 基址 0x08005000，原厂即为 G3 V2.0 容器）：
+4. ``cm4_xr``（2 台，Cortex-M4 基址 0x08005000，原版即为 G3 V2.0 容器）：
    XR / XRS 无线接收器。
-   * 开关：菜单第 3 项 ``STBY`` / Auto-Sleep（``menu[2]``，原厂 ``0=60 / 1=30 / 2=90 / 3=OFF``）：
-     设为 ``OFF(3)`` 开启密钥，设为 ``60/30/90`` 恢复原厂；原休眠定时器读者改常数 0（锁定 60 分钟，零副作用）。
+   * 开关：菜单第 3 项 ``STBY`` / Auto-Sleep（``menu[2]``，原版 ``0=60 / 1=30 / 2=90 / 3=OFF``）：
+     设为 ``OFF(3)`` 开启密钥，设为 ``60/30/90`` 恢复原版；原休眠定时器读者改常数 0（锁定 60 分钟，零副作用）。
    * 同步字函数：仅替换 ``sync_fn+2`` 处的 10 B 计算指令为 ``bl calc_sync_stub``，``WriteReg(4/5)+delay(20)+SCAL`` 100% 原样保留。
    * 即时生效：菜单 ``-`` 与 ``+`` 按键写 ``menu[item]`` 处挂钩至未使用中断陷阱槽 ``0x08005064``（64 B），按完立即更新同步字。
    * 容器：通过 ``keypatch/container.py`` 原样拆包、原位修补、重算 MD5 封回等长 G3 V2.0 容器。
@@ -54,9 +54,10 @@ import common      # noqa: E402
 import container   # noqa: E402
 import ext_8192    # noqa: E402
 import trigger_native_ttl  # noqa: E402
+from families import legacy_direct  # noqa: E402
 import trigger_usb_hid     # noqa: E402
 
-ORD_NUMERATOR = 50024  # 0xC368，原厂同步字公式分子
+ORD_NUMERATOR = 50024  # 0xC368，原版同步字公式分子
 
 
 # ---------------------------------------------------------------------------
@@ -249,7 +250,7 @@ class TriggerSpec:
     xpro_kind: str = ""               # "" | "xprop" | "xpro2"
     xpro_settings_base: int = 0       # settings 数组基址（xprop=0x20000DF8, xpro2c=0x20001524 等）
     xpro_fb_addr: int = 0             # 144px 帧缓冲基址（xprop=0x20000398, xpro2*=0x20000478）
-    xpro_light_reader_addr: int = 0   # 原厂 LIGHT 读者地址（验证已 100% 恢复，未屏蔽）
+    xpro_light_reader_addr: int = 0   # 原版 LIGHT 读者地址（验证已 100% 恢复，未屏蔽）
     xpro_step_fn: int = 0             # step_m_power 入口地址（兼作扩展代码 cave）
     xpro_step_orig_hex: str = ""      # step_m_power 原始字节（精确覆盖，用于严格匹配）
     xpro_dial_addr: int = 0           # xpro2 拨盘速度结构基址（[+0x18] 为速度字节）
@@ -355,7 +356,7 @@ class TriggerSpec:
     x2t_sync_orig8_hex: str = ""      # sync_fn 前 8 B
     x2t_freq_tbl: int = 0             # ROM 3×32 B 频点表
     x2t_ar_ctr_addr: int = 0          # 4 B RAM 单调计数器地址（栈顶下方零冲突区）
-    x2t_cfn_orig_count: int = 16      # 原厂 C.Fn 项数（16 或 17；新增 KEY 在 settings[cfn_orig_count]）
+    x2t_cfn_orig_count: int = 16      # 原版 C.Fn 项数（16 或 17；新增 KEY 在 settings[cfn_orig_count]）
     x2t_cfn_max_tbl: int = 0          # ROM 20 B C.Fn 最大值表地址
     x2t_cfn_draw_fn: int = 0          # C.Fn 界面绘制函数入口
     x2t_ver_start: int = 0            # C.Fn 版本号绘制段起止地址
@@ -421,9 +422,9 @@ _MAX_CODE_TO_MIN_POWER: dict[int, str] = {v[0]: k for k, v in _MIN_POWER_MAP.ite
 
 # X2T / XProII 专用的 min_power 选项声明（**不得复用** ext_8192.X3_MIN_POWER_OPTION）。
 #
-# 历史与约束：X3 系列在原厂镜像实测（X3-S V1.25 / X3-C V1.38）中滚轮只有
+# 历史与约束：X3 系列在原版镜像实测（X3-S V1.25 / X3-C V1.38）中滚轮只有
 # 1/128、1/256、1/512 三档、boot_clamp 立即数 0x3B，因此那边的枚举改用 "stock"
-# 表示原厂 1/512，并移除了独立的 "256"/"512" 值（见 ext_8192.X3_MIN_POWER_OPTION）。
+# 表示原版 1/512，并移除了独立的 "256"/"512" 值（见 ext_8192.X3_MIN_POWER_OPTION）。
 # 但本模块服务的 16 款 trigger（x2tc/x2tn/x2tf/x2to/x2tp/x2ts 及其变体 +
 # xpro2c/xpro2n/xpro2s/xpro2f/xpro2o/xpro2l）没有 boot_clamp 这一层，档位由
 # _MIN_POWER_MAP 直接给功率码，且该表只认原六档、不认 "stock"。
@@ -431,20 +432,20 @@ _MAX_CODE_TO_MIN_POWER: dict[int, str] = {v[0]: k for k, v in _MIN_POWER_MAP.ite
 # 若图省事共享 X3 的那份声明，UI 会给出 "stock" 而这个值在 _parse_power_options
 # 里必然抛 ValueError（normalize_options 判合法 → 直达设备层 → 整单 400 / CLI 报错），
 # 同时 "512" 会从枚举里消失、无法显式选择。故此处保留 2026-12-10 之前语义的
-# 独立声明：六档、1/256 标为原厂范围、产物名后缀 min256/min512。
+# 独立声明：六档、1/256 标为原版范围、产物名后缀 min256/min512。
 # 契约测试见 studio/tests/test_api.py::test_min_power_option_contract。
 X2T_MIN_POWER_OPTION = {
     "id": "min_power",
-    "label": "最低功率下限（1/256 原厂 ~ 1/8192 实验）",
+    "label": "最低功率下限（1/256 原版 ~ 1/8192 实验）",
     "description": (
         "自定义机内 Min.Power 滚轮与功率调节可下探的最低档位："
-        "【1/256】为原厂默认范围；【1/512】【1/1024】适配多数增强灯固件（默认 1/1024）；"
+        "【1/256】为原版默认范围；【1/512】【1/1024】适配多数增强灯固件（默认 1/1024）；"
         "【1/2048 / 1/4096 / 1/8192】为高风险实验性超低功率档位（小数 -1.0~-3.0），需搭配支持对应档位的闪光灯固件；"
         "灯端试刷如遇黑屏不开机或芯片位置发热，请立即拔电池断电并回刷稳定版。"
     ),
     "type": "enum",
     "choices": [
-        {"value": "256", "label": "1/256（原厂范围）"},
+        {"value": "256", "label": "1/256（原版范围）"},
         {"value": "512", "label": "1/512"},
         {"value": "1024", "label": "1/1024（默认）"},
         {"value": "2048", "label": "1/2048（实验·高风险）"},
@@ -546,7 +547,7 @@ def make_device_dict(spec: TriggerSpec) -> dict:
     notes = spec.notes
     usage = dict(spec.usage)
     if spec.device_id in _X2T_PRESET_TABLE:
-        notes += " 预设与扩展功率：C.Fn 第 5 页 KEY 下方新增独立 5 槽位预设 SAVE / LOAD（P1..P5，每槽独占 1 个 2KB 空闲 Flash 页，与原厂配置页零冲突），支持 16 组全参数及 1/8192..1.3/1 掉电保存/读取，读取时自动保护 KEY 与 AR_Epoch 零回滚并即时刷新 CC2500；支持自定义最低功率（1/256 ~ 1/8192，小数同步 -1.0 ~ -3.0）及最高超频上限（1/1 / 1.1/1 / 1.3/1）。"
+        notes += " 预设与扩展功率：C.Fn 第 5 页 KEY 下方新增独立 5 槽位预设 SAVE / LOAD（P1..P5，每槽独占 1 个 2KB 空闲 Flash 页，与原版配置页零冲突），支持 16 组全参数及 1/8192..1.3/1 掉电保存/读取，读取时自动保护 KEY 与 AR_Epoch 零回滚并即时刷新 CC2500；支持自定义最低功率（1/256 ~ 1/8192，小数同步 -1.0 ~ -3.0）及最高超频上限（1/1 / 1.1/1 / 1.3/1）。"
         usage["preset"] = "C.Fn 第 5 页选中 SAVE 或 LOAD -> 按 SET 进入 -> 拨盘选择 P1..P5（OK=已存，--=空槽）-> 再按 SET 立即保存/加载（空槽拒绝覆盖，加载自动保护 KEY 与抗重放 Epoch）"
     elif spec.device_id in _XPRO2_PRESET_LOAD_BL:
         notes += " 预设加固与扩展功率：原生 5 槽位 PRE SETTING（SAVE 1..5 / LOAD 1..5，按 MENU 后逆时针 3 格直达）已接入加载保护钩子，完整保留 1/8192 与 1.3/1，自动保护 KEY 与 AR_Epoch 绝不回滚并强制同步 CC2500；已修复开机校验回退功率问题，支持自定义最低功率（1/256 ~ 1/8192，主屏与 Zoom 大字同步 -1.0 ~ -3.0）及最高超频上限（1/1 / 1.1/1 / 1.3/1）。"
@@ -572,7 +573,7 @@ def make_device_dict(spec: TriggerSpec) -> dict:
         )
         usage["usb_trigger"] = (
             "正常开机并用 Type-C OTG 数据线直连手机（%s），打开手机引闪 App 即可自动识别并控制引闪/功率/频道/ID；"
-            "关机按原厂组合键插线仍可正常 G3 刷机" % _usb_sp.product_str
+            "关机按原版组合键插线仍可正常 G3 刷机" % _usb_sp.product_str
         )
     d = {
         "id": spec.device_id,
@@ -851,8 +852,8 @@ def _build_cm0_sync_56b(
     """56 字节 CM0 同步字函数体（44 B 代码 + KEY + FLAG_ADDR + 50024）。
 
     当 ``ar_mode=True``（3 态开关 0=OFF, 1=ON, 2=AR）时，``flag != 0``（即 ON 与 AR）均计算 ``KEY ^ ID``，
-    且末尾跳转到 ``ar_tail`` 同步刷新 CC2500 抗重放物理层（PKTLEN/PKTCTRL0/MDMCFG1/FREQ）再进入原厂 ``tail_helper``。
-    当 ``ar_mode=False`` 时，``flag == flag_on_val`` 计算 ``KEY ^ ID``，否则走原厂 ``50024 // (ID + 1)``。
+    且末尾跳转到 ``ar_tail`` 同步刷新 CC2500 抗重放物理层（PKTLEN/PKTCTRL0/MDMCFG1/FREQ）再进入原版 ``tail_helper``。
+    当 ``ar_mode=False`` 时，``flag == flag_on_val`` 计算 ``KEY ^ ID``，否则走原版 ``50024 // (ID + 1)``。
     """
     s = spec.sync_fn
     key_lit = s + 0x2C
@@ -927,7 +928,7 @@ def _build_cm0_pack_hook_28b(spec: TriggerSpec) -> bytes:
 
 
 def _build_cm4_sync_52b(spec: TriggerSpec, key: int) -> bytes:
-    """52 字节 CM4 Thumb-2 同步字函数体，KEY ON 时算 ``KEY ^ (ID & 0x7F)``，末尾 ``b.n tail_helper`` 保留原厂时序。"""
+    """52 字节 CM4 Thumb-2 同步字函数体，KEY ON 时算 ``KEY ^ (ID & 0x7F)``，末尾 ``b.n tail_helper`` 保留原版时序。"""
     s = spec.sync_fn
     assert (s & 3) == 0, "cm4 sync_fn 必须 4 字节对齐: 0x%08X" % s
     flag_lit = s + 0x30
@@ -1402,7 +1403,7 @@ def _build_x1r_pwr1_200b(
                 a1.cmp_imm(0, 0x1A)
                 a1.bne("no1a")
                 a1.ldr_lit(0, spec.rx_ar_1a_target | 1)
-                a1.emit16(0x4700)  # bx r0 -> 0x0800661A (原厂 0x1A 分支)
+                a1.emit16(0x4700)  # bx r0 -> 0x0800661A (原版 0x1A 分支)
                 a1.label("no1a")
                 a1.bx_lr()
                 a1_b, _ = a1.finish()
@@ -1415,7 +1416,7 @@ def _build_x1r_pwr1_200b(
 
 
 def _build_xr_font_k_parts(data_addr: int, font_hdr_addr: int) -> tuple[bytes, bytes]:
-    """构造 XR/XRS 原生 LVGL 2-bpp 字符 'K' 字体（与原厂 font_ascii 高度 18px/基线 4px 完全一致）。
+    """构造 XR/XRS 原生 LVGL 2-bpp 字符 'K' 字体（与原版 font_ascii 高度 18px/基线 4px 完全一致）。
 
     返回 (data_part[104 B] @ data_addr, hdr_part[28 B] @ font_hdr_addr)。
     """
@@ -2399,6 +2400,21 @@ def _xpro_ar_tail_addr(spec: TriggerSpec) -> int:
     return spec.xpro_rf_ch_fn + (8 if spec.xpro_kind == "xprop" else 18)
 
 
+def _emit_complete_shutter(a: _Thumb1Asm) -> None:
+    """Expand only a one-byte HSS preload, before normal AR packing.
+
+    After cp_lp, r7 is the original length, r1 the last copied byte and
+    r2 the zero-padded local payload. A real two-byte D5 00 is distinct.
+    """
+    a.cmp_imm(7, 1)
+    a.bne("payload_ready")
+    a.cmp_imm(1, 0xD5)
+    a.bne("payload_ready")
+    a.movs(1, 0x19)
+    a.strb_imm(1, 2, 1)
+    a.label("payload_ready")
+
+
 def _build_xpro_patches(
     spec: TriggerSpec,
     key: int,
@@ -3347,6 +3363,7 @@ def _build_xpro_patches(
         cc.cmp_reg(0, 7); cc.bhs("cp_dn"); cc.cmp_imm(0, 4); cc.bhs("cp_dn")
         cc.ldrb_reg(1, 4, 0); cc.strb_reg(1, 2, 0); cc.adds_imm3(0, 0, 1); cc.b("cp_lp")
         cc.label("cp_dn")
+        _emit_complete_shutter(cc)
         cc.ldr_sp(5, 0)
         cc.ldr_lit(4, spec.xpro_ar_ctr_addr); cc.ldr_imm(6, 4, 0); cc.cmp_imm(6, 0); cc.bne("ctr_inc")
         if not is_p:
@@ -3885,7 +3902,7 @@ def _build_x2t_patches(
         c5.data_bytes("unpack_tbl", bytes(unpack_raw))
         c5.flush_lits()
 
-        # 5b. preset_save(r0=slot[0..4])：打包当前全部参数写入独立 2KB 页，绝不干扰原厂配置页
+        # 5b. preset_save(r0=slot[0..4])：打包当前全部参数写入独立 2KB 页，绝不干扰原版配置页
         c5.label("preset_save")
         c5.push(0x1F0)                          # push {r4, r5, r6, r7, lr}
         c5.cmp_imm(0, 5); c5.blo("ps_go")
@@ -3958,7 +3975,7 @@ def _build_x2t_patches(
         c5.ldrb_imm(6, 5, key_idx)              # 保护 KEY 模式
         c5.ldrb_imm(7, 5, key_idx + 1)          # 保护 16-bit AR_Epoch
         c5.ldrb_imm(0, 5, key_idx + 2); c5.lsls(0, 0, 8); c5.orrs(7, 0)
-        c5.mov(0, 4); c5.bl("unpack_from_buf")  # 不覆写 saved_buf，触发原厂 auto_save 与 RF diff 广播
+        c5.mov(0, 4); c5.bl("unpack_from_buf")  # 不覆写 saved_buf，触发原版 auto_save 与 RF diff 广播
         c5.strb_imm(6, 5, key_idx)
         c5.strb_imm(7, 5, key_idx + 1)
         c5.lsrs(7, 7, 8); c5.strb_imm(7, 5, key_idx + 2)
@@ -4061,7 +4078,7 @@ def _build_x2t_patches(
     pack_cap = spec.x2t_pack_end - spec.pack_fn
     c1 = _Thumb1Asm(spec.pack_fn)
 
-    # 1a. 压缩版 pack_fn(r0=dst_buf)：按 20 段描述表逐字节精准复现原厂 208/220 B 输出，保持 r0 不变
+    # 1a. 压缩版 pack_fn(r0=dst_buf)：按 20 段描述表逐字节精准复现原版 208/220 B 输出，保持 r0 不变
     c1.label("pack_fn")
     c1.push(0x1F1)                      # push {r0, r4, r5, r6, r7, lr}
     c1.mov(4, 0)                        # r4 = dst
@@ -4224,7 +4241,7 @@ def _build_x2t_patches(
     c1.movs(0, 1); c1.adr(5, "s_grp16"); c1.bl("dk_puts")
     c1.pop(0x130)
 
-    # 1i. cfn_inc_hook（替换 4 B `ldrb r5,[max,item]; cmp r4,r5`，完美保留 r0..r3 与原厂 item 15 行为）
+    # 1i. cfn_inc_hook（替换 4 B `ldrb r5,[max,item]; cmp r4,r5`，完美保留 r0..r3 与原版 item 15 行为）
     c1.label("cfn_inc_hook")
     c1.push(0x10F)                      # push {r0..r3, lr}
     c1.mov(0, spec.x2t_inc_item_r)
@@ -4237,7 +4254,7 @@ def _build_x2t_patches(
     c1.ldr_lit(1, spec.x2t_cfn_max_tbl); c1.ldrb_reg(5, 1, 0)
     c1.label("ci_ret")
     c1.pop(0x00F)                       # 恢复 r0..r3
-    c1.cmp_reg(4, 5)                    # 设置原厂条件码供 bls 使用
+    c1.cmp_reg(4, 5)                    # 设置原版条件码供 bls 使用
     c1.pop(0x100)                       # pop {pc}（不改写 APSR 条件码！）
     c1.label("ci_key")
     c1.cmp_imm(4, max_key); c1.bls("ci_ksync")
@@ -4518,6 +4535,7 @@ def _build_x2t_patches(
         c3.cmp_reg(0, 7); c3.bhs("cp_dn"); c3.cmp_imm(0, 4); c3.bhs("cp_dn")
         c3.ldrb_reg(1, 4, 0); c3.strb_reg(1, 2, 0); c3.adds_imm3(0, 0, 1); c3.b("cp_lp")
         c3.label("cp_dn")
+        _emit_complete_shutter(c3)
         c3.ldr_sp(5, 0)                 # r5 = p32 (zero-padded len 1/2/4)
         c3.ldr_lit(4, spec.x2t_ar_ctr_addr); c3.ldr_imm(6, 4, 0); c3.cmp_imm(6, 0); c3.bne("ctr_inc")
         # 首次发包：读 settings[key_idx+1..+2] 16-bit Epoch，+1 写回并左移 6 位作为起始计数器
@@ -4611,7 +4629,7 @@ def _build_x2t_patches(
     c4.adds_imm3(7, 7, 1); c4.movs(0, 10); c4.subs_reg(6, 0, 6)
     c4.label("dm_nrem")
     c4.cmp_imm(7, 10); c4.bhs("dm_4dig")
-    # 1/1 .. 1/512（标准原厂间距：x+1 '1', x+7 '/', x+12,+19,+26 大数字, x+34 '+' x+41 '0' x+48 '.' x+51 rem）
+    # 1/1 .. 1/512（标准原版间距：x+1 '1', x+7 '/', x+12,+19,+26 大数字, x+34 '+' x+41 '0' x+48 '.' x+51 rem）
     c4.movs(0, 0); c4.movs(1, 1); c4.movs(2, 1); c4.bl("dm_emit")
     c4.movs(0, 1); c4.movs(1, 7); c4.movs(2, 0x3E); c4.bl("dm_emit")
     c4.lsls(7, 7, 2); c4.adr(0, "den_tbl"); c4.adds_reg(7, 0, 7)
@@ -4749,7 +4767,7 @@ def _build_x2t_patches(
     sy8 = _t_push(0x110) + _t_bl(spec.sync_fn + 2, c1_lbls["sync_body"]) + _t_b_n(spec.sync_fn + 6, spec.tail_helper)
     patches.append((
         spec.sync_fn, bytes.fromhex(spec.x2t_sync_orig8_hex), sy8,
-        "sync_fn 前 8 B -> BL sync_body + b tail_helper（KEY=0 原厂公式 / KEY>=1 密钥隔离 0x%04X）" % key,
+        "sync_fn 前 8 B -> BL sync_body + b tail_helper（KEY=0 原版公式 / KEY>=1 密钥隔离 0x%04X）" % key,
     ))
     # 2) rf_set_ch 前 8 B -> push {r4,lr}; bl rf_ch_body; b tail_helper
     ch8 = _t_push(0x110) + _t_bl(spec.x2t_rf_ch_fn + 2, c1_lbls["rf_ch_body"]) + _t_b_n(spec.x2t_rf_ch_fn + 6, spec.tail_helper)
@@ -4771,7 +4789,7 @@ def _build_x2t_patches(
         bn0_fn = spec.x2t_dpm_helpers[2]
         bv = _Thumb1Asm(bv_addr)
         if bv_clear_fb == 0:
-            # x2tc: draw_boot_ver(r0=y, r1=base_x) -> 绘制 V9.1.2（33px 宽，与原厂 32px 基本等宽）
+            # x2tc: draw_boot_ver(r0=y, r1=base_x) -> 绘制 V9.1.2（33px 宽，与原版 32px 基本等宽）
             bv.push(0x170)                      # push {r4, r5, r6, lr}
             bv.mov(5, 0)                        # r5 = y
             bv.mov(4, 1)                        # r4 = base_x
@@ -4829,7 +4847,7 @@ def _build_x2t_patches(
     if spec.x2t_p4_cmp_addr:
         patches.append((
             spec.x2t_p4_cmp_addr, bytes.fromhex("042f"), bytes.fromhex("052f"),
-            "X2T-F 屏蔽不可达原厂隐藏第 5 页分支（cmp r7,#4 -> #5），交由独立 KEY 项渲染",
+            "X2T-F 屏蔽不可达原版隐藏第 5 页分支（cmp r7,#4 -> #5），交由独立 KEY 项渲染",
         ))
     # 5) C.Fn 尾部 epilogue_addr -> BL draw_key_page5_hook
     patches.append((
@@ -4860,7 +4878,7 @@ def _build_x2t_patches(
         patches.append((
             set_hook, bytes.fromhex("0a2912d0"),
             _t_bl(set_hook, c5_lbls["preset_set_hook"]),
-            "C.Fn SET 确认钩子 -> BL preset_set_hook（SAVE/LOAD 读写独立 2KB 预设页，原厂 DIST 100%% 保留）",
+            "C.Fn SET 确认钩子 -> BL preset_set_hook（SAVE/LOAD 读写独立 2KB 预设页，原版 DIST 100%% 保留）",
         ))
     patches.append((
         spec.x2t_inc_cmp_addr, bytes.fromhex(spec.x2t_inc_orig_hex),
@@ -5043,6 +5061,8 @@ def _compute_patches(
 
     if spec.x2t_enabled:
         patches.extend(_build_x2t_patches(spec, key, anti_replay, tx_id, options=options))
+        from families import shoot_trigger
+        shoot_trigger.install(spec, patches)
         for vaddr, vorig, vnew, vdesc in spec.ver_patches:
             patches.append((vaddr, bytes.fromhex(vorig), bytes.fromhex(vnew), vdesc))
         for eaddr, eorig, enew, edesc in spec.extra_patches:
@@ -5062,7 +5082,7 @@ def _compute_patches(
                 spec.sync_fn, spec.flag_addr,
                 "!=0 (ON/AR)" if ar_on else ("==%d" % spec.flag_on_val),
                 key, ar_tail if ar_on else spec.tail_helper,
-                " 同步刷新 AR PHY + 原厂 SCAL" if ar_on else " 保留原厂 SCAL+延时",
+                " 同步刷新 AR PHY + 原版 SCAL" if ar_on else " 保留原版 SCAL+延时",
             ),
         ))
         for raddr, rorig, rnew, rdesc in spec.reader_masks:
@@ -5081,6 +5101,8 @@ def _compute_patches(
         ))
         if spec.xpro_kind:
             patches.extend(_build_xpro_patches(spec, key, anti_replay, tx_id, options=options))
+            from families import shoot_trigger
+            shoot_trigger.install(spec, patches)
             if spec.xpro_kind == "xpro2":
                 nttl_on = trigger_native_ttl.parse_native_ttl_option(spec.device_id, options)
                 usb_on = trigger_usb_hid.parse_usb_trigger_option(spec.device_id, options)
@@ -5146,7 +5168,7 @@ def _compute_patches(
         patches.append((
             spec.sync_fn, orig_sync, new_sync,
             "整段改写 CM4 同步字函数 0x%08X（52 B）：KEY 标志(RAM[0x%08X])==%d -> KEY^(ID&0x7F) (基准 KEY=0x%04X)；"
-            "否则 50024/(ID+1)；末尾 b.n 0x%08X 保留原厂 SCAL+延时"
+            "否则 50024/(ID+1)；末尾 b.n 0x%08X 保留原版 SCAL+延时"
             % (spec.sync_fn, spec.flag_addr, spec.flag_on_val, key, spec.tail_helper),
         ))
         for raddr, rorig, rnew, rdesc in spec.reader_masks:
@@ -5342,7 +5364,7 @@ def _compute_patches(
 
             patches.append((
                 spec.xr_menu_cur_max, bytes.fromhex("0528"), bytes.fromhex("0628"),
-                "菜单轮播最大项数 5 -> 6（新增独立 KEY 菜单项，原 STBY 100% 保留原厂功能）",
+                "菜单轮播最大项数 5 -> 6（新增独立 KEY 菜单项，原 STBY 100% 保留原版功能）",
             ))
             patches.append((
                 spec.xr_max_hook, bytes.fromhex(spec.xr_max_orig_hex),
@@ -5534,6 +5556,9 @@ def _compute_patches(
         for eaddr, eorig, enew, edesc in spec.extra_patches:
             patches.append((eaddr, bytes.fromhex(eorig), bytes.fromhex(enew), edesc))
 
+    if spec.device_id in legacy_direct.RECEIVERS:
+        patches.extend(legacy_direct.receiver_patches(spec.device_id))
+
     return patches
 
 
@@ -5546,7 +5571,7 @@ def apply(
     key: int,
     options: dict | None = None,
 ) -> tuple[bytes, list[dict]]:
-    """原位打补丁（保持输出文件长度与原厂严格一致）。"""
+    """原位打补丁（保持输出文件长度与原版严格一致）。"""
     key = common.validate_key(key)
     if len(data) != spec.image_size:
         raise ValueError(
@@ -5556,7 +5581,7 @@ def apply(
     got_sha = hashlib.sha256(data).hexdigest()
     if got_sha != spec.sha256:
         raise ValueError(
-            "%s 原厂固件 sha256 不匹配（拒绝打补丁）：期望 %s，实际 %s"
+            "%s 原版固件 sha256 不匹配（拒绝打补丁）：期望 %s，实际 %s"
             % (spec.name, spec.sha256, got_sha)
         )
 
@@ -5805,7 +5830,7 @@ def _run_unicorn_suite(
         % (off_states, test_ids, "" if off_ok else " 失败: " + "; ".join(off_detail)),
     ))
 
-    # 3) 原厂固件自证（确认测试桩与原厂公式 100% 一致）
+    # 3) 原版固件自证（确认测试桩与原版公式 100% 一致）
     if orig_payload is not None:
         orig_ok = True
         orig_detail = []
@@ -5817,7 +5842,7 @@ def _run_unicorn_suite(
                 orig_detail.append("ID=%d got=0x%04X want=0x%04X" % (idv, sv, want))
         results.append((
             orig_ok,
-            "Unicorn 原厂自证（未打补丁 sync_fn 对 ID=[0,5,37,99] 均等于 50024/(ID+1)）%s"
+            "Unicorn 原版自证（未打补丁 sync_fn 对 ID=[0,5,37,99] 均等于 50024/(ID+1)）%s"
             % ("" if orig_ok else " 失败: " + "; ".join(orig_detail)),
         ))
 
@@ -5828,7 +5853,7 @@ def _run_unicorn_suite(
         key_idx = spec.x2t_cfn_orig_count
         max_key = 2 if anti_replay else 1
 
-        # 4a) 压缩版 pack_fn 与原厂 pack_fn 逐字节完全等价性实测（随机化 RAM 208/220 B 零差异 + r0/sp 完整保留）
+        # 4a) 压缩版 pack_fn 与原版 pack_fn 逐字节完全等价性实测（随机化 RAM 208/220 B 零差异 + r0/sp 完整保留）
         pack_ok = True
         pack_det: list[str] = []
         pack_nbytes = sum(s[2] for s in spec.x2t_pack_segs)
@@ -5853,7 +5878,7 @@ def _run_unicorn_suite(
                 pack_det.append("eq=%s r0=0x%X sp=0x%X" % (outs_pk[0][0] == outs_pk[1][0], outs_pk[1][1], outs_pk[1][2]))
         results.append((
             pack_ok,
-            "Unicorn 压缩 pack_fn 逐字节等价性（%d B 输出与原厂 100%% 相同，r0/SP 完整保持）%s"
+            "Unicorn 压缩 pack_fn 逐字节等价性（%d B 输出与原版 100%% 相同，r0/SP 完整保持）%s"
             % (pack_nbytes, "" if pack_ok else " 失败: " + "; ".join(pack_det)),
         ))
 
@@ -5997,7 +6022,7 @@ def _run_unicorn_suite(
                 cfn_det.append("boot_ver912 fail glyphs=%s xs=%s oob=%s" % (got_glyphs, got_xs, any(fb_bv[1280:])))
         results.append((
             cfn_ok,
-            "Unicorn 独立 C.Fn KEY(%s) 与开机/C.Fn V9.1.2 / GROUP 16(0-F) 帧缓冲实测（原厂 LIGHT/BEEP 100%% 完整保留）%s"
+            "Unicorn 独立 C.Fn KEY(%s) 与开机/C.Fn V9.1.2 / GROUP 16(0-F) 帧缓冲实测（原版 LIGHT/BEEP 100%% 完整保留）%s"
             % ("OFF/ON/AR" if anti_replay else "OFF/ON", "" if cfn_ok else " 失败: " + "; ".join(cfn_det)),
         ))
 
@@ -6248,7 +6273,24 @@ def _run_unicorn_suite(
                         ar_ok = False
                         ar_det.append("rx_ref[%d] fail res=%r" % (idx_tx, rx_res))
 
-            # 切回 KEY=0(OFF)：rf_set_ch 恢复原厂频点与 PKTLEN=4/PKTCTRL0=0/MDMCFG1=0x22
+            # Run the actual WriteTxFifo call site with a dirty buffer.
+            for raw, want in ((b"\xd5", b"\xd5\x19"), (b"\xd5\x00", b"\xd5\x00"),
+                              (b"\xd5\x09", b"\xd5\x09"), (b"\xab", b"\xab\x00")):
+                ev_ar.clear()
+                call = spec.x2t_wtx_callers[1]
+                buf = stack_top - 0x400
+                m_ar.mem_write(buf, raw.ljust(4, b"\xcc"))
+                m_ar.reg_write(UC_ARM_REG_SP, stack_top)
+                m_ar.reg_write(UC_ARM_REG_R0, buf)
+                m_ar.reg_write(UC_ARM_REG_R1, len(raw))
+                m_ar.emu_start(call | 1, call + 4, count=80000)
+                bursts = [e[2] for e in ev_ar if e[0] == "WriteBurst" and e[1] == 0x7F]
+                rx = rx_ref.receive(bursts[0], channel=7, rf_id=5) if len(bursts) == 1 else {}
+                if not rx.get("accepted") or rx.get("payload4") != want.ljust(4, b"\0"):
+                    ar_ok = False
+                    ar_det.append("HSS FIFO packet type or length changed")
+
+            # 切回 KEY=0(OFF)：rf_set_ch 恢复原版频点与 PKTLEN=4/PKTCTRL0=0/MDMCFG1=0x22
             ev_ar.clear()
             m_ar.mem_write(spec.flag_addr, bytes([0]))
             m_ar.reg_write(UC_ARM_REG_SP, stack_top)
@@ -6278,7 +6320,7 @@ def _run_unicorn_suite(
             pr_ok = True
             pr_det: list[str] = []
 
-            # (1) 压缩版 unpack_fn vs 原厂 unpack_fn 整片 RAM 100% 比特等价
+            # (1) 压缩版 unpack_fn vs 原版 unpack_fn 整片 RAM 100% 比特等价
             if orig_payload is not None:
                 tb = bytes((i * 53 + 17) & 0xFF for i in range(220))
                 mu_uo, _ = make_emu(orig_payload, rf_stubs)
@@ -6291,7 +6333,7 @@ def _run_unicorn_suite(
                     m_u.emu_start(u_fn | 1, sentinel, count=60000)
                 if bytes(mu_uo.mem_read(spec.x2t_ram_base, 4096)) != bytes(mu_un.mem_read(spec.x2t_ram_base, 4096)):
                     pr_ok = False
-                    pr_det.append("unpack_fn 与原厂 RAM 存在字节差异")
+                    pr_det.append("unpack_fn 与原版 RAM 存在字节差异")
 
             # (2) 虚拟 NOR Flash 5 槽位隔离保存/读取 + AR_Epoch/KEY 保护 + CC2500 CH/SYNC 刷新
             mu_pr, ev_pr = make_emu(patched_payload, rf_stubs)
@@ -6414,7 +6456,7 @@ def _run_unicorn_suite(
                        got_ch, got_id, got_f3.hex(), sv_pr, want_sv_pr)
                 )
 
-            # (3) preset_set_hook 保留原厂 DIST (r1==10) 跳转至 set_hook + 0x2A
+            # (3) preset_set_hook 保留原版 DIST (r1==10) 跳转至 set_hook + 0x2A
             mu_pr.reg_write(UC_ARM_REG_SP, stack_top)
             mu_pr.reg_write(UC_ARM_REG_R1, 10)
             mu_pr.emu_start(p_sethook | 1, p_sethook + 0x2A, count=500)
@@ -6425,7 +6467,7 @@ def _run_unicorn_suite(
             # (4) cfn_inc / cfn_dec 在 SAVE/LOAD 切槽 0->1->...->4->0 且 0 破坏 AR_Epoch
             inc_r = UC_ARM_REG_R1 if spec.x2t_inc_item_r == 1 else UC_ARM_REG_R2
             mu_pr.mem_write(slot_ram, bytes([4]))
-            mu_pr.mem_write(settings_base + save_idx, bytes([0x43]))  # 模拟原厂已先 +1 (原 0x42)
+            mu_pr.mem_write(settings_base + save_idx, bytes([0x43]))  # 模拟原版已先 +1 (原 0x42)
             mu_pr.reg_write(UC_ARM_REG_SP, stack_top)
             mu_pr.reg_write(inc_r, save_idx)
             mu_pr.reg_write(UC_ARM_REG_R4, 0x43)
@@ -6505,7 +6547,7 @@ def _run_unicorn_suite(
             % (resume_addr, "" if hook_ok else " 失败: " + "; ".join(hook_detail)),
         ))
 
-        # 4b) 背光读者屏蔽实测（仅保留给仍使用旧模式的机型；XPro-P / XProII 已 100% 恢复原厂 LIGHT）
+        # 4b) 背光读者屏蔽实测（仅保留给仍使用旧模式的机型；XPro-P / XProII 已 100% 恢复原版 LIGHT）
         if spec.reader_masks:
             mask_ok = True
             for raddr, _, _, _ in spec.reader_masks:
@@ -6527,14 +6569,14 @@ def _run_unicorn_suite(
             key_max = 2 if anti_replay else 1
             step_off = 2 if is_p else 4
 
-            # (1) 原厂 LIGHT 100% 恢复校验
+            # (1) 原版 LIGHT 100% 恢复校验
             light_ok = (len(spec.reader_masks) == 0)
             if orig_payload is not None and spec.xpro_light_reader_addr:
                 lo = spec.xpro_light_reader_addr - spec.base
                 light_ok = light_ok and (patched_payload[lo:lo + 8] == orig_payload[lo:lo + 8])
             results.append((
                 light_ok,
-                "Unicorn 原厂 LIGHT 100%% 保留校验（reader_masks=0，0x%08X 未被篡改）"
+                "Unicorn 原版 LIGHT 100%% 保留校验（reader_masks=0，0x%08X 未被篡改）"
                 % spec.xpro_light_reader_addr,
             ))
 
@@ -6614,7 +6656,7 @@ def _run_unicorn_suite(
                     cfn_ok = False
                     cfn_det.append("xprop reset_fn 未清零 KEY")
 
-            # Flash pack_fn -> unpack_fn 持久化 + 原厂 unpack_fn 逐字节 RAM 等价校验
+            # Flash pack_fn -> unpack_fn 持久化 + 原版 unpack_fn 逐字节 RAM 等价校验
             if spec.xpro_unpack_fn:
                 mu_p, _ = make_emu(patched_payload, rf_stubs)
                 mu_p.mem_write(spec.flag_addr, bytes([key_max]))
@@ -6635,7 +6677,7 @@ def _run_unicorn_suite(
                 if got_key_rt != key_max:
                     cfn_ok = False
                     cfn_det.append("Flash round-trip KEY got=%d want=%d" % (got_key_rt, key_max))
-                # 验证压缩后的 unpack_fn 与原厂 unpack_fn 对全部 6/7 个数组逐字节一致
+                # 验证压缩后的 unpack_fn 与原版 unpack_fn 对全部 6/7 个数组逐字节一致
                 if orig_payload is not None:
                     test_blk = bytes((i * 37 + 11) & 0xFF for i in range(0xC0))
                     mu_o, _ = make_emu(orig_payload, rf_stubs)
@@ -6974,7 +7016,10 @@ def _run_unicorn_suite(
                 rx_ref = antireplay.AntiReplayReceiver(key)
                 buf_a = 0x20002400
                 for raw_in, pad_in in ((bytes([0xA9, 0x0A, 0xD1, 0x64]), bytes([0xA9, 0x0A, 0xD1, 0x64])),
-                                       (bytes([0xD5]), bytes([0xD5, 0x00, 0x00, 0x00]))):
+                                       (bytes([0xD5]), bytes([0xD5, 0x19, 0, 0])),
+                                       (bytes([0xD5, 0]), bytes([0xD5, 0, 0, 0])),
+                                       (bytes([0xD5, 0x09]), bytes([0xD5, 0x09, 0, 0])),
+                                       (bytes([0xAB]), bytes([0xAB, 0, 0, 0]))):
                     ev_ar.clear()
                     mu_ar.mem_write(buf_a, raw_in)
                     mu_ar.reg_write(UC_ARM_REG_SP, stack_top)
@@ -7003,7 +7048,7 @@ def _run_unicorn_suite(
                         ar_ok = False
                         ar_det.append("Receiver interop fail ok=%r rep=%r" % (r_ok, r_rep))
 
-                # 7c) 切回 KEY=0(OFF)：sync_fn 必须恢复 PKTLEN=4/PKTCTRL0=0/MDMCFG1=0x22/原厂频点，且 WriteTxFifo 透传 4B
+                # 7c) 切回 KEY=0(OFF)：sync_fn 必须恢复 PKTLEN=4/PKTCTRL0=0/MDMCFG1=0x22/原版频点，且 WriteTxFifo 透传 4B
                 ev_ar.clear()
                 mu_ar.mem_write(spec.flag_addr, bytes([0]))
                 mu_ar.reg_write(UC_ARM_REG_SP, stack_top)
@@ -7286,7 +7331,7 @@ def _run_unicorn_suite(
         want_inc21 = common.private_sync(key, 21)
         inc_ok = (v_inc == on_v and sv_inc == want_inc21 and mu.reg_read(UC_ARM_REG_SP) == stack_top)
 
-        # 4b) 独立 KEY 菜单(menu[6]) '-' 键即时生效（1 -> 0，同步字立即恢复原厂公式）
+        # 4b) 独立 KEY 菜单(menu[6]) '-' 键即时生效（1 -> 0，同步字立即恢复原版公式）
         mu2, ev_dec = make_emu(patched_payload, rf_stubs)
         mu2.mem_write(spec.id_addr, bytes([21]))
         mu2.mem_write(spec.flag_addr, bytes([on_v]))
@@ -7731,7 +7776,7 @@ def _run_unicorn_suite(
         if o_t3[:4] != bytes([0xA9, 0x0B, 0xD1, 0xFE]) or atk_t3 != 0 or l_t3[3] != c_t3 or l_t3[0] != c_far2:
             ar_ok = False
             ar_det.append("tx3 fail out=%s l=%r" % (o_t3[:4].hex(), l_t3))
-        # (9) 切回 KEY=0(OFF)：rf_set_ch 恢复原厂频点与 PKTLEN=4/PKTCTRL0=0/MDMCFG1=0x22，且 ReadRxFifo 原样透传 4B
+        # (9) 切回 KEY=0(OFF)：rf_set_ch 恢复原版频点与 PKTLEN=4/PKTCTRL0=0/MDMCFG1=0x22，且 ReadRxFifo 原样透传 4B
         ev_ar.clear()
         set_rx_flag(0)
         mu_ar.reg_write(UC_ARM_REG_SP, stack_top)
@@ -7772,6 +7817,9 @@ def _run_unicorn_suite(
             "Unicorn 接收器 12B SPECK-64/128 抗重放全链实测（白化/8B前导/频偏/WriteReg锁定/4B+2B解包/重放+篡改+错信道+ATK/+2000丢包/+5000双帧重同步/4机位/0x1A封堵/OFF回退）%s"
             % ("" if ar_ok else " 失败: " + "; ".join(ar_det[:3])),
         ))
+
+    if spec.device_id in legacy_direct.RECEIVERS:
+        results.append(legacy_direct.verify_receiver(spec.device_id, spec.base, patched_payload))
 
     if trigger_native_ttl.parse_native_ttl_option(spec.device_id, options):
         results.extend(trigger_native_ttl.verify_trigger_native_ttl(
@@ -7963,7 +8011,7 @@ def verify(
         % (len(patches), len(allowed_offsets), "" if bytes_ok else " 不符: " + ",".join(bad_sites)),
     ))
 
-    # 4) 与原厂固件逐字节差异边界校验（若原厂文件存在）
+    # 4) 与原版固件逐字节差异边界校验（若原版文件存在）
     orig_payload: bytes | None = None
     orig_path = _find_orig_file(spec)
     if orig_path:
