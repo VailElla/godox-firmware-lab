@@ -68,6 +68,7 @@ import common  # noqa: E402
 import container  # noqa: E402
 from families.lvgl_menu_font import build_ar_title_font  # noqa: E402
 import native_ttl_rx as nttl_rx  # noqa: E402
+from families import hss_cm4, hss_touch, shoot_touch, shoot_v100  # noqa: E402
 import speedlite_cm4_native_ttl as sl_nttl  # noqa: E402
 
 BASE = 0x08008000
@@ -1279,6 +1280,7 @@ def _emit_ext_ensure_init(
     clear_menu_ptrs: bool = False,
     has_ar: bool = False,
     gr_menu: bool = False,
+    shoot: bool = False,
 ) -> None:
     """公共冷启动 SRAM 守卫：
     - 若 [+3] != 0xA5，清零运行期状态（+0..+15、+0x12，可选 +0x14..+0x33 与抗重放运行态）并置 [+3]=0xA5；
@@ -1299,7 +1301,7 @@ def _emit_ext_ensure_init(
     a.strb_i(1, 0, 0x12)
     a.str_w_i(1, 0, NTTL_OFF_STATE)
     if clear_menu_ptrs:
-        for off_p in range(0x14, 0x40 if gr_menu else AR_OFF_TITLE + 4, 4):
+        for off_p in range(0x14, 0x40 if gr_menu or shoot else AR_OFF_TITLE + 4, 4):
             a.str_i(1, 0, off_p)
     if has_ar:
         a.strb_w_i(1, 0, AR_OFF_ATK)
@@ -1322,6 +1324,8 @@ def _emit_ext_ensure_init(
     a.movs_i(1, 0)
     a.strb_i(1, 0, 0x10)
     a.strb_i(1, 0, 0x11)
+    if shoot:
+        a.strb_w_i(1, 0, shoot_touch.FLAG)
     if has_ar:
         a.strb_w_i(1, 0, AR_OFF_FLAG)
     a.movs_i(1, PERSIST_MAGIC)
@@ -1883,12 +1887,13 @@ def _build_speedlight_ext(
     lut_va = ext.m101_va if u1024 else ext.m81_va
 
     # 0) 冷启动 SRAM 初始化守卫 + UI 脏检查缓存失效辅助函数
-    gr_menu = spec.device_id == "v100s" and bool(opts.get("tx_gr_scroll"))
+    gr_menu = ext.is_v100 and bool(opts.get("tx_gr_scroll"))
     if ext.is_v100:
         from . import v100_menu
     if gr_menu:
         from . import v100s_gr_menu
-    _emit_ext_ensure_init(a, ext.ext_sram, clear_menu_ptrs=True, has_ar=ar_on, gr_menu=gr_menu)
+    _emit_ext_ensure_init(a, ext.ext_sram, clear_menu_ptrs=True, has_ar=ar_on,
+                          gr_menu=gr_menu, shoot=not ext.is_v100)
 
     a.label("invalidate_prev_m")
     a.push([0, 1])
@@ -1905,6 +1910,8 @@ def _build_speedlight_ext(
     # ------------------------------------------------------------------
     if u1024:
         for i, hva in enumerate(ext.hss_clamps):
+            if hva in hss_cm4.sites(spec.device_id):
+                continue
             lbl = f"hss_clamp_{i}"
             a.label(lbl)
             a.cmp_i(0, 0x50)
@@ -3034,7 +3041,13 @@ def _build_speedlight_ext(
         a.ldrb_i(3, 2, 0x13)                # PERSIST_MAGIC
         a.cmp_i(3, PERSIST_MAGIC)
         a.bcond("ne", "cpk_store")
-        a.and_i(1, 1, 0x1F if ar_on else 0x3F)
+        # The original final byte stores the 0/1 step selector on all six
+        # builds. Keep bit 4 separate for the optional S CT writer.
+        a.and_i(1, 1, 7)
+        a.ldrb_w_i(3, 2, shoot_touch.FLAG)
+        a.and_i(3, 3, 1)
+        a.lsls_i(3, 3, 3)
+        a.orrs(1, 3)
         if ar_on:
             a.ldrb_w_i(3, 2, AR_OFF_FLAG)   # AR_FLAG -> bit 5
             a.and_i(3, 3, 1)
@@ -3069,12 +3082,16 @@ def _build_speedlight_ext(
         a.lsrs_i(1, 0, 7)
         a.and_i(1, 1, 1)
         a.strb_i(1, 2, 0x11)                # OPT_HIDE_FLAG
-        a.and_i(0, 0, 0x1F if ar_on else 0x3F)  # 还原原版低位值
+        a.lsrs_i(1, 0, 3)
+        a.and_i(1, 1, 1)
+        a.strb_w_i(1, 2, shoot_touch.FLAG)
+        a.and_i(0, 0, 7)
         a.b("cupk_magic")
         a.label("cupk_virgin")
         a.movs_i(1, 0)
         a.strb_i(1, 2, 0x10)
         a.strb_i(1, 2, 0x11)
+        a.strb_w_i(1, 2, shoot_touch.FLAG)
         if ar_on:
             a.strb_w_i(1, 2, AR_OFF_FLAG)
         a.label("cupk_magic")
@@ -3089,6 +3106,8 @@ def _build_speedlight_ext(
     a.strb_i(1, 0, 0)                   # OD11_FLAG = 0
     a.strb_i(1, 0, 0x10)                # KEY_FLAG = 0
     a.strb_i(1, 0, 0x11)                # OPT_HIDE_FLAG = 0
+    if not ext.is_v100:
+        a.strb_w_i(1, 0, shoot_touch.FLAG)
     if ar_on:
         a.strb_w_i(1, 0, AR_OFF_FLAG)   # AR_FLAG = 0
         a.strb_w_i(1, 0, AR_OFF_ATK)    # ATK_FLAG = 0
@@ -3334,6 +3353,22 @@ def _build_speedlight_ext(
     a.bl_abs(ext.lv_text_color)
 
     a.label("umr_opt_apply")
+    if not ext.is_v100:
+        a.ldr_i(5, 4, shoot_touch.VALUE)
+        a.cbz(5, "umr_shoot_end")
+        a.mov(0, 5)
+        a.bl_abs(ext.lv_is_valid)
+        a.cbz(0, "umr_shoot_end")
+        a.ldrb_w_i(1, 4, shoot_touch.FLAG)
+        a.cbz(1, "umr_shoot_one")
+        a.adr_str(1, "ALL")
+        a.b("umr_shoot_set")
+        a.label("umr_shoot_one")
+        a.adr_str(1, "ONE")
+        a.label("umr_shoot_set")
+        a.mov(0, 5)
+        a.bl_abs(ext.lv_set_text)
+        a.label("umr_shoot_end")
     if gr_menu:
         v100s_gr_menu.refresh(a, ext, touch, led_fl, menu_text)
     a.bl("apply_opt_hide")
@@ -3447,6 +3482,36 @@ def _build_speedlight_ext(
     a.adr_str(1, "S")
     a.bl_abs(ext.lv_set_text)
 
+    if not ext.is_v100:
+        # A normal scrollable settings row. The shipped compact menu font
+        # has the Latin Shoot/ALL/ONE glyphs in both languages.
+        a.ldr_w_i(0, 4, ext.menu_cont_off)
+        a.movw(1, ext.menu_row_w)
+        a.movs_i(2, ext.menu_row_h)
+        a.bl_abs(ext.menu_create_row_va)
+        a.ldr_w_i(0, 4, off_row)
+        a.str_i(0, 5, shoot_touch.ROW)
+        a.ldr_w_i(0, 4, off_val)
+        a.str_i(0, 5, shoot_touch.VALUE)
+        menu_value_font()
+        a.ldr_w_i(0, 4, off_ttl)
+        a.str_i(0, 5, shoot_touch.TITLE)
+        a.adr_str(1, "Shoot")
+        a.bl_abs(ext.lv_set_text)
+        a.ldr_w_i(0, 4, off_ibox)
+        a.movw(1, COL_VIOLET)
+        a.movs_i(2, 0)
+        a.bl_abs(ext.lv_bg_color)
+        a.ldr_w_i(6, 4, off_ilbl)
+        a.mov(0, 6)
+        menu_value_font(ext.ui_font)
+        a.mov(0, 6)
+        a.movw(1, COL_WHITE)
+        a.movs_i(2, 0)
+        a.bl_abs(ext.lv_text_color)
+        a.mov(0, 6)
+        a.adr_str(1, "G")
+        a.bl_abs(ext.lv_set_text)
     if gr_menu:
         v100s_gr_menu.append(a, ext, touch, led_fl)
     a.bl_abs(ext.menu_titles_va)        # 完整执行原版菜单标题设置
@@ -3547,6 +3612,19 @@ def _build_speedlight_ext(
     a.pop_w(0x81F0)
 
     a.label("cmc_chk_ph")
+    if not ext.is_v100:
+        a.ldr_i(1, 0, shoot_touch.ROW)
+        a.cmp_r(4, 1)
+        a.bcond("ne", "cmc_pass_sht")
+        a.ldrb_w_i(1, 0, shoot_touch.FLAG)
+        a.eor_i(1, 1, 1)
+        a.strb_w_i(1, 0, shoot_touch.FLAG)
+        a.ldr_lit(2, ext.save_flag_addr)
+        a.movs_i(1, 1)
+        a.strb_i(1, 2, 0)
+        a.bl("upd_menu_rows")
+        a.pop_w(0x81F0)
+        a.label("cmc_pass_sht")
     if gr_menu:
         v100s_gr_menu.click(a, ext, touch, led_fl)
     if ext.ph_in_settings:
@@ -4032,6 +4110,10 @@ def _build_speedlight_ext(
         a.bw_abs(sg.rx_grp_va + len(sg.rx_grp_orig))
         a.flush_pool()
 
+    if ext.is_v100:
+        shoot_v100.emit(a, spec)
+    else:
+        shoot_touch.emit_v(a, spec)
     if ar_on:
         a.flush_pool()
         a.align(4)
@@ -4045,15 +4127,19 @@ def _build_speedlight_ext(
     # ------------------------------------------------------------------
     patches: list[tuple[int, bytes, bytes, str]] = []
 
+    if ext.is_v100:
+        patches.extend(shoot_v100.patches(spec.device_id, labels, _t_bl))
+    else:
+        patches.extend(shoot_touch.patches(spec.device_id, labels, 0, _t_bl))
     # V100 的 1/1024 由 RC9 自带，设备层固定关闭通用 unlock_1024。
     if ext.thiery_unpack_va:
         patches.extend(_rc9_slider_patches(spec.device_id))
         if ext.is_v100:
             patches.extend(v100_menu.patches(spec, labels))
-        if spec.device_id == "v100s" and opts.get("tx_gr_scroll"):
+        if gr_menu:
             from . import v100s_gr
 
-            patches.extend(v100s_gr.patches())
+            patches.extend(v100s_gr.patches(spec.device_id))
 
     # A) 常开核心：版本号 V9.1.2 + Flash 持久化 + 独立 KEY/关闭光控菜单 + RF 0xA9 RX + 16 组
     for v_idx, v_va in enumerate(ext.ver_sites):
@@ -4218,11 +4304,13 @@ def _build_speedlight_ext(
 
     if u1024:
         for i, hva in enumerate(ext.hss_clamps):
+            if hva in hss_cm4.sites(spec.device_id):
+                continue
             patches.append((
                 hva,
                 bytes.fromhex("c0f15000"),
                 _t_bw(hva, labels[f"hss_clamp_{i}"]),
-                "HSS/81档表安全钳位 #%d (pwr>0x50 钳位至索引 0 防下溢)" % i,
+                "非输出路径 81档表安全钳位 #%d (pwr>0x50 钳位至索引 0 防下溢)" % i,
             ))
         patches.append((
             ext.m_lookup_lit_va,
@@ -5221,15 +5309,6 @@ def _build_luxmaster_ext(
     # ------------------------------------------------------------------
     # 8) Lux Master HSS 下溢修复 (0x0800B0C8) 与 2.4G RF 0xA9 RX 0xFE (0x0800E004)
     # ------------------------------------------------------------------
-    if u1024:
-        a.label("cave_lm_hss_clamp")
-        a.cmp_i(0, 0x50)
-        a.bcond("ls", "lmhss_ok")
-        a.movs_i(0, 0x50)
-        a.label("lmhss_ok")
-        a.rsb_i(0, 0, 0x50)
-        a.bw_abs(ext.hss_rsb50_va + 4)
-
     a.label("cave_lm_rf_rx_m")
     a.push([3], lr=True)
     a.bl("ext_ensure_init")
@@ -5466,14 +5545,6 @@ def _build_luxmaster_ext(
     if ar_on:
         assert ext.ar is not None
         patches.extend(_make_ar_patches(spec, ext.ar, labels))
-
-    if u1024:
-        patches.append((
-            ext.hss_rsb50_va,
-            bytes.fromhex("c0f15000"),
-            _t_bw(ext.hss_rsb50_va, labels["cave_lm_hss_clamp"]),
-            "LM HSS 81 档表安全钳位 (0x0800B0C8: pwr>0x50 钳位至索引 0 防无符号下溢)",
-        ))
 
     if u1024 or od11:
         patches.append((
@@ -5766,7 +5837,7 @@ def _patch_entries(
         if spec.ext_sl.is_v100:
             from . import v100_menu
             assert payload_in is not None
-            gr = spec.device_id == "v100s" and bool(eff_opts.get("tx_gr_scroll"))
+            gr = bool(eff_opts.get("tx_gr_scroll"))
             ext_patches.extend(v100_menu.fonts(spec.ext_sl, payload_in, gr))
         if "ar_cn_font" in ext_labels:
             assert payload_in is not None
@@ -5776,6 +5847,8 @@ def _patch_entries(
             ext_blob += build_ar_title_font(font_va, payload_in[off:off + 12])
         if eff_opts.get("unlock_1024", False) and payload_in is not None:
             ext_patches.extend(_find_speedlight_03ev_slider_patches(payload_in, spec.ext_sl))
+            if not spec.ext_sl.is_v100:
+                ext_patches.extend(hss_touch.multi_refresh(spec.ext_sl))
             for orig_s, new_s, desc_s in (
                 (b"1/256\x00\x00\x00", b"1/1024\x00\x00", "主菜单功率步进摘要 1/256 -> 1/1024"),
                 (b"1/256\n2.0\x00\x00\x00", b"1/1024\n0.0\x00\x00", "主菜单类型/步进滚轮 1/256\\n2.0 -> 1/1024\\n0.0"),
@@ -5805,6 +5878,8 @@ def _patch_entries(
         entries.extend(nttl_entries)
         ext_labels.update(nttl_labels)
 
+    if eff_opts.get("unlock_1024"):
+        entries.extend(hss_cm4.patches(spec.device_id))
     return entries, ext_labels
 
 
@@ -6566,11 +6641,11 @@ def _verify_speedlight_ext(
 
             # HSS 81 档表安全钳位验证（pwr=0x64 -> 索引 0 无下溢）
             u_h = _uc_create(spec, payload)
-            h0 = ext.hss_clamps[0]
+            h0 = next(addr for addr in ext.hss_clamps if addr not in hss_cm4.sites(spec.device_id))
             u_h.reg_write(UC_ARM_REG_R0, 0x64)
             u_h.emu_start(h0 | 1, h0 + 4, 0, 100)
             check(u_h.reg_read(UC_ARM_REG_R0) == 0,
-                  "HSS 81档表安全钳位: pwr=0x64 -> idx=0（防无符号下溢）")
+                  "非输出路径 81档表安全钳位: pwr=0x64 -> idx=0（防无符号下溢）")
 
         if od11:
             # 严格三态状态机：1/2+0.9 (1,0) ↔ 1/1 (0,0) ↔ 1.1/1 (0,1) 绝不跳过 1/1！
@@ -6811,11 +6886,11 @@ def _verify_speedlight_ext(
              ext.lv_border_w_va, bw_bytes == bytes.fromhex("13460a463221")))
 
     # 5) 顶栏 UI 重构 + 触屏直点回调 Unicorn 验证
-    gr_menu = spec.device_id == "v100s" and bool(opts.get("tx_gr_scroll"))
+    gr_menu = ext.is_v100 and bool(opts.get("tx_gr_scroll"))
     if gr_menu:
         check(payload[ext.topbar_create_va - BASE:ext.topbar_create_va - BASE + 4] == bytes.fromhex("2de9f041")
               and payload[ext.topbar_upd_va - BASE:ext.topbar_upd_va - BASE + 6] == bytes.fromhex("70b5fe4efe4c"),
-              "V100S Gr 使用原版状态栏创建和刷新入口")
+              "V100 Gr 使用原版状态栏创建和刷新入口")
     elif ui or touch or led_fl:
         lv_stubs = [
             ext.lv_is_valid, ext.lv_lbl_create, ext.lv_set_text, ext.lv_set_text_fmt,
@@ -7160,6 +7235,7 @@ def _verify_speedlight_ext(
         if ar_on:
             u_pk.mem_write(ext.ext_sram + AR_OFF_FLAG, bytes([1]))
         u_pk.reg_write(UC_ARM_REG_R0, 0x20039100)
+        u_pk.mem_write(ext.ext_sram + shoot_touch.FLAG, bytes([1]))
         u_pk.reg_write(UC_ARM_REG_R1, 1)    # 原版低位值为 1
         u_pk.emu_start(ext.pack_hook_va | 1, UC_SENTINEL, 0, 500)
         packed_byte = u_pk.mem_read(0x20039100 + ext.flash_last_off, 1)[0]
@@ -7183,6 +7259,7 @@ def _verify_speedlight_ext(
         # 空白 Flash 0xFF 解包 -> KEY=0, OPT=0, AR=0 且 r0 保留 0xFF，且完整 bx lr 安全返回
         u_vg = _uc_create(spec, payload)
         u_vg.mem_write(0x20039100 + ext.flash_last_off, b"\xff")
+        u_vg.mem_write(ext.ext_sram + shoot_touch.FLAG, bytes([1]))
         u_vg.mem_write(ext.ext_sram + 0x10, bytes([1, 1, 0, 0]))
         if ar_on:
             u_vg.mem_write(ext.ext_sram + AR_OFF_FLAG, bytes([1]))
@@ -7198,7 +7275,10 @@ def _verify_speedlight_ext(
                  and u_vg.mem_read(0x20039290, 1)[0] == 0xFF
                  and u_vg.mem_read(ext.ext_sram + 0x10, 2) == bytearray([0, 0])
                  and (not ar_on or u_vg.mem_read(ext.ext_sram + AR_OFF_FLAG, 1)[0] == 0))
-        want_pk = 0xE1 if ar_on else 0xC1
+        want_pk = 0xE9 if ar_on else 0xC9
+        check(u_up.mem_read(ext.ext_sram + shoot_touch.FLAG, 1)[0] == 1
+              and u_vg.mem_read(ext.ext_sram + shoot_touch.FLAG, 1)[0] == 0,
+              "Shoot 断电恢复和擦除态")
 
     # Factory Reset 归零验证
     u_fr = _uc_create(spec, payload)
@@ -7207,6 +7287,8 @@ def _verify_speedlight_ext(
     if ar_on:
         u_fr.mem_write(ext.ext_sram + AR_OFF_FLAG, bytes([1, 1]))
     u_fr.mem_write(spec.prev_id_addr, bytes([37]))
+    if not ext.is_v100:
+        u_fr.mem_write(ext.ext_sram + shoot_touch.FLAG, bytes([1]))
     fres_mask = struct.unpack_from("<H", ext.freset_ret_orig4, 2)[0]
     pop_cnt = bin(fres_mask).count("1")
     sp_base = UC_STACK - pop_cnt * 4
@@ -7218,6 +7300,8 @@ def _verify_speedlight_ext(
              and bytes(u_fr.mem_read(ext.ext_sram + 0x10, 2)) == b"\x00\x00"
              and (not ar_on or bytes(u_fr.mem_read(ext.ext_sram + AR_OFF_FLAG, 2)) == b"\x00\x00")
              and u_fr.mem_read(spec.prev_id_addr, 1)[0] == 0xFF)
+    if not ext.is_v100:
+        fr_ok &= u_fr.mem_read(ext.ext_sram + shoot_touch.FLAG, 1)[0] == 0
     check(packed_byte == want_pk and unpk_lr_ok and unpk_r0 == 1 and unpk_key == 1 and unpk_opt == 1
           and (not ar_on or unpk_ar == 1) and vg_ok and fr_ok,
           "Flash 持久化闭环(端到端bx lr零破坏LR): pack=0x%02X -> unpack(r0=%d,KEY=%d,OPT=%d,AR=%d) + 空白0xFF + 出厂归零"
@@ -7258,6 +7342,8 @@ def _verify_speedlight_ext(
     off_ttl = ext.menu_cont_off - 0x08
     off_val = ext.menu_cont_off - 0x04
     menu_glyphs = "关闭光控开+AR" + ("本机闪光造型灯LEDMTKP" if gr_menu else "")
+    if not ext.is_v100:
+        menu_glyphs += "ShootONEALL"
     check(not _uc_check_font_glyphs(spec, payload, ext.menu_font, menu_glyphs),
           "设置菜单中文标题和开关值字形齐全")
     if ext.is_v100:
@@ -7322,6 +7408,8 @@ def _verify_speedlight_ext(
                  m_texts.get(opt_ttl_obj), m_texts.get(opt_ttl_obj + 0x10))
         if ar_on:
             state += (m_texts.get(0x2003C230), m_texts.get(0x2003C240), m_fonts.get(0x2003C230))
+        if not ext.is_v100:
+            state += (m_texts.get(opt_ttl_obj + 0x100), m_texts.get(opt_ttl_obj + 0x110))
         for base in gr_rows.values():
             state += (m_texts.get(base + 0x30), m_texts.get(base + 0x40))
         return state
@@ -7331,6 +7419,9 @@ def _verify_speedlight_ext(
     if ar_on:
         en += ("Anti-Replay", "OFF", ext.menu_font)
         cn += ("抗重放", "关", labels["ar_cn_font"])
+    if not ext.is_v100:
+        en += ("Shoot", "ONE")
+        cn += ("Shoot", "ONE")
     if gr_menu and touch:
         en += ("Flash mode", "TTL")
         cn += ("本机闪光", "TTL")
@@ -7344,7 +7435,7 @@ def _verify_speedlight_ext(
         u_ma.reg_write(UC_ARM_REG_LR, UC_SENTINEL | 1)
         u_ma.emu_start(labels["upd_menu_rows"] | 1, 0, 0, 15000)
         snapshots.append(menu_snapshot())
-    want_rows = (3 if ar_on else 2) + (int(touch) + int(led_fl) if gr_menu else 0)
+    want_rows = (3 if ar_on else 2) + (int(touch) + int(led_fl) if gr_menu else 0) + int(not ext.is_v100)
     want_opt_row = 0x2003C300 if ar_on else 0x2003C200
     value_fonts = {0x2003C140 + n * 0x100: ext.menu_font for n in range(want_rows)}
     if ext.is_v100:
@@ -7361,7 +7452,7 @@ def _verify_speedlight_ext(
 
     # 点击 KEY 行 & Anti-Replay 行 & OPT 行 & 非新行穿透（验证 Units 未被劫持）
     def run_menu_click(target_obj: int, init_key: int = 0, init_opt: int = 0, init_ar: int = 0,
-                       atk: int = 0, mode: int = 0) -> dict:
+                       atk: int = 0, mode: int = 0, shoot: int = 0) -> dict:
         u = _uc_create(spec, payload, extra_stubs=menu_stubs)
         u.mem_write(ext.ext_sram, bytes([0, 0, 0, EXT_INIT_MAGIC]))
         u.mem_write(ext.ext_sram + 0x10, struct.pack("<BBBBIIIIIII",
@@ -7371,6 +7462,10 @@ def _verify_speedlight_ext(
         if ar_on:
             u.mem_write(ext.ext_sram + AR_OFF_FLAG, struct.pack("<BBBBII",
                         init_ar, atk, 0, 0, 0x2003C200, 0x2003C240))
+        if not ext.is_v100:
+            u.mem_write(ext.ext_sram + shoot_touch.ROW,
+                        bytes(u_ma.mem_read(ext.ext_sram + shoot_touch.ROW, 12)))
+            u.mem_write(ext.ext_sram + shoot_touch.FLAG, bytes([shoot]))
         if gr_menu:
             u.mem_write(ext.mode_byte_ram, bytes([mode]))
             for slot in gr_rows:
@@ -7414,6 +7509,7 @@ def _verify_speedlight_ext(
             "ar": u.mem_read(ext.ext_sram + AR_OFF_FLAG, 1)[0] if ar_on else 0,
             "atk": u.mem_read(ext.ext_sram + AR_OFF_ATK, 1)[0] if ar_on else 0,
             "mode": u.mem_read(ext.mode_byte_ram, 1)[0] if gr_menu else 0,
+            "shoot": u.mem_read(ext.ext_sram + shoot_touch.FLAG, 1)[0],
             "led": u.mem_read(ext.ext_sram + 1, 1)[0],
             "prev_id": u.mem_read(spec.prev_id_addr, 1)[0],
             "save": u.mem_read(ext.save_flag_addr, 1)[0],
@@ -7423,6 +7519,15 @@ def _verify_speedlight_ext(
             "texts": clk_texts,
         }
 
+    if not ext.is_v100:
+        obj = want_opt_row + 0x100
+        for start, label in ((0, "ALL"), (1, "ONE")):
+            row = run_menu_click(obj, init_key=1, init_opt=1, init_ar=int(ar_on), shoot=start)
+            check(row["pc"] == UC_SENTINEL and row["save"] == row["key"] == row["opt"] == 1
+                  and row["shoot"] == 1 - start and row["ar"] == int(ar_on)
+                  and row["texts"].get(obj + 0x40) == label,
+                  "Shoot 独立切换 " + label)
+        shoot_touch.verify(spec, payload, labels, check)
     rk = run_menu_click(0x2003C100, init_key=0)
     ro_on = run_menu_click(want_opt_row, init_opt=0)
     ro_off = run_menu_click(want_opt_row, init_opt=1)
@@ -7456,12 +7561,12 @@ def _verify_speedlight_ext(
         check([x["mode"] for x in modes] == [0xA1, 0xA2, 0xA0]
               and [x["texts"].get(row + 0x40) for x in modes] == ["手动", "频闪", "TTL"]
               and all(x["save"] == 1 and not x["led"] for x in modes),
-              "V100S Gr 本机闪光菜单循环切换 TTL/M/RPT，保留高位")
+              "V100 Gr 本机闪光菜单循环切换 TTL/M/RPT，保留高位")
     if gr_menu and led_fl:
         row = gr_rows[v100s_gr_menu.LED]
         led = run_menu_click(row, mode=1)
         check(led["led"] == 1 and led["mode"] == 1 and led["texts"].get(row + 0x40) == "开",
-              "V100S Gr LED 闪光菜单独立开关")
+              "V100 Gr LED 闪光菜单独立开关")
 
     # 10) 2.4G RF 0xA9 接收引闪 RX (1/1024..1/1..1.1/1=0xFE) 与主控发射 TX 0xFE
     def run_rf_rx(code: int, init_od: int = 0) -> dict:
@@ -8215,13 +8320,6 @@ def _verify_luxmaster_ext(
           % (" + AR(124,124)" if ar_on else ""))
 
     # 7) LM HSS 0x0800B0C8 下溢钳位 + 2.4G RF 0xA9 RX 0xFE 接收
-    if u1024:
-        u_hss = _uc_create(spec, payload)
-        u_hss.reg_write(UC_ARM_REG_R0, 0x64)
-        u_hss.emu_start(ext.hss_rsb50_va | 1, ext.hss_rsb50_va + 4, 0, 200)
-        check(u_hss.reg_read(UC_ARM_REG_R0) == 0,
-              "LM HSS 0x0800B0C8 下溢修复: pwr=0x64 -> idx=0")
-
     def run_lm_rx(code: int, init_od: int = 0) -> tuple[int, int, int]:
         u = _uc_create(spec, payload)
         u.mem_write(ext.ext_sram, bytes([init_od, 0, 0, EXT_INIT_MAGIC]))
@@ -8530,6 +8628,9 @@ def verify_spec(
         _verify_speedlight_ext(spec, payload, key, norm_opts, ext_labels, check)
     elif spec.ext_lm is not None:
         _verify_luxmaster_ext(spec, payload, key, norm_opts, ext_labels, check)
+
+    if norm_opts.get("unlock_1024"):
+        hss_cm4.verify(spec.device_id, payload, BASE, check)
 
     # 5e) 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 与 0xB9 回归 Unicorn 机器码验证
     if not (spec.ext_sl and spec.ext_sl.skip_nttl):

@@ -521,6 +521,10 @@ def _id99_regions(key: int, led_mgr: bool = True,
         min_power=min_power, overdrive_level=overdrive_level,
     )
     regs.append((SPEC.inj_base, b"\xff" * len(inj_code), inj_code, "id99 注入区 (%d B)" % len(inj_code)))
+    from families import shoot_x3
+    if SPEC.inj_base + len(inj_code) > shoot_x3.PRO:
+        raise ValueError("X3 Pro All-Shoot overlaps ID99")
+    regs.extend(shoot_x3.regions(SPEC))
     return regs
 
 

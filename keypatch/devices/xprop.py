@@ -2,8 +2,8 @@
 """Godox XPro-P V1.2 —— 独立 C.Fn KEY（OFF/ON/AR 抗重放）+ Ver 9.1.2 + 1/1024..1.1/1 补丁模块。
 
 基于共用引擎 ``keypatch/families/trigger_cm0_m4.py``（profile='cm0_cfn'）：
-* 原厂文件：``devices/xprop/firmware/XproP_V1.2.bin``（49,028 B，sha256 ``771f2fa6ee2ee073…``，基址 ``0x08003000``）。
-* 独立 KEY 开关：C.Fn 第 2 页末尾新增 KEY 项（OFF / ON / AR 抗重放），原厂 LIGHT 100% 保留。
+* 原版文件：``devices/xprop/firmware/XproP_V1.2.bin``（49,028 B，sha256 ``771f2fa6ee2ee073…``，基址 ``0x08003000``）。
+* 独立 KEY 开关：C.Fn 第 2 页末尾新增 KEY 项（OFF / ON / AR 抗重放），原版 LIGHT 100% 保留。
 * 全功率解锁：1/1024(0x64) .. 1/512(0x5A) .. 1/1(0x00) .. 1.1/1(0xFE)（单组与 ALL 均绝不跳过 1/1）。
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
-import cm0_dfuse_native_ttl as native_ttl_mod  # noqa: E402
+from families import compact_direct as native_ttl_mod  # noqa: E402
 import common  # noqa: E402
 from families import trigger_cm0_m4 as _fam  # noqa: E402
 
@@ -31,8 +31,8 @@ SPEC = _fam.TriggerSpec(
     image_size=49028,
     out_name='XproP_V1.2_key{key:04X}.bin',
     profile='cm0_cfn',
-    notes='新增独立 C.Fn KEY 菜单项（settings[11]，原厂 LIGHT 背光 100% 保留）：OFF(0)=原厂 50024/(ID+1)；ON(1)=私有同步字 KEY^(ID&0x7F)；AR(2, 抗重放)=12B SPECK-64/128 滚动码+32 位 MAC+CC2500 硬件白化+8B 前导(768us)+密钥频偏+封堵 0x1A 旁路。固件版本显示 Ver 9.1.2；保留 16 组（0..9=0x00..0x09, A..F=0x0A..0x0F, ALL=0x50）；全功率解锁 1/1024(0x64)..1/512(0x5A)..1/1(0x00)..1.1/1(0xFE)（单组与 ALL 群控均绝不跳过 1/1）。',
-    usage={'on': 'C.Fn 菜单第 2 页末尾新增独立 KEY 项：OFF=原厂模式，ON=私有密钥模式，AR=抗重放安全模式（拨盘调节即时生效）', 'tip': '原厂 LIGHT 背光、CH、无线 ID(00..99) 100% 保持原厂功能；恢复出厂自动将 KEY 复位为 OFF。', 'toggle': 'C.Fn 菜单 -> KEY：OFF / ON / AR 三态切换（掉电自动保存记忆）', 'on_state': 'ON 档：CC2500 SYNC=KEY^(ID&0x7F)；AR 抗重放档：同步开启 12B SPECK-64/128 滚动码 + 白化 + 8B 前导 + 密钥频偏', 'off_state': 'OFF 档：恢复原厂 50024/(ID+1) 同步字与 4B 标准帧，100% 兼容原厂未改灯具', 'indicator': 'C.Fn 菜单显示独立 KEY 项（OFF/ON/AR），右上角固件版本显示 Ver 9.1.2', 'side_effect': '无（原厂 LIGHT 背光、BEEP、STBY、CH、ID 与 16 组 100% 保留）', 'persistence': '是（随原厂参数页自动 Flash 掉电保存）'},
+    notes='新增独立 C.Fn KEY 菜单项（settings[11]，原版 LIGHT 背光 100% 保留）：OFF(0)=原版 50024/(ID+1)；ON(1)=私有同步字 KEY^(ID&0x7F)；AR(2, 抗重放)=12B SPECK-64/128 滚动码+32 位 MAC+CC2500 硬件白化+8B 前导(768us)+密钥频偏+封堵 0x1A 旁路。固件版本显示 Ver 9.1.2；保留 16 组（0..9=0x00..0x09, A..F=0x0A..0x0F, ALL=0x50）；全功率解锁 1/1024(0x64)..1/512(0x5A)..1/1(0x00)..1.1/1(0xFE)（单组与 ALL 群控均绝不跳过 1/1）。',
+    usage={'on': 'C.Fn 菜单第 2 页末尾新增独立 KEY 项：OFF=原版模式，ON=私有密钥模式，AR=抗重放安全模式（拨盘调节即时生效）', 'tip': '原版 LIGHT 背光、CH、无线 ID(00..99) 100% 保持原版功能；恢复出厂自动将 KEY 复位为 OFF。', 'toggle': 'C.Fn 菜单 -> KEY：OFF / ON / AR 三态切换（掉电自动保存记忆）', 'on_state': 'ON 档：CC2500 SYNC=KEY^(ID&0x7F)；AR 抗重放档：同步开启 12B SPECK-64/128 滚动码 + 白化 + 8B 前导 + 密钥频偏', 'off_state': 'OFF 档：恢复原版 50024/(ID+1) 同步字与 4B 标准帧，100% 兼容原版未改灯具', 'indicator': 'C.Fn 菜单显示独立 KEY 项（OFF/ON/AR），右上角固件版本显示 Ver 9.1.2', 'side_effect': '无（原版 LIGHT 背光、BEEP、STBY、CH、ID 与 16 组 100% 保留）', 'persistence': '是（随原版参数页自动 Flash 掉电保存）'},
     container_name='XproP_V1.2_key{key:04X}_container.bin',
     sync_fn=0x0800BE5C,
     orig_sync_hex='0c4a10b5411c1046f7f744f90446010a042001f094fbe1b2052001f090fb142001f066fa332001f0e5fb7d20c00001f05ffa10bd68c30000',
@@ -146,7 +146,7 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
             got = bytes(buf[off:off + len(before)])
             if got != before:
                 raise ValueError(
-                    "XPro-P native_ttl 0x%08X 原厂字节不符 (期望 %s, 实际 %s)"
+                    "XPro-P native_ttl 0x%08X 原版字节不符 (期望 %s, 实际 %s)"
                     % (va, before.hex(), got.hex())
                 )
             buf[off:off + len(after)] = after
@@ -185,7 +185,7 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
     if nttl_on:
         results.append((
             nttl_byte_ok,
-            "XPro-P native_ttl 补丁区静态字节精确匹配且可 100% 逆向归还至原厂 SHA256",
+            "XPro-P native_ttl 补丁区静态字节精确匹配且可 100% 逆向归还至原版 SHA256",
         ))
     results.extend(native_ttl_mod.verify_native_ttl("xprop", patched, base_bytes, norm))
     return results

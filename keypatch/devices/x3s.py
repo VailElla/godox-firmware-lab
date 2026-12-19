@@ -8,8 +8,8 @@
    * 密钥模式（KEY_ON=1）下，每个要发的帧发两次：
        ① 写 CC2500 SYNC = 私有 KEY → 发送（密钥灯收到）
        ② 现算并写 SYNC = floor(50024/(当前ID+1)) → 再发送（同 CH/同 ID 的普通灯收到）
-     发完同步字停留在普通同步字（= 原厂同 ID 状态）。
-   * 关闭密钥模式（KEY_ON=0）→ 完全原厂单发。
+     发完同步字停留在普通同步字（= 原版同 ID 状态）。
+   * 关闭密钥模式（KEY_ON=0）→ 完全原版单发。
    * 兼容旧触发条件：ID == 99 且 ID-OFF 标志 == 0 时也算密钥模式（与 X3-C v3 一致）。
 2. **fixed（v1，历史）** —— 固定 KEY：同步字恒等于私有 KEY（无开关、无双发）。
 
@@ -19,11 +19,11 @@
       send_short(cmd)              0x0801184C -> INJ_SHORT
       send_property(group,key,val) 0x080117E8 -> INJ_PROP
   注入代码用「蹦床」重建被覆盖的 4 字节序言（push + ldr r4,=0x40020414）再 B.W 回
-  原函数 +4，原厂组帧/发送逻辑 100% 保留。
+  原函数 +4，原版组帧/发送逻辑 100% 保留。
 * 按键（开关）：把按键扫描函数根 0x0800CBD0 入口改成 B.W，跳到 0x080EE400 注入：
   先执行原序言 `2de9f05f`，再跑手势检测（读键 API 0x08022D9C；PA9 mask 0x200 =
   拨轮/M/C），长按 30 次扫描 → `KEY_ON ^= 1`；松开清零。之后 B.W 回原函数体 +4。
-  **不修改**原厂长按阈值（PA9 本身无原厂长按动作），短按/其它键逻辑完全不动。
+  **不修改**原版长按阈值（PA9 本身无原版长按动作），短按/其它键逻辑完全不动。
 
 证据（详见 keypatch/dev/x3s/NOTES.md、devices/x3s/README.md）
 -------------------------------------------------------------
@@ -37,13 +37,13 @@
 * 注入区取主固件尾部擦除态 0x080EE000（core，1 KiB）与 0x080EE400（按键，2 KiB）：
   该区间（0x080ECE04 起约 0xB1FC 字节）全 0xFF，全镜像无字面量/分支引用。
 * KEY_ON=0x20001080 及手势计数 0x20001096..0x20001099 在 X3-S 全镜像无字面量引用；
-  **用 X3-C 的 Unicorn 整机模拟机加载 X3-S 原厂镜像实测**：启动 BSS 清零只在
+  **用 X3-C 的 Unicorn 整机模拟机加载 X3-S 原版镜像实测**：启动 BSS 清零只在
   PC=0x08004A88 写一次 0（之后 30 万条指令内再无其它写），是安全 RAM 字节。
 
 风险 / 未确认
 -------------
 1. 无实机验证：静态 + Unicorn 调用级 + 整机模拟器（X3-C 模拟机加载 X3-S）验证。
-   刷机前请确认官方 G3 工具能识别设备，保留原厂 bin。
+   刷机前请确认官方 G3 工具能识别设备，保留原版 bin。
 2. 键位映射沿用 X3-C 实机结论（PA9=拨轮/M/C），X3-S 按键扫描代码与 X3-C 逐字节相同，
    若实机手感/键位不符，改 BTN0_PORT/BTN0_MASK 一个常量重生成即可。
 3. KEY_ON 是 **RAM 版**：关机/换电池后复位为 0（= 普通模式），需要重新长按开启。
@@ -64,9 +64,9 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 import common  # noqa: E402
-from families import x3_family  # noqa: E402
+from families import x3_family, x3_shutter  # noqa: E402
 
-RAM_DIST = x3_family.RAM_DIST          # 0x20000056: 原厂引闪距离(0=1-100m->KEY OFF, 1=0-30m->KEY ON)
+RAM_DIST = x3_family.RAM_DIST          # 0x20000056: 原版引闪距离(0=1-100m->KEY OFF, 1=0-30m->KEY ON)
 LEGACY_KEY_ON_FLAG_RAM = x3_family.LEGACY_KEY_ON_FLAG_RAM  # 0x20001080
 KEY_ON_VAL = x3_family.KEY_ON_VAL      # 1
 KEY_OFF_VAL = x3_family.KEY_OFF_VAL    # 0
@@ -356,7 +356,7 @@ DELAY = 0x0802319E                 # delay(n=r0)
 LOW_SEND_SHORT = 0x08017014        # 低层：发送 2 字节 FIFO 帧
 LOW_SEND_PROP = 0x08016F74         # 低层：发送 4 字节 FIFO 帧
 SET_CHANNEL = 0x080146FC           # 设置信道（0-based）
-SET_SYNC = 0x0801474C              # 按 ID 设置同步字（原厂；广播后恢复用）
+SET_SYNC = 0x0801474C              # 按 ID 设置同步字（原版；广播后恢复用）
 
 # ---- RAM 变量（与 X3-C 同布局；均由 X3-C 模拟器实证/本模块验证） -------------
 ID_RAM = 0x20000055                # 当前 ID 字节（0..99）
@@ -375,8 +375,8 @@ SYNC_NUMERATOR = common.ID_NUMERATOR   # 50024 = 0xC368
 KEYSCAN_FN = 0x0800CBD0            # 按键扫描（main 0x08034202 每主循环调用一次）
 KEYSCAN_RESUME = 0x0800CBD4
 KEYSCAN_ENTRY_BEFORE = bytes.fromhex("2de9f05f")  # push.w {r4..r8,sb,sl,fp,ip,lr}
-KEYSCAN_LONG1_CMP = 0x0800CCB4     # cmp r0,#0x28（bit1 原厂长按阈值，本补丁不改）
-KEYSCAN_LONG2_CMP = 0x0800CD16     # cmp r0,#0x1E（bit2 原厂长按阈值，本补丁不改）
+KEYSCAN_LONG1_CMP = 0x0800CCB4     # cmp r0,#0x28（bit1 原版长按阈值，本补丁不改）
+KEYSCAN_LONG2_CMP = 0x0800CD16     # cmp r0,#0x1E（bit2 原版长按阈值，本补丁不改）
 KEYSCAN_CMP_BEFORE = bytes.fromhex("2828")
 KEYSCAN_CMP2_BEFORE = bytes.fromhex("1e28")
 
@@ -665,7 +665,7 @@ def _movw(imm16: int, rd: int = 1) -> bytes:
 # ===========================================================================
 def build_injection(key: int, flag_ram: int | None = None,
                     led_mgr: bool = True) -> tuple[bytes, dict]:
-    """生成核心注入区字节（INJ_BASE 起，KEY^eff_id + 原厂同步字双发）与布局信息。"""
+    """生成核心注入区字节（INJ_BASE 起，KEY^eff_id + 原版同步字双发）与布局信息。"""
     return x3_family.build_core_injection(UI_SPEC, key, flag_ram=flag_ram, led_mgr=led_mgr)
 
 
@@ -694,7 +694,7 @@ def _original_image() -> bytes:
         data = f.read()
     want = DEVICE.get("sha256")
     if want and common.sha256_hex(data) != want:
-        raise ValueError("原厂固件 sha256 不匹配（%s）" % path)
+        raise ValueError("原版固件 sha256 不匹配（%s）" % path)
     return data
 
 
@@ -735,7 +735,7 @@ def apply_fixed(data: bytes, key: int) -> tuple[bytes, list[dict]]:
     _check_len(data)
     got = bytes(data[_off(SYNC_FN):_off(SYNC_FN) + len(ORIG_FN_HEAD)])
     if got != ORIG_FN_HEAD:
-        raise ValueError("0x%08X 函数头与原厂不符（固件版本不对）：期望 %s 实际 %s"
+        raise ValueError("0x%08X 函数头与原版不符（固件版本不对）：期望 %s 实际 %s"
                          % (SYNC_FN, ORIG_FN_HEAD[:16].hex(" "), got[:16].hex(" ")))
     regions = [
         (PATCH_MOVW_ADDR, ORIG_MOVW, _movw(key, rd=1),
@@ -772,7 +772,7 @@ def apply(data: bytes, key: int, mode: str = "keybtn",
             key, flag_ram=flag_ram, led_mgr=led_mgr))
     if mode != "keybtn":
         raise ValueError("未知补丁模式 %r（keybtn/core/fixed）" % mode)
-    return x3_family.apply(UI_SPEC, data, key, options=norm)
+    return x3_shutter.apply(UI_SPEC, data, key, options=norm)
 
 
 # ===========================================================================
@@ -954,7 +954,7 @@ def verify_fixed(patched: bytes, key: int) -> list[tuple[bool, str]]:
     results: list[tuple[bool, str]] = []
     key = common.validate_key(key)
     results.append((len(patched) == IMAGE_SIZE,
-                    "输出长度 %d 与原厂 %d 一致" % (len(patched), IMAGE_SIZE)))
+                    "输出长度 %d 与原版 %d 一致" % (len(patched), IMAGE_SIZE)))
     o = _off(PATCH_MOVW_ADDR)
     want_movw = _movw(key, rd=1)
     results.append((bytes(patched[o:o + 4]) == want_movw,
@@ -966,7 +966,7 @@ def verify_fixed(patched: bytes, key: int) -> list[tuple[bool, str]]:
     try:
         orig = _original_image()
     except Exception as exc:  # noqa: BLE001
-        results.append((False, "读取原厂镜像失败：%s" % exc))
+        results.append((False, "读取原版镜像失败：%s" % exc))
         return results
     expected = _expected_diff_offsets([
         (PATCH_MOVW_ADDR, ORIG_MOVW, _movw(key, rd=1), ""),
@@ -976,13 +976,13 @@ def verify_fixed(patched: bytes, key: int) -> list[tuple[bool, str]]:
     results.append((diffs == expected,
                     "差异字节 %d 个 = 预期 %d 个（offset %s）"
                     % (len(diffs), len(expected), ", ".join("0x%05X" % d for d in sorted(diffs)))))
-    results.append((_uc_sync_probe(orig, key, "原厂") and _uc_sync_probe(patched, key, "补丁"),
-                    "Unicorn：原厂公式自证 + 补丁恒为 KEY（详见 unicorn_sync_test.py）"))
+    results.append((_uc_sync_probe(orig, key, "原版") and _uc_sync_probe(patched, key, "补丁"),
+                    "Unicorn：原版公式自证 + 补丁恒为 KEY（详见 unicorn_sync_test.py）"))
     return results
 
 
 def _uc_sync_probe(image: bytes, key: int, label: str) -> bool:
-    """调用 sync 函数，检查写入的 SYNC 是否符合期望（原厂公式或 KEY）。"""
+    """调用 sync 函数，检查写入的 SYNC 是否符合期望（原版公式或 KEY）。"""
     from unicorn import (Uc, UcError, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS,
                          UC_HOOK_CODE)
     from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_LR,
@@ -1041,4 +1041,4 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
 def verify_keybtn(patched: bytes, key: int,
                   options: dict | None = None) -> list[tuple[bool, str]]:
     """keybtn 模式验证：静态补丁点/差异 + CH+ID 双区分(KEY^eff_id) + 长按开关 + 触屏 UI + 常亮灯管理。"""
-    return x3_family.verify(UI_SPEC, patched, key, options=options)
+    return x3_shutter.verify(UI_SPEC, patched, key, options=options)

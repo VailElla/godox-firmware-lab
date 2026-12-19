@@ -7,18 +7,26 @@ import hashlib
 import re
 import struct
 import subprocess
+import sys
 import tempfile
 import textwrap
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "keypatch")]
+from control_build import packed
+from families.it30pro_gr_hooks import HOOKS
+from targets import DEVICES, SYMBOLS as NATIVE, profile
+
 SOURCE = HERE / "groups.c"
-HEADERS = [HERE / f for f in ("presets.h", "preset_ui.h", "shoot.h", "menu.h", "menu_font.S")]
+HEADERS = [HERE / f for f in ("presets.h", "preset_ui.h", "shoot.h", "menu.h", "menu_font.S", "targets.py")]
 # Reuse the project's Unifont subsets; see the licenses alongside ui/font.S.
 FONT_ROOT = HERE.parents[1] / "it32/preset_page/layers/it32-preset-page"
 FONTS = [FONT_ROOT / name for name in ("ui/font.S", "ui/action_font.S", "entry/caption_font.S")]
 MODULE = HERE.parents[2] / "keypatch/families/it30pros_gr_code.py"
 ASSETS = 0x0809BB00
+OTHER_ASSETS = 0x0809BE00
 START = 0x080A2000
 END = 0x080A8000
 
@@ -49,11 +57,30 @@ LINKER = f"""SECTIONS {{
 }}"""
 
 
-def generate(directory: Path) -> str:
+def compile_groups(directory: Path, name):
+    hw = profile(name)
+    base = ASSETS if name == "it30pros" else OTHER_ASSETS
+    constants = {f"K_{key.upper()}": getattr(hw, key) for key in NATIVE}
+    constants.update({f"MOUNT_{dev[-1].upper()}": int(name == dev) for dev in DEVICES})
+    constants.update(
+        FIRST=hw.first, NATIVE_TILES=hw.tiles, LAST_NATIVE=hw.tiles - 1,
+        TOTAL_TILES=hw.tiles + 7, SHOOT_ID=hw.tiles + 2, SHOE_ID=hw.camera,
+        FEC_LIMIT=18 if hw.first else 24,
+    )
+    (directory / "layout.h").write_text(
+        "".join(f"#define {key} {value:#x}\n" for key, value in constants.items()), encoding="ascii"
+    )
     linker = directory / "gr.ld"
     elf = directory / "gr.elf"
     binary = directory / "gr.bin"
-    linker.write_text(LINKER, encoding="ascii")
+    linker.write_text(LINKER.replace(hex(ASSETS), hex(base)), encoding="ascii")
+    callbacks = f".word {hw.glyph:#010x},{hw.bitmap:#010x}"
+    menu = HERE / "menu_font.S"
+    asm = menu.read_text(encoding="ascii")
+    original = ".word 0x080388c9,0x080387dd"
+    if asm.count(original) != 2:
+        raise ValueError("Unexpected menu font descriptors")
+    (directory / menu.name).write_text(asm.replace(original, callbacks), encoding="ascii")
     fonts = []
     for source in FONTS:
         asm = source.read_text(encoding="ascii")
@@ -62,7 +89,7 @@ def generate(directory: Path) -> str:
         old = ".word 0x08047a95,0x08047999"
         if asm.count(old) != 1:
             raise ValueError("Unexpected font descriptor: " + source.name)
-        asm = asm.replace(old, ".word 0x080388c9,0x080387dd")
+        asm = asm.replace(old, callbacks)
         asm = asm.replace("metrics:\n.space 16", "metrics:\n.space 8")
         asm, count = re.subn(
             r"(?m)^\.word (\d+),(\d+)\n\.short (\d+,\d+,-?\d+,-?\d+)$",
@@ -92,10 +119,12 @@ def generate(directory: Path) -> str:
             "-nostdlib",
             "-Wl,--build-id=none",
             *(f"-D{key}={marker:#x}" for key, marker in MARKERS.items()),
+            "-I",
+            directory,
             "-T",
             linker,
             SOURCE,
-            HERE / "menu_font.S",
+            directory / menu.name,
             *fonts,
             "-o",
             elf,
@@ -110,7 +139,7 @@ def generate(directory: Path) -> str:
         return binary.read_bytes()
 
     assets = dump(".assets")
-    if not 0 < len(assets) <= 0x080A0000 - ASSETS:
+    if not 0 < len(assets) <= 0x080A0000 - base:
         raise ValueError("Invalid asset range")
     code = bytearray(dump(".text"))
     nm = subprocess.check_output(["arm-none-eabi-nm", "-n", elf], text=True).splitlines()
@@ -122,14 +151,36 @@ def generate(directory: Path) -> str:
     if not entries or not 0 < len(code) <= END - START:
         raise ValueError("Invalid overlay")
     slots = {}
-    for name, marker in MARKERS.items():
+    for symbol, marker in MARKERS.items():
         raw = struct.pack("<I", marker)
         offset = code.find(raw)
         if code.count(raw) != 1 or offset % 4:
-            raise ValueError(f"Expected one aligned slot for {name}")
-        slots[SYMBOLS[name]] = offset
+            raise ValueError(f"Expected one aligned slot for {symbol}")
+        slots[SYMBOLS[symbol]] = offset
         code[offset : offset + 4] = bytes(4)
 
+    if not {entry for _, _, entry, _ in HOOKS[name]} <= entries.keys():
+        raise ValueError("Missing hook for " + name)
+    return entries, slots, assets, bytes(code)
+
+
+def generate(directory: Path) -> str:
+    entries, slots, assets, code = compile_groups(directory, "it30pros")
+    variants = []
+    for name in DEVICES[1:]:
+        symbols, offsets, data, other = compile_groups(directory, name)
+        variants.extend([
+            f'    "{name}": (',
+            "        {",
+            *(f'            "{key}": {value:#010x},' for key, value in symbols.items()),
+            "        },",
+            "        {",
+            *(f'            "{key}": {value:#06x},' for key, value in offsets.items()),
+            "        },",
+            *packed(assets, data),
+            *packed(code, other),
+            "    ),",
+        ])
     source = b"".join(
         f.read_text(encoding="utf-8").encode("utf-8") for f in [SOURCE, *HEADERS, *FONTS]
     )
@@ -143,6 +194,7 @@ def generate(directory: Path) -> str:
         f'SOURCE_SHA256 = "{hashlib.sha256(source).hexdigest()}"',
         f'CODE_SHA256 = "{hashlib.sha256(code).hexdigest()}"',
         f"ASSETS = {ASSETS:#010x}",
+        f"OTHER_ASSETS = {OTHER_ASSETS:#010x}",
         f'ASSET_SHA256 = "{hashlib.sha256(assets).hexdigest()}"',
         f"START = {START:#010x}",
         "ENTRIES = {",
@@ -157,6 +209,9 @@ def generate(directory: Path) -> str:
         "CODE = bytes.fromhex(",
         *(f'    "{line}"' for line in textwrap.wrap(code.hex(), 96)),
         ")",
+        "VARIANTS = {",
+        *variants,
+        "}",
         "",
     ]
     return "\n".join(rows)

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Cortex-M0 (基址 0x08003000) ST DfuSe (.dfu) 固件家族共用补丁与验证引擎。
 
-覆盖全部 19 款 ST DfuSe v1.1a 封装的 Cortex-M0 神牛固件：
+覆盖全部 19 款 ST DfuSe v1.1a 封装的 Cortex-M0 Godox固件：
 - 闪光灯（12 台）：AD600Pro、AD200、TT350×5 (C/N/S/F/O)、V350×5 (C/N/S/F/O)
 - 引闪器（7 台）：XPro×5 (C/N/S/F/O)、X1T×2 (F/O)
 
@@ -15,20 +15,20 @@
    Keil Cortex-M0 标准形态（函数尾 +0x34 处为 ``.word 50024``），原位替换为：
    - 44 字节 Thumb-1 函数体：读取非 CH/ID 的 C.Fn 开关字节 ``RAM[KEY_FLAG_ADDR]``，
      等于 ``flag_on_value`` 时写入私有同步字 ``KEY ^ (ID & 0x7F)``（ID=0 时退化为 KEY，
-     实现密钥模式下 CH + ID 100% 隔离），否则走原厂 ``50024 // (id + 1)``，
+     实现密钥模式下 CH + ID 100% 隔离），否则走原版 ``50024 // (id + 1)``，
      写 CC2500 SYNC1(reg4) / SYNC0(reg5) 后返回；
    - 3 个 32 位字面量：``KEY`` (@+0x2C)、``KEY_FLAG_ADDR`` (@+0x30)、``50024`` (@+0x34，
-     与原厂同址同值)。
+     与原版同址同值)。
 3. 改值即时生效：
-   - ``gate_blo`` 模式（AD200 / TT350×5 / V350×5）：原厂 C.Fn 减/加处理函数尾部为
+   - ``gate_blo`` 模式（AD200 / TT350×5 / V350×5）：原版 C.Fn 减/加处理函数尾部为
      ``cmp rX, #ID_IDX; bne exit``，原位 2 字节改为 ``cmp rX, #FLAG_IDX; blo exit``，
      零代码洞实现开关与 ID 改值均立即刷新同步字；
    - ``vec_hook`` 模式（AD600Pro / XPro×5 / X1T×2）：利用 Cortex-M0 向量表架构保留槽
      ``vec[4..10]`` (``0x08003010..0x0800302B``，28 B 全 0，内核永不跳转) 注入
      24/26 字节寄存器保护共享 hook，由 C.Fn 减/加门限处 4 字节 ``BL`` 调入，
      仅当 ``item == ID_IDX`` 或 ``item == FLAG_IDX`` 时调用 ``SYNC_FN(settings[ID_IDX])``。
-4. 读者屏蔽：将被复用 C.Fn 项的原厂功能读者（背光灯任务、t.1 显示、X1T 远端蜂鸣广播）
-   原位屏蔽，保证开关开启时无副作用且持久化随原厂设置自动保存。
+4. 读者屏蔽：将被复用 C.Fn 项的原版功能读者（背光灯任务、t.1 显示、X1T 远端蜂鸣广播）
+   原位屏蔽，保证开关开启时无副作用且持久化随原版设置自动保存。
 
 导入阶段只依赖 Python 标准库 + ``common`` + ``dfuse``；Unicorn 仅在 ``verify_model()``
 内部延迟导入，缺少 Unicorn 时平滑退化为静态字节与 SHA256 还原校验。
@@ -48,7 +48,8 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 import antireplay as ar_mod  # noqa: E402
-import cm0_dfuse_native_ttl as native_ttl_mod  # noqa: E402
+from families import compact_direct as native_ttl_mod  # noqa: E402
+from families import hss_speedlite, legacy_direct, shoot_compact  # noqa: E402
 import common  # noqa: E402
 import dfuse   # noqa: E402
 
@@ -57,6 +58,41 @@ SYNC_FN_SIZE = 56
 VEC_HOOK_ADDR = 0x08003010     # Cortex-M0 向量表架构保留槽 vec[4..10] (28 B 全 0)
 VEC_HOOK_SLOT_SIZE = 28
 ID_NUMERATOR = common.ID_NUMERATOR  # 50024 (0xC368)
+
+
+class OriginalDfu:
+    """Supply pinned original bytes for dynamic patch sites, including mobile builds.
+
+    A mobile caller provides its image in memory. A standalone verify() can
+    instead obtain the same input from the desktop firmware directory.
+    Only the one pinned, unmodified image can populate the per-model cache.
+    """
+
+    def __init__(self, device: dict):
+        self.device = device
+        self.payload: bytes | None = None
+
+    def load(self, data: bytes) -> None:
+        if hashlib.sha256(data).hexdigest() != self.device["sha256"]:
+            raise ValueError(f"{self.device['name']} .dfu sha256 mismatch")
+        if self.payload is None:
+            self.payload = dfuse.unpack_dfu(data, verify_crc=True)["payload"]
+
+    def __call__(self, va: int, length: int, *, allow_missing: bool = False) -> bytes:
+        if self.payload is None:
+            root = os.environ.get("GODOX_DATA_DIR") or os.path.dirname(_KEYPATCH_DIR)
+            path = os.path.join(root, self.device["image"])
+            if allow_missing and not os.path.isfile(path):
+                return b""
+            with open(path, "rb") as f:
+                data = f.read()
+            if allow_missing and hashlib.sha256(data).hexdigest() != self.device["sha256"]:
+                return b""
+            self.load(data)
+        offset = va - BASE
+        if offset < 0 or offset + length > len(self.payload):
+            raise ValueError(f"invalid DFU region {va:#x}+{length}")
+        return self.payload[offset:offset + length]
 
 
 # ---------------------------------------------------------------------------
@@ -348,7 +384,7 @@ class Cc2500ArSpec:
     orig_cave3: bytes = b""
     single_send_patches: tuple[tuple[int, bytes, bytes, str], ...] = ()
     freq_tbl_data: bytes = b""  # 可选 96 B 频点表（当 freq_tbl_va 位于 .data RAM 区，如 X1T-F/O）
-    set_ch_sidle: bool = False  # True 时 SetCh 先发 SIDLE(0x36) 再写 FREQ（X1T-F/O 原厂流程）
+    set_ch_sidle: bool = False  # True 时 SetCh 先发 SIDLE(0x36) 再写 FREQ（X1T-F/O 原版流程）
     cc_init_ch_va: int = 0      # 非 0 时 CC2500_Init 提取 44 常量寄存器，并在尾部用 cur_ch 调 SetCh 写入 FREQ/PHY
 
 
@@ -413,11 +449,11 @@ def build_sync_function(spec: ModelSpec, key: int, *, ar_sync_tail_va: int = 0) 
         +04 ldr  r2, =KEY               ; +0x2C
         +06 ldrb r3, [r3]
         +08 cmp  r3, #flag_on_value
-        +0A blo  .off                   ; < flag_on_value -> 原厂公式 (+0x10)；>= 同时覆盖 ON(1) 与 抗重放(2)
+        +0A blo  .off                   ; < flag_on_value -> 原版公式 (+0x10)；>= 同时覆盖 ON(1) 与 抗重放(2)
         +0C eors r0, r2                 ; KEY ^ ID（ID=0..99, 0 时退化为 KEY）
         +0E b.n  .wr                    ; -> +0x18（跳过除法）
-        +10 .off: adds r1, r0, #1       ; 原厂除数 ID + 1（此时 r0 仍保持 ID）
-        +12 ldr  r0, =50024             ; +0x34（与原厂同址同值）
+        +10 .off: adds r1, r0, #1       ; 原版除数 ID + 1（此时 r0 仍保持 ID）
+        +12 ldr  r0, =50024             ; +0x34（与原版同址同值）
         +14 bl   __aeabi_uidiv
         +18 .wr: mov  r4, r0
         +1A lsrs r1, r0, #8
@@ -474,7 +510,7 @@ def _parse_cc2500_init_regs(
     allow_dyn_freq: bool = False,
     freq_tbl_data: bytes = b"",
 ) -> bytes:
-    """从展开的 write_reg 调用中提取寄存器 0..46 的原厂初始化表。"""
+    """从展开的 write_reg 调用中提取寄存器 0..46 的原版初始化表。"""
     vals = bytearray(47)
     seen: set[int] = set()
     assert len(orig_cc_init) >= 376 and len(orig_cc_init) % 2 == 0
@@ -1143,9 +1179,9 @@ def verify_cc2500_ar(
         )
     else:
         ok_init = (got_regs == want_regs and uc.reg_read(UC_ARM_REG_R4) == 1 and uc.reg_read(UC_ARM_REG_R5) == 1)
-    results.append((ok_init, "抗重放 CC2500_Init 压缩循环实测：47 寄存器逐字节匹配原厂且 r4/r5=1 完好"))
+    results.append((ok_init, "抗重放 CC2500_Init 压缩循环实测：47 寄存器逐字节匹配原版且 r4/r5=1 完好"))
 
-    # 2) SetCh(ch=7) 物理层切换实测：KEY=0/1 恢复 4B/无白化/4B前导/原厂频点，KEY=2 启用 12B/白化/8B前导/密钥频偏
+    # 2) SetCh(ch=7) 物理层切换实测：KEY=0/1 恢复 4B/无白化/4B前导/原版频点，KEY=2 启用 12B/白化/8B前导/密钥频偏
     sc_ok = True
     for flg in (0, spec.flag_on_value, ar.flag_ar_value):
         uc = make_ar_uc(stub_wreg=True)
@@ -1408,7 +1444,7 @@ def collect_regions(spec: ModelSpec, key: int, norm_opts: dict) -> list[tuple[in
         spec.orig_sync_func,
         sync_blob,
         "整段改写同步字函数 0x%08X..0x%08X（56 B）：%s 开关 RAM[0x%08X]>=%d -> SYNC=KEY^(ID&0x7F) (基准 KEY=0x%04X)，"
-        "否则原厂 50024/(ID+1)；%s"
+        "否则原版 50024/(ID+1)；%s"
         % (spec.sync_fn, spec.sync_fn_end - 1, spec.flag_label,
            spec.key_flag_addr, spec.flag_on_value, key,
            "写 SYNC0 后立即联动刷新抗重放 PHY/频偏" if ar_sync_tail_va else "只写 SYNC1/0（无 SCAL/延时）"),
@@ -1452,7 +1488,7 @@ def collect_regions(spec: ModelSpec, key: int, norm_opts: dict) -> list[tuple[in
     else:
         raise TypeError("未知 refresh 类型: %r" % (type(ref),))
 
-    # 3) 原厂功能读者屏蔽
+    # 3) 原版功能读者屏蔽
     for addr, before, after, desc in spec.reader_masks:
         regions.append((addr, before, after, desc))
 
@@ -1464,7 +1500,7 @@ def collect_regions(spec: ModelSpec, key: int, norm_opts: dict) -> list[tuple[in
     if spec.extra_patches_fn is not None:
         regions.extend(spec.extra_patches_fn(spec, norm_opts))
 
-    # 6) 17 款单 MCU 原厂品牌 TTL 协议升级（XPro×5 + TT350×5 + V350×5，默认开启）
+    # 6) 17 款单 MCU 原版品牌 TTL 协议升级（XPro×5 + TT350×5 + V350×5，默认开启）
     dev_id = spec.device.get("id", "")
     if dev_id in native_ttl_mod.SUPPORTED_MODELS and bool(norm_opts.get("native_ttl", True)):
         regions.extend(native_ttl_mod.build_native_ttl_patches(dev_id, norm_opts))
@@ -1483,20 +1519,20 @@ def _fmt_hex(b: bytes) -> str:
 
 def apply_model(spec: ModelSpec, data: bytes, key: int,
                 options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """对 .dfu 原厂镜像执行解包 -> 原位补丁 -> ST DfuSe 重封与 CRC32 重算。"""
+    """对 .dfu 原版镜像执行解包 -> 原位补丁 -> ST DfuSe 重封与 CRC32 重算。"""
     key = common.validate_key(key)
     norm_opts = common.normalize_options(spec.device, options)
 
     if len(data) != spec.dfu_size:
         raise ValueError(
-            "%s 原厂 .dfu 长度应为 %d 字节，实际 %d 字节（固件版本不对？）"
+            "%s 原版 .dfu 长度应为 %d 字节，实际 %d 字节（固件版本不对？）"
             % (spec.device["name"], spec.dfu_size, len(data))
         )
     got_sha = hashlib.sha256(data).hexdigest()
     want_sha = spec.device.get("sha256")
     if want_sha and got_sha != want_sha:
         raise ValueError(
-            "%s 原厂 .dfu sha256 不匹配，拒绝打补丁\n  期望 %s\n  实际 %s"
+            "%s 原版 .dfu sha256 不匹配，拒绝打补丁\n  期望 %s\n  实际 %s"
             % (spec.device["name"], want_sha, got_sha)
         )
 
@@ -1696,7 +1732,7 @@ def _uc_run_refresh_gate(spec: ModelSpec, payload: bytes, *,
 
 
 def _uc_check_reader_masks(spec: ModelSpec, patched_pay: bytes, orig_pay: bytes) -> list[tuple[bool, str]]:
-    """对 reader_masks 中的全部条目做原厂 vs 补丁对照执行校验。"""
+    """对 reader_masks 中的全部条目做原版 vs 补丁对照执行校验。"""
     if not spec.reader_masks:
         return []
     from unicorn import Uc, UC_ARCH_ARM, UC_MODE_MCLASS, UC_PROT_ALL
@@ -1739,7 +1775,7 @@ def _uc_check_reader_masks(spec: ModelSpec, patched_pay: bytes, orig_pay: bytes)
             v_pat = run_insn(patched_pay)
             ok = (v_orig == spec.flag_on_value and v_pat == 0)
             checks.append((ok, (
-                "读者屏蔽 Unicorn 对照 @0x%08X：原厂读到 r%d=%d，补丁版固定返回 r%d=%d（%s）"
+                "读者屏蔽 Unicorn 对照 @0x%08X：原版读到 r%d=%d，补丁版固定返回 r%d=%d（%s）"
                 % (addr, rt, v_orig, rt, v_pat, desc)
             )))
             continue
@@ -1768,7 +1804,7 @@ def _uc_check_reader_masks(spec: ModelSpec, patched_pay: bytes, orig_pay: bytes)
             pc_pat_z1 = run_branch(patched_pay, 1)
             ok = (pc_orig_z0 == addr + 2 and pc_pat_z0 == target and pc_pat_z1 == target)
             checks.append((ok, (
-                "广播屏蔽 Unicorn 对照 @0x%08X (Z=0 变更态)：原厂落入 0x%08X 发广播，补丁 Z=0/1 均直跳 0x%08X 跳过（%s）"
+                "广播屏蔽 Unicorn 对照 @0x%08X (Z=0 变更态)：原版落入 0x%08X 发广播，补丁 Z=0/1 均直跳 0x%08X 跳过（%s）"
                 % (addr, pc_orig_z0, pc_pat_z0, desc)
             )))
             continue
@@ -1841,7 +1877,7 @@ def verify_model(spec: ModelSpec, patched: bytes, key: int,
         % (spec.sync_fn, spec.sync_fn_end - 1, lits[0], lits[1]),
     ))
 
-    # 3) 反向还原所有声明补丁区 -> 验证原厂 payload SHA256 与原厂 .dfu SHA256 完全一致！
+    # 3) 反向还原所有声明补丁区 -> 验证原版 payload SHA256 与原版 .dfu SHA256 完全一致！
     restored_pay = bytearray(payload)
     for va, before, _after, _desc in regions:
         off = va - BASE
@@ -1853,7 +1889,7 @@ def verify_model(spec: ModelSpec, patched: bytes, key: int,
     diff_cnt = sum(1 for a, b in zip(payload, restored_pay_bytes) if a != b)
     results.append((
         pay_sha_ok and dfu_sha_ok,
-        "精确范围自证：还原 %d 字节补丁后 payload 与整包 .dfu SHA256 均 100%% 回归原厂（区外 0 字节改动）"
+        "精确范围自证：还原 %d 字节补丁后 payload 与整包 .dfu SHA256 均 100%% 回归原版（区外 0 字节改动）"
         % diff_cnt,
     ))
 
@@ -1918,7 +1954,7 @@ def verify_model(spec: ModelSpec, patched: bytes, key: int,
             "KEY-AR (flag=%d) 同步字 + 抗重放 PHY 联动实测：ID=0/5/37 均写 KEY^ID + PKTLEN=12/WHITE=1/8B前导/频偏" % ar_flag,
         ))
 
-    # 4b) KEY-OFF：恢复原厂公式 50024 // (ID + 1)
+    # 4b) KEY-OFF：恢复原版公式 50024 // (ID + 1)
     off_flags = (0,) if spec.flag_on_value == 1 else (0, 1)
     for flag in off_flags:
         for ident in (0, 1, 5, 37, 99):
@@ -1944,7 +1980,7 @@ def verify_model(spec: ModelSpec, patched: bytes, key: int,
         % (s_on, s_off, expect_on5, ID_NUMERATOR // 6),
     ))
 
-    # 4d) 原厂未打补丁镜像自证（含 delay(20) + SCAL(0x33) + delay(1000)）
+    # 4d) 原版未打补丁镜像自证（含 delay(20) + SCAL(0x33) + delay(1000)）
     for ident in (0, 1, 5, 37, 99):
         res = _uc_run_sync(spec, restored_pay_bytes, ident=ident, flag=0)
         expect = ID_NUMERATOR // (ident + 1)
@@ -1955,7 +1991,7 @@ def verify_model(spec: ModelSpec, patched: bytes, key: int,
         ok = (res["error"] is None) and (res["calls"] == want)
         results.append((
             ok,
-            "原厂自证 ID=%-2d: sync=0x%04X | %s"
+            "原版自证 ID=%-2d: sync=0x%04X | %s"
             % (ident, expect, res["error"] or _fmt_calls(res["calls"])),
         ))
 
@@ -2003,7 +2039,7 @@ def verify_model(spec: ModelSpec, patched: bytes, key: int,
     if spec.extra_verify_fn is not None:
         results.extend(spec.extra_verify_fn(spec, payload, restored_pay_bytes, key, norm_opts))
 
-    # 4i) 原厂品牌 TTL 协议升级 Unicorn A/B 与 0xE0..0xE5 收发实测（支持 True/False 双模式）
+    # 4i) 原版品牌 TTL 协议升级 Unicorn A/B 与 0xE0..0xE5 收发实测（支持 True/False 双模式）
     dev_id = spec.device.get("id", "")
     if dev_id in native_ttl_mod.SUPPORTED_MODELS:
         results.extend(native_ttl_mod.verify_native_ttl(dev_id, payload, restored_pay_bytes, norm_opts))
@@ -2066,7 +2102,7 @@ def verify_ht1621b_key_badge(spec: ModelSpec, patched_pay: bytes, *,
                              ht_bl_addr: int, ht_wr_addr: int,
                              seg_buf_addr: int, seg_byte_idx: int,
                              seg_bit_mask: int, badge_label: str) -> list[tuple[bool, str]]:
-    """Unicorn 验证 HT1621B 刷屏入口：KEY ON 置位指示段，KEY OFF 保持原厂 0x00 且寄存器完好。"""
+    """Unicorn 验证 HT1621B 刷屏入口：KEY ON 置位指示段，KEY OFF 保持原版 0x00 且寄存器完好。"""
     from unicorn import UC_HOOK_CODE, UcError
     from unicorn.arm_const import (
         UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1,
@@ -2196,7 +2232,7 @@ TT350_OPTIONS = [
 
 @dataclass(frozen=True)
 class Tt350Spec:
-    """TT350/V350 (VarA=Canon / VarB=N,S,F,O) 全机型逆向扩展地址与原厂字节校验集。"""
+    """TT350/V350 (VarA=Canon / VarB=N,S,F,O) 全机型逆向扩展地址与原版字节校验集。"""
     variant: str                  # "VarA" or "VarB"
     orig_reset: int
     seg_buf: int
@@ -2231,7 +2267,7 @@ class Tt350Spec:
     opt_start: int
     opt_end: int
     opt_good: int
-    # 独立静态原厂切片（保障 verify() 离线 100% 还原 SHA256，不依赖硬盘 .dfu 文件）
+    # 独立静态原版切片（保障 verify() 离线 100% 还原 SHA256，不依赖硬盘 .dfu 文件）
     orig_h22: bytes
     orig_fires: tuple[bytes, ...]
     orig_kd_m: bytes
@@ -2327,30 +2363,34 @@ def _tt350_build_h22_cave(tspec: Tt350Spec, u1024: bool, od11: bool) -> tuple[by
     def emit(lit_hw: int, lit_ext: int, lit_wl: int, mtbl_va: int) -> tuple[bytearray, int]:
         c = bytearray()
         # --- Entry 0: Helper22_new(r0 = ui_mp) ---
-        c += t_ldr_lit(1, base + len(c), lit_hw)          # r1 = hw_mp
+        # C callers keep a timer or thermal pointer live in r3 across this BL.
+        # Use r1 for arithmetic and load the hardware pointer at the store.
         c += t_ldr_lit(2, base + len(c), lit_ext)         # r2 = 0x20000FF0
         c += t_cmp_imm(0, max_ui)
         bls_ok = len(c); c += b"\x00\x00"
-        c += t_movs_imm(0, 10)
-        c += t_strb_imm(0, 1, 0)
-        c += t_bx_lr()
+        # Invalid/OFF input keeps the original index 10 without reusing a
+        # stale extended index (which could select the previous full pulse).
+        c += t_movs_imm(0, 19)
+        invalid = len(c); c += b"\x00\x00"
         ok_va = base + len(c)
         c[bls_ok:bls_ok + 2] = t_bcond(base + bls_ok, ok_va, 0x9)  # bls
         if var_a:
-            c += t_movs_imm(3, 3)
-            c += t_muls(0, 3)
+            c += t_movs_imm(1, 3)
+            c += t_muls(0, 1)
             c += t_adds_imm8(0, 2)
             c += t_lsrs(0, 0, 3)
         else:
             c += t_lsrs(0, 0, 1)
-        c += t_movs_imm(3, 30)
-        c += t_subs_rr(0, 3, 0)                           # full_idx = 30 - idx_down (0..30)
+        c += t_movs_imm(1, 30)
+        c += t_subs_rr(0, 1, 0)                           # full_idx = 30 - idx_down (0..30)
+        c[invalid:invalid + 2] = t_bn(base + invalid, base + len(c))
         c += t_strb_imm(0, 2, 1)                          # [0x20000FF1] = full_idx
         c += t_subs_imm8(0, 9)                            # N=0 iff full_idx >= 9 (0..21)
         bpl_st = len(c); c += b"\x00\x00"
         c += t_movs_imm(0, 0)
         st_va = base + len(c)
         c[bpl_st:bpl_st + 2] = t_bcond(base + bpl_st, st_va, 0x5)  # bpl
+        c += t_ldr_lit(1, base + len(c), lit_hw)
         c += t_strb_imm(0, 1, 0)
         c += t_bx_lr()
 
@@ -3058,14 +3098,14 @@ def _tt350_build_opt(tspec: Tt350Spec) -> bytes:
 def _tt350_build_cfn_disp_ext(tspec: Tt350Spec, spec: ModelSpec,
                               fn_va: int, clear_s1s2_op_va: int,
                               on_target_va: int = 0) -> bytes:
-    """构建 64 B cfn_disp_ext：透传原厂 ID，渲染新增 Cd(KEY: OF/On/Ar) / oP(光控开关) + 编辑闪烁。"""
+    """构建 64 B cfn_disp_ext：透传原版 ID，渲染新增 Cd(KEY: OF/On/Ar) / oP(光控开关) + 编辑闪烁。"""
     n = len(spec.cfn_max_table)  # 4 or 5
     id_idx = spec.id_idx         # n - 1
     on_va = on_target_va if on_target_va else tspec.cfn_on_va
     c = bytearray()
     c += t_cmp_imm(0, id_idx)
     bne_nid = len(c); c += b"\x00\x00"
-    c += t_bx_lr()                                        # r0 == id_idx -> 返回原厂 ID 渲染
+    c += t_bx_lr()                                        # r0 == id_idx -> 返回原版 ID 渲染
     nid_va = fn_va + len(c)
     c[bne_nid:bne_nid + 2] = t_bcond(fn_va + bne_nid, nid_va, 0x1)
 
@@ -3103,7 +3143,7 @@ def _tt350_build_cfn_disp_ext(tspec: Tt350Spec, spec: ModelSpec,
     c += t_bl(fn_va + len(c), on_va)                      # 尾跳 On / draw_on_or_ar (均以 pop {r4,r5,r6,pc} 结束)
     of_br_va = fn_va + len(c)
     c[beq_of:beq_of + 2] = t_bcond(fn_va + beq_of, of_br_va, 0x0)
-    c += t_bl(fn_va + len(c), tspec.cfn_of_va)            # 尾跳原厂 'OF' (以 pop {r4,r5,r6,pc} 结束)
+    c += t_bl(fn_va + len(c), tspec.cfn_of_va)            # 尾跳原版 'OF' (以 pop {r4,r5,r6,pc} 结束)
 
     pop_va = fn_va + len(c)
     c[beq_pop:beq_pop + 2] = t_bcond(fn_va + beq_pop, pop_va, 0x0)
@@ -3112,72 +3152,8 @@ def _tt350_build_cfn_disp_ext(tspec: Tt350Spec, spec: ModelSpec,
     return bytes(c)
 
 
-def _tt350_build_ee_save_head(tspec: Tt350Spec) -> bytes:
-    """将 EE_Save 全部 43/44 项展开写槽压缩为紧致查表循环（含 Cd/oP/EXT_GRP 自动落盘）。"""
-    base = tspec.ee_save_va
-    total = len(tspec.orig_ee_save_head)
-    entries = tspec.ee_save_entries
-    cnt = len(entries)
-    offs_delta = (cnt + 1) & ~1
-    assert offs_delta <= 255
-
-    def emit(tbl_va: int) -> bytearray:
-        c = bytearray()
-        bne1 = len(c); c += b"\x00\x00"
-        if tspec.ee_save_extra_bne:
-            # 保留原厂第二条件判断 (ldr r1,[pc,#0x2e0]; ldrb r1,[r1]; cmp r1,#0)
-            c += tspec.orig_ee_save_head[2:8]
-            bne2 = len(c); c += b"\x00\x00"
-            c += tspec.orig_ee_save_head[10:12]           # strb r1, [r0]
-        else:
-            bne2 = -1
-            c += tspec.orig_ee_save_head[2:6]             # movs r1,#0; strb r1,[r0]
-        c += t_movs_imm(4, 0)
-        c += t_adr(5, base + len(c), tbl_va)
-        lp = base + len(c)
-        c += t_ldrb_reg(0, 5, 4)                          # slot
-        c += t_bl(base + len(c), tspec.ee_rd_va)
-        c += t_lsls(1, 4, 1)                              # idx * 2
-        c += t_adds_imm8(1, offs_delta)
-        c += t_ldrh_reg(1, 5, 1)                          # ram_off
-        c += t_movs_imm(2, 0x20)
-        c += t_lsls(2, 2, 24)                             # 0x20000000
-        c += t_ldrb_reg(1, 2, 1)                          # cur_val
-        c += t_cmp_rr(0, 1)
-        beq_nx = len(c); c += b"\x00\x00"
-        c += t_ldrb_reg(0, 5, 4)                          # slot
-        c += t_bl(base + len(c), tspec.ee_wr_va)
-        nx_va = base + len(c)
-        c[beq_nx:beq_nx + 2] = t_bcond(base + beq_nx, nx_va, 0x0)
-        c += t_adds_imm8(4, 1)
-        c += t_cmp_imm(4, cnt)
-        c += t_bcond(base + len(c), lp, 0x3)
-        pop_va = base + len(c)
-        c[bne1:bne1 + 2] = t_bcond(base + bne1, pop_va, 0x1)
-        if bne2 >= 0:
-            c[bne2:bne2 + 2] = t_bcond(base + bne2, pop_va, 0x1)
-        c += t_pop((1 << 4) | (1 << 5) | (1 << 6), pc=True)
-        return c
-
-    pr = emit((base + 0x48) & ~3)
-    tbl_va = (base + len(pr) + 3) & ~3
-    c = emit(tbl_va)
-    while (base + len(c)) < tbl_va:
-        c += t_nop()
-    assert base + len(c) == tbl_va
-    slots_b = bytes(s for s, _ in entries)
-    if len(slots_b) < offs_delta:
-        slots_b += b"\x00"
-    offs_b = b"".join(struct.pack("<H", o) for _, o in entries)
-    c += slots_b + offs_b
-    assert len(c) <= total, ("EE_Save head overflow", len(c), total)
-    while len(c) < total:
-        c += t_nop()
-    return bytes(c)
-
-
 def _tt350_build_draw_on_or_ar(tspec: Tt350Spec, va: int) -> bytes:
-    """28 B 抗重放 C.Fn 渲染分派：r4==2 显示 'Ar' (0x0A + 0x1E)，否则跳原厂 'On'。"""
+    """28 B 抗重放 C.Fn 渲染分派：r4==2 显示 'Ar' (0x0A + 0x1E)，否则跳原版 'On'。"""
     c = bytearray()
     c += t_cmp_imm(4, 2)
     bne_on = len(c); c += b"\x00\x00"
@@ -3202,7 +3178,7 @@ def _tt350_build_always_on_regions(tspec: Tt350Spec, spec: ModelSpec, *, ar_on: 
     """构建全系 10 机型常驻补丁（独立 C.Fn Cd/oP、U-9.1 版本、16 组 A..F/0..9、光控屏蔽、EE_Save 压缩）。"""
     var_a = (tspec.variant == "VarA")
     n = len(spec.cfn_max_table)  # 4 or 5
-    ext_grp_idx = n + 2
+    ext_grp_idx = n + 3
     opt_idx = n + 1
     s1_wl_delta = tspec.s1s2_addr - tspec.wl_mode_addr
     assert 0 <= s1_wl_delta <= 31, (hex(tspec.s1s2_addr), hex(tspec.wl_mode_addr))
@@ -3212,45 +3188,41 @@ def _tt350_build_always_on_regions(tspec: Tt350Spec, spec: ModelSpec, *, ar_on: 
     patches.append((tspec.ver_maj, tspec.orig_ver_maj, t_movs_imm(0, 9), "固件主版本号显示 -> 9 (U - 9.1)"))
     patches.append((tspec.ver_min, tspec.orig_ver_min, t_movs_imm(0, 1), "固件次版本号显示 -> 1 (U - 9.1)"))
 
-    # 2) C.Fn 扩展 N -> N+2 (Cd=KEY[OF/On/Ar], oP=OPT) + 隐藏槽 N+2 (EXT_GRP=0..15)
+    # 2) C.Fn 扩展 N -> N+3 (Cd=KEY, oP=OPT, SH=ALL) + 隐藏槽 N+3 (EXT_GRP=0..15)
     cd_max = 2 if (ar_on and tspec.ee_save_va) else 1
     patches.append((
         spec.cfn_max_table_addr + n,
-        tspec.orig_tbl_ext,
-        bytes([cd_max, 1, 15]),
-        "cfn_max_table[%d..%d] = [%d(Cd:%s), 1(oP), 15(EXT_GRP)]"
-        % (n, n + 2, cd_max, "OF/On/Ar" if cd_max == 2 else "OF/On"),
+        tspec.orig_tbl_ext + b"\x01",
+        bytes([cd_max, 1, 1, 15]),
+        "cfn_max_table[%d..%d] = [%d(Cd:%s), 1(oP), 1(SH), 15(EXT_GRP)]"
+        % (n, n + 3, cd_max, "OF/On/Ar" if cd_max == 2 else "OF/On"),
     ))
-    # C.Fn Inc 导航上限 (n-1 -> n+1)
+    # C.Fn Inc 导航上限 (n-1 -> n+2)
     iw_hw = struct.unpack("<H", tspec.orig_inc_wrap)[0]
-    iw_new = struct.pack("<H", (iw_hw & 0xFF00) | (n + 1))
-    patches.append((tspec.inc_wrap, tspec.orig_inc_wrap, iw_new, "C.Fn 菜单上翻边界 %d -> %d" % (n - 1, n + 1)))
-    # C.Fn Dec 导航下翻回绕 (0 -> n+1)
+    iw_new = struct.pack("<H", (iw_hw & 0xFF00) | (n + 2))
+    patches.append((tspec.inc_wrap, tspec.orig_inc_wrap, iw_new, "C.Fn 菜单上翻边界 %d -> %d" % (n - 1, n + 2)))
+    # C.Fn Dec 导航下翻回绕 (0 -> n+2)
     if len(tspec.orig_dec_wrap) == 4:
-        dw_new = t_movs_imm(0, n + 1) + t_bn(tspec.dec_wrap + 2, tspec.dec_wrap - 4)
+        dw_new = t_movs_imm(0, n + 2) + t_bn(tspec.dec_wrap + 2, tspec.dec_wrap - 4)
     else:
-        dw_new = t_movs_imm(0, n + 1)
+        dw_new = t_movs_imm(0, n + 2)
     assert len(dw_new) == len(tspec.orig_dec_wrap)
-    patches.append((tspec.dec_wrap, tspec.orig_dec_wrap, dw_new, "C.Fn 菜单下翻回绕 0 -> %d" % (n + 1)))
-    # FactoryReset / EE_Load (以及未压缩时的 EE_Save) 设置循环上限 N -> N+3
+    patches.append((tspec.dec_wrap, tspec.orig_dec_wrap, dw_new, "C.Fn 菜单下翻回绕 0 -> %d" % (n + 2)))
+    # FactoryReset / EE_Load (以及未压缩时的 EE_Save) 设置循环上限 N -> N+4
     for idx_l, (tag, lva, lorig) in enumerate(zip(("FactoryReset", "EE_Load", "EE_Save"), tspec.ee_loop_addrs, tspec.orig_ee_loops)):
         if idx_l == 2 and tspec.ee_save_va:
             continue
         lhw = struct.unpack("<H", lorig)[0]
-        lnew = struct.pack("<H", (lhw & 0xFF00) | (n + 3))
-        patches.append((lva, lorig, lnew, "%s C.Fn 循环 %d -> %d（自动持久化 Cd/oP/16组）" % (tag, n, n + 3)))
+        lnew = struct.pack("<H", (lhw & 0xFF00) | (n + 4))
+        patches.append((lva, lorig, lnew, "%s C.Fn 循环 %d -> %d（自动持久化 Cd/oP/SH/16组）" % (tag, n, n + 4)))
     # 压缩 EE_Save (腾出 500B+ 抗重放 Cave 2，并一次性持久化全部设置含 Cd/oP/EXT_GRP)
     draw_ar_va = 0
     if tspec.ee_save_va:
-        patches.append((
-            tspec.ee_save_va, tspec.orig_ee_save_head, _tt350_build_ee_save_head(tspec),
-            "EE_Save 紧致查表循环（自动持久化含 Cd/oP/16组 共 %d 项，腾出 500B+ Cave 2）" % len(tspec.ee_save_entries),
-        ))
         if ar_on and tspec.orig_ee_save_tail28:
             draw_ar_va = tspec.ee_save_end - 28
             patches.append((
                 draw_ar_va, tspec.orig_ee_save_tail28, _tt350_build_draw_on_or_ar(tspec, draw_ar_va),
-                "C.Fn Cd 抗重放渲染子程序 (val==2 显示 Ar, val==1 跳原厂 On)",
+                "C.Fn Cd 抗重放渲染子程序 (val==2 显示 Ar, val==1 跳原版 On)",
             ))
     # tt350s / v350s 7段字库索引 0x1D 修正为 'P' (0xEC)；全系索引 0x1E 修正为 'r' (0x60)
     if tspec.font_p_va:
@@ -3409,7 +3381,8 @@ def _tt350_build_always_on_regions(tspec: Tt350Spec, spec: ModelSpec, *, ar_on: 
 
         # VarA GD2 (90 B): cfn_disp_ext (64 B) + gr_dispatch_vara (26 B)
         cfn_ext_va = gd2_va
-        gd2 = bytearray(_tt350_build_cfn_disp_ext(tspec, spec, cfn_ext_va, clr_va, on_target_va=draw_ar_va))
+        saved, storage = shoot_compact.storage(tspec, spec, clr_va)
+        gd2 = bytearray(_tt350_build_cfn_disp_ext(tspec, spec, cfn_ext_va, storage["label"], on_target_va=draw_ar_va))
         gr_disp_va = gd2_va + len(gd2)
         gd2 += t_cmp_imm(2, 4)
         bne_gm = len(gd2); gd2 += b"\x00\x00"
@@ -3523,7 +3496,8 @@ def _tt350_build_always_on_regions(tspec: Tt350Spec, spec: ModelSpec, *, ar_on: 
         assert gd1_va + len(gd1) == lit_wl
         gd1 += struct.pack("<I", tspec.wl_mode_addr)
         cfn_ext_va = gd1_va + len(gd1)
-        gd1 += _tt350_build_cfn_disp_ext(tspec, spec, cfn_ext_va, clr_va, on_target_va=draw_ar_va)
+        saved, storage = shoot_compact.storage(tspec, spec, clr_va)
+        gd1 += _tt350_build_cfn_disp_ext(tspec, spec, cfn_ext_va, storage["label"], on_target_va=draw_ar_va)
         assert len(gd1) <= len(tspec.orig_gd1), ("VarB GD1 overflow", len(gd1), len(tspec.orig_gd1))
         while len(gd1) < len(tspec.orig_gd1):
             gd1 += t_nop()
@@ -3552,6 +3526,12 @@ def _tt350_build_always_on_regions(tspec: Tt350Spec, spec: ModelSpec, *, ar_on: 
         patches.append((tspec.gr_btn, tspec.orig_gr_btn, bytes(gb), "GR 按键钩子 (VarB)：Slave 16 组 / Master M-C"))
         patches.append((gt_va, tspec.orig_gr_tail, bytes(gt), "GR 按键尾槽 (VarB)：钉死 Slave act_grp=1"))
 
+    patches.extend(shoot_compact.calls(spec.device["id"], storage["prep"]))
+    reader = tspec.ee_loop_addrs[1] - 18
+    patches.append((reader, t_bl(reader, tspec.ee_rd_va), t_bl(reader, storage["load"]),
+                    "EE_Load: 保留原有 16 组编号槽，新增 SH 群拍开关"))
+    patches.append((tspec.ee_save_va, tspec.orig_ee_save_head, saved,
+                    "EE_Save: 压缩连续字段，逐项保存 Cd/oP/SH 与无线组号"))
     patches.append((gd1_va, tspec.orig_gd1, bytes(gd1), "Group_Disp 16 组星爆渲染 (A..F,0..9) + C.Fn 扩展辅助"))
     patches.append((gd2_va, tspec.orig_gd2, bytes(gd2), "Group_Disp 码表 / cfn_disp_ext 渲染子程序"))
     patches.append((
@@ -3574,6 +3554,9 @@ def tt350_extra_patches(tspec: Tt350Spec, spec: ModelSpec,
     # 1) 常驻基础增强：独立 C.Fn Cd/oP、U-9.1、16 组 A..F/0..9、光控开关、EE_Save 压缩
     if tspec.ver_maj:
         patches.extend(_tt350_build_always_on_regions(tspec, spec, ar_on=ar_on))
+    patches.append(hss_speedlite.compact_display(spec.device["id"], tspec.md_base_end))
+    if u1024:
+        hss_speedlite.compact(spec.device["id"], patches, tspec.ee_save_va)
 
     # 2) ui_redesign 主屏空闲 C.Fn 徽章指示（实时监测独立 C.Fn Cd = settings[n]）
     if ui_on:
@@ -3631,7 +3614,7 @@ def tt350_extra_patches(tspec: Tt350Spec, spec: ModelSpec,
     if u1024:
         patches.append((
             tspec.md_base_start, tspec.orig_md_base, _tt350_build_md_base(tspec, u1024),
-            "M_disp 基础挡映射延伸至 1/1024（保留 HSS 钳位寄存器）",
+            "M_disp 基础挡映射延伸至 1/1024",
         ))
         me_new = t_bl(tspec.md_ev, mdev_va) + t_bn(tspec.md_ev + 4, tspec.md_pop)
         assert len(me_new) == len(tspec.orig_md_ev)
@@ -3702,6 +3685,10 @@ def tt350_extra_verify(tspec: Tt350Spec, spec: ModelSpec,
         uc.reg_write(UC_ARM_REG_LR, spec.uc_sentinel | 1)
         return uc
 
+    results.append(hss_speedlite.verify_compact(
+        spec.device["id"], patched_pay, BASE, make_uc, tspec.hw_mp, u1024,
+    ))
+
     def eval_segs(pay: bytes, calls: list[tuple[str, int, int]]) -> bytes:
         uc = make_uc(pay)
         uc.mem_write(tspec.seg_buf, bytes(16))
@@ -3740,7 +3727,7 @@ def tt350_extra_verify(tspec: Tt350Spec, spec: ModelSpec,
         uc.hook_add(UC_HOOK_CODE, _hk)
         uc.emu_start(tspec.ht_bl | 1, tspec.ht_bl + 4, 0, 500)
         ok_off = (len(seen) == 1 and (seen[0] & 0x40) == 0)
-        results.append((ok_off, "ui_redesign=False 原厂 HT1621B 刷屏未点亮 C.Fn 徽章 (seg[4]=0x%02X)" % (seen[0] if seen else 0xFF)))
+        results.append((ok_off, "ui_redesign=False 原版 HT1621B 刷屏未点亮 C.Fn 徽章 (seg[4]=0x%02X)" % (seen[0] if seen else 0xFF)))
 
     # 2) 常驻功能 Unicorn 实测：U-9.1、独立 C.Fn Cd/oP 渲染与闪烁、S1/S2 光控开关、16 组 GR/Group_Disp/0xA9
     if tspec.ver_maj:
@@ -3771,6 +3758,14 @@ def tt350_extra_verify(tspec: Tt350Spec, spec: ModelSpec,
         op_of, s1_after_of = run_cfn_disp(n + 1, 0, init_s1=2)
         op_on, s1_after_on = run_cfn_disp(n + 1, 1, init_s1=2)
         id_37, _ = run_cfn_disp(spec.id_idx, 37)
+        sh_ok = True
+        for v, last in ((0, 0x0F), (1, 0x1A)):
+            frame, s1 = run_cfn_disp(n + 2, v, init_s1=2)
+            reference = eval_segs(patched_pay, [("s", 1, 8), ("s", 0, 0x0F), ("d", 0x14, 0x11),
+                                   ("d", 0x1C, 0x0F), ("d", 0, 0x0D), ("d", last, 0x0B)])
+            sh_ok &= frame == reference and s1 == 2
+        results.append(shoot_compact.verify(spec.device["id"],patched_pay,spec.settings_base,n+2))
+        results.append((sh_ok, "C.Fn SH: OF 单拍 / On 群拍，光控状态独立"))
 
         gold_cd_of = eval_segs(patched_pay, [("s", 1, 8), ("s", 0, 0x0F), ("d", 0x0C, 0x11), ("d", 0x0D, 0x0F), ("d", 0, 0x0D), ("d", 0x0F, 0x0B)])
         gold_cd_on = eval_segs(patched_pay, [("s", 1, 8), ("s", 0, 0x0F), ("d", 0x0C, 0x11), ("d", 0x0D, 0x0F), ("d", 0, 0x0D), ("d", 0x1A, 0x0B)])
@@ -3791,7 +3786,7 @@ def tt350_extra_verify(tspec: Tt350Spec, spec: ModelSpec,
         )
         results.append((
             ok_cfn,
-            "独立 C.Fn 渲染实测：Cd(OF/On%s/闪烁) + oP(OF/On + 自动清S1/S2: 2->%d) + 原厂 ID37 透传全一致"
+            "独立 C.Fn 渲染实测：Cd(OF/On%s/闪烁) + oP(OF/On + 自动清S1/S2: 2->%d) + 原版 ID37 透传全一致"
             % ("/Ar" if (ar_on and tspec.ee_save_va) else "", s1_after_on),
         ))
 
@@ -3811,7 +3806,7 @@ def tt350_extra_verify(tspec: Tt350Spec, spec: ModelSpec,
                     ee_mem[s_id] = v_wr
                     written.append((s_id, v_wr))
             uc_ee.hook_add(UC_HOOK_CODE, hk_ee)
-            uc_ee.mem_write(spec.settings_base + n, bytes([2, 1, 13]))
+            uc_ee.mem_write(spec.settings_base + n, bytes([2, 1, 1, 13]))
             # 模拟 prologue 后已验证 flag==1 (直接入 ee_save_va+2, 并预置 r0=dummy_flag, push {r4,r5,r6,lr})
             sp_ee = spec.uc_stack - 16
             uc_ee.mem_write(sp_ee, struct.pack("<IIII", 0, 0, 0, spec.uc_sentinel | 1))
@@ -3820,11 +3815,22 @@ def tt350_extra_verify(tspec: Tt350Spec, spec: ModelSpec,
             uc_ee.reg_write(UC_ARM_REG_R1, 0)
             entry_ee = tspec.ee_save_va + (10 if tspec.ee_save_extra_bne else 2)
             uc_ee.emu_start(entry_ee | 1, spec.uc_sentinel, 0, 20000)
-            want_wr = [(0x13 + n, 2), (0x13 + n + 1, 1), (0x13 + n + 2, 13)]
+            want_wr = [(0x13 + n, 2), (0x13 + n + 1, 1), (0x13 + n + 2, 13), (0x13 + n + 3, 1)]
             ok_ee_save = (written == want_wr)
+            # The read loop keeps the group in its previous EEPROM slot.
+            load_end = tspec.ee_loop_addrs[1]
+            limit = spec.cfn_max_table_addr
+            for shot in (0, 1, 255):
+                ee_mem[0x13+n+3] = shot
+                for reg, value in ((UC_ARM_REG_R2, 0), (UC_ARM_REG_R3, 0),
+                                   (UC_ARM_REG_R4, spec.settings_base), (UC_ARM_REG_R5, spec.settings_base),
+                                   (UC_ARM_REG_R6, limit), (UC_ARM_REG_SP, spec.uc_stack)):
+                    uc_ee.reg_write(reg, value)
+                uc_ee.emu_start((load_end - 26) | 1, load_end+4, count=1000)
+                ok_ee_save &= uc_ee.mem_read(spec.settings_base+n,4) == bytes([2 if ar_on else 0,1,int(shot==1),13])
             results.append((
                 ok_ee_save,
-                "压缩 EE_Save 实测 (%d 项)：仅落盘变更项 Cd/oP/EXT_GRP=%s（未改项 0 写入）" % (len(tspec.ee_save_entries), written),
+                "压缩 EE_Save 实测 (%d 项)：仅落盘变更项 Cd/oP/EXT_GRP/SH=%s（未改项 0 写入）" % (len(tspec.ee_save_entries)+1, written),
             ))
 
         # 2c) S1/S2 光控按键门控实测：oP=OF 正常 0->1->2->0；oP=On 任何状态强制清零 0
@@ -3850,7 +3856,7 @@ def tt350_extra_verify(tspec: Tt350Spec, spec: ModelSpec,
         ))
 
         # 2d) 16 组全链路实测：GR 按键循环 0..15->0、Group_Disp 16 组+Master 星爆渲染、0xA9 线码 0x0A..0x0F & 0x00..0x09 + 0x50
-        # GR 按键测试 (Slave RX 16 组 & Master 原厂)
+        # GR 按键测试 (Slave RX 16 组 & Master 原版)
         uc2 = make_uc(patched_pay)
         st_ptr = tspec.wl_mode_addr - (0x1A if var_a else 0x19)
         uc2.mem_write(spec.settings_base, bytes([0] * 10))
@@ -3860,10 +3866,10 @@ def tt350_extra_verify(tspec: Tt350Spec, spec: ModelSpec,
             uc2.reg_write(UC_ARM_REG_R0, st_ptr)
             uc2.reg_write(UC_ARM_REG_LR, spec.uc_sentinel | 1)
             uc2.emu_start(tspec.gr_btn | 1, spec.uc_sentinel, 0, 500)
-            gr_seq.append(uc2.mem_read(spec.settings_base + n + 2, 1)[0])
+            gr_seq.append(uc2.mem_read(spec.settings_base + n + 3, 1)[0])
         act_pinned = uc2.mem_read(st_ptr + 0x1B, 1)[0]
         ok_gr = (gr_seq == list(range(1, 16)) + [0, 1] and act_pinned == (0 if var_a else 1))
-        # Master GR 原厂循环检查
+        # Master GR 原版循环检查
         uc2.mem_write(tspec.wl_mode_addr, bytes([3]))      # Master TX
         uc2.mem_write(st_ptr + 0x1B, bytes([0]))
         m_seq = []
@@ -3886,19 +3892,19 @@ def tt350_extra_verify(tspec: Tt350Spec, spec: ModelSpec,
             uc3 = make_uc(patched_pay)
             uc3.mem_write(tspec.seg_buf, bytes(16))
             uc3.mem_write(tspec.wl_mode_addr, bytes([4]))
-            uc3.mem_write(spec.settings_base + n + 2, bytes([ext_g]))
+            uc3.mem_write(spec.settings_base + n + 3, bytes([ext_g]))
             uc3.emu_start(tspec.gd_start | 1, tspec.gr_icon_va, 0, 1000)
             if bytes(uc3.mem_read(tspec.seg_buf, 16)) != gold_g:
                 ok_gd = False
 
             # a9_grp_chk 实测
             uc4 = make_uc(patched_pay)
-            uc4.mem_write(spec.settings_base + n + 2, bytes([ext_g]))
+            uc4.mem_write(spec.settings_base + n + 3, bytes([ext_g]))
             uc4.emu_start(_TT350_VEC_A9CHK | 1, spec.uc_sentinel, 0, 200)
             got_wire = uc4.reg_read(UC_ARM_REG_R3 if tspec.a9_reg == 3 else UC_ARM_REG_R4)
             if got_wire != want_nib:
                 ok_a9 = False
-        # VarB Master 'M' 与原厂逐像素对照
+        # VarB Master 'M' 与原版逐像素对照
         if not var_a:
             uc_o = make_uc(orig_pay)
             uc_o.mem_write(tspec.seg_buf, bytes(16))
@@ -4079,12 +4085,13 @@ def tt350_extra_verify(tspec: Tt350Spec, spec: ModelSpec,
     ))
 
     # 6) HT1621B M_disp 屏显全实测（同时验证 grp=0 机顶与 grp=1 从属接收均可清晰显示 1.1 及 -1.0/-2.0/-3.0！）
-    def eval_mdisp(ui_val: int, od_mask: int, grp: int = 0) -> bytes:
+    def eval_mdisp(ui_val: int, od_mask: int, grp: int = 0, hss: bool = False) -> bytes:
         uc = make_uc(patched_pay)
         uc.mem_write(tspec.seg_buf, bytes(16))
         uc.mem_write(tspec.ui_mp + grp, bytes([ui_val]))
         uc.mem_write(tspec.ui_base + grp, bytes([0]))
-        uc.mem_write(tspec.mode_addr, bytes([1]))           # Normal M (no HSS)
+        uc.mem_write(tspec.mode_addr, bytes([0x11 if hss else 1]))
+        uc.mem_write(tspec.wl_mode_addr, bytes([4 if grp else 0]))
         uc.mem_write(TT350_EXT_RAM, bytes([od_mask, 30]))
         sp_base = spec.uc_stack - 32
         n_regs = 5 if var_a else 6
@@ -4100,12 +4107,19 @@ def tt350_extra_verify(tspec: Tt350Spec, spec: ModelSpec,
         else:
             uc.reg_write(UC_ARM_REG_R7, ui_val)
             uc.reg_write(UC_ARM_REG_R0, 0x18)
+        if not var_a:
+            uc.mem_write(sp_base, bytes([4 if grp else 0]))
         uc.emu_start(tspec.md_base_start | 1, spec.uc_sentinel, 0, 2000)
+        if uc.mem_read(tspec.ui_mp + grp, 1)[0] != ui_val:
+            return b""
         return bytes(uc.mem_read(tspec.seg_buf, 16))
 
     gold_1_1 = eval_segs(orig_pay, [("s", 1, 3), ("d", 1, 0x15), ("d", 0x10, 0x13)])
     got_1_1 = eval_mdisp(0, 0, grp=0)
     lcd_ok = (got_1_1 == gold_1_1 and eval_mdisp(0, 0, grp=1) == gold_1_1)
+    for g in (0, 1):
+        ui_min = _tt350_max_ui(var_a, u1024)
+        lcd_ok &= eval_mdisp(ui_min, 0, g, hss=True) == eval_mdisp(ui_min, 0, g) != b""
     if od11:
         gold_11 = eval_segs(orig_pay, [("d", 1, 0x11), ("s", 0, 0x11), ("d", 1, 0x0F)])
         if (eval_mdisp(0, 1, grp=0) != gold_11 or eval_mdisp(0, 2, grp=1) != gold_11
@@ -4226,7 +4240,7 @@ def tt350_extra_verify(tspec: Tt350Spec, spec: ModelSpec,
 
 # ===========================================================================
 # 通用 Godox XPro 系列引闪器引擎 (XPro-C / N / S / F / O 共用)
-#   - 100% 恢复原厂 C.Fn LIGHT 背光功能 (reader_masks=())
+#   - 100% 恢复原版 C.Fn LIGHT 背光功能 (reader_masks=())
 #   - 独立新增 C.Fn KEY 菜单项 (0=OFF, 1=ON, 2=AR 抗重放，持久化至 EEPROM[0x60/0x61])
 #   - 机内版本号 Ver X.Y -> Ver 9.1.2 (点阵实时渲染校验)
 #   - 全范围功率 1/1024(0x64) <-> 1/512(0x5A) <-> ... <-> 1/1(0x00) <-> 1.1/1(0xFE)
@@ -4534,11 +4548,11 @@ def _build_xpro_ver912(xspec: XproSpec, tail_hook: bytes = b"") -> bytes:
 def _build_xpro_step_disp(
     spec: ModelSpec, xspec: XproSpec, u1024: bool, od_on: bool, ar_on: bool,
 ) -> tuple[bytes, dict]:
-    """202 B @ xspec.step_disp_va: C.Fn STEP 渲染 (u1024=True 画 1/1024, False 保持原厂 1/256)
+    """202 B @ xspec.step_disp_va: C.Fn STEP 渲染 (u1024=True 画 1/1024, False 保持原版 1/256)
     + 尾部 98 B 共享洞存放 ee_mp_chk / cfn_rst [以及 XPro-S 的 ee_load / ee_save]。"""
     a = xspec.step_disp_va
-    end_va = a + 202                                      # 原厂 cmp r0, #4 (4/5 分支)
-    rpar_va = end_va + 0x6A                               # 原厂画 ')' (r1=0x85) 后接 '>' 与反白
+    end_va = a + 202                                      # 原版 cmp r0, #4 (4/5 分支)
+    rpar_va = end_va + 0x6A                               # 原版画 ')' (r1=0x85) 后接 '>' 与反白
     row_reg = xspec.step_disp_row_reg                     # 5 (C/N/F/O) 或 4 (S)
     max_p = 0x64 if u1024 else 0x50
     max_key = 2 if ar_on else 1
@@ -4619,7 +4633,7 @@ def _build_xpro_step_disp(
             c[beq_emok:beq_emok + 2] = t_bcond(a + beq_emok, emok_va, 0x0)
         c += t_bx_lr()
 
-        # 2) cfn_rst_hook: 清零 KEY_FLAG 后调原厂 bl
+        # 2) cfn_rst_hook: 清零 KEY_FLAG 后调原版 bl
         rst_hook_va = a + len(c)
         c += t_push(0, lr=True)
         c += t_ldr_lit(1, a + len(c), va_keylit)
@@ -4685,7 +4699,7 @@ def _build_xpro_small_pwr_and_hooks(
 ) -> tuple[bytes, dict]:
     """536 B @ xspec.small_pwr_va: 统一 Small_Power (1/1024 + 1.1/1 + 0.0..10.1) + 尾洞共享 XPro 钩子。"""
     a = xspec.small_pwr_va
-    total = 536                                           # 原厂 536 B (含末尾原 sbase 4B 字面量)
+    total = 536                                           # 原版 536 B (含末尾原 sbase 4B 字面量)
     max_p = 0x64 if u1024 else 0x50
     max_sb = 11 if xspec.has_af_item else 10
     key_addr = spec.key_flag_addr
@@ -5287,7 +5301,7 @@ def _build_xpro_multi_patches(
 
     # 3) Draw_Multi_Power 分母开关 (68 B @ mp_sw_va): 复用 Small_Power 的 _XPRO_DENOM10 (0x5A-r1)//10
     am = xspec.mp_sw_va
-    dead_va = xspec.mp_done_va + 12                       # 24 B 原厂死分支
+    dead_va = xspec.mp_done_va + 12                       # 24 B 原版死分支
     c_dead = bytearray()
     c_dead += t_movs_imm(0, 0x0C); c_dead += t_movs_imm(1, 0x4A); c_dead += t_movs_imm(2, 0)
     c_dead += t_bl(dead_va + len(c_dead), xspec.mp_dig_va)
@@ -5401,7 +5415,7 @@ def build_xpro_patches(spec: ModelSpec, xspec: XproSpec, norm_opts: dict) -> lis
     out.append((xspec.big_pwr_va, _xpro_orig_bytes(spec, xspec.big_pwr_va, 332), bp_blob,
                 "disp+cfn: 重写 Draw_Big_Power (1/1024 + 1.1/1 + 0.0..10.1) + 滚动条钳位钩子"))
 
-    # 4b) Step_disp 压缩 (202 B, 始终启用: u1024 画 1/1024 否则保持原厂 1/256) + 尾部共享 EE/Reset 钩子
+    # 4b) Step_disp 压缩 (202 B, 始终启用: u1024 画 1/1024 否则保持原版 1/256) + 尾部共享 EE/Reset 钩子
     st_blob, st_meta = _build_xpro_step_disp(spec, xspec, u1024, od_on, ar_on)
     out.append((xspec.step_disp_va, _xpro_orig_bytes(spec, xspec.step_disp_va, 202), st_blob,
                 "cfn_step: 压缩 C.Fn STEP 文案 (%s) + 尾部 EE/Reset 共享钩子"
@@ -5494,6 +5508,8 @@ def build_xpro_patches(spec: ModelSpec, xspec: XproSpec, norm_opts: dict) -> lis
         out.append((xspec.rf2_dly_va, bytes.fromhex("ff20f530"), bytes.fromhex("7d20c000"),
                     "ar_tx_dly: RF_Send_2B TX 等待 500us -> 1000us (确保 832us 抗重放帧完整发出)"))
 
+    from families import shoot_trigger
+    shoot_trigger.install(spec, out, xspec)
     return out
 
 
@@ -5522,8 +5538,8 @@ def verify_xpro_model(
         mu.reg_write(UC_ARM_REG_SP, spec.uc_stack)
         return mu
 
-    # 1) 原厂 LIGHT 未被劫持
-    checks.append((spec.reader_masks == (), "XPro 原厂 C.Fn LIGHT 100% 恢复 (reader_masks 为空)"))
+    # 1) 原版 LIGHT 未被劫持
+    checks.append((spec.reader_masks == (), "XPro 原版 C.Fn LIGHT 100% 恢复 (reader_masks 为空)"))
 
     # 2) Ver 9.1.2 实跑点阵渲染 + 字符序列校验
     mu = new_mu()
@@ -5599,7 +5615,7 @@ def verify_xpro_model(
     mu.emu_start(xspec.cfn_rst_tail_va | 1, xspec.cfn_rst_tail_va + 4, count=5000)
     checks.append((
         rst_called[0] and mu.mem_read(spec.key_flag_addr, 1)[0] == 0,
-        f"C.Fn RESET 清零 KEY_FLAG=0 并回调原厂 0x{orig_rst_tgt:08X}",
+        f"C.Fn RESET 清零 KEY_FLAG=0 并回调原版 0x{orig_rst_tgt:08X}",
     ))
 
     # 3b) XPro-S 第 13 项独立编辑/持久化/出厂复位钩子验证
@@ -6207,7 +6223,7 @@ def _emit_x1t_row_and_helpers(
         c += t_movs_imm(3, 1)
         c += t_bn(r2_va + len(c), draw_row_va)
 
-        # draw_ver91: 绘制 Row 2 "9.1" (配合原厂 Row 1 "U-")
+        # draw_ver91: 绘制 Row 2 "9.1" (配合原版 Row 1 "U-")
         ver91_va = r2_va + len(c)
         c += t_push(0, lr=True)
         c += t_movs_imm(0, 9)
@@ -6301,6 +6317,13 @@ def _emit_x1t_row_and_helpers(
 
         # cfn_ku_max: 替换 ldrb r7,[r7,r3]; cmp r4,r7 (保留 r0..r6!)
         ku_max_fn = r3_va + len(c)
+        if spec.device["id"] == "x1to":
+            # Factory C.Fn-08 exists but its maximum in both tables is 0.
+            c += t_cmp_imm(3, 8)
+            c += t_bcond(r3_va + len(c), r3_va + len(c) + 8, 1)
+            c += t_movs_imm(7, 1)
+            c += t_cmp_rr(4, 7)
+            c += t_bx_lr()
         c += t_cmp_imm(3, spec.flag_idx)
         bne_k1 = len(c); c += b"\x00\x00"
         c += t_movs_imm(7, max_key)
@@ -6320,6 +6343,13 @@ def _emit_x1t_row_and_helpers(
 
         # cfn_ee_max: 替换 ldrb r1,[tbl_reg,r3]; cmp r0,r1
         ee_max_fn = r3_va + len(c)
+        if spec.device["id"] == "x1to":
+            # Factory C.Fn-08 exists but its maximum in both tables is 0.
+            c += t_cmp_imm(3, 8)
+            c += t_bcond(r3_va + len(c), r3_va + len(c) + 8, 1)
+            c += t_movs_imm(1, 1)
+            c += t_cmp_rr(0, 1)
+            c += t_bx_lr()
         c += t_cmp_imm(3, spec.flag_idx)
         bne_e1 = len(c); c += b"\x00\x00"
         c += t_movs_imm(1, max_key)
@@ -6414,7 +6444,7 @@ def _emit_x1t_row_and_helpers(
 
 def _emit_x1t_enc_and_cfn_val(
     spec: ModelSpec, xspec: X1tSpec,
-) -> tuple[bytes, int]:
+) -> tuple[bytes, int, int]:
     """压缩 Encode_Power_To_RF (34 B) 并在其 196 B 尾部放入 cfn_disp_val ("--"/"on"/"Ar")。"""
     base_va = xspec.enc_pwr_va
     c = bytearray()
@@ -6468,10 +6498,29 @@ def _emit_x1t_enc_and_cfn_val(
     c += t_bl(base_va + len(c), xspec.lcd_draw_char)
     c += t_pop(1 << 4, pc=True)
 
+    shot = 0
+    if spec.device["id"] == "x1to":
+        # C.Fn-08: call the native C0 + full group sync at the preparation
+        # step. Keep the original C0-only helper for ONE and for App control.
+        shot = base_va + len(c)
+        lit = (shot + 20 + 3) & ~3
+        c += t_ldr_lit(0, shot, lit)
+        c += t_ldrb_imm(1, 0, 8)
+        c += t_cmp_imm(1, 1)
+        c += t_bcond(shot + 6, shot + 16, 1)
+        c += t_ldrb_imm(1, 0, 9)
+        c += t_cmp_imm(1, 1)
+        c += t_bcond(shot + 12, shot + 16, 0)
+        c += t_bn(shot + 14, 0x0800A43C)
+        c += t_push(1 << 4, lr=True)
+        c += t_bn(shot + 18, 0x0800B05A)
+        while base_va + len(c) < lit:
+            c += t_nop()
+        c += struct.pack("<I", spec.settings_base)
     assert len(c) <= 196, ("X1T Encode_Power_To_RF overflow", len(c))
     while len(c) < 196:
         c += t_nop()
-    return bytes(c), disp_val_va
+    return bytes(c), disp_val_va, shot
 
 
 def _emit_x1t_ee_val_patch(
@@ -6530,13 +6579,13 @@ def build_x1t_patches(
 
     sd_blob, su_blob, step_meta = _emit_x1t_step_engine(spec, xspec, u1024, od11)
     r1_blob, r2_blob, r3_blob, row_meta = _emit_x1t_row_and_helpers(spec, xspec, ar_on)
-    enc_blob, disp_val_va = _emit_x1t_enc_and_cfn_val(spec, xspec)
+    enc_blob, disp_val_va, shot = _emit_x1t_enc_and_cfn_val(spec, xspec)
 
     patches: list[tuple[int, bytes, bytes, str]] = [
         # 1) 7 段字库 'r' (font[0x1E] = 0x60)
         (xspec.font_r_va, b"\xe9", b"\x60",
          "7段字库扩展 font[0x1E]='r'(0x60) 供 C.Fn KEY 抗重放显示 Ar"),
-        # 2) C.Fn 项数 N -> N+1 (独立 KEY 项，恢复 BEEP 原厂功能)
+        # 2) C.Fn 项数 N -> N+1 (独立 KEY 项，恢复 BEEP 原版功能)
         (xspec.kd_wrap_va, bytes([new_last - 1, 0x20]), bytes([new_last, 0x20]),
          f"C.Fn 下翻上限扩至 {new_last:02d} (新增独立 KEY 项)"),
         (xspec.ku_wrap_va, bytes([new_last - 1, 0x29]), bytes([new_last, 0x29]),
@@ -6579,7 +6628,7 @@ def build_x1t_patches(
          "版本号段码显示改为 U- 9.1 (Row 2 物理小数点 9.1，清除旧版单数字)"),
         # 7) 3 行功率绘制器 + 辅助函数 + Encode_Power_To_RF (支持 1/1024=0x64 & 1.1/1=0xFE)
         (xspec.row1_va, _x1t_slice(orig, xspec.row1_va, len(r1_blob)), r1_blob,
-         "合并 3 行功率段码绘制器：原厂 1/1..1/256 + 1/512(1/51) + 1/1024(1/102) + 1.1/1(1.1 去 1/)"),
+         "合并 3 行功率段码绘制器：原版 1/1..1/256 + 1/512(1/51) + 1/1024(1/102) + 1.1/1(1.1 去 1/)"),
         (xspec.row2_va, _x1t_slice(orig, xspec.row2_va, len(r2_blob)), r2_blob,
          "Row2 入口 + draw_ver91 + decode_pwr (支持 0x00..0x3C 与 0xFE)"),
         (xspec.row3_va, _x1t_slice(orig, xspec.row3_va, len(r3_blob)), r3_blob,
@@ -6621,6 +6670,15 @@ def build_x1t_patches(
     dme += t_cmp_imm(0, 0x12)
     dme += t_bcond(xspec.draw_me_sw_va + len(dme), xspec.draw_me_t2_va, 0x0)
     dme += t_bn(xspec.draw_me_sw_va + len(dme), xspec.draw_me_t3_va)
+    if shot:
+        # In three-group mode the last hidden slot used B1=FF instead
+        # of BC=FF. Match the preceding slot and the F application.
+        patches.append((0x0800AEC2, bytes.fromhex("b121"), bytes.fromhex("bc21"),
+                        "X1T-O 3-group operation: E OFF is a BC property"))
+        patches.append((0x0800B058, bytes.fromhex("10b5"), t_bn(0x0800B058, shot),
+                        "C.Fn-08 强制发送：On 群拍 / -- 单拍，保留 APP 控制"))
+    patches.extend(legacy_direct.extend_x1t(
+        spec.device["id"], xspec.draw_me_sw_va, dme, spec.div_fn))
     dme_cap = xspec.draw_me_sw_end_va - xspec.draw_me_sw_va
     assert len(dme) <= dme_cap
     while len(dme) < dme_cap:
@@ -6770,7 +6828,7 @@ def verify_x1t_model(
     # 1) BEEP 未被劫持（reader_masks=()）+ 独立 C.Fn KEY 项上下限/持久化
     checks.append((
         len(spec.reader_masks) == 0 and spec.flag_idx == xspec.cfn_count_orig,
-        f"BEEP 原厂功能 100% 恢复，独立 C.Fn-{spec.flag_idx:02d} KEY 项启用 (RAM 0x{spec.key_flag_addr:08X})",
+        f"BEEP 原版功能 100% 恢复，独立 C.Fn-{spec.flag_idx:02d} KEY 项启用 (RAM 0x{spec.key_flag_addr:08X})",
     ))
 
     # 2) 版本号 U- 9.1 段码实跑（Row1 'U','-', Row2 '9','.','1', CH digit 0x1C 干净清零）
@@ -6819,6 +6877,87 @@ def verify_x1t_model(
         len(set(cfn_fbs.values())) == 3 and len(set(grp_fbs.values())) == 3 and ku_max_ok,
         f"C.Fn-{spec.flag_idx:02d} KEY 实跑 (--/on/Ar 3态显存互异) + 组银行 (03/05/bF 3态互异) + 上限(KEY={max_key},GRP=2)",
     ))
+
+    # Run the real initializers. The O build's two original C.Fn-08
+    # maximum bytes are zero. Both the UI and the loader must accept 1.
+    is_o = spec.device["id"] == "x1to"
+    shoot_idx = 8 if is_o else 9
+    record = 0x0800CEA4 if is_o else 0x0800D35C
+    source, ram, size, init = struct.unpack_from("<4I", patched_pay, record - BASE)
+    shoot_ok = True
+    menu_states = []
+    for value in (0, 1):
+        mu = new_mu()
+        for reg, v in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2), (source, ram, size)):
+            mu.reg_write(reg, v)
+        mu.emu_start(init | 1, spec.uc_sentinel, count=10000)
+        mu.mem_write(xspec.cfn_cur_item_va, bytes([shoot_idx]))
+        mu.mem_write(xspec.cfn_edit_flag_va, bytes([1]))
+        mu.mem_write(spec.settings_base + shoot_idx, bytes([1 - value]))
+        mu.reg_write(UC_ARM_REG_R5, xspec.cfn_cur_item_va - 0x16)
+        if value:
+            mu.reg_write(UC_ARM_REG_R1, spec.settings_base)
+            mu.emu_start((xspec.ku_max_va - 18) | 1, xspec.ku_max_va + 8, count=300)
+        else:
+            mu.reg_write(UC_ARM_REG_R0, spec.settings_base)
+            va = 0x08003FCC if is_o else 0x08003B90
+            mu.emu_start(va | 1, va + 12, count=300)
+        shoot_ok &= mu.mem_read(spec.settings_base + shoot_idx, 1)[0] == value
+        mu.reg_write(UC_ARM_REG_R0, value)
+        mu.reg_write(UC_ARM_REG_R3, shoot_idx)
+        mu.reg_write(UC_ARM_REG_R7 if is_o else UC_ARM_REG_R1, 0x2000000C if is_o else 0x20000010)
+        mu.emu_start(xspec.ee_load_max_va | 1, xspec.ee_load_max_va + 4, count=300)
+        shoot_ok &= mu.reg_read(UC_ARM_REG_R1) == 1
+        mu.mem_write(xspec.cfn_edit_flag_va, bytes([0]))
+        mu.reg_write(UC_ARM_REG_LR, spec.uc_sentinel | 1)
+        mu.emu_start(xspec.cfn_disp_va | 1, spec.uc_sentinel, count=20000)
+        menu_states.append(bytes(mu.mem_read(xspec.lcd_fb_addr, 16)))
+    checks.append((shoot_ok and menu_states[0] != menu_states[1],
+                   f"C.Fn-{shoot_idx:02d} 强制发送：拨盘、显示和存盘上限"))
+    shoot_ok = True
+    for enabled, app in ((0, 0), (1, 0), (1, 1)):
+        mu = new_mu()
+        mu.mem_write(spec.settings_base + shoot_idx, bytes([enabled, app]))
+        mu.mem_write(spec.settings_base + xspec.grp_cfn_idx, bytes([1]))
+        mu.mem_write(0x20000053 if is_o else 0x20000059, bytes([0, 1, 6, 1, 1]))
+        mu.mem_write(0x2000005F if is_o else 0x20000065, bytes([0, 60, 42, 12, 34]))
+        frames = []
+        fifo = 0x0800B860 if is_o else 0x0800BB08
+
+        def capture_frame(u, pc, sz, data):
+            frames.append(tuple(u.mem_read(u.reg_read(UC_ARM_REG_R3), 4)))
+            u.reg_write(UC_ARM_REG_PC, u.reg_read(UC_ARM_REG_LR))
+
+        mu.hook_add(UC_HOOK_CODE, capture_frame, begin=fifo, end=fifo)
+        if is_o:
+            mu.mem_write(0x0800A1D4, b"\x70\x47")  # inter-frame delay
+        entry = 0x0800B058 if is_o else 0x0800B2B0
+        for _ in range(2):
+            frames.clear()
+            mu.reg_write(UC_ARM_REG_LR, spec.uc_sentinel | 1)
+            mu.emu_start(entry | 1, spec.uc_sentinel, count=10000)
+            shoot_ok &= mu.reg_read(UC_ARM_REG_PC) == spec.uc_sentinel
+            shoot_ok &= not any(p[2] == 0xB4 for p in frames)
+            group_frames = [p[1:] for p in frames if p[1] != 80]
+            expected = [
+                (10, 0xB1, 0), (11, 0xB1, 1), (11, 0xBC, 100),
+                (12, 0xB1, 1), (12, 0xBC, 255), (13, 0xB1, 1), (13, 0xBC, 20),
+                (14, 0xB1, 1), (14, 0xBC, 57),
+            ] if enabled and not app else []
+            shoot_ok &= group_frames == expected
+        if is_o and enabled and not app:
+            # The three-group branch disables hidden D/E. E used to
+            # send B1=FF, leaving its previous manual level active.
+            frames.clear()
+            mu.mem_write(0x20000030, b"\x03")
+            mu.mem_write(spec.settings_base + xspec.grp_cfn_idx, b"\x00")
+            mu.reg_write(UC_ARM_REG_R4, 0x20000052)
+            mu.emu_start(0x0800AE55, 0x0800AECA, count=2000)
+            shoot_ok &= mu.reg_read(UC_ARM_REG_PC) == 0x0800AECA
+            shoot_ok &= [p[1:] for p in frames] == [
+                (13, 0xB1, 1), (13, 0xBC, 255), (14, 0xB1, 1), (14, 0xBC, 255),
+            ]
+    checks.append((shoot_ok, f"C.Fn-{shoot_idx:02d} 连续两次准备：单拍、群拍和 APP"))
 
     # 4) 组显示 & 2.4G Send_0xA9 实跑 (A..E=0x0A..0x0E, bF=0x0B..0x0F, ALL=0x50)
     a9_ok = True
@@ -7004,6 +7143,7 @@ def verify_x1t_model(
             f"抗重放 TX 等待守护 1000us (RF_4B=0x{b4.hex()}, RF_2B=0x{b2.hex()})",
         ))
 
+    checks.append(legacy_direct.verify_master(spec.device["id"], patched_pay))
     return checks
 
 

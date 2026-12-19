@@ -23,6 +23,7 @@ from lvgl import (
     Display,
     check,
 )
+from targets import hw
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import (
     UC_ARM_REG_LR,
@@ -34,8 +35,8 @@ from unicorn.arm_const import (
 BACK, ZOOM, LIGHT, PROP, CCT, MINUS, VALUE, PLUS = range(8)
 ZOOMS = (0, 24, 28, 35, 50, 70, 80, 105, 135, 200)
 DETAIL = 0x2001FE00
-LENS = 0x200004BB
-RADIO_FIFO = 0x2000040B
+LENS = hw.zoom
+RADIO_FIFO = hw.buf
 MODELING = (0xD1, 0xD3, 0xD6, 0xD8)
 EXTRAS = (*MODELING, 0xB2)
 
@@ -60,8 +61,15 @@ def snapshot(d, output, name):
         output.mkdir(parents=True, exist_ok=True)
         image.save(output / name)
     with Image.open(Path(__file__).with_name(name)) as expected:
+        # The C status bar has its own Sender Flash icon.
+        region = (0, 24 if not hw.first and name == "tx-8192.png" else 0, 320, 172)
+        reference = expected.convert("RGB")
+        if region[1]:
+            # C uses the last physical row's larger OFF glyphs for E.
+            with Image.open(Path(__file__).with_name("tx-footer.png")) as last:
+                reference.paste(last.convert("RGB").crop((96, 31, 240, 92)), (96, 102))
         check(
-            expected.size == image.size and expected.convert("RGB").tobytes() == image.tobytes(),
+            expected.size == image.size and reference.crop(region).tobytes() == image.crop(region).tobytes(),
             "LCD example changed: " + name,
         )
 
@@ -71,12 +79,12 @@ class Controller(Display):
         super().__init__(image, record)
         self.frames = []
         self.controls = []
-        self.u.mem_write(0x200003E1, b"\x14")
-        self.u.mem_write(0x200003ED, b"\3")
+        self.u.mem_write(hw.cache, b"\x14")
+        self.u.mem_write(hw.last_role, b"\3")
         self.u.mem_write(0x20000078, b"\4")
-        self.u.mem_write(LENS - 1, b"\x03\x32")  # Sony body with a 50 mm lens.
-        self.u.hook_add(UC_HOOK_CODE, self.capture, begin=0x080231DC, end=0x080231DC)
-        self.u.hook_add(UC_HOOK_CODE, self.test_fifo, begin=0x080232E8, end=0x080232E8)
+        self.u.mem_write(LENS - 1, bytes([hw.camera, 50]))  # Camera with a 50 mm lens.
+        self.u.hook_add(UC_HOOK_CODE, self.capture, begin=hw.fifo, end=hw.fifo)
+        self.u.hook_add(UC_HOOK_CODE, self.test_fifo, begin=hw.trigger_fifo, end=hw.trigger_fifo)
 
     def capture(self, u, *_):
         self.frames.append(bytes(u.mem_read(RADIO_FIFO, 4)))
@@ -88,11 +96,11 @@ class Controller(Display):
     def run_tx(self, source="poll"):
         check(not self.frames, "UI callback touched the radio")
         if source == "test":
-            self.call(0x08022A9C, end=0x08022AD0)
+            self.call(hw.test, end=hw.test_end)
             check(self.frames and self.frames[-1] == b"\xd5\x09", "Missing TEST trigger")
         else:
-            self.call(0x08010EFC if source == "shoe" else 0x0801BF14)
-            check(self.u.reg_read(UC_ARM_REG_SP) == 0x2001F478, "TX stack imbalance")
+            self.call(hw.full_sync if source == "shoe" else hw.poll)
+            check(self.u.reg_read(UC_ARM_REG_SP) == hw.stack, "TX stack imbalance")
         check(self.u.reg_read(UC_ARM_REG_PRIMASK) == 0, "Left interrupts masked")
         result = self.frames[:]
         self.frames.clear()
@@ -111,18 +119,19 @@ class Controller(Display):
         mask = self.rd(MASK, 2)
         index = RADIO_GROUPS.index(name)
         check(mask & (1 << index), "Missing group " + name)
-        return self.show((mask & ((1 << index) - 1)).bit_count() + 1)
+        return self.show((mask & ((1 << index) - 1)).bit_count() + hw.first)
 
     def detail(self, name, x=160, *, second=False):
         j, y = self.named(name)
         if second:
+            rank = self.rd(STATE, 1) + j
             self.scroll(self.offset() - 71)
-            j, y = j + 1, y + 71
+            j, y = rank - self.rd(STATE, 1), y + 71
         self.origin = self.offset(), self.rd(TX_UI + 4 + 4 * j)
         self.press(x, y)
         panel = self.rd(POPUP)
-        check(panel and self.call(0x0803D9B2, panel) == 9, "No detail page for " + name)
-        self.controls = [self.call(0x0803D98C, panel, i) for i in range(8)]
+        check(panel and self.call(hw.count, panel) == 9, "No detail page for " + name)
+        self.controls = [self.call(hw.child, panel, i) for i in range(8)]
         check(self.label(BACK).strip() == name, "Details opened for a different group")
         check(self.rd(DIAL, 1) == 0xFF, "Native encoder not suspended")
         self.min_free = min(self.min_free, self.heap()[0])
@@ -131,7 +140,7 @@ class Controller(Display):
         return self.text(self.controls[key])
 
     def mode(self):
-        return self.text(self.call(0x0803D98C, self.controls[VALUE], 2))
+        return self.text(self.call(hw.child, self.controls[VALUE], 2))
 
     def key(self, key):
         self.tap(self.controls[key])
@@ -141,7 +150,7 @@ class Controller(Display):
         self.snap()
         check(not self.rd(POPUP) and self.rd(DIAL, 1) == 0, "Modal remained active")
         check(
-            (self.offset(), self.call(0x0803936C, self.rd(FOCUS))) == self.origin,
+            (self.offset(), self.call(hw.focused, self.rd(FOCUS))) == self.origin,
             "Lost scroll position or focus after closing detail",
         )
 
@@ -161,7 +170,7 @@ class Controller(Display):
 def verify_grid(image):
     d = Controller(image)
     buttons = d.open()
-    for key in buttons[3:9]:
+    for key in buttons[hw.slots:9]:
         d.tap(key)
     # The X3 group colours quantised to the actual 565 panel.
     colours = (
@@ -189,7 +198,7 @@ def verify_grid(image):
     d.close(buttons, save=False)
     buttons = d.open()
     check(
-        d.save_png().getpixel((40, 47)) == colours[0] and d.rd(MASK, 2) == 7,
+        d.save_png().getpixel((40, 47)) == colours[0] and d.rd(MASK, 2) == hw.initial,
         "X retained draft palette or groups",
     )
     d.tap(buttons[PALETTE])
@@ -206,6 +215,7 @@ def verify_grid(image):
 
 def verify_layout(image, output):
     d = Controller(image)
+    d.select("ABC")
     d.select("ABCDEF")
     d.drain()
     initial = d.heap()[0]
@@ -234,9 +244,9 @@ def verify_layout(image, output):
         [d.label(k) for k in (LIGHT, CCT, ZOOM, VALUE)] == ["35%", "4200 K", "105 mm", "105 mm"],
         "Shared slider",
     )
-    d.u.mem_write(0x200005D0, b"\1")
+    d.u.mem_write(hw.shot, b"\1")
     check(not d.run_tx(), "Busy transceiver used")
-    d.u.mem_write(0x200005D0, b"\0")
+    d.u.mem_write(hw.shot, b"\0")
     d.expect("D", (0xD3, 1), (0xD6, 0), (0xD1, 35), (0xD8, 42), (0xB2, 105))
     d.key(VALUE)
     check(d.label(VALUE) == "1/8192", "Secondary field edited flash power")
@@ -373,7 +383,7 @@ def verify_power(image):
     d.detail("D")
     d.manual()
     d.drain()
-    local = bytes(d.u.mem_read(0x2000058C, 4))
+    local = bytes(d.u.mem_read(hw.power, 3 + hw.first))
     d.drag(180, 28, 61, 28, 4)
     check(d.label(VALUE) == "1/8192", "Power slider endpoint")
     d.drain()
@@ -390,7 +400,7 @@ def verify_power(image):
             d.rd(STATE + 0x65 + j, 1) <= 100 and d.rd(STATE + 0x23, 1) <= 100,
             "Remote value escaped to local tables",
         )
-        check(bytes(d.u.mem_read(0x2000058C, 4)) == local, "Off-page group changed local output")
+        check(bytes(d.u.mem_read(hw.power, 3 + hw.first)) == local, "Off-page group changed local output")
         den = d.rd(TX_UI + 0x54 + j * 28)
         check(d.text(den) == str(1 << ((p + 9) // 10)), f"Displayed list power {p}")
     d.press(69, y)
@@ -405,12 +415,12 @@ def verify_power(image):
         d.rd(DETAIL + 3 * 6 + 5, 1) == 130 and not d.rd(POPUP), "Reverse drag did not reach minimum"
     )
     d.drain()
-    d.u.mem_write(0x2000009E, b"\1")
+    d.u.mem_write(hw.thirds, b"\1")
     for p in (127, 123, 120, 117, 113, 110, 107, 103, 100):
         d.press(294, y)
         check(command("D", 0xBC, p) in d.drain(), f"Third-stop step {p}")
-    d.u.mem_write(0x2000009E, b"\0")
-    d.u.mem_write(0x20000F24, b"\1")
+    d.u.mem_write(hw.thirds, b"\0")
+    d.u.mem_write(hw.decimal, b"\1")
     d.detail("D")
     d.drag(160, 30, 64, 30, 4)
     check(d.label(VALUE) == "-3.0", "Decimal power at 1/8192")
@@ -418,7 +428,7 @@ def verify_power(image):
     check(d.label(VALUE) == "-2.9", "Decimal power at 1/8192 +0.1")
     d.back()
     check(d.text(den) == "-2.9", "List decimal value lost")
-    d.u.mem_write(0x20000F24, b"\0")
+    d.u.mem_write(hw.decimal, b"\0")
     d.detail("D")
     d.key(VALUE)
     check(d.mode() == "OFF" and command("D", 0xBC, 255) in d.drain(), "OFF sent projected power")
@@ -482,7 +492,7 @@ def verify_navigation(image):
     d.detail("D")
 
     def focused():
-        return d.call(0x803936C, d.rd(FOCUS))
+        return d.call(hw.focused, d.rd(FOCUS))
 
     # The screen wake-up detent is consumed by native firmware.
     for _ in range(4):
@@ -498,25 +508,26 @@ def verify_navigation(image):
     d.click(hold=True)
     check(d.label(ZOOM) == "AUTO", "Long SET did not restore AUTO")
     d.expect("D", (0xB2, 50))
-    d.u.mem_write(0x20000580, b"\2")
+    d.u.mem_write(hw.shoe_mode, b"\2")
     d.update()
     check(
-        not d.rd(POPUP) and d.rd(DIAL, 1) == 0 and d.call(0x0803EA90, d.rd(ENTRY), 1),
+        not d.rd(POPUP) and d.rd(DIAL, 1) == 0 and d.call(hw.has_flag, d.rd(ENTRY), 1),
         "Stale detail in Multi",
     )
-    d.u.mem_write(0x20000580, b"\1")
+    d.u.mem_write(hw.shoe_mode, b"\1")
     d.update()
     buttons = d.open()
     d.close(buttons, save=False)
     d.scroll(0)
     d.press(160, 64)
-    check(not d.rd(POPUP), "Onboard flash opened remote controls")
+    check(bool(d.rd(POPUP)) == (hw.first == 0), "Wrong first-row tap routing")
     return dict(groups=GROUPS, encoder=True, multi=True, local_unchanged=True)
 
 
 def verify_power_tap(image):
     """The large value switches mode only while it actually shows flash output."""
     d = Controller(image)
+    d.select("A")
     d.select("AD1")
     d.drain()
     d.detail("D")
@@ -547,7 +558,7 @@ def verify_power_tap(image):
     check(d.hit(76, 26) == d.controls[VALUE], "Mode indicator stole power tap")
     d.press(76, 26)
     check(d.mode() == "OFF", "Mode mark did not share the power hit area")
-    d.call(0x0803924C, d.controls[VALUE])
+    d.call(hw.focus, d.controls[VALUE])
     d.dial()
     d.click(hold=True)
     check(d.mode() == "TTL", "Long SET did not switch mode exactly once")
@@ -570,9 +581,50 @@ def verify_power_tap(image):
     )
 
 
+def verify_fec(image):
+    """A's actual compensation table must survive drag, buttons and a cold boot."""
+    d = Controller(image)
+    d.select("A")
+    d.drain()
+    d.detail("A")
+    d.key(VALUE)
+    d.key(VALUE)
+    check(d.mode() == "TTL", "A did not enter TTL")
+    codes = (0, 2, 4, 6, 8, 10, 12, 14, 16, 18) if hw.first else (0, 3, 5, 8, 11, 13, 16, 19, 21, 24)
+
+    def expect(thirds):
+        code = codes[abs(thirds)] * (-1 if thirds > 0 else 1) & 0xFF
+        label = f"{thirds / 3:+.1f}" if thirds else "0.0"
+        check(d.label(VALUE) == label, f"Expected {label} on {hw.device}")
+        check(d.rd(hw.fec + hw.first, 1) == code, "Wrong native FEC code")
+        return code
+
+    left, _, right, _ = d.rect(d.controls[VALUE])
+    d.input(150, 30, 1)
+    for tick in range(19):
+        x = left + 8 + round((right - left - 16) * tick / 18)
+        d.input(x, 30, 1)
+        expect(tick - 9)
+    d.input(x, 30, 0)
+    d.key(PLUS)
+    expect(9)
+    for tick in range(8, -10, -1):
+        d.key(MINUS)
+        expect(tick)
+    d.key(MINUS)
+    code = expect(-9)
+    d.back()
+    restored = Controller(image, settings._pack(d.u))
+    check(restored.rd(hw.fec + hw.first, 1) == code, "TTL compensation changed on boot")
+    restored.detail("A")
+    check(restored.label(VALUE) == "-3.0", "TTL label changed on boot")
+    return {"positions": 19, "limit": codes[-1], "cold_boot": True}
+
+
 def verify_controls(image, output=None):
     return {
         "power_tap": verify_power_tap(image),
+        "fec": verify_fec(image),
         "grid": verify_grid(image),
         "single": verify_layout(image, output),
         "fields": verify_fields(image),

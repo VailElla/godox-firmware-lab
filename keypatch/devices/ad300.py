@@ -3,33 +3,33 @@
 
 用户可见语义（支持 `unlock_1024` / `overdrive_11` / `ui_redesign` 独立开关，默认全开；保留 `full=False` 诊断模式）
 -----------------------------------------------------------------------------------------------------------
-1. **独立 F9 私有密钥开关（绝不劫持原厂 F1..F8，F8 稳定色温 100% 原厂可用）**：
+1. **独立 F9 私有密钥开关（绝不劫持原版 F1..F8，F8 稳定色温 100% 原版可用）**：
    * 扩展 C.Fn 菜单 `F1..F8 (0..7)` -> **`F1..F9 (0..8)`**：
-     - 原厂 `F1..F8`（含 `F8` 稳定色温 `COLOR`、`settings[7]=0x20000493` 及 3 硬件版本 `CT_162` 色温表）
-       **100% 保持原厂功能，零屏蔽、零劫持**；
+     - 原版 `F1..F8`（含 `F8` 稳定色温 `COLOR`、`settings[7]=0x20000493` 及 3 硬件版本 `CT_162` 色温表）
+       **100% 保持原版功能，零屏蔽、零劫持**；
      - 新增独立 **`F9`（`KEY`，`settings[8]=0x20000494`）**，页面点亮无线天线图标 `(SEG 31, COM 0)` +
        `On`/`OFF`，改值即时刷新 CC2500 同步字，随 Flash 参数记录未用字节 `+0x0F`（魔数 `0xA0..0xBF`）掉电保存：
        - `F9 = ON (1)`  -> CC2500 SYNC1/0 = `KEY ^ (ID & 0x7F)`（ID=0 时等于 KEY，支持 CH+ID 双区分）；
-       - `F9 = OFF (0)` -> CC2500 SYNC1/0 = 原厂 `50024 // (ID + 1)`。
+       - `F9 = OFF (0)` -> CC2500 SYNC1/0 = 原版 `50024 // (ID + 1)`。
 
-2. **全 16 组无线支持（`A..F` + `0..9`，对齐神牛 AD200 Pro II / X3 2.4G 线协议）**：
+2. **全 16 组无线支持（`A..F` + `0..9`，对齐Godox AD200 Pro II / X3 2.4G 线协议）**：
    * 扩展组别存储于 `settings[9]=0x20000495`（`1..16` = `A..F, 0..9`），与 `F9 KEY` 打包至 Flash 未用字节 `+0x0F` 掉电保存；
    * `legacy_grp (0x200001A9)` 恒保持 `1..5`（`min(ext, 5)`），全部 6 字节功率/TTL 数组零越界；
    * GR 键 16 组循环 `A..F -> 0..9 -> A`，10 段 VA 组别数码管原生查表 `0x0800CBAC` 清晰显示 `A..F, 0..9`，
      2.4G RX `0xA9` 精准匹配 `A..F (0x0A..0x0F)`、`0..9 (0x00..0x09)`、`ALL (0x50)`。
 
 3. **固件版本标识 `U - 9 . 1`**：
-   * 原厂版本页（VA 底行仅 1 个小数点 `(SEG 7, COM 3)`）由 `U - 1 . 3` 更新为 **`U - 9 . 1`**。
+   * 原版版本页（VA 底行仅 1 个小数点 `(SEG 7, COM 3)`）由 `U - 1 . 3` 更新为 **`U - 9 . 1`**。
 
 4. **`unlock_1024`（默认开）+ `overdrive_11`（途径 A 满放 `1.1/1`，不升压）**：
    * 本机独立模式与 2.4G 接收引闪模式（含 S1/S2、全 16 组）均完整支持 `1/1024 .. 1/1 .. 1.1/1`：
      - 3 硬件版本全兼容 `TTL_101` 脉宽查表（`rev0/2: 73µs`, `rev1: 61µs`, `1/1 = 5400µs`），F8 稳定色温开启时
-       `1/256..1/1` 自动走原厂各版本 `CT_162` 表，`1/512..1/1024` 安全回落 `TTL_101`（零下溢越界）；
+       `1/256..1/1` 自动走原版各版本 `CT_162` 表，`1/512..1/1024` 安全回落 `TTL_101`（零下溢越界）；
      - 途径 A `1.1/1` 独立顶档（`1/2+0.9 <-> 1/1 <-> 1.1/1`，支持 RF `0xFE` 接收），不改动高压充电电压，
        仅将满放脉宽安全拉长至 `8500µs`，段码屏显示 `1.1`（`1/1024` 显示 `0.0..0.9`）。
 
 5. **`ui_redesign`（默认开）：主屏独立 `C.Fn` 图标常驻指示密钥开启**：
-   * `F9 KEY = ON` 时在主屏非 C.Fn/非息屏态点亮原厂主屏未占用的 **`C.Fn` 图标 `(SEG 0, COM 1)`**，
+   * `F9 KEY = ON` 时在主屏非 C.Fn/非息屏态点亮原版主屏未占用的 **`C.Fn` 图标 `(SEG 0, COM 1)`**，
      与 `F8 COLOR (SEG 28, COM 1)` 及 HSS 零冲突。
 """
 from __future__ import annotations
@@ -47,6 +47,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
+from families import hss_cm0  # noqa: E402
 import common  # noqa: E402
 import antireplay  # noqa: E402
 import native_ttl_rx  # noqa: E402
@@ -62,18 +63,18 @@ DEVICE = {
     "sha256": "e3be6a63581adb2b3d3225286706ee14d185f8a8ddd18c50ea50069a98765932",
     "out_name": "AD300pro_V1.30_key{key:04X}.bin",
     "container_name": "AD300Pro_V1.30_key{key:04X}_container.bin",
-    "notes": "C.Fn 扩展 F1..F9 新增独立 F9 KEY 选框（0=OFF / 1=ON / 2=Ar 抗重放，settings[8]=0x20000494，原厂 F8 稳定色温 COLOR 100% 保留完整可用，"
+    "notes": "C.Fn 扩展 F1..F9 新增独立 F9 KEY 选框（0=OFF / 1=ON / 2=Ar 抗重放，settings[8]=0x20000494，原版 F8 稳定色温 COLOR 100% 保留完整可用，"
              "掉电保存，SYNC=KEY^ID 支持 CH+ID 双区分）；内置三层抗重放内核（F9=Ar 时自动切换 12B SPECK-64/128 滚动码 + 32 位 MAC + CC2500 白化 + 密钥频偏 + "
              "封堵 0x1A PKTLEN=1 盲闪绕过 + 4096 滑动窗/KeeLoq 双帧重同步 + 主屏 AtK 重放告警）；全 16 组无线支持(A..F + 0..9，GR 键 16 组循环 + 10 段 VA 屏原生显示 + "
              "2.4G 0xA9 匹配 0x0A..0x0F/0x00..0x09/0x50 + 掉电保存)；版本显示 U-9.1；默认解锁本机与 2.4G/S1/S2 全模式 3 硬件版 1/1024"
              "（TTL_101 61/73µs + IGBT 下限保护 + 段码 1/024 + t0.1 + HSS/Flash/RF）、途径 A 安全满放 1.1/1（不升压，5400µs->8500µs"
              " + RF 0xFE 同步 + 段码 1.1）+ 主屏独立 C.Fn 图标常驻指示密钥开启",
     "usage": {
-        "toggle": "长按 MENU 进入 C.Fn 翻至新增第 9 项 F9（无线天线图标亮起），旋钮三态切换 OFF / On / Ar(抗重放)（即时生效，F8 稳定色温保持原厂）",
+        "toggle": "长按 MENU 进入 C.Fn 翻至新增第 9 项 F9（无线天线图标亮起），旋钮三态切换 OFF / On / Ar(抗重放)（即时生效，F8 稳定色温保持原版）",
         "on_state": "F9=On 为常规私钥锁定（SYNC=KEY^ID, 4B 帧）；F9=Ar 为三层抗重放（12B SPECK-64/128 + 白化 + 频偏 + 封堵 PKTLEN=1，检测到重放/篡改主屏报 AtK）",
-        "off_state": "F9=OFF 主屏 C.Fn 图标熄灭并完全恢复原厂显示风格、4B 帧、无白化与原厂频点，同步字回到原厂 50024/(ID+1)",
+        "off_state": "F9=OFF 主屏 C.Fn 图标熄灭并完全恢复原版显示风格、4B 帧、无白化与原版频点，同步字回到原版 50024/(ID+1)",
         "indicator": "主屏 C.Fn(0,1) 常亮=KEY/Ar 开启（与 F8 COLOR 零冲突）；重放拦截主屏底行显示 AtK + 无线图标；F9 页亮无线天线显示 OFF/On/Ar；版本显示 U-9.1",
-        "side_effect": "不劫持任何原厂 F1..F8 菜单项（F8 稳定色温 COLOR 100% 原厂功能保留）；1/1024 显示 1/024(+0.1~+0.9)，1.1/1 显示 1.1 且不修改充电电压，Multi 保持 1/256",
+        "side_effect": "不劫持任何原版 F1..F8 菜单项（F8 稳定色温 COLOR 100% 原版功能保留）；1/1024 显示 1/024(+0.1~+0.9)，1.1/1 显示 1.1 且不修改充电电压，Multi 保持 1/256",
         "persistence": "是（F9 三态开关 OFF/On/Ar、16 组别 A..F/0..9、F8 稳定色温与 1/1024 M 功率档位均随 Flash 参数记录掉电保存）",
     },
     "options": [
@@ -89,7 +90,7 @@ DEVICE = {
         {
             "id": "overdrive_11",
             "label": "1.1/1 满放压榨档（安全拉长 1/1 脉宽释尽余电，不升压）",
-            "description": "绝不改动任何高压电容充电目标电压/ADC 阈值，在原厂 1/1(5400µs) 之上新增独立 1.1/1 档位（1/2+0.9 -> 1/1 -> 1.1/1，支持本机与 2.4G RF 0xFE 接收引闪）；"
+            "description": "绝不改动任何高压电容充电目标电压/ADC 阈值，在原版 1/1(5400µs) 之上新增独立 1.1/1 档位（1/2+0.9 -> 1/1 -> 1.1/1，支持本机与 2.4G RF 0xFE 接收引闪）；"
                            "仅进入 1.1/1 时将 3 硬件版本满放 IGBT 脉宽安全拉长至 8500µs（1/1..1/1024 脉宽 100% 不受影响）；"
                            "段码屏 1/1 显示 '1/1'，1.1/1 自动熄灭 '1/' 并点亮小数点清晰显示 '1.1'",
             "type": "bool",
@@ -120,28 +121,28 @@ assert SYNC_FUNC + SYNC_FUNC_SIZE == SYNC_FUNC_END
 
 LITERAL_KEY_ADDR = SYNC_FUNC + 0x2C   # 0x0800B574：私有密钥字面量
 LITERAL_FLAG_ADDR = SYNC_FUNC + 0x30  # 0x0800B578：独立 F9 KEY 开关地址字面量
-LITERAL_ORIG_ADDR = SYNC_FUNC + 0x34  # 0x0800B57C：50024（与原厂同址同值）
+LITERAL_ORIG_ADDR = SYNC_FUNC + 0x34  # 0x0800B57C：50024（与原版同址同值）
 
-# 原厂 0x0800B548..0x0800B57F 的 56 字节（apply 前逐字节校验，防固件版本不对）
+# 原版 0x0800B548..0x0800B57F 的 56 字节（apply 前逐字节校验，防固件版本不对）
 ORIGINAL_FUNC = bytes.fromhex(
     "0c4a10b5411c1046f7f7cefd0446010a042000f08effe1b2052000f08aff"
     "142000f04afe332000f0e5ff7d20c00000f043fe10bd68c30000")
 assert len(ORIGINAL_FUNC) == SYNC_FUNC_SIZE
 
 # ---------------------------------------------------------------- C.Fn 设置区 / 开关项
-SETTINGS_BASE = 0x2000048C            # C.Fn 设置项数组基址（item 0..7=原厂 F1..F8, 8=新增 F9 KEY, 9=EXT_GRP, 11=OD11）
+SETTINGS_BASE = 0x2000048C            # C.Fn 设置项数组基址（item 0..7=原版 F1..F8, 8=新增 F9 KEY, 9=EXT_GRP, 11=OD11）
 SETTINGS_SIZE = 10                    # 覆盖 settings[0..7] + F9 KEY[8] + EXT_GRP[9]
-FLAG_IDX = 8                          # item 8 = 新增独立 C.Fn 第 9 项 F9 (KEY)；原厂 item 7 = F8 COLOR 100% 保留！
+FLAG_IDX = 8                          # item 8 = 新增独立 C.Fn 第 9 项 F9 (KEY)；原版 item 7 = F8 COLOR 100% 保留！
 KEY_FLAG_ADDR = SETTINGS_BASE + FLAG_IDX   # 0x20000494
-KEY_FLAG_ON_VALUE = 1                 # F9=ON（值 1）-> 密钥模式；0 -> 原厂公式
+KEY_FLAG_ON_VALUE = 1                 # F9=ON（值 1）-> 密钥模式；0 -> 原版公式
 EXT_GRP_IDX = 9                       # settings[9] = 0x20000495: 16 组别 1..16 (A..F, 0..9)
 EXT_GRP_ADDR = SETTINGS_BASE + EXT_GRP_IDX
 OD11_FLAG_IDX = 11                    # settings[11] = 0x20000497: 1.1/1 独立顶档标志 (0=1/1, 1=1.1/1)
 OD11_FLAG_ADDR = SETTINGS_BASE + OD11_FLAG_IDX
 RF_OD11_CODE = 0xFE                   # RF M 扩展字节 0xFE -> pwr=0, OD11_FLAG=1（低于 OFF=0xFF）
-ID_IDX = 6                            # item 6 = 引闪 ID（原厂既有，0..99）
+ID_IDX = 6                            # item 6 = 引闪 ID（原版既有，0..99）
 
-# C.Fn 项最大值/回绕表（0x0800DA64；前 9 项 = 本机 C.Fn 项 0..8，byte[8] 原厂已为 0x01！）
+# C.Fn 项最大值/回绕表（0x0800DA64；前 9 项 = 本机 C.Fn 项 0..8，byte[8] 原版已为 0x01！）
 CFN_MAX_TABLE_ADDR = 0x0800DA64
 CFN_MAX_TABLE = bytes.fromhex("010203960201630101")
 CFN_ITEM_COUNT = 9
@@ -158,7 +159,7 @@ ID_NUMERATOR = common.ID_NUMERATOR    # 50024
 TEST_IDS = (0, 1, 5, 37, 99)
 
 # ---------------------------------------------------------------- 改值即时生效 hook
-# 原厂 +/- handler 只在 item==ID(6) 才重设同步字（cmp rX,#6; bne return）。
+# 原版 +/- handler 只在 item==ID(6) 才重设同步字（cmp rX,#6; bne return）。
 # 把 bne 条件字节 0xd1 改成 blo 0xd3：item<6 才跳过，item 6(ID)/7(F8)/8(F9) 改值后立即重设。
 ITEM_GATES = (
     (0x08004674, b"\x06\x2a\xe0\xd1", b"\x06\x2a\xe0\xd3",
@@ -250,7 +251,7 @@ DIG_BLOCK_ORIG = zlib.decompress(base64.b64decode(
     "sisLya4UJLvikOyKQLIrCMkuHyLsskKyywTJLj0kuzSgdoHUKEHtAqmRgdoFUiMG"
     "twsAKft7fw=="))
 assert len(DIG_BLOCK_ORIG) == DIG_BLOCK_SIZE
-SEG7_TBL_ADDR = 0x0800CB8C            # 32 字节 7 段码表（0x1F 原厂为冗余 'E' 0xE9，改 0x60='r' 供 Ar 显示）
+SEG7_TBL_ADDR = 0x0800CB8C            # 32 字节 7 段码表（0x1F 原版为冗余 'E' 0xE9，改 0x60='r' 供 Ar 显示）
 
 SETCH_FN = 0x0800B508                 # CC2500_SetChannel(ch=r0) (64 B，含字面量 FREQ_TBL_ADDR)
 SETCH_SIZE = 64
@@ -315,7 +316,7 @@ RECORD_LOAD = 0x0800C814              # 参数加载：record(+0x18/+0x1C) -> se
 RECORD_BUF = 0x20000440               # 参数记录 RAM 缓冲（保存/加载共用）
 RECORD_WORK = 0x20000460              # builder 输出的工作记录
 LEVEL_LOOKUP = 0x08006044             # u16 level_lookup()：F8=1 时切备用标定表
-UI_CLEAR_FN = 0x0800B670              # 退出/模式切换路径（原厂会清 settings[7]）
+UI_CLEAR_FN = 0x0800B670              # 退出/模式切换路径（原版会清 settings[7]）
 
 
 # ---------------------------------------------------------------------------
@@ -760,7 +761,7 @@ def _build_cave(unlock_1024: bool, ui_redesign: bool,
         a.bx_lr()
 
     if use_1024 or use_od11:
-        # 2) M 脉宽查表 (0x08006044)：3 硬件版本共用，完整支持原厂 F8 COLOR (CT_162) + TTL_101 + 1.1/1(8500µs)
+        # 2) M 脉宽查表 (0x08006044)：3 硬件版本共用，完整支持原版 F8 COLOR (CT_162) + TTL_101 + 1.1/1(8500µs)
         a.label("m_pulse_101")
         a.ldr_lbl(1, "lit_mode_grp")     # 0x200001A1 (+8 = legacy_grp)
         a.ldrb_i(1, 1, 8)
@@ -787,7 +788,7 @@ def _build_cave(unlock_1024: bool, ui_redesign: bool,
             a.adds_i8(0, 0x34)           # (0x21 << 8) + 0x34 = 8500 µs
             a.bx_lr()
             a.label("mp_ct_chk")
-        # 完整保留原厂 F8 稳定色温 (settings[7]==1 且 !HSS): 1/256..1/1 查各版本原厂 CT_162，1/512..1/1024 安全回落 TTL_101
+        # 完整保留原版 F8 稳定色温 (settings[7]==1 且 !HSS): 1/256..1/1 查各版本原版 CT_162，1/512..1/1024 安全回落 TTL_101
         a.ldrb_i(1, 2, 7)                # settings[7] = F8 COLOR
         a.cmp_imm(1, 1)
         a.branch("bne", "mp_tbl")
@@ -818,7 +819,7 @@ def _build_cave(unlock_1024: bool, ui_redesign: bool,
         a.label("mp_ret")
         a.bx_lr()
 
-        # 2b) t0.1 脉宽查表 (0x08004B0E)：复用 mp_od11_chk（原厂 F8 CT + TTL_101 + 1.1/1）
+        # 2b) t0.1 脉宽查表 (0x08004B0E)：复用 mp_od11_chk（原版 F8 CT + TTL_101 + 1.1/1）
         a.label("t01_pulse_101")
         a.cmp_imm(0, max_pwr)
         a.branch("bls", "mp_od11_chk")
@@ -1177,7 +1178,7 @@ def _build_cave2(f9_ar_draw_addr: int | None = None) -> tuple[bytes, dict[str, i
     a.ldr_sp(0, 0)
     a.branch("b", "gd_ok")
 
-    # 4) cfn_f9_dispatch (0x0800400A): item==7 保持原厂 F8 COLOR；item==8 渲染 F9(无线图标+OFF/On/Ar)
+    # 4) cfn_f9_dispatch (0x0800400A): item==7 保持原版 F8 COLOR；item==8 渲染 F9(无线图标+OFF/On/Ar)
     a.label("cfn_f9_dispatch")
     a.cmp_imm(0, 7)
     a.branch("bne", "cf9_chk8")
@@ -1425,7 +1426,7 @@ def _build_ar_cc_block(key: int, speck_addr: int) -> tuple[bytes, dict[str, int]
     a.bl(HELPER_DELAY)
     a.pop([3, 4, 5], pc=True)
 
-    # 2) ar_rx_packet(r0=rx_buf, r1=4): F9!=2 尾跳原厂 4B RxPacket；F9==2 执行 12B SPECK+MAC+W=4096+KeeLoq
+    # 2) ar_rx_packet(r0=rx_buf, r1=4): F9!=2 尾跳原版 4B RxPacket；F9==2 执行 12B SPECK+MAC+W=4096+KeeLoq
     a.label("ar_rx_packet")
     a.ldr_lbl(2, "lit_set")
     a.ldrb_i(2, 2, FLAG_IDX)
@@ -1716,13 +1717,13 @@ def _extra_patch_list(key: int, full: bool, unlock_1024: bool, ui_redesign: bool
         (CAVE2_BASE, CAVE2_ORIG[:len(cave2_blob)], cave2_blob,
          "无损代码洞 CAVE2 0x%08X（%d/%d B）：16 组 GR/VA/2.4G + C.Fn F9 分发 + F8 CT HV 防下溢"
          % (CAVE2_BASE, len(cave2_blob), CAVE2_MAX)),
-        # C.Fn F1..F8 -> F1..F9 (原厂 F8 COLOR 100% 保留，新增独立 F9 KEY)
+        # C.Fn F1..F8 -> F1..F9 (原版 F8 COLOR 100% 保留，新增独立 F9 KEY)
         (0x0800468C, bytes.fromhex("0720"), bytes.fromhex("0820"),
-         "C.Fn 项选择 - 回绕上限 7->8（扩展 F1..F8 至 F1..F9，保留原厂 F8 COLOR）"),
+         "C.Fn 项选择 - 回绕上限 7->8（扩展 F1..F8 至 F1..F9，保留原版 F8 COLOR）"),
         (0x08008436, bytes.fromhex("0728"), bytes.fromhex("0828"),
          "C.Fn 项选择 + 比较上限 7->8（扩展 F1..F8 至 F1..F9，新增独立 F9 KEY）"),
         (0x0800400A, bytes.fromhex("07282ed1"), _t_bl(0x0800400A, lbl2["cfn_f9_dispatch"]),
-         "C.Fn 渲染分发钩子：F8 保留原厂 COLOR，F9 亮无线天线 (31,0) + 独立 settings[8] %s"
+         "C.Fn 渲染分发钩子：F8 保留原版 COLOR，F9 亮无线天线 (31,0) + 独立 settings[8] %s"
          % ("OFF/On/Ar" if use_ar else "OFF/On")),
         # Flash 持久化 (record 未用字节 +0x0F = 0x80 | ((KEY&3)<<4) | (ext-1))
         (0x080044C4, bytes.fromhex("d279ca700968c1617047"), flash_save_hook,
@@ -1805,7 +1806,7 @@ def _extra_patch_list(key: int, full: bool, unlock_1024: bool, ui_redesign: bool
             (0x08004B0C, bytes.fromhex("51d0"), b"\x00\xbf",
              "t0.1 F8=1 落入 t01_pulse_101 统一安全查 CT_162（防 1/1024 越界 + 支持 1.1/1）"),
             (0x08004B0E, bytes.fromhex("414940000968085a"), t01_hook,
-             "t0.1 查表重定向至 3 版本统一查表（原厂 F8 CT + TTL_101 + 下限保护" + (" + 1.1/1" if use_od11 else "") + "）"),
+             "t0.1 查表重定向至 3 版本统一查表（原版 F8 CT + TTL_101 + 下限保护" + (" + 1.1/1" if use_od11 else "") + "）"),
             (0x08004E4E, bytes.fromhex("1621032007f0d1fc"), b"\x00\xbf" * 4,
              "NOP 原先固定点亮 '1/'(22,3) 移入 m_disp_dec（0.0~0.9 与 1.1 熄灭 '1/'，其余含 1/1 点亮）"),
             (0x08004E6E, bytes.fromhex("10d0012823d0022825d0"), mdisp_hook,
@@ -1813,7 +1814,7 @@ def _extra_patch_list(key: int, full: bool, unlock_1024: bool, ui_redesign: bool
              % ("1/1024(0.0~0.9)+1/512..1/2" if use_1024 else "1/256..1/2",
                 "+1.1/1" if use_od11 else "")),
             (0x08006044, bytes.fromhex("0e490d480978405c"), mpulse_hook,
-             "M 脉宽查表入口重定向至 3 版本统一查表（原厂 F8 CT + TTL_101 + IGBT 下限" + (" + 1.1/1(8500µs)" if use_od11 else "") + "）"),
+             "M 脉宽查表入口重定向至 3 版本统一查表（原版 F8 CT + TTL_101 + IGBT 下限" + (" + 1.1/1(8500µs)" if use_od11 else "") + "）"),
         ])
 
     if use_od11:
@@ -1847,6 +1848,7 @@ def _extra_patch_list(key: int, full: bool, unlock_1024: bool, ui_redesign: bool
         ])
 
     if use_1024:
+        patches.extend(hss_cm0.studio_banks(DEVICE["id"]))
         hss_blob = _build_hss_inplace()
         if not use_od11:
             dec_coarse_hook = (
@@ -1874,7 +1876,7 @@ def _extra_patch_list(key: int, full: bool, unlock_1024: bool, ui_redesign: bool
             (HSS_LOOKUP_FN, HSS_ORIG[:len(hss_blob)], hss_blob,
              "HSS 查表原位改写 56B：101 项 HSS_202 + 越界钳位（无栈开销）"),
             (0x080059AA, bytes.fromhex("5021081a"), _t_bl(0x080059AA, lbl3["ct_idx_clamp"]),
-             "F8 稳定色温 HV 电压查表防下溢：1/512..1/1024(pwr>0x50) 钳位至 CT[0] 原厂安全电压"),
+             "F8 稳定色温 HV 电压查表防下溢：1/512..1/1024(pwr>0x50) 钳位至 CT[0] 原版安全电压"),
         ])
 
     if ui_redesign:
@@ -1888,15 +1890,15 @@ def _extra_patch_list(key: int, full: bool, unlock_1024: bool, ui_redesign: bool
 
 def apply(data: bytes, key: int, full: bool = True,
           options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """把原厂镜像打上独立 F9 KEY(OFF/On/Ar) + 三层抗重放 + 16 组 + U-9.1 + 1/1024 + 1.1/1 + 段码 UI 补丁。"""
+    """把原版镜像打上独立 F9 KEY(OFF/On/Ar) + 三层抗重放 + 16 组 + U-9.1 + 1/1024 + 1.1/1 + 段码 UI 补丁。"""
     key = common.validate_key(key)
     unlock_1024, ui_redesign, overdrive_11, anti_replay = _resolve_flags(full, options)
     if len(data) != ORIGINAL_SIZE:
-        raise ValueError("原厂固件长度应为 %d 字节，实际 %d（固件版本不对？）"
+        raise ValueError("原版固件长度应为 %d 字节，实际 %d（固件版本不对？）"
                          % (ORIGINAL_SIZE, len(data)))
     got_sha = hashlib.sha256(data).hexdigest()
     if got_sha != DEVICE["sha256"]:
-        raise ValueError("原厂固件 sha256 不匹配，拒绝打补丁\n  期望 %s\n  实际 %s"
+        raise ValueError("原版固件 sha256 不匹配，拒绝打补丁\n  期望 %s\n  实际 %s"
                          % (DEVICE["sha256"], got_sha))
 
     extra_patches, sync0_mode_addr = _extra_patch_list(
@@ -1939,7 +1941,7 @@ def apply(data: bytes, key: int, full: bool = True,
         "addr": LITERAL_ORIG_ADDR, "offset": off + 0x34,
         "before": _hex(before[0x34:0x38]),
         "after": _hex(blob[0x34:0x38]),
-        "desc": "字面量池：50024（与原厂同址同值，普通模式公式用）",
+        "desc": "字面量池：50024（与原版同址同值，普通模式公式用）",
     }]
 
     # ---- 改值即时生效 hook ----
@@ -1982,7 +1984,7 @@ def _expected_diff_offsets(key: int, full: bool = True,
                            unlock_1024: bool = False, ui_redesign: bool = False,
                            overdrive_11: bool = False,
                            anti_replay: bool = False) -> set:
-    """打补丁后相对原厂镜像应当且只应当变化的文件偏移。"""
+    """打补丁后相对原版镜像应当且只应当变化的文件偏移。"""
     diffs = set()
     extra_patches, sync0_mode_addr = _extra_patch_list(
         key, full, unlock_1024, ui_redesign,
@@ -2010,7 +2012,7 @@ def _unpatch(patched: bytes, key: int = 0x6B21, full: bool = True,
              unlock_1024: bool = False, ui_redesign: bool = False,
              overdrive_11: bool = False,
              anti_replay: bool = False) -> bytes:
-    """把补丁区还原成原厂字节（用于原厂 harness 自证）。"""
+    """把补丁区还原成原版字节（用于原版 harness 自证）。"""
     buf = bytearray(patched)
     off = _off(SYNC_FUNC)
     buf[off:off + SYNC_FUNC_SIZE] = ORIGINAL_FUNC
@@ -2181,7 +2183,7 @@ def _expected_calls(sync: int, image: bytes | None = None, key: int = 0,
 
 def _check_sync_fn(image: bytes, key: int, ident: int, flag: int,
                    anti_replay: bool = False, ch: int = 0) -> tuple[bool, str]:
-    """补丁版同步字函数：anti_replay=True 时 F9 in {1,2} -> KEY^ID（F9=2 同步写白化/12B/频偏）；其余回原厂。"""
+    """补丁版同步字函数：anti_replay=True 时 F9 in {1,2} -> KEY^ID（F9=2 同步写白化/12B/频偏）；其余回原版。"""
     res = _uc_run_sync_fn(image, ident, flag, ch=ch)
     if res["error"]:
         return False, "ID=%d flag=%d 补丁版 Unicorn 执行失败: %s" % (
@@ -2190,7 +2192,7 @@ def _check_sync_fn(image: bytes, key: int, ident: int, flag: int,
     expect = common.private_sync(key, ident) if key_mode else ID_NUMERATOR // (ident + 1)
     want = _expected_calls(expect, image=image, key=key, flag=flag, ch=ch, anti_replay=anti_replay)
     ok = res["calls"] == want
-    mode_name = "抗重放模式" if (anti_replay and flag == KEY_FLAG_AR_VALUE) else ("密钥模式" if key_mode else "原厂公式")
+    mode_name = "抗重放模式" if (anti_replay and flag == KEY_FLAG_AR_VALUE) else ("密钥模式" if key_mode else "原版公式")
     msg = ("ID=%-2d F9=%d %s: sync=0x%04X -> %s"
            % (ident, flag, mode_name, expect, _format_calls(res["calls"])))
     if not ok:
@@ -2201,15 +2203,15 @@ def _check_sync_fn(image: bytes, key: int, ident: int, flag: int,
 
 
 def _check_original_sync(image: bytes, ident: int) -> tuple[bool, str]:
-    """原厂 harness 自证：50024/(ID+1) + delay(20)+SCAL(0x33)+delay(1000)。"""
+    """原版 harness 自证：50024/(ID+1) + delay(20)+SCAL(0x33)+delay(1000)。"""
     res = _uc_run_sync_fn(image, ident, 0)
     if res["error"]:
-        return False, "ID=%d 原厂自证 Unicorn 执行失败: %s" % (ident, res["error"])
+        return False, "ID=%d 原版自证 Unicorn 执行失败: %s" % (ident, res["error"])
     expect = ID_NUMERATOR // (ident + 1)
     want = _expected_calls(expect) + [("delay", 20, None), ("cmd", 0x33, None),
                                       ("delay", 1000, None)]
     ok = res["calls"] == want
-    msg = ("ID=%-2d 原厂(自证): sync=0x%04X | %s"
+    msg = ("ID=%-2d 原版(自证): sync=0x%04X | %s"
            % (ident, expect, _format_calls(res["calls"])))
     if not ok:
         msg += "  期望 %s" % _format_calls(want)
@@ -2266,7 +2268,7 @@ def _uc_level_lookup(image: bytes, color_flag: int, key_flag: int = 1,
                      pwr: int = 0x50, od11: int = 0,
                      ct_addr: int = 0x0800CD9C, ttl_addr: int = 0x0800D718,
                      m_addr: int = 0x0800D740) -> int:
-    """调用 level_lookup(0x08006044)：验证原厂 F8 COLOR(settings[7]) 独立工作且不受 F9 KEY 干扰。"""
+    """调用 level_lookup(0x08006044)：验证原版 F8 COLOR(settings[7]) 独立工作且不受 F9 KEY 干扰。"""
     from unicorn.arm_const import UC_ARM_REG_R0
     pre = {
         SETTINGS_BASE + 7: bytes([color_flag & 1]),
@@ -2276,7 +2278,7 @@ def _uc_level_lookup(image: bytes, color_flag: int, key_flag: int = 1,
         0x200001A9: b"\x00",
         0x200001CC: bytes([pwr]),
         0x20000158: struct.pack("<I", m_addr),       # M_162 表
-        0x2000015C: struct.pack("<I", ct_addr),      # 原厂 rev0 CT_162 色温表 (0x0800CD9C)
+        0x2000015C: struct.pack("<I", ct_addr),      # 原版 rev0 CT_162 色温表 (0x0800CD9C)
         0x20000160: struct.pack("<I", ttl_addr),     # TTL_101 表 (0x0800D718)
     }
     uc = _uc_new(image, pre_ram=pre)
@@ -2288,7 +2290,7 @@ def _uc_level_lookup(image: bytes, color_flag: int, key_flag: int = 1,
 
 
 def _uc_ui_clear(image: bytes) -> tuple[int, int]:
-    """调用退出/模式切换路径 0x0800B670：原厂行为清 settings[7](F8 COLOR)，但绝不影响独立 settings[8](F9 KEY)。"""
+    """调用退出/模式切换路径 0x0800B670：原版行为清 settings[7](F8 COLOR)，但绝不影响独立 settings[8](F9 KEY)。"""
     pre = {
         SETTINGS_BASE + 7: b"\x01",      # F8 COLOR=1
         KEY_FLAG_ADDR: b"\x01",          # F9 KEY=1
@@ -2383,7 +2385,7 @@ def verify(patched: bytes, key: int, full: bool = True,
                     "函数体结束于 0x%08X == 下一函数起点 0x%08X（不越界）"
                     % (SYNC_FUNC + len(blob), SYNC_FUNC_END)))
 
-    # 4) 字面量：+0x2C=KEY、+0x30=FLAG、+0x34=50024（原厂同址同值）
+    # 4) 字面量：+0x2C=KEY、+0x30=FLAG、+0x34=50024（原版同址同值）
     lits = (int.from_bytes(got[0x2C:0x30], "little"),
             int.from_bytes(got[0x30:0x34], "little"),
             int.from_bytes(got[0x34:0x38], "little"))
@@ -2399,7 +2401,7 @@ def verify(patched: bytes, key: int, full: bool = True,
         results.append((gotg == patched_bytes,
                         "0x%08X = %s（%s）" % (addr, gotg.hex(" "), desc)))
 
-    # 6) 扩展补丁静态字节 + 原厂 3 版本 CT_162 色温表 100% 零触碰验证
+    # 6) 扩展补丁静态字节 + 原版 3 版本 CT_162 色温表 100% 零触碰验证
     ext_bad = []
     for addr, _want, new_bytes, desc in extra_patches:
         o = _off(addr)
@@ -2411,7 +2413,7 @@ def verify(patched: bytes, key: int, full: bool = True,
                         % (len(extra_patches), unlock_1024, overdrive_11, ui_redesign, anti_replay)
                         if not ext_bad else "扩展补丁不符: %s" % ", ".join(ext_bad)))
 
-    # 7) 与原厂差异必须恰好只落在补丁点集合内 + CT_162 零修改确认
+    # 7) 与原版差异必须恰好只落在补丁点集合内 + CT_162 零修改确认
     orig = _unpatch(patched, key=key, full=is_full, unlock_1024=unlock_1024,
                     ui_redesign=ui_redesign, overdrive_11=overdrive_11, anti_replay=anti_replay)
     diffs = [i for i in range(len(patched)) if patched[i] != orig[i]]
@@ -2419,7 +2421,7 @@ def verify(patched: bytes, key: int, full: bool = True,
                                       ui_redesign=ui_redesign, overdrive_11=overdrive_11,
                                       anti_replay=anti_replay)
     results.append((set(diffs) == expected,
-                    "与原厂差异 %d 字节，全部落在补丁点集合（期望 %d B）"
+                    "与原版差异 %d 字节，全部落在补丁点集合（期望 %d B）"
                     % (len(diffs), len(expected))))
     outside = [i for i in diffs if i not in expected]
     results.append((not outside, "差异之外无任何字节变化（%d 处）" % len(outside)))
@@ -2428,7 +2430,7 @@ def verify(patched: bytes, key: int, full: bool = True,
         and patched[_off(0x0800D1B8):_off(0x0800D2FC)] == orig[_off(0x0800D1B8):_off(0x0800D2FC)]
         and patched[_off(0x0800D5D4):_off(0x0800D718)] == orig[_off(0x0800D5D4):_off(0x0800D718)]
     )
-    results.append((ct_untouched, "原厂 3 硬件版本 CT_162 稳定色温表 (rev0/1/2) 100% 零触碰"))
+    results.append((ct_untouched, "原版 3 硬件版本 CT_162 稳定色温表 (rev0/1/2) 100% 零触碰"))
 
     # 8) Unicorn 调用级
     try:
@@ -2445,7 +2447,7 @@ def verify(patched: bytes, key: int, full: bool = True,
                     % (unlock_1024, overdrive_11, ui_redesign, anti_replay, SYNC_FUNC | 1, KEY_FLAG_ADDR,
                        CFN_DEC_HANDLER, CFN_INC_HANDLER, RECORD_BUILDER, RECORD_LOAD)))
 
-    # 8a) 同步字函数：F9 KEY 全态 + 越界值回落原厂公式
+    # 8a) 同步字函数：F9 KEY 全态 + 越界值回落原版公式
     on_syncs: dict[int, int] = {}
     sync_flags = (KEY_FLAG_ON_VALUE, KEY_FLAG_AR_VALUE, 0, 3) if anti_replay else (KEY_FLAG_ON_VALUE, 0, 2)
     for flag in sync_flags:
@@ -2461,7 +2463,7 @@ def verify(patched: bytes, key: int, full: bool = True,
         % (on_syncs.get(0, 0), on_syncs.get(5, 0), on_syncs.get(37, 0)),
     ))
 
-    # 8b) 原厂镜像自证：原函数应有 delay(20)+SCAL(0x33)+delay(1000)
+    # 8b) 原版镜像自证：原函数应有 delay(20)+SCAL(0x33)+delay(1000)
     for ident in (0, 1, 5, 37, 99):
         results.append(_check_original_sync(orig, ident))
 
@@ -2502,14 +2504,14 @@ def verify(patched: bytes, key: int, full: bool = True,
     # 8e) item<6 的 C.Fn 改值不应触发重设
     res = _uc_run_cfn_handler(patched, CFN_INC_HANDLER, 5, 0, ident=37)
     results.append((res["error"] is None and res["calls"] == [],
-                    "C.Fn F6(item5) 改值：不触发同步字重设（calls=%s，原厂行为）"
+                    "C.Fn F6(item5) 改值：不触发同步字重设（calls=%s，原版行为）"
                     % _format_calls(res["calls"])))
 
-    # 8f) 原厂镜像：F8 改值不会重设同步字（自证 hook 确实新增了立即生效）
+    # 8f) 原版镜像：F8 改值不会重设同步字（自证 hook 确实新增了立即生效）
     res = _uc_run_cfn_handler(orig, CFN_INC_HANDLER, 7, 0, ident=37)
     results.append((res["error"] is None and len(res["settings"]) == SETTINGS_SIZE
                     and res["settings"][7] == 1 and res["calls"] == [],
-                    "原厂(自证)：F8 + 改值 settings[7] 0 -> %s 且不重设同步字（calls=%s）"
+                    "原版(自证)：F8 + 改值 settings[7] 0 -> %s 且不重设同步字（calls=%s）"
                     % (res["settings"][7] if len(res["settings"]) > 7 else "?",
                        _format_calls(res["calls"]))))
 
@@ -2530,7 +2532,7 @@ def verify(patched: bytes, key: int, full: bool = True,
     _cave2_blob, lbl2 = _build_cave2(f9_ar_draw_addr=ar_dig_lbl.get("ar_f9_draw_ar"))
     _cave3_blob, lbl3 = _build_cave3(unlock_1024, overdrive_11) if (unlock_1024 or overdrive_11) else (b"", {})
 
-    # 8g) C.Fn F1..F9 导航 + 原厂 F8 COLOR 100% 恢复验证 + F8/F9 段码隔离 + F8 CT HV 防下溢
+    # 8g) C.Fn F1..F9 导航 + 原版 F8 COLOR 100% 恢复验证 + F8/F9 段码隔离 + F8 CT HV 防下溢
     nav_7_8 = _uc_run_cfn_handler(patched, CFN_INC_HANDLER, 7, 0, 5, edit=0)
     nav_8_0 = _uc_run_cfn_handler(patched, CFN_INC_HANDLER, 8, 0, 5, edit=0)
     nav_0_8 = _uc_run_cfn_handler(patched, CFN_DEC_HANDLER, 0, 0, 5, edit=0)
@@ -2561,7 +2563,7 @@ def verify(patched: bytes, key: int, full: bool = True,
         and clr_f8 == 0 and clr_f9 == 1 and ct_hv_ok
     )
     results.append((f8_restored_ok,
-                    "C.Fn F1..F9 导航(%s) + 原厂 F8 COLOR 100%% 恢复: CT=%dµs(原厂%d)/普通=%dµs, "
+                    "C.Fn F1..F9 导航(%s) + 原版 F8 COLOR 100%% 恢复: CT=%dµs(原版%d)/普通=%dµs, "
                     "CT+最低档=%dµs, CT+顶档=%dµs, ui_clear(F8=%d,F9=%d), ct_hv=%s"
                     % (nav_ok, v_ct_on, v_orig_ct, v_ct_off, v_ct_min, v_ct_od, clr_f8, clr_f9, ct_hv_ok)))
 
@@ -2638,7 +2640,7 @@ def verify(patched: bytes, key: int, full: bool = True,
               and _seg_is_lit(bv_p, 3, 2) and _seg_is_lit(bv_p, 7, 3)
               and bv_p[2:5] != bv_o[2:5])
     results.append((ver_ok,
-                    "版本显示 VA 段码验证 (U-9.1 vs 原厂 U-1.3): '-'=%s, '.'=%s, buf=[%s]"
+                    "版本显示 VA 段码验证 (U-9.1 vs 原版 U-1.3): '-'=%s, '.'=%s, buf=[%s]"
                     % (_seg_is_lit(bv_p, 3, 2), _seg_is_lit(bv_p, 7, 3), bv_p[:6].hex(" "))))
 
     # 8i2) 全 16 组 (A..F, 0..9) 全链路验证: GR 循环 + 10 段 VA 显示 + 2.4G RX 0xA9 匹配/拒收 + 本机/RX 脉冲
@@ -2726,7 +2728,7 @@ def verify(patched: bytes, key: int, full: bool = True,
                     "RX(A=%s,F=%s,0=%s,9=%s,ALL=%s,拒E=%s), 本机/RX脉冲=%s"
                     % (gr_ok, gdisp_ok, rx_a, rx_f, rx_0, rx_9, rx_all, rx_rej, mode_pulse_ok)))
 
-    # 8i2) 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) + 原厂 0xB9 回归 Unicorn 实证
+    # 8i2) 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) + 原版 0xB9 回归 Unicorn 实证
     def _rx_nttl(wire_g: int, key_b: int, val_b: int, *,
                  ext_v: int = 1, leg_v: int = 1, init_ttl: int = 0x77, init_brand: int = 3):
         o_n, e_n = _uc_call_ex(patched, 0x0800ADE8, {
@@ -3028,6 +3030,7 @@ def verify(patched: bytes, key: int, full: bool = True,
 
     if unlock_1024:
         # 3) HSS 101 项查表与越界钳位 (0x08006004)
+        results.append(hss_cm0.verify_studio(DEVICE["id"], patched, 0x08003000))
         hss_vals = {}
         for tag, pwr in (("1024", 0x64), ("256", 0x50), ("1", 0x00), ("oob", 0xFF)):
             o, e = _uc_call_ex(patched, HSS_LOOKUP_FN, {
@@ -3041,8 +3044,8 @@ def verify(patched: bytes, key: int, full: bool = True,
                 hss_vals[tag] = (hi << 8) | lo
             else:
                 hss_vals[tag] = -1
-        hss_ok = (hss_vals["1024"] == 12820 and hss_vals["256"] == 12820
-                  and hss_vals["1"] == 7770 and hss_vals["oob"] == 12820)
+        hss_ok = (hss_vals["1024"] == 0x320C and hss_vals["256"] == 12820
+                  and hss_vals["1"] == 7770 and hss_vals["oob"] == 0x320C)
         results.append((hss_ok, "HSS 101 项查表(1/1024|1/256|1/1|OOB): %s" % hss_vals))
 
         # 4) t0.1 显示 0x08004AE4 (F8=0 常规 TTL_101 + F8=1 色温防越界安全回落)
@@ -3174,7 +3177,7 @@ def verify(patched: bytes, key: int, full: bool = True,
         results.append((ci_ok, "抗重放 CC2500_Init 折叠验证: 47/47 寄存器一致=%s, AR_STATE 清零=%s"
                         % (wregs_ci == want_ci_regs, ar_init_mem == want_ar_mem)))
 
-        # 2) 折叠 dig1/dig2/dig3 与原厂逐位一致性验证
+        # 2) 折叠 dig1/dig2/dig3 与原版逐位一致性验证
         dig_ok = True
         for fn_addr, seg_pos, chars in (
             (DIG_BLOCK_BASE, 3, (0, 1, 5, 9, 0x0A, 0x0F)),
@@ -3188,7 +3191,7 @@ def verify(patched: bytes, key: int, full: bool = True,
                     dig_ok = False
                 elif bytes(op["uc"].mem_read(LCD_BUF, 16)) != bytes(oo["uc"].mem_read(LCD_BUF, 16)):
                     dig_ok = False
-        results.append((dig_ok, "折叠 dig1/dig2/dig3 与原厂 7 段 VA 输出 100% 逐位一致"))
+        results.append((dig_ok, "折叠 dig1/dig2/dig3 与原版 7 段 VA 输出 100% 逐位一致"))
 
         # 3) SetChannel 频偏 + Site A/C PKTLEN + Site B 0x1A 封堵
         o_sc0, e_sc0 = _uc_call_ex(patched, SETCH_FN, {KEY_FLAG_ADDR: b"\x01"}, {0: 5})
@@ -3291,7 +3294,7 @@ def verify(patched: bytes, key: int, full: bool = True,
         # G: 独立第 2 机位 TX_ID=1 (ctr=5) -> 独立通过引闪且不干扰 TX_ID=0
         f_tx1 = antireplay.pack_secure_frame(key, b"\xD5\x09\x00\x00", 5, tx_id=1, channel=6, rf_id=37)
         r_tx1 = _run_rx_frame(f_tx1, key_mode=2)
-        # H: F9=1/0 原厂 4B 兼容模式 + 0x1A 盲闪仍正常可用
+        # H: F9=1/0 原版 4B 兼容模式 + 0x1A 盲闪仍正常可用
         r_compat4 = _run_rx_frame(b"\xD5\x09\x00\x00", key_mode=1)
         r_compat1a = _run_rx_frame(b"\x00", key_mode=1, state_b=0x1A)
 

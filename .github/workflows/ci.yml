@@ -35,6 +35,9 @@ jobs:
       - name: iT32 settings tiles and font records
         run: python keypatch/verify_it32_ui.py -v
 
+      - name: X3 Pro list, group card and minimum power display
+        run: python keypatch/verify_x3pro_display.py -v
+
       - name: V100 RC9 manual power sliders
         run: python keypatch/verify_v100_slider.py -v
 
@@ -42,6 +45,15 @@ jobs:
         run: |
           python keypatch/verify_ad200proii_cct.py -v
           python keypatch/verify_x3pro_cct.py -v
+
+      - name: HSS, Direct EV, power sliders and All-Shoot
+        run: |
+          python keypatch/verify_hss.py -v
+          python keypatch/verify_direct_ev.py -v
+          python keypatch/verify_touch_power.py -v
+          python keypatch/verify_shoot_trigger.py -v
+          python keypatch/verify_shoot.py -v
+          python keypatch/verify_shoot_x5.py -v
 
       - name: Anti-replay core selftest
         run: python keypatch/antireplay.py

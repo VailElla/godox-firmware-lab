@@ -1,4 +1,4 @@
-"""Exercise the actual V100S Thumb functions and render the TX Gr screens offline."""
+"""Exercise the actual V100 Thumb functions and render the TX Gr screens offline."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ from itertools import product
 from pathlib import Path
 from unittest.mock import patch
 
-from lvgl import BASE, LIST, Board, S
+from lvgl import BASE, Board, S
+from targets import DEVICES, hw, select_device
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "keypatch"))
@@ -19,25 +20,24 @@ from gestures import verify_modes, verify_tracking
 from metering import verify_metering
 from settings import verify_languages, verify_switches
 
-from devices import v100s
+from devices import load
 
 KEY = 0xD798  # Public fixture only
 TILES = (0, 1, 2, 3, 4, 5, 7, 8, 9)
 ALL = sum(1 << i for i in TILES)
 OPTIONS = {"tx_gr_scroll": True}
-STOCK = ROOT / v100s.DEVICE["image"]
 
 
 def build(stock, options):
-    image, _ = v100s.apply(stock, KEY, options)
-    checks = v100s.verify(image, KEY, options)
+    image, _ = load(hw.device).apply(stock, KEY, options)
+    checks = load(hw.device).verify(image, KEY, options)
     assert checks and all(ok for ok, _ in checks), [s for ok, s in checks if not ok]
     return image
 
 
 def verify_overlay(stock):
     try:
-        v100s.apply(stock[:-1], KEY, OPTIONS)
+        load(hw.device).apply(stock[:-1], KEY, OPTIONS)
     except ValueError:
         pass
     else:
@@ -47,10 +47,10 @@ def verify_overlay(stock):
     # Gr also moves the top-bar controls to Settings in the shared assembler.
     # Isolate this layout so that all overlay instructions still have to match.
     with patch.object(v100s_gr, "patches", return_value=[]):
-        menu_only, _ = v100s.apply(stock, KEY, OPTIONS)
+        menu_only, _ = load(hw.device).apply(stock, KEY, OPTIONS)
     assert menu_only != baseline
     expected = bytearray(menu_only)
-    for address, before, after, note in v100s_gr.patches():
+    for address, before, after, note in v100s_gr.patches(hw.device):
         start = address - BASE
         assert expected[start : start + len(before)] == before, note
         expected[start : start + len(before)] = after
@@ -61,11 +61,11 @@ def verify_overlay(stock):
 
 
 def mode(q, i):
-    return q.rd(0x20000515 + i if i < 5 else 0x1000FF88 + i - 5, 1)
+    return q.rd(hw.mode + i if i < 5 else 0x1000FF88 + i - 5, 1)
 
 
 def power(q, i):
-    native = q.rd(0x20000521 + i if i < 5 else 0x1000FF98 + i - 5, 1)
+    native = q.rd(hw.power + i if i < 5 else 0x1000FF98 + i - 5, 1)
     extended = q.rd(S + 44 + i * 6 + 3, 1)
     assert 0 <= native <= 100 and (not extended or (100 < extended <= 130 and native == 100))
     return extended or native
@@ -120,13 +120,13 @@ def verify_display(image, screens):
         q.tap(420, 300)
         assert q.rd(S, 2) == (0 if n == 6 else ALL)
         assert all(mode(q, i) == 2 for i in TILES)
-        assert len(q.children(q.rd(LIST))) == 18
+        assert len(q.children(q.rd(hw.list_view))) == 17 + hw.first_row
         if n == 6:
             assert "a90dd300" in q.sync(20)
             assert all(q.rect(q.row(i))[3] < 42 for i in range(16))
     assert q.rd(S + 5, 1) == 1
     # Restoring hidden rows must not re-enable flash output.
-    assert sum(q.rect(q.row(i))[1] >= q.rect(q.child(q.rd(LIST), 0))[1] for i in range(16)) == 9
+    assert sum(q.rect(q.row(i))[1] >= q.rect(q.child(q.rd(hw.list_view), 0))[1] for i in range(16)) == 9
     q.tap(75, 331)
     assert q.rd(q.screen + 16) == 0x5A000000
     q.tap(75, 331)
@@ -151,17 +151,18 @@ def verify_power_drag(image):
             q.input(x, y, 1, delay)
 
     # Local row: a drag followed by a pause must not turn the flash off.
-    y = q.rect(q.row(-1))[1] + 40
-    q.input(240, y, 1)
-    q.input(260, y, 1)
-    pause(310, y)
-    q.input(310, y, 0)
-    assert q.rd(0x20000514, 1) == 1
-    q.input(250, y, 1)
-    pause(250, y)
-    assert q.rd(0x20000514, 1) == 1
-    q.input(250, y, 0)
-    assert q.rd(0x20000514, 1) == 2
+    if hw.first_row:
+        y = q.rect(q.row(-1))[1] + 40
+        q.input(240, y, 1)
+        q.input(260, y, 1)
+        pause(310, y)
+        q.input(310, y, 0)
+        assert q.rd(hw.mode_first, 1) == 1
+        q.input(250, y, 1)
+        pause(250, y)
+        assert q.rd(hw.mode_first, 1) == 1
+        q.input(250, y, 0)
+        assert q.rd(hw.mode_first, 1) == 2
 
     # Native and compact rows, including a full round trip in one gesture.
     for i in (0, 1, 2, 3, 4, 5):
@@ -211,6 +212,29 @@ def verify_power_drag(image):
     print("Local and A-F: paused drags, repeats, all 1/1024 to 1/8192 steps and reverse passed")
 
 
+def verify_sender_flash(image):
+    """Exercise both C local mode readers, stopping before any firing primitive."""
+    if hw.first_row:
+        return
+    q = Board(image)
+    q.sync(4)
+    q.open(0)
+    q.drag(315, 44, 153, 44)
+    assert power(q, 0) == 130 and "a90abc82" in q.sync(3)
+    sender = 0x20000547
+    q.wr(sender, 1)
+    for expected in (2, 1):
+        q.call(0x0800AC42, 0, 0, sender, hw.power,
+               end=0x0800AC84 if expected == 2 else 0x0800AC7E, count=100)
+        end = 0x0800E548 if expected == 2 else 0x0800E542
+        assert q.call(0x0800E536, end=end, count=100) == expected
+        assert q.rd(sender, 1) == 1 and mode(q, 0) == 1
+        if expected == 2:
+            q.drag(175, 44, 318, 44)
+            assert power(q, 0) <= 100
+    print("C: remote A under 1/1024 cannot arm a brighter local pulse")
+
+
 def verify_steps(image):
     q = Board(image)
     q.sync(4)
@@ -247,7 +271,7 @@ def verify_steps(image):
 
 
 def verify_menu(image, stock, screens):
-    ext = v100s.SPEC.ext_sl
+    ext = load(hw.device).SPEC.ext_sl
     ram = ext.ext_sram
     q = Board(image)
     # Original status strip, with no leftover touch targets or badge pixels.
@@ -257,17 +281,17 @@ def verify_menu(image, stock, screens):
         q.tap(x, 16)
     assert q.rd(ram + 0x10, 1) == q.rd(ram + 1, 1) == 0 and q.rd(ext.mode_byte_ram, 1) == 1
     for n, mode in enumerate((2, 0, 1)):
-        q.wr(0x2000134A, n % 2)
+        q.wr(hw.language, n % 2)
         q.settle(3, 33)
-        q.call(0x0801D15C, 5, 1)  # Native shortcuts screen
+        q.call(hw.scene_select, 5, 1)  # Native shortcuts screen
         q.settle()
         q.tap(75, 62)
         q.settle()
-        assert q.rd(0x200005EF, 1) == 3
+        assert q.rd(hw.scene, 1) == 3
         container = q.rd(ext.menu_ui_struct + ext.menu_cont_off)
         key, local, led = (q.rd(ram + off) for off in (0x14, 4, 0x34))
         assert all(row in q.children(container) for row in (key, local, led))
-        q.call(0x0803E1B8, container, 3200, 0)
+        q.call(hw.scroll, container, 3200, 0)
         q.layout()
         assert q.rect(local) == (10, 184, 469, 261) and q.rect(led) == (10, 272, 469, 349)
         if screens and not n:
@@ -278,9 +302,9 @@ def verify_menu(image, stock, screens):
         assert q.rd(ram + 1, 1) == 0
         q.tap(239, 222)
         assert q.rd(ext.mode_byte_ram, 1) == mode
-        q.call(0x0803E1B8, container, 0, 0)
+        q.call(hw.scroll, container, 0, 0)
         q.layout()
-        q.call(0x0803E1B8, container, q.rect(key)[1] - 8, 0)
+        q.call(hw.scroll, container, q.rect(key)[1] - 8, 0)
         q.layout()
         for value in (1, 0):
             q.tap(236, q.rect(key)[1] + 36)
@@ -289,25 +313,25 @@ def verify_menu(image, stock, screens):
             q.wr(0x1000FE82, 1)  # Physical HOME
             q.poll()
         else:
-            q.call(0x0801D15C, 1, 1)  # Direct scene change, without the HOME cleanup
+            q.call(hw.scene_select, 1, 1)  # Direct scene change, without the HOME cleanup
         q.settle()
-        assert q.rd(0x200005EF, 1) == 1 and q.rd(ext.mode_byte_ram, 1) == mode
+        assert q.rd(hw.scene, 1) == 1 and q.rd(ext.mode_byte_ram, 1) == mode
         if mode != 2:
-            assert len(q.children(q.rd(LIST))) == 18
+            assert len(q.children(q.rd(hw.list_view))) == 17 + hw.first_row
             q.open(4)
             q.tap(19, 42)
     print("OEM status pixels, settings rows, LED, KEY, M/RPT/TTL, HOME and direct return passed")
 
 
 def save_record(q):
-    q.call(0x0800BD48, 0x20001014)
-    return bytes(q.u.mem_read(0x20001014, 80))
+    q.call(hw.save_record, hw.record)
+    return bytes(q.u.mem_read(hw.record, 80))
 
 
 def load_record(q, record):
     q.wr(0x081FF800 + 24 * 80, record)
-    q.call(0x08015308)
-    return bytes(q.u.mem_read(0x20000556, 5))
+    q.call(hw.load_record)
+    return bytes(q.u.mem_read(hw.flag_first, 5))
 
 
 def verify_settings(image, baseline, stock):
@@ -315,16 +339,16 @@ def verify_settings(image, baseline, stock):
     writer, current, previous, original = [
         Board(raw, start_ui=False) for raw in (image, image, baseline, stock)
     ]
-    writer.call(0x0800C5E4)
-    ext = v100s.SPEC.ext_sl.ext_sram
+    writer.call(hw.reset)
+    ext = load(hw.device).SPEC.ext_sl.ext_sram
     preserved = (
         ext + 0x10,
         ext + 0x11,
         ext + cm.AR_OFF_FLAG,
-        0x20001058,
+        hw.step_cache,
         0x2000005A,
-        0x20000513,
-        0x2000038C,
+        hw.local_mode,
+        hw.role,
     )
     damaged = 0
     for i in range(0x800):
@@ -332,13 +356,13 @@ def verify_settings(image, baseline, stock):
             continue
         mask, mono = i & ALL, i >> 10
         flags = bytes((i >> b) & 1 for b in range(5))
-        writer.wr(0x20000556, flags)
-        writer.wr(0x2000038C, 3)
-        writer.wr(0x20000513, b"\1" * 6)
-        writer.wr(0x20000520, bytes([30, 40, 50, 60, 70, 80]))
+        writer.wr(hw.flag_first, flags)
+        writer.wr(hw.role, 3)
+        writer.wr(hw.local_mode, b"\1" * 6)
+        writer.wr(hw.power_first, bytes([30, 40, 50, 60, 70, 80]))
         writer.wr(ext + 0x10, bytes([i & 1, (i >> 1) & 1, 0, cm.PERSIST_MAGIC]))
         writer.wr(ext + cm.AR_OFF_FLAG, (i >> 2) & 1)
-        writer.wr(0x20001058, 0x80 | ((i >> 2) & 0x3F))
+        writer.wr(hw.step_cache, 0x80 | ((i >> 2) & 0x3F))
         writer.wr(0x2000005A, (i >> 3) & 1)
         writer.wr(S + 4, 0)
         control = save_record(writer)
@@ -350,7 +374,7 @@ def verify_settings(image, baseline, stock):
         assert bytes(n & 1 for n in tagged[41:46]) == flags
         for board in (current, previous, original):
             assert load_record(board, tagged) == flags
-            assert list(board.u.mem_read(0x20000520, 5)) == [30, 40, 50, 60, 70]
+            assert list(board.u.mem_read(hw.power_first, 5)) == [30, 40, 50, 60, 70]
         assert current.rd(S, 2) == mask and current.rd(S + 5, 1) == mono
         assert current.rd(S + 4, 1) == 1
         assert all(current.rd(addr, 1) == previous.rd(addr, 1) for addr in preserved)
@@ -365,19 +389,21 @@ def verify_settings(image, baseline, stock):
         assert current.rd(S, 2) == 63 and not current.rd(S + 5, 1)
 
     # No restore of remote-only output at the brighter OEM limit.
-    writer.wr(S + 47, 130)
-    writer.wr(S + 49, 100)
-    writer.wr(0x20000521, 100)
-    writer.wr(0x20000515, 1)
+    for i in range(hw.native_count):
+        writer.wr(S + 47 + 6 * i, 130)
+        writer.wr(S + 49 + 6 * i, 100)
+        writer.wr(hw.power + i, 100)
+        writer.wr(hw.mode + i, 1)
     record = save_record(writer)
-    assert record[32] == 2 and not record[42] & 1
-    writer.call(0x0800C5E4)
+    for i in range(hw.first_row, 5):
+        assert record[31 + i] == 2 and not record[41 + i] & 1
+    writer.call(hw.reset)
     assert writer.u.mem_read(S, 256) == bytes(256)
     print(f"1024 selections, 3 boot readers, {damaged} damaged records, reset and low output passed")
 
 
 def verify_options(stock):
-    keys = [o["id"] for o in v100s.DEVICE["options"] if o["id"] != "tx_gr_scroll"]
+    keys = [o["id"] for o in load(hw.device).DEVICE["options"] if o["id"] != "tx_gr_scroll"]
     for values in product((False, True), repeat=len(keys)):
         image = build(stock, {**dict(zip(keys, values)), **OPTIONS})
         q = Board(image)
@@ -399,15 +425,18 @@ def verify_options(stock):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stock", type=Path, default=STOCK, help="V100S V1.06 raw OEM image")
+    parser.add_argument("--device", choices=DEVICES, default="v100s")
+    parser.add_argument("--stock", type=Path, help="V100 raw OEM image")
     parser.add_argument("--matrix", action="store_true", help="Test all feature combinations")
     parser.add_argument("--x3", type=Path, help="Compare colors and radio fields with X3 Pro S V1.11")
     parser.add_argument("--screens", type=Path, help="Save the firmware's RGB565 display as PNGs")
     args = parser.parse_args()
     if not __debug__:
         parser.error("Assertions must be enabled")
+    select_device(args.device)
+    args.stock = args.stock or (ROOT / load(hw.device).DEVICE["image"])
     if not args.stock.is_file():
-        parser.error(f"Missing V100S OEM firmware {args.stock}")
+        parser.error(f"Missing V100 OEM firmware {args.stock}")
     stock = args.stock.read_bytes()
     image, baseline = verify_overlay(stock)
     verify_display(image, args.screens)
@@ -420,6 +449,7 @@ def main():
     verify_metering(image, baseline)
     verify_power_drag(image)
     verify_steps(image)
+    verify_sender_flash(image)
     verify_settings(image, baseline, stock)
     if args.matrix:
         verify_options(stock)

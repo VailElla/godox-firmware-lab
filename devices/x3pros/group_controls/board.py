@@ -1,10 +1,11 @@
-"""Offline X3 Pro S V1.11 TouchGFX view, presenter, model, dial and LCD."""
+"""Offline X3 Pro TouchGFX view, presenter, model, dial and LCD."""
 
 from __future__ import annotations
 
 import struct
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from PIL import Image
 from unicorn import UC_HOOK_CODE
@@ -23,11 +24,51 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "keypatch"))
 from verify_x3pro_led_prog import UC_SENTINEL, make_uc
 
-GROUPS = 0x20001644
-FOCUS = 0x20000FAE
+from devices import load
+
+
+class Hardware(NamedTuple):
+    # Native entry points of the original image, including static initialization.
+    data: int
+    gui: int
+    hal: int
+    lcd_init: int
+    draw_line: int
+    ctor: int
+    view_ctor: int
+    model_ctor: int
+    presenter_ctor: int
+    app_tick: int
+    app_table: int
+    event: int
+    encoder: tuple[int, int, int]  # previous, press, next
+    radio: int
+    shadow: int
+
+    @property
+    def app(self):
+        return self.gui - 0x16C
+
+
+BOARDS = {
+    "x3pros": Hardware(0x1A8F44, 0x20019488, 0x20002A28, 0x080933C4, 0x080930F0, 0x080AEA90,
+                       0x080837BC, 0x0807DE74, 0x08082564, 0x080761A0, 0x080B6BD4, 0x080BCF34,
+                       (0x0802913C, 0x080271E0, 0x08028784), 0x0802CB80, 0x200018C0),
+    "x3pro": Hardware(0x1905FC, 0x2001A1F8, 0x20002A5C, 0x08095B28, 0x0809585C, 0x080B11FC,
+                      0x08085EA8, 0x080804B4, 0x08084CC0, 0x080780AC, 0x080B95DC, 0x080BFD84,
+                      (0x080290B4, 0x08027168, 0x080286E0), 0x0802CB00, 0x200018C0),
+    "x3pron": Hardware(0x18D5B0, 0x200194F0, 0x20002A90, 0x0809376C, 0x08093498, 0x080AEE38,
+                       0x08083B30, 0x0807E034, 0x08082834, 0x0807632C, 0x080B6FB8, 0x080BD440,
+                       (0x08028740, 0x08026DCC, 0x08027DC8), 0x0802CAB8, 0x200018C0),
+    "x3prof": Hardware(0x1A502C, 0x20019470, 0x20002A20, 0x0809327C, 0x08092FA8, 0x080AE948,
+                       0x080836F4, 0x0807DD54, 0x080824F0, 0x08076088, 0x080B6A8C, 0x080BCE9C,
+                       (0x08029108, 0x08027194, 0x08028738), 0x0802CB1C, 0x200018BC),
+    "x3proo": Hardware(0x1A6E74, 0x20019488, 0x20002A28, 0x0809331C, 0x08093048, 0x080AE9E8,
+                       0x08083708, 0x0807DDB8, 0x080824B0, 0x080760C0, 0x080B6B2C, 0x080BCE88,
+                       (0x080290F4, 0x08027198, 0x0802873C), 0x0802CAC4, 0x200018C4),
+}
+
 PAGE = 0x20000087
-MASTER = 0x200010D8
-DIAL = 0x20000FB8
 LCD = (0, 0, 480, 640)
 RGB_SIZE = 480 * 640 * 2
 
@@ -40,45 +81,52 @@ class Board:
     MODEL = 0x20038800
     EVENT = 0x20039000
     STACK = 0x2026E000
-    APP = 0x2001931C
-    HAL = 0x20002A28
-    FB = 0x2003A1C8
 
-    def __init__(self, image, *, focus=2, extra=False, master=True, english=False, power=130):
+    def __init__(self, image, *, device="x3pros", focus=2, extra=False, master=True, english=False, power=130):
+        self.hw = hw = BOARDS[device]
+        self.spec = spec = load(device).SPEC
+        if len(image) != spec.image_size:
+            raise ValueError(f"Wrong image size for {device}")
+        self.APP, self.HAL, self.FB = hw.app, hw.hal, hw.gui + 0x20D40
+        self.GROUPS = spec.extras.g_groups
+        self.FOCUS = spec.extras.enc_sub_ram
+        self.MASTER = self.FOCUS + 0x12A
         self.cpu = cpu = make_uc(image)
         cpu.mem_map(0x20020000, 0x160000)
         cpu.mem_map(0x20190000, 0xE0000)
         cpu.mem_map(0x40016000, 0x1000)  # panel controller
         cpu.mem_map(0x4002B000, 0x1000)  # DMA2D
-        cpu.mem_write(0x20000000, image[0x1A8F44:0x1A9178])  # startup .data
-        self.call(0x080AEA90)  # static constructors
-        self.call(0x080933C4, end=0x080933F6)  # bitmap database, text and fonts
-        self.call(0x080A5CC4, 0x20002AA8)  # indexed, compressed bitmaps
-        self.write(0x20019486, 1, 1)  # double buffered
+        cpu.mem_write(0x20000000, image[hw.data:hw.data + 0x234])  # startup .data
+        self.call(hw.ctor)  # static constructors
+        self.call(hw.lcd_init, end=hw.lcd_init + 0x32)  # bitmap database, text and fonts
+        # Startup registers three sets of bitmap decoders on the LCD.
+        # Registering just one leaves stale pixels in opaque menu icons.
+        lcd = self.read(self.HAL + 8, 4)
+        for offset in (0x8E32, 0x8D44, 0x8D2C):
+            self.call(hw.ctor - offset, lcd)
+        self.write(hw.gui - 2, 1, 1)  # double buffered
         self.write(self.HAL + 60, self.FB)
         self.write(self.HAL + 64, self.FB + RGB_SIZE)
         self.write(0x400168AC, self.FB + RGB_SIZE)
         self.write(self.HAL + 0x7A, 0, 1)  # use the LCD software rasterizer
-        self.write(0x200194DC, self.APP)
-        self.write(self.APP, 0x080B6BD4)
+        self.write(hw.gui + 0x54, self.APP)
+        self.write(self.APP, hw.app_table)
         self.write(self.APP + 0x158, self.MODEL)
-        self.write(0x200194CC, self.VIEW)
-        cpu.hook_add(UC_HOOK_CODE, self._dma_line, begin=0x080930F0, end=0x080930F0)
+        self.write(hw.gui + 0x44, self.VIEW)
+        cpu.hook_add(UC_HOOK_CODE, self._dma_line, begin=hw.draw_line, end=hw.draw_line)
         for addr, val in (
-            (0x20001768, 22), (0x20000088, 100), (0x20001745, power),
-            (0x20001748, 1), (0x2000174D, english), (0x2000174F, extra),
-            (MASTER, master), (FOCUS, focus),
+            (spec.settings, 22), (0x20000088, 100), (spec.extras.g_sys_cfg + 1, power),
+            (spec.extras.g_sys_cfg + 4, 1), (spec.extras.g_sys_cfg + 9, english), (spec.extras.g_sys_cfg + 11, extra),
+            (self.MASTER, master), (self.FOCUS, focus),
         ):
             self.write(addr, int(val), 1)
         for n in range(16):
             self.set_group(n, (0, 90, 30, 0xC0 if n < 5 or n + 1 == focus else 0x40,
                                40, 0, 50, 1, 42, 56))
-        self.call(0x0807DE74, self.MODEL)
-        self.call(0x080837BC, self.VIEW)
-        self.write(self.PRESENTER, 0x080B92B8)
-        self.write(self.PRESENTER + 4, 0x080B9390)
+        self.call(hw.model_ctor, self.MODEL)
+        self.call(hw.view_ctor, self.VIEW)
+        self.call(hw.presenter_ctor, self.PRESENTER, self.VIEW)
         self.write(self.PRESENTER + 8, self.MODEL)
-        self.write(self.PRESENTER + 12, self.VIEW)
         self.write(self.MODEL, self.PRESENTER + 4)
         self.write(self.VIEW + 60, self.PRESENTER)
         self.view_call(0x0C)
@@ -109,21 +157,21 @@ class Board:
 
     def group(self, index=None):
         if index is None:
-            index = self.read(FOCUS) - 1
+            index = self.read(self.FOCUS) - 1
         assert 0 <= index < 16
-        return bytes(self.cpu.mem_read(GROUPS + 10 * index, 10))
+        return bytes(self.cpu.mem_read(self.GROUPS + 10 * index, 10))
 
     def set_group(self, index, data):
         assert 0 <= index < 16 and len(data) == 10
-        self.cpu.mem_write(GROUPS + 10 * index, bytes(data))
+        self.cpu.mem_write(self.GROUPS + 10 * index, bytes(data))
 
     def tick(self, n=1):
         for _ in range(n):
-            self.call(0x080761A0, self.APP)  # model, animation timers, view
+            self.call(self.hw.app_tick, self.APP)  # model, animation timers, view
 
     def click(self, x, y, kind):
         self.point = (x, y)
-        self.cpu.mem_write(self.EVENT, struct.pack("<IBxhhh", 0x080BCF34, kind, x, y, 0))
+        self.cpu.mem_write(self.EVENT, struct.pack("<IBxhhh", self.hw.event, kind, x, y, 0))
         self.view_call(0x18, self.EVENT)
 
     def down(self, x, y):
@@ -138,7 +186,7 @@ class Board:
         self.up()
 
     def move(self, x, y):
-        data = struct.pack("<IBxhhhh", 0x080BCF34, 0, *self.point, x, y)
+        data = struct.pack("<IBxhhhh", self.hw.event, 0, *self.point, x, y)
         self.cpu.mem_write(self.EVENT, data)
         self.point = (x, y)
         self.view_call(0x1C, self.EVENT)
@@ -153,7 +201,7 @@ class Board:
 
     def wheel(self, direction):
         """+1 for the next item, -1 for the previous item, 0 to click."""
-        self.call({1: 0x08028784, -1: 0x0802913C, 0: 0x080271E0}[direction])
+        self.call(self.hw.encoder[direction + 1])
 
     def damage(self):
         """Consume the native application's invalidated LCD rectangles."""
@@ -165,7 +213,7 @@ class Board:
     def draw(self, rect=LCD):
         self.cpu.mem_write(self.EVENT, struct.pack("<4h", *rect))
         self.view_call(8, self.EVENT, count=40_000_000)
-        assert self.read(0x20002A24, 4) == 0, "unreleased HAL framebuffer"
+        assert self.read(self.HAL - 4, 4) == 0, "unreleased HAL framebuffer"
 
     def pixels(self):
         return bytes(self.cpu.mem_read(self.FB, RGB_SIZE))

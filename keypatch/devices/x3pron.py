@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Godox X3 Pro-N（Nikon 热靴）引闪器 V1.14 —— 私有密钥 + 独立 KEY Mode + 抗重放 + 常亮灯专业引擎 + 尼康原厂 i-TTL 双 MCU 补丁模块。
+"""Godox X3 Pro-N（Nikon 热靴）引闪器 V1.14 —— 私有密钥 + 独立 KEY Mode + 抗重放 + 常亮灯专业引擎 + Nikon i-TTL 双 MCU 补丁模块。
 
 基于 `keypatch/families/x3pro_family.py` 与 `keypatch/x3pro_native_ttl.py`：
-- 100% 保留原厂「引闪距离 / Trigger Dist」，设置页新增独立第 15 项「锁频模式 / KEY Mode」（cid=17, y=1422）
-  与独立第 16 项「TTL协议 / TTL Protocol」（cid=18, y=1522，神牛原版 / 尼康原厂实时切换 + 掉电持久化 `0x20000E11` + 异步热推 `0xA0`）；
+- 100% 保留原版「引闪距离 / Trigger Dist」，设置页新增独立第 15 项「锁频模式 / KEY Mode」（cid=17, y=1422）
+  与独立第 16 项「TTL协议 / TTL Protocol」（cid=18, y=1522，标准协议 / 精准线性协议实时切换 + 掉电持久化 `0x20000E11` + 异步热推 `0xA0`）；
 - 内存严格分区零重叠：keypatch `0x081C0000..0x081C5FFF`、led_prog `0x081D0000..0x081E7FFF`、
   native_ttl 主控引擎 `0x081E8000..0x081EBFFF`（Proto `0x30` 21B `0xBA` + 高 ISO>0x60 不归零 + 根除 HSS 8-bit 回绕 + `eshutter_fp` + `0xB1` 预闪 + 线性 TCM）、
   Shadow Flash 保护区 `0x081EC000..0x081F3FFF`（0 差异）、内嵌热靴 STM32F0 `0x081F4000+`（94B SPI/Delay 去重双洞桩，`raw_base=0x20000028`，
@@ -20,7 +20,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
-from families import x3pro_family  # noqa: E402
+from families import x3pro_family, x3pros_group  # noqa: E402
 
 SPEC = x3pro_family.X3ProSpec(
     device_id="x3pron",
@@ -248,12 +248,12 @@ SPEC = x3pro_family.X3ProSpec(
     ),
 )
 
-DEVICE = x3pro_family.make_device_dict(SPEC)
+DEVICE = x3pros_group.device_dict(SPEC)
 
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    return x3pro_family.apply(SPEC, data, key, options=options)
+    return x3pros_group.apply_device(SPEC, DEVICE, data, key, options)
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
-    return x3pro_family.verify(SPEC, patched, key, options=options)
+    return x3pros_group.verify_device(SPEC, DEVICE, patched, key, options)

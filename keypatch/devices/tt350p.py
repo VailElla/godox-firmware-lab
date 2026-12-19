@@ -3,18 +3,18 @@
 
 用户可见语义
 ------------
-完全恢复原厂 C.Fn 第 3 项 **bL（背光，0=10sec / 1=OFF / 2=ON）** 100% 原厂功能，
-将 C.Fn 菜单从 4 项扩展为 **6 项**（`St / AF / bL / Id / Ey / OP`，均随 Flash 掉电保存）：
+完全恢复原版 C.Fn 第 3 项 **bL（背光，0=10sec / 1=OFF / 2=ON）** 100% 原版功能，
+将 C.Fn 菜单从 4 项扩展为 **7 项**（`St / AF / bL / Id / Ey / OP / SH`，均随 Flash 掉电保存）：
 
 1. **独立 C.Fn 第 5 项 `Ey`（KEY 私有密钥，索引 `4`，RAM `0x200004A0 = settings[4]`）**：
-   - `Ey = OF (0)` -> CC2500 SYNC1/0 = 原厂 `50024 // (ID + 1)`（官方 CH/ID 完整保留）
-   - `Ey = On (1)` -> CC2500 SYNC1/0 = `KEY ^ (ID & 0x7F)`（拦截未配对原厂引闪器，切值即时生效）
-2. **独立 C.Fn 第 6 项 `OP`（屏蔽光控 S1/S2，索引 `5`，RAM `0x200004A1 = settings[5]`）**：
-   - `OP = OF (0)` -> 保持原厂 M 档 `SLAVE` 键循环 `OFF -> S1 -> S2 -> OFF`
+   - `Ey = OF (0)` -> CC2500 SYNC1/0 = 原版 `50024 // (ID + 1)`（官方 CH/ID 完整保留）
+   - `Ey = On (1)` -> CC2500 SYNC1/0 = `KEY ^ (ID & 0x7F)`（拦截未配对原版引闪器，切值即时生效）
+2. **独立 C.Fn 第 7 项 `OP`（屏蔽光控 S1/S2，索引 `5`，RAM `0x200004A1 = settings[5]`）**：
+   - `OP = OF (0)` -> 保持原版 M 档 `SLAVE` 键循环 `OFF -> S1 -> S2 -> OFF`
    - `OP = On (1)` -> 屏蔽 S1/S2 光控模式（并立即退出 S1/S2），无线模式仅在机顶/2.4G TX/2.4G RX 间切换
 3. **固件版本号显示**：主屏版本显示 `U1.2 -> U9.1`（`0x080094DC` / `0x080094E4`）。
 4. **2.4G Slave RX 16 组全解锁（`A..F` 与 `0..9`，`ALL = 0x50`）**：
-   - 严格对齐神牛通用 2.4G 16 组协议：`0..9 = 0x00..0x09`，`A..F = 0x0A..0x0F`，`ALL = 0x50`；
+   - 严格对齐Godox通用 2.4G 16 组协议：`0..9 = 0x00..0x09`，`A..F = 0x0A..0x0F`，`ALL = 0x50`；
    - 压缩 `0x08009608..0x080096DA` 组别段码绘图为 17 项查表（`M, A..F, 0..9`），扩展组别存储于
      `0x20000FF5` 并持久化于 Flash word `+0x0C` 保留字节 3。
 5. **`unlock_1024` + `overdrive_11`（默认开启，机顶 M / S1/S2 / 2.4G Slave RX / 2.4G Master TX 全模式覆盖）**：
@@ -37,9 +37,9 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 import antireplay  # noqa: E402
-import cm0_dfuse_native_ttl as native_ttl_mod  # noqa: E402
+from families import compact_direct as native_ttl_mod  # noqa: E402
 from common import normalize_options  # noqa: E402
-from families import cm0_flash  # noqa: E402
+from families import cm0_flash, hss_speedlite, shoot_compact  # noqa: E402
 
 DEVICE = {
     "id": "tt350p",
@@ -52,19 +52,19 @@ DEVICE = {
     "sha256": "6bbab90f9808fd0cfb18b650c888459af46c94c25b0242eb9c5d871c84965658",
     "out_name": "TT350P_V9.1_key{key:04X}.bin",
     "container_name": "TT350P_V9.1_key{key:04X}_container.bin",
-    "notes": "恢复原厂 C.Fn bL(背光) 100% 功能；C.Fn 扩展为 6 项新增独立 Ey(KEY 私有密钥 3 态: OF/On/Ar 抗重放, 0x200004A0) 与 "
+    "notes": "恢复原版 C.Fn bL(背光) 100% 功能；C.Fn 扩展为 7 项新增独立 Ey(KEY 私有密钥 3 态: OF/On/Ar 抗重放, 0x200004A0) 与 "
              "OP(屏蔽光控 S1/S2 开关, 0x200004A1)，均掉电保存；Ar 抗重放模式同时支持 Master TX 12B SPECK-64/128 封包发射与 "
              "Slave RX 滚动码验签+白化+频偏+封堵 0x1A/PKTLEN=1 盲闪；支持无线 ID 0..99 (OF/01..99)、"
              "固件版本显示 U9.1、2.4G Slave RX 16 组 (A..F, 0..9, ALL=0x50)，"
              "以及机顶 M / S1/S2 / 无线 Slave RX / Master TX 全模式 1/1024..1/1..1.1/1 与 RF 0xFE",
     "usage": {
         "on": "C.Fn 菜单选择独立 Ey 项设为 On（标准私有密钥）或 Ar（抗重放三层安全模式）",
-        "tip": "Ey 设为 OF 即切回原厂 ID 通信；设为 Ar 开启三层抗重放（Master TX/Slave RX 双端 12B SPECK-64/128 + 白化 + 频偏，抵御 ESP32-S3 重放）；原厂 bL 背光 100% 保留；OP=On 可屏蔽光控 S1/S2",
-        "toggle": "长按 SYNC 进入 C.Fn，旋钮切至 Ey 项按 SET 切 OF / On / Ar（即时刷新同步字与 CC2500 物理层）；切至 OP 项可开关光控 S1/S2 屏蔽",
+        "tip": "Ey 设为 OF 即切回原版 ID 通信；设为 Ar 开启三层抗重放（Master TX/Slave RX 双端 12B SPECK-64/128 + 白化 + 频偏，抵御 ESP32-S3 重放）；原版 bL 背光 100% 保留；OP=On 可屏蔽光控 S1/S2",
+        "toggle": "长按 SYNC 进入 C.Fn，旋钮切至 Ey 项按 SET 切 OF / On / Ar（即时刷新同步字与 CC2500 物理层）；OP 开关光控屏蔽，SH 选择 OF 单拍或 On 群拍",
         "on_state": "On: SYNC1/0=KEY^(ID&0x7F)；Ar(抗重放): 同步激活 12B SPECK-64/128 滚动码+MAC+白化+密钥频偏，Master TX 发射 12B 加密帧且 Slave RX 拦截重放与 0x1A 盲闪",
-        "off_state": "Ey=OF 时 CC2500 同步字回到原厂 50024/(ID+1)，自动还原原厂 4B/无白化/原频点，完全兼容原厂引闪器",
-        "indicator": "C.Fn 菜单 Ey 项显示 OF / On / Ar，OP 项显示 OF / On，版本显示 U9.1；开启 ui_redesign 时 Ey=On/Ar 主屏 C.Fn 玻璃徽章常亮",
-        "side_effect": "无原厂功能牺牲（原厂 St/AF/bL/Id 100% 完整保留）",
+        "off_state": "Ey=OF 时 CC2500 同步字回到原版 50024/(ID+1)，自动还原原版 4B/无白化/原频点，完全兼容原版引闪器",
+        "indicator": "C.Fn 菜单 Ey 项显示 OF / On / Ar，OP 项显示 OF / On，版本显示 U9.1；开启 ui_redesign 时 Ey=On/Ar 主屏 C.Fn 玻璃徽章常亮，SH=On 为群拍",
+        "side_effect": "无原版功能牺牲（原版 St/AF/bL/Id 100% 完整保留）",
         "persistence": "是（Ey 3 态/OP/16 组别均随 Flash 参数记录掉电保存，恢复出厂自动重置）",
     },
     "options": [
@@ -112,7 +112,7 @@ DEVICE = {
 }
 
 # ---------------------------------------------------------------------------
-# 逆向精确常量与原厂字节切片（TT350P_V1.2.bin, 46,628 B @ 0x08003000）
+# 逆向精确常量与原版字节切片（TT350P_V1.2.bin, 46,628 B @ 0x08003000）
 # ---------------------------------------------------------------------------
 _SETTINGS_BASE = 0x2000049C     # [0]=St, [1]=AF, [2]=bL, [3]=Id, [4]=Ey(KEY), [5]=OP(OpticalSkip)
 _BL_FLAG_ADDR = 0x2000049E
@@ -133,12 +133,12 @@ _OEM_22_US = (
 _MTBL31_US = (21, 24, 27, 30, 33, 36, 39, 42, 45) + _OEM_22_US
 
 # 17 项组别段码表 (seg_buf[0] 低字节, seg_buf[1] 高字节): M, A..F, 0..9
-# M/A/B/C 与原厂 0x0800961E..0x080096D6 逐位完全一致
+# M/A/B/C 与原版 0x0800961E..0x080096D6 逐位完全一致
 _GRP_SEG_MASKS = (
-    0xB0B0,  # 0: M  (原厂精确)
-    0xE0E1,  # 1: A  (原厂精确)
-    0xE00F,  # 2: B  (原厂精确)
-    0x00A9,  # 3: C  (原厂精确)
+    0xB0B0,  # 0: M  (原版精确)
+    0xE0E1,  # 1: A  (原版精确)
+    0xE00F,  # 2: B  (原版精确)
+    0x00A9,  # 3: C  (原版精确)
     0xA00F,  # 4: D  (14段内竖杠 D，与 0 清晰区分)
     0x40E9,  # 5: E
     0x40E1,  # 6: F
@@ -352,7 +352,7 @@ _CFN_FRONT_SIZE = 72            # 0x08003A34..0x08003A7B (释放 0x08003A7C..0x0
 
 
 def _build_cfn_disp_front(cave_e_va: int) -> bytes:
-    """C.Fn 显示入口前半段 (0x08003A34, 72 B)：画 C.Fn 图标与 6 项标签 (St/AF/bL/Id/Ey/OP)，调 Cave E 画值。"""
+    """C.Fn 显示入口前半段 (0x08003A34, 72 B)：画 C.Fn 图标与 7 项标签 (St/AF/bL/Id/Ey/OP)，调 Cave E 画值。"""
     a = cm0_flash.Asm(_CFN_DISP_ENTRY)
     a.emit(cm0_flash.t_push((1 << 4) | (1 << 5) | (1 << 6), lr=True))
     a.emit(cm0_flash.t_movs_imm(1, 8))
@@ -361,9 +361,9 @@ def _build_cfn_disp_front(cave_e_va: int) -> bytes:
     a.emit(cm0_flash.t_movs_imm(1, 0x0F))
     a.emit(cm0_flash.t_movs_imm(0, 0))
     a.bl(_SEG_SET_ADDR)
-    a.ldr_pc(4, "lit_14b")                               # 0x2000014B (+0=edit, +1=item, -0x32=blink)
-    a.emit(cm0_flash.t_ldrb_imm(5, 4, 1))                # r5 = item (0..5)
-    a.emit(cm0_flash.t_cmp_imm(5, 5))
+    a.ldr_pc(4, 0x08003B3C)                               # 0x2000014B (+0=edit, +1=item, -0x32=blink)
+    a.emit(cm0_flash.t_ldrb_imm(5, 4, 1))                # r5 = item (0..6)
+    a.emit(cm0_flash.t_cmp_imm(5, 6))
     a.branch("bhi", "cfn_done")
     a.adr_pc(6, "lbl_tbl")
     a.emit(cm0_flash.t_lsls_imm(0, 5, 1))
@@ -378,18 +378,16 @@ def _build_cfn_disp_front(cave_e_va: int) -> bytes:
     a.label("cfn_done")
     a.emit(cm0_flash.t_pop((1 << 4) | (1 << 5) | (1 << 6), pc=True))
     a.align4()
-    a.label("lit_14b")
-    a.word(0x2000014B)
     a.label("lbl_tbl")
     # 0:St(14,15) 1:AF(18,0F) 2:bL(16,1B) 3:Id(01,0D) 4:Ey(0E,17) 5:OP(00,1D)
-    a.emit(bytes([0x14, 0x15, 0x18, 0x0F, 0x16, 0x1B, 0x01, 0x0D, 0x0E, 0x17, 0x00, 0x1D]))
+    a.emit(bytes([0x14, 0x15, 0x18, 0x0F, 0x16, 0x1B, 0x01, 0x0D, 0x0E, 0x17, 0x00, 0x1D, 0x14, 0x1C]))
     blob = a.finish()
     assert len(blob) <= _CFN_FRONT_SIZE, len(blob)
     return _pad_nops(blob, _CFN_FRONT_SIZE)
 
 
 def _build_cave_e() -> tuple[bytes, int]:
-    """Cave E (0x0800E584..0x0800E5F3, 112 B)：统一 6 项 C.Fn 值绘制 (St/AF/bL/Id/Ey[OF/On/Ar]/OP[OF/On])。"""
+    """Cave E (0x0800E584..0x0800E5F3, 112 B)：统一 7 项 C.Fn 值绘制 (St/AF/bL/Id/Ey[OF/On/Ar]/OP[OF/On])。"""
     a = cm0_flash.Asm(_CAVE_E_START)
 
     # cfn_disp_val(r4=0x2000014B, r5=item in 0..5) — 调用方已保存 r4..r6
@@ -448,7 +446,7 @@ def _build_cave_e() -> tuple[bytes, int]:
     a.word(_SETTINGS_BASE)
     a.label("val_pack")
     # 2-bit pair idx: 0=OF, 1=On, 2=10, 3=Ar -> St(0->On,1->OF)=0x01, AF=0x01, bL(0->10,1->OF,2->On)=0x12, Id=0, Ey(0->OF,1->On,2->Ar)=0x34, OP(0->OF,1->On)=0x04
-    a.emit(bytes([0x01, 0x01, 0x12, 0x00, 0x34, 0x04, 0x00, 0x00]))
+    a.emit(bytes([0x01, 0x01, 0x12, 0x00, 0x34, 0x04, 0x04, 0x00]))
     a.label("pair_tbl")
     # 0:OF(00,0F) 1:On(00,1A) 2:10(01,00) 3:Ar(0A,1F)
     a.emit(bytes([0x00, 0x0F, 0x00, 0x1A, 0x01, 0x00, 0x0A, 0x1F]))
@@ -535,21 +533,16 @@ def _build_cave_g1() -> tuple[bytes, int]:
 
 
 def _build_cave_g2() -> tuple[bytes, int, int]:
-    """Cave G2 (0x080096A0..0x080096D9, 58 B)：save_ext_grp_wrap + s1s2_hook。"""
+    """Cave G2 (0x080096A0..0x080096D9, 58 B)：SH 回绕 + s1s2_hook。"""
     a = cm0_flash.Asm(_CAVE_G2_START)
 
-    # 1. save_ext_grp_wrap(r0=save_buf)：封装 0x080043D0 并将 EXT_GRP+1 写入 [r0+#0x0F]
-    save_va = a.here()
-    a.emit(cm0_flash.t_push(1 << 0, lr=True))
-    a.bl(_FLASH_SAVE_FN)
-    a.emit(cm0_flash.t_pop(1 << 0, pc=False))
-    a.ldr_pc(1, "lit_ext")
-    a.emit(cm0_flash.t_ldrb_imm(1, 1, _EXT_GRP_OFF))
-    a.emit(cm0_flash.t_adds_imm8(1, 1))
-    a.emit(cm0_flash.t_strb_imm(1, 0, 0x0F))
-    a.emit(cm0_flash.t_pop(0, pc=True))
+    # Keep the shared dial constant at 0x46ae untouched.
+    wrap_va = a.here()
+    a.emit(cm0_flash.t_movs_imm(2, 6))
+    a.emit(cm0_flash.t_strb_imm(2, 4, 0x18))
+    a.emit(cm0_flash.t_pop(0xf8, pc=True))
 
-    # 2. s1s2_hook(r0=0x20000134, r1=0)：OP(settings[5])==1 时屏蔽 S1/S2，否则原厂 0->1->2->0
+    # 2. s1s2_hook(r0=0x20000134, r1=0)：OP(settings[5])==1 时屏蔽 S1/S2，否则原版 0->1->2->0
     s1s2_va = a.here()
     a.ldr_pc(2, "lit_set")
     a.emit(cm0_flash.t_ldrb_imm(3, 2, 5))                # settings[5] = OP
@@ -575,7 +568,7 @@ def _build_cave_g2() -> tuple[bytes, int, int]:
     a.word(_SETTINGS_BASE)
 
     blob = _pad_nops(a.finish(), _CAVE_G2_END - _CAVE_G2_START)
-    return blob, save_va, s1s2_va
+    return blob, wrap_va, s1s2_va
 
 
 def _build_h22_cave(u1024: bool) -> tuple[bytes, int, int, int]:
@@ -905,7 +898,7 @@ def _build_block1(u1024: bool, od11: bool) -> tuple[bytes, int, int, int, int]:
     a.label("rx_ret")
     a.emit(cm0_flash.t_bx_lr())
 
-    # 2. reset_stub (常驻)：清零 OD11_FLAGS[0..3]、HW_EXT=30、EXT_GRP=0，跳原厂 Reset
+    # 2. reset_stub (常驻)：清零 OD11_FLAGS[0..3]、HW_EXT=30、EXT_GRP=0，跳原版 Reset
     rst_va = a.here()
     a.ldr_pc(0, "lit_ext")
     a.emit(cm0_flash.t_movs_imm(1, 0))
@@ -1096,7 +1089,7 @@ def _build_block2(u1024: bool, od11: bool) -> tuple[bytes, int, int]:
     return _pad_nops(a.finish(), len(_ORIG_TX)), kd_va, ku_va
 
 
-def _build_ee_cave(u1024: bool) -> tuple[bytes, int]:
+def _build_ee_cave(u1024: bool, restore: int) -> tuple[bytes, int]:
     """Cave EE (0x0800A992..0x0800A9FA, 104 B)：ui_mp 校验 + load_ext_grp_hook (常驻)。"""
     max_ui = 0x3C if u1024 else 0x2A
     a = cm0_flash.Asm(_EE_HOOK)
@@ -1131,8 +1124,7 @@ def _build_ee_cave(u1024: bool) -> tuple[bytes, int]:
     a.emit(cm0_flash.t_movs_imm(0, 0))
     a.emit(cm0_flash.t_str_imm(0, 2, 0))                 # OD11_FLAGS[0..3] = 0
     a.ldr_pc(1, "lit_fbuf")                              # 0x2000051F
-    a.emit(cm0_flash.t_ldrb_imm(0, 1, 0))                # raw = EXT_GRP+1 (1..16) 或旧版 0/0xFF
-    a.emit(cm0_flash.t_subs_imm8(0, 1))
+    a.bl(restore)  # r0: 0..15 or invalid legacy value, SH separately restored
     a.emit(cm0_flash.t_cmp_imm(0, 15))
     a.branch("bls", "leg_st")
     a.ldr_pc(1, "lit_wm")                                # 0x2000014D (+0=WMODE, +2=CUR_GRP)
@@ -1176,9 +1168,12 @@ def _build_options_patches(orig_data: bytes, opts: dict) -> list[tuple[int, byte
     cave_e, cfn_disp_va = _build_cave_e()
     cfn_front = _build_cfn_disp_front(cfn_disp_va)
     cave_g1, grp_btn_va = _build_cave_g1()
-    cave_g2, save_wrap_va, s1s2_va = _build_cave_g2()
+    cave_g2, wrap_va, s1s2_va = _build_cave_g2()
     h22_blob, frst_va, rf_grp_va, mtbl_va = _build_h22_cave(u1024)
-    ee_blob, load_ext_va = _build_ee_cave(u1024)
+    save_patch, labels = shoot_compact.p_storage(orig_data)
+    patches.append(save_patch)
+    patches.extend(shoot_compact.calls("tt350p", labels["prep"]))
+    ee_blob, load_ext_va = _build_ee_cave(u1024, labels["restore"])
     blk1, rst_va, cfn_post_va, mdev_va, md11_va = _build_block1(u1024, od11)
     blk2, kd_va, ku_va = _build_block2(u1024, od11)
 
@@ -1217,16 +1212,15 @@ def _build_options_patches(orig_data: bytes, opts: dict) -> list[tuple[int, byte
         (0x080094DC, bytes.fromhex("0120"), bytes.fromhex("0920"), "版本号显示 U1.2 -> U9.1 (主版本 '1' -> '9')"),
         (0x080094E4, bytes.fromhex("0220"), bytes.fromhex("0120"), "版本号显示 U1.2 -> U9.1 (次版本 '2' -> '1')"),
 
-        # C.Fn 4 项 -> 6 项 (新增 4=Ey KEY, 5=OP 光控屏蔽；原厂 bL 背光 100% 保留)
+        # C.Fn 4 项 -> 7 项 (新增 4=Ey KEY, 5=OP 光控屏蔽；原版 bL 背光 100% 保留)
         (0x0800E3FF, bytes.fromhex("03"), bytes.fromhex("01"), "C.Fn 项 5 (OP) 上限表 3 -> 1 (OF/On)"),
-        (0x080046AE, bytes.fromhex("0322"), bytes.fromhex("0522"), "C.Fn DEC 菜单回绕上限 3 -> 5 (6 项)"),
-        (0x08004702, bytes.fromhex("f3e7"), bytes.fromhex("f6e7"), "C.Fn DEC 回绕 0->5 跳干净退出 0x080046F2"),
-        (0x08008BAC, bytes.fromhex("032a"), bytes.fromhex("052a"), "C.Fn INC 菜单回绕上限 3 -> 5 (6 项)"),
-        (0x0800AB60, bytes.fromhex("0528"), bytes.fromhex("0628"), "Flash Load 校验循环 5 -> 6 项 (含 Ey/OP)"),
-        (0x08004C90, bytes.fromhex("0528"), bytes.fromhex("0628"), "Factory Reset 清零循环 5 -> 6 项 (含 Ey/OP)"),
-        (_CAVE_E_START, b"\x00" * _CAVE_E_SIZE, cave_e, "Cave E: 统一 6 项 C.Fn 值绘制 (St/AF/bL/Id/Ey[OF/On/Ar]/OP)"),
+        (0x08004700, bytes.fromhex("2276f3e7"), cm0_flash.t_bl(0x08004700, wrap_va), "C.Fn DEC 回绕 0->6"),
+        (0x08008BAC, bytes.fromhex("032a"), bytes.fromhex("062a"), "C.Fn INC 菜单回绕上限 3 -> 6 (7 项)"),
+        (0x0800AB60, bytes.fromhex("0528"), bytes.fromhex("0628"), "Flash Load 校验循环 5 -> 7 项 (含 Ey/OP)"),
+        (0x08004C90, bytes.fromhex("0528"), bytes.fromhex("0628"), "Factory Reset 清零循环 5 -> 7 项 (含 Ey/OP)"),
+        (_CAVE_E_START, b"\x00" * _CAVE_E_SIZE, cave_e, "Cave E: 统一 7 项 C.Fn 值绘制 (St/AF/bL/Id/Ey[OF/On/Ar]/OP)"),
         (_CFN_DISP_ENTRY, _slice_orig(orig_data, _CFN_DISP_ENTRY, _CFN_DISP_ENTRY + _CFN_FRONT_SIZE), cfn_front,
-         "C.Fn Display 前半段 (0x08003A34, 72B)：6 项标签绘制，释放 204B Master TX 抗重放洞"),
+         "C.Fn Display 前半段 (0x08003A34, 72B)：7 项标签绘制，释放 204B Master TX 抗重放洞"),
         (_CFN_DEC_POST, _slice_orig(orig_data, _CFN_DEC_POST, _CFN_DEC_POST + 10), cfn_dec_post,
          "C.Fn DEC 改值后挂钩 (Id/Ey 刷新 SYNC, OP=On 退 S1/S2)"),
         (_CFN_INC_POST, _slice_orig(orig_data, _CFN_INC_POST, _CFN_INC_POST + 10), cfn_inc_post,
@@ -1236,17 +1230,13 @@ def _build_options_patches(orig_data: bytes, opts: dict) -> list[tuple[int, byte
         (_CAVE_G1_START, _slice_orig(orig_data, _CAVE_G1_START, _CAVE_G1_END), cave_g1,
          "Cave G1: 17 项组别段码渲染 (M,A..F,0..9) + Slave RX 16 组按键 + RF 16 组匹配"),
         (_CAVE_G2_START, _slice_orig(orig_data, _CAVE_G2_START, _CAVE_G2_END), cave_g2,
-         "Cave G2: Flash Save EXT_GRP 封装 + S1/S2 光控屏蔽挂钩"),
+         "Cave G2: C.Fn SH 菜单回绕 + S1/S2 光控屏蔽挂钩"),
         (_GRP_BTN_HOOK, _slice_orig(orig_data, _GRP_BTN_HOOK, 0x0800631E), grp_btn_call,
          "Slave RX 组别键挂钩 (16 组循环 A..F, 0..9)"),
         (_RF_A9_GRP_HOOK, _slice_orig(orig_data, _RF_A9_GRP_HOOK, _RF_A9_GRP_HOOK + 8), rf_grp_call,
          "RF 0xA9 组别匹配挂钩 (0..9=0x00..0x09, A..F=0x0A..0x0F, ALL=0x50)"),
         (_S1S2_BTN_HOOK, _slice_orig(orig_data, _S1S2_BTN_HOOK, 0x0800BF30), s1s2_call,
-         "S1/S2 光控键挂钩 (OP=On 跳过光控, OP=OF 保持原厂)"),
-        (_FLASH_SAVE_CALL1, cm0_flash.t_bl(_FLASH_SAVE_CALL1, _FLASH_SAVE_FN),
-         cm0_flash.t_bl(_FLASH_SAVE_CALL1, save_wrap_va), "Flash Save #1 封装持久化 EXT_GRP"),
-        (_FLASH_SAVE_CALL2, cm0_flash.t_bl(_FLASH_SAVE_CALL2, _FLASH_SAVE_FN),
-         cm0_flash.t_bl(_FLASH_SAVE_CALL2, save_wrap_va), "Flash 变更检测 #2 封装 EXT_GRP"),
+         "S1/S2 光控键挂钩 (OP=On 跳过光控, OP=OF 保持原版)"),
         (_FLASH_LOAD_HOOK, cm0_flash.t_bl(_FLASH_LOAD_HOOK, _FLASH_LOAD_NEXT_FN),
          cm0_flash.t_bl(_FLASH_LOAD_HOOK, load_ext_va), "Flash Load 恢复 EXT_GRP 并清零 OD11"),
         (_FACTORY_RST_HOOK, _slice_orig(orig_data, _FACTORY_RST_HOOK, _FACTORY_RST_HOOK + 4),
@@ -1362,6 +1352,9 @@ def _build_options_patches(orig_data: bytes, opts: dict) -> list[tuple[int, byte
                 "overdrive_11: md_ev 死区落位全槽 md_11_fn",
             ))
 
+    patches.append(hss_speedlite.compact_display(DEVICE["id"], _MD_BASE_END))
+    if u1024:
+        hss_speedlite.compact(DEVICE["id"], patches)
     return patches
 
 
@@ -1369,7 +1362,7 @@ def _build_options_patches(orig_data: bytes, opts: dict) -> list[tuple[int, byte
 # Unicorn 真机实测（恢复 bL + 版本 U9.1 + 独立 C.Fn Ey/OP + 光控屏蔽 + 16 组 + 全模式 1/1024 & 1.1/1）
 # ---------------------------------------------------------------------------
 def _verify_bl_restored(patched: bytes, orig_data: bytes | None) -> list[tuple[bool, str]]:
-    """Unicorn 实测原厂背光任务 0x08003794：bL=0(10s)/1(OFF)/2(ON) 100% 恢复原厂行为。"""
+    """Unicorn 实测原版背光任务 0x08003794：bL=0(10s)/1(OFF)/2(ON) 100% 恢复原版行为。"""
     from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2  # type: ignore
 
     def _run_bl(img: bytes, bl_val: int) -> list[tuple[int, int, int]]:
@@ -1397,11 +1390,11 @@ def _verify_bl_restored(patched: bytes, orig_data: bytes | None) -> list[tuple[b
     ok = (p_on != p_off) and any(c[2] == 1 for c in p_on) and all(c[2] == 0 for c in p_off)
     if orig_data is not None:
         ok = ok and (p_10 == _run_bl(orig_data, 0)) and (p_off == _run_bl(orig_data, 1)) and (p_on == _run_bl(orig_data, 2))
-    return [(ok, f"Unicorn 原厂 bL 背光 100% 恢复 (0x08003794): bL=0/1/2 与原厂完全一致 (ON={len(p_on)}, OFF={len(p_off)})")]
+    return [(ok, f"Unicorn 原版 bL 背光 100% 恢复 (0x08003794): bL=0/1/2 与原版完全一致 (ON={len(p_on)}, OFF={len(p_off)})")]
 
 
 def _render_golden_digits(img: bytes, ops: list[tuple[int, int, int]]) -> bytes:
-    """用原厂 digit_draw/seg_set 计算黄金 HT1621B 显存对照。"""
+    """用原版 digit_draw/seg_set 计算黄金 HT1621B 显存对照。"""
     from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_SP  # type: ignore
 
     mu = cm0_flash.create_uc(img)
@@ -1451,10 +1444,10 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
         f"Unicorn 版本号显示 U9.1 (0x080094C2): seg_buf 与黄金对照 100% 吻合 ({seg_ver[7:11].hex()})",
     ))
 
-    # 2. C.Fn 6 项菜单循环 (0..5) + 全 6 项 (St/AF/bL/Id/Ey[OF/On/Ar]/OP) 显存绘制 + 编辑闪烁 + OP=On 立即清 S1/S2
+    # 2. C.Fn 7 项菜单循环 (0..6) + 全 7 项 (St/AF/bL/Id/Ey[OF/On/Ar]/OP) 显存绘制 + 编辑闪烁 + OP=On 立即清 S1/S2
     def _run_cfn_disp(img: bytes, item: int, val: int, edit: int = 0, blink: int = 1) -> bytes:
-        s = bytearray([0, 0, 0, 25, 0, 0])
-        if 0 <= item < 6:
+        s = bytearray([0, 0, 0, 25, 0, 0, 0])
+        if 0 <= item < 7:
             s[item] = val
         ram = {
             _SEG_BUF_ADDR: b"\x00" * 16,
@@ -1496,16 +1489,16 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
         (_DIGIT_DRAW_ADDR, 0x00, 0x11), (_DIGIT_DRAW_ADDR, 0x1D, 0x0F),
         (_DIGIT_DRAW_ADDR, 0x00, 0x0D), (_DIGIT_DRAW_ADDR, 0x1A, 0x0B),
     ])
-    # 菜单项回绕 (0 -DEC-> 5, 5 -INC-> 0) & 编辑 OP=On 自动清 S1/S2
+    # 菜单项回绕 (0 -DEC-> 6, 6 -INC-> 0) & 编辑 OP=On 自动清 S1/S2
     ui_base = 0x20000134
     mu_dec0 = cm0_flash.run_uc_call(
         patched, 0x08004690,
         ram_init={ui_base + 0x16: b"\x01\x00\x00"},
         stubs={0x08003800: lambda uc: None, 0x0800BF38: lambda uc: None},
     )
-    mu_inc5 = cm0_flash.run_uc_call(
+    mu_inc6 = cm0_flash.run_uc_call(
         patched, 0x08008B3C,
-        ram_init={ui_base + 0x16: b"\x01\x00\x05"},
+        ram_init={ui_base + 0x16: b"\x01\x00\x06"},
         stubs={0x08003800: lambda uc: None, 0x0800BF38: lambda uc: None},
     )
     mu_op_on = cm0_flash.run_uc_call(
@@ -1513,18 +1506,25 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
         ram_init={ui_base + 0x16: b"\x01\x01\x05", _OP_FLAG_ADDR: b"\x00", _S1S2_ADDR: b"\x02"},
         stubs={0x08003800: lambda uc: None, 0x0800BF38: lambda uc: None},
     )
+    for enabled in (0, 1):
+        last = 0x1A if enabled else 0x0F
+        reference = _render_golden_digits(patched, cfn_base_ops + [
+            (_DIGIT_DRAW_ADDR, 0x14, 0x11), (_DIGIT_DRAW_ADDR, 0x1C, 0x0F),
+            (_DIGIT_DRAW_ADDR, 0, 0x0D), (_DIGIT_DRAW_ADDR, last, 0x0B)])
+        results.append((_run_cfn_disp(patched, 6, enabled) == reference,
+                        f"C.Fn SH: {enabled} (OF 单拍 / On 群拍)"))
     cfn_ok = (
         seg_ey_of == gold_ey_of and seg_ey_on == gold_ey_on and seg_ey_blk == gold_ey_blk
         and (not ar_on or (seg_ey_ar == gold_ey_ar and seg_ey_ar != seg_ey_on and seg_ey_ar != seg_ey_of))
         and seg_op_of == gold_op_of and seg_op_on == gold_op_on
-        and mu_dec0.mem_read(ui_base + 0x18, 1)[0] == 5
-        and mu_inc5.mem_read(ui_base + 0x18, 1)[0] == 0
+        and mu_dec0.mem_read(ui_base + 0x18, 1)[0] == 6
+        and mu_inc6.mem_read(ui_base + 0x18, 1)[0] == 0
         and mu_op_on.mem_read(_OP_FLAG_ADDR, 1)[0] == 1
         and mu_op_on.mem_read(_S1S2_ADDR, 1)[0] == 0
     )
     oem_cfn_ok = True
     if orig_data is not None:
-        # 逐项逐状态验证重构后的 0x08003A34+Cave E 与原厂 St/AF/bL/Id(含编辑闪烁) 100% 逐位一致!
+        # 逐项逐状态验证重构后的 0x08003A34+Cave E 与原版 St/AF/bL/Id(含编辑闪烁) 100% 逐位一致!
         for it, vals in [(0, (0, 1)), (1, (0, 1)), (2, (0, 1, 2)), (3, (0, 1, 25, 99))]:
             for v in vals:
                 if _run_cfn_disp(patched, it, v) != _run_cfn_disp(orig_data, it, v):
@@ -1534,7 +1534,7 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
         cfn_ok = cfn_ok and oem_cfn_ok
     results.append((
         cfn_ok,
-        f"Unicorn C.Fn 6 项 (St/AF/bL/Id原厂一致={oem_cfn_ok}): Ey OF/On{'/Ar' if ar_on else ''}/闪烁 & OP OF/On 显存吻合, 回绕 0<->5, OP=On 清 S1/S2: ok={cfn_ok}",
+        f"Unicorn C.Fn 7 项 (St/AF/bL/Id原版一致={oem_cfn_ok}): Ey OF/On{'/Ar' if ar_on else ''}/闪烁 & OP OF/On 显存吻合, 回绕 0<->6, OP=On 清 S1/S2: ok={cfn_ok}",
     ))
 
     # 3. 光控屏蔽开关 (OP) 实测：OP=OF 保持 0->1->2->0；OP=On 彻底屏蔽 S1/S2
@@ -1557,7 +1557,7 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
     op_ok = (seq_off == [1, 2, 0]) and (seq_on == [0, 0, 0])
     results.append((
         op_ok,
-        f"Unicorn 光控屏蔽 C.Fn OP (0x0800BEF8): OP=OF 循环 {seq_off} (原厂), OP=On 屏蔽 {seq_on}",
+        f"Unicorn 光控屏蔽 C.Fn OP (0x0800BEF8): OP=OF 循环 {seq_off} (原版), OP=On 屏蔽 {seq_on}",
     ))
 
     # 4. 2.4G Slave RX 16 组 (A..F, 0..9, ALL=0x50)：按键循环 + 17 项段码渲染 + RF 匹配 + Flash 持久化
@@ -1587,7 +1587,7 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
         m_seq.append(cur_m)
     btn16_ok = (grp_seq == list(range(1, 16)) + [0]) and grp_slot_ok and (m_seq == [1, 2, 3, 0])
 
-    # 4b. 17 项组别段码显存（M, A..F, 0..9），且 M/A/B/C 与原厂逐字节一致
+    # 4b. 17 项组别段码显存（M, A..F, 0..9），且 M/A/B/C 与原版逐字节一致
     disp16_masks = []
     oem_grp_ok = True
     for idx in range(17):
@@ -1631,7 +1631,24 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
                 rf16_ok = False
 
     # 4d. Flash Save/Load 往返 + Factory Reset 清零 EXT_GRP/OD11/settings[0..5]
+    results.append(shoot_compact.verify("tt350p", patched, _SETTINGS_BASE, 6))
     save_buf = 0x20000510
+    roundtrip = True
+    for raw in (0, 1, 2, 16, 17, 32, 33, 39, 48, 49, 255):
+        cpu = cm0_flash.run_uc_call(
+            patched, _FLASH_LOAD_HOOK, ram_init={_FLASH_BUF_EXT_BYTE: bytes([raw]), _CUR_GRP_ADDR: b"\x01"},
+            stubs={_FLASH_LOAD_NEXT_FN: lambda uc: None}, stop_addr=_FLASH_LOAD_HOOK + 4)
+        is_all = 33 <= raw <= 48
+        want = raw - 33 if is_all else raw - 1 if 1 <= raw <= 16 else 0
+        roundtrip &= cpu.mem_read(_SETTINGS_BASE + 6, 1)[0] == int(is_all)
+        roundtrip &= cpu.mem_read(_EXT_GRP_ADDR, 1)[0] == want
+    for slot in (0, 5, 15):
+        cpu = cm0_flash.run_uc_call(
+            patched, _FLASH_SAVE_CALL1, regs={UC_ARM_REG_R0: save_buf},
+            ram_init={_SETTINGS_BASE + 6: b"\x01", _EXT_GRP_ADDR: bytes([slot])},
+            stop_addr=_FLASH_SAVE_CALL1 + 4)
+        roundtrip &= cpu.mem_read(save_buf + 15, 1)[0] == slot + 33
+    results.append((roundtrip, "SH and group persistence, legacy and invalid records"))
     mu_sv = cm0_flash.run_uc_call(
         patched, _FLASH_SAVE_CALL1,
         regs={UC_ARM_REG_R0: save_buf},
@@ -1662,7 +1679,7 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
     )
     results.append((
         btn16_ok and disp16_ok and rf16_ok and fl16_ok,
-        f"Unicorn 16 组 (A..F,0..9,ALL=0x50): 按键循环={btn16_ok}, 17段码(M/A/B/C原厂一致)={disp16_ok}, "
+        f"Unicorn 16 组 (A..F,0..9,ALL=0x50): 按键循环={btn16_ok}, 17段码(M/A/B/C原版一致)={disp16_ok}, "
         f"RF匹配={rf16_ok}, Flash/Reset={fl16_ok}",
     ))
 
@@ -1793,8 +1810,11 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
 
     # 8. HSS (Site 2/5) 与热保护 (Site 3) 越界钳位实测
     hss_ok = True
-    for ui_v, want_hw in [(max_ui, 0), (0x2A, 0), (0x18, 9), (0, 21)]:
+    for ui_v in range(0, max_ui + 1, 2):
+        want_hw = max(0, 21 - ui_v // 2)
         want_pair = struct.unpack_from("<H", patched, 0x0800E2AC + want_hw * 2 - cm0_flash.BASE)[0]
+        if u1024 and ui_v > 24:
+            want_pair = 0x2814 - (ui_v // 2 - 11) // 2
         for entry, stop in [(0x0800624A, 0x08006266), (0x0800CF16, 0x0800CF32)]:
             mu = cm0_flash.run_uc_call(
                 patched, entry,
@@ -1812,7 +1832,7 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
         )
         if mu_th.mem_read(_HW_MP_ADDR, 1)[0] != want_hw:
             hss_ok = False
-    results.append((hss_ok, f"Unicorn HSS Site2/5 + Thermal Site3 钳位 (1/128..1/1024 -> 0, 1/1 -> 21): ok={hss_ok}"))
+    results.append((hss_ok, f"Unicorn HSS Site2/5 + Thermal Site3 全档 HSS 输出与独立热保护索引 0..21: ok={hss_ok}"))
 
     # 9. kd / ku 拨轮单步往返实测（机顶 slot0 + Slave RX slot1 + Master TX GrpA slot1 触发 prev_sent 失效）
     def _step_dial(is_ku: bool, is_master: bool, grp: int, cur_ui: int, cur_base: int, od_flag: int) -> tuple[int, int, int, int]:
@@ -1868,7 +1888,7 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
     ))
 
     # 10. M_disp HT1621B 全显存实测（机顶 M + Slave RX + Master TX 全支持 1.1 与 1/128 -0.3..-3.0）
-    def _run_mdisp(img: bytes, ui_val: int, base_val: int, od_flag: int, wmode: int = 0, grp: int = 0) -> bytes:
+    def _run_mdisp(img: bytes, ui_val: int, base_val: int, od_flag: int, wmode: int = 0, grp: int = 0, hss: bool = False) -> bytes:
         od_arr = bytearray(4)
         od_arr[grp] = od_flag
         mu = cm0_flash.run_uc_call(
@@ -1880,13 +1900,17 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
                 _WMODE_ADDR: bytes([wmode]),
                 _UI_MP_ADDR + grp: bytes([ui_val]),
                 _UI_BASE_ADDR + grp: bytes([base_val]),
-                _MODE_ADDR: b"\x01",
+                _MODE_ADDR: bytes([0x11 if hss else 1]),
                 _EXT_RAM_ADDR: bytes(od_arr) + b"\x1e\x00",
             },
         )
+        if mu.mem_read(_UI_MP_ADDR + grp, 1)[0] != ui_val:
+            return b""
         return bytes(mu.mem_read(_SEG_BUF_ADDR, 16))
 
     disp_ok = True
+    for wm, g in ((0, 0), (4, 1)):
+        disp_ok &= _run_mdisp(patched, max_ui, 0x2A, 0, wm, g, True) == _run_mdisp(patched, max_ui, 0x2A, 0, wm, g) != b""
     seg_1_1 = _run_mdisp(patched, 0, 0, 0, wmode=0, grp=0)
     if orig_data is not None:
         disp_ok = disp_ok and (seg_1_1 == _run_mdisp(orig_data, 0, 0, 0, wmode=0, grp=0))
@@ -1986,7 +2010,7 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
         f"Unicorn EEPROM_Load 校验 (max=0x{max_ui:02X}, 非法退回 0x2A): ({bytes(got_vals).hex()}) ok={ee_ok}",
     ))
 
-    # 13. 原厂品牌 TTL 协议升级（Pentax FEC 丢弃根治 + Slave RX 0xE0..0xE5 + Master TX 0xE0/0xE5/0xB9）
+    # 13. 原版品牌 TTL 协议升级（Pentax FEC 丢弃根治 + Slave RX 0xE0..0xE5 + Master TX 0xE0/0xE5/0xB9）
     ref_orig = orig_data
     if ref_orig is None:
         tmp = bytearray(patched)

@@ -6,15 +6,15 @@ enum { NOTICE_NONE, SAVED, DELETED, FAILED, FULL };
 /* Distinguish an empty slot from an overwrite until the final click. */
 enum { SAVE_NEW = 1, REPLACE, REMOVE };
 static int chinese(void) {
-    return !B(0x20000f21);
+    return !B(K_LANGUAGE);
 }
 
 static void localized(Obj obj, const char *cn, const char *en, unsigned font, unsigned latin) {
-    style(obj, 0x08040c90, chinese() ? font : latin);
+    style(obj, K_FONT, chinese() ? font : latin);
     text(obj, chinese() ? cn : en);
 }
 static int blocked(void) {
-    return !S->ready || !S->loaded || S->busy || (B(0x20000079) & 0x80) || B(0x200005d0);
+    return !S->ready || !S->loaded || S->busy || (B(0x20000079) & 0x80) || B(K_SHOT);
 }
 static void paint_presets(void) {
     struct index book;
@@ -31,15 +31,15 @@ static void paint_presets(void) {
         show(part(s, 1), chosen);
         int prompt = chosen && confirm;
         int error = !readable || (r && !scene_valid(r)) || (chosen && D->feedback == FAILED);
-        style(summary, 0x08040c78, error ? 0xf986 : prompt ? 0xfec0 : r ? 0xffff : 0x8c51);
+        style(summary, K_FG, error ? 0xf986 : prompt ? 0xfec0 : r ? 0xffff : 0x8c51);
         if (prompt) {
-            if (confirm == SAVE_NEW) localized(summary, "储存", "Save", (u32)&action_font, 0x08055248);
-            else if (confirm == REPLACE) localized(summary, "覆盖", "Replace", (u32)&page_font, 0x08055248);
-            else localized(summary, "删除", "Delete", (u32)&action_font, 0x08055248);
-        } else if (error) localized(summary, "失败", "Error", (u32)&page_font, 0x08055248);
+            if (confirm == SAVE_NEW) localized(summary, "储存", "Save", (u32)&action_font, K_SMALL);
+            else if (confirm == REPLACE) localized(summary, "覆盖", "Replace", (u32)&page_font, K_SMALL);
+            else localized(summary, "删除", "Delete", (u32)&action_font, K_SMALL);
+        } else if (error) localized(summary, "失败", "Error", (u32)&page_font, K_SMALL);
         else if (chosen && D->feedback == FULL)
-            localized(summary, "失败", "Full", (u32)&page_font, 0x08055248);
-        else if (!r) localized(summary, "空槽", "Empty", (u32)&page_font, 0x08055248);
+            localized(summary, "失败", "Full", (u32)&page_font, K_SMALL);
+        else if (!r) localized(summary, "空槽", "Empty", (u32)&page_font, K_SMALL);
         else {
             char a[NROWS + 1];
             unsigned j = 0;
@@ -48,7 +48,7 @@ static void paint_presets(void) {
                 if (r->mask & BIT(i)) a[j++] = names[i][0];
             }
             a[j] = 0;
-            style(summary, 0x08040c90, 0x08055248);
+            style(summary, K_FONT, K_SMALL);
             text(summary, j ? a : "--");
         }
     }
@@ -56,17 +56,17 @@ static void paint_presets(void) {
     Obj save = child(SAVE), del = child(DELETE_SLOT);
     unsigned normal = (u32)&action_font, small = (u32)&page_font;
     if (confirm) {
-        localized(back, "取消", "Cancel", small, 0x08055248);
-        localized(apply, "确认", "OK", small, 0x0805d5a4);
+        localized(back, "取消", "Cancel", small, K_SMALL);
+        localized(apply, "确认", "OK", small, K_NORMAL);
     } else {
-        style(back, 0x08040c90, 0x0805d5a4);
+        style(back, K_FONT, K_NORMAL);
         text(back, "X");
-        localized(apply, "应用", "Apply", normal, 0x08055248);
+        localized(apply, "应用", "Apply", normal, K_SMALL);
     }
-    if (D->feedback == SAVED) localized(save, "已存", "Saved", small, 0x08055248);
-    else localized(save, "储存", "Save", normal, 0x08055248);
-    if (D->feedback == DELETED) localized(del, "成功", "Done", small, 0x08055248);
-    else localized(del, "删除", "Delete", normal, 0x08055248);
+    if (D->feedback == SAVED) localized(save, "已存", "Saved", small, K_SMALL);
+    else localized(save, "储存", "Save", normal, K_SMALL);
+    if (D->feedback == DELETED) localized(del, "成功", "Done", small, K_SMALL);
+    else localized(del, "删除", "Delete", normal, K_SMALL);
     colors(back, 0x303030, WHITE);
     colors(apply, confirm ? 0x493719 : TILE, confirm ? 0xffcd44 : available ? WHITE : 0x555555);
     colors(save, TILE, !confirm && readable ? WHITE : 0x555555);
@@ -89,7 +89,7 @@ static void preset_event(void *e) {
         return;
     unsigned id = ((u32 *)e)[3], code = ((u8 *)e)[8] & 0x7f;
     if (id >= PRESET_RING || ((Obj *)e)[1] != child(id)) return;
-    int touch = CALL(0x0803a2d0, Obj, void)() == PTR(0x20000a58);
+    int touch = CALL(K_INPUT, Obj, void)() == PTR(K_TOUCH);
     if (code == 14 || code == 1) {
         preset_focus(touch ? PRESET_RING : id);
         return;
@@ -144,11 +144,11 @@ static void preset_event(void *e) {
 static void open_presets(int dial) {
     if (S->open || S->guard || !S->ready || !valid(S->owner) || IS_MULTI || !TX) return;
     commit_view();
-    Obj panel = CALL(0x08047228, Obj, Obj, int, int, int, int, int)(S->owner, 1, 0, 0, 320, 172);
+    Obj panel = CALL(K_BOX, Obj, Obj, int, int, int, int, int)(S->owner, 1, 0, 0, 320, 172);
     if (!panel) return;
     clear(panel, 0x10 | 0x4000 | 0x8000);
     add(panel, 2);
-    style(panel, 0x08040b6c, 255);
+    style(panel, K_OPACITY, 255);
     tint(panel, 0);
     S->panel = panel;
     D->confirm = D->feedback = D->adjust = 0;
@@ -158,11 +158,11 @@ static void open_presets(int dial) {
         if (!b) goto fail;
         clear(b, 0x10 | 0x4000 | 0x8000);
         add(b, 2);
-        style(b, 0x08040c90, 0x0805d5a4);
-        style(b, 0x08040b6c, 255);
-        style(b, 0x08040c64, 5);
-        style(b, 0x08040c5a, n < 4 ? 6 : 8);
-        style(b, 0x08040c6e, n < 4 ? 0 : 2);
+        style(b, K_FONT, K_NORMAL);
+        style(b, K_OPACITY, 255);
+        style(b, K_RADIUS, 5);
+        style(b, K_PAD_TOP, n < 4 ? 6 : 8);
+        style(b, K_SHADOW, n < 4 ? 0 : 2);
         size(b, n < 4 ? 201 : 111, 39);
         align(b, 1, n < 4 ? 2 : 207, preset_y(n));
         if (n < 4) {
@@ -178,19 +178,19 @@ static void open_presets(int dial) {
     }
     Obj ring = mark(panel, 2, 2, 201, 39, 0);
     if (!ring) goto fail;
-    style(ring, 0x08040b6c, 0);
-    style(ring, 0x08040b76, 0xffff);
-    style(ring, 0x08040b98, 2);
-    style(ring, 0x08040c64, 5);
+    style(ring, K_OPACITY, 0);
+    style(ring, K_BORDER_COLOR, 0xffff);
+    style(ring, K_BORDER_WIDTH, 2);
+    style(ring, K_RADIUS, 5);
     paint_presets();
-    if (EDIT) CALL(0x0801f838, void, void)();
+    if (EDIT) CALL(K_END_EDIT, void, void)();
     EDIT = 0xff;
     if (GROUP) {
-        CALL(0x0803920c, void, Obj, int)(GROUP, 0);
-        CALL(0x08039514, void, Obj, int)(GROUP, 0);
-        CALL(0x080393dc, void, Obj)(GROUP);
+        CALL(K_FREEZE, void, Obj, int)(GROUP, 0);
+        CALL(K_EDIT, void, Obj, int)(GROUP, 0);
+        CALL(K_REMOVE_ALL, void, Obj)(GROUP);
         for (unsigned n = 0; n < PRESET_RING; n++)
-            CALL(0x08039158, void, Obj, Obj)(GROUP, child(n));
+            CALL(K_ADD_FOCUS, void, Obj, Obj)(GROUP, child(n));
         focus(child(D->selected));
     }
     S->open = PRESETS;
@@ -198,5 +198,5 @@ static void open_presets(int dial) {
     return;
 fail:
     S->panel = 0;
-    CALL(0x0803cfc4, void, Obj)(panel);
+    CALL(K_DESTROY, void, Obj)(panel);
 }

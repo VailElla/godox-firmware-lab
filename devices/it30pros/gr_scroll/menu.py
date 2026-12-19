@@ -4,14 +4,15 @@ import itertools
 from pathlib import Path
 
 import settings
+from targets import hw
 from controls import CCT, PLUS, VALUE, Controller, command
 from lvgl import FOCUS, MASK, TX_SCREEN, check
 
-PAGE, CURRENT, CAPTION, CONTAINER = 0x20000658, 0x200005B3, 0x2000159C, 0x20000728
-LANG, OPT, OPT_RAM, TCM, HIDDEN = 0x20000F21, 0x20000F19, 0x20000605, 0x20000F1A, 0x2001FF59
-FLAGS, DIRTY = 0x2001FF94, 0x200003CF
-SHOOT, PIN, LAMP, TX, RX = range(14, 19)
-IDS = (0, SHOOT, PIN, LAMP, TX, RX, 1, 2, 12, 13, *range(3, 12))
+PAGE, CURRENT, CAPTION, CONTAINER = hw.scene, hw.menu_id, hw.title, hw.menu_cont
+LANG, OPT, OPT_RAM, TCM, HIDDEN = hw.language, hw.optical_setting, hw.optical, hw.other_setting, 0x2001FF59
+FLAGS, DIRTY = 0x2001FF94, hw.dirty
+KEY_TILE, OPT_TILE, SHOOT, PIN, LAMP, TX, RX = range(hw.tiles, hw.tiles + 7)
+IDS = (0, SHOOT, PIN, LAMP, TX, RX, 1, 2, KEY_TILE, OPT_TILE, *range(3, hw.tiles))
 CN = (
     ("拍摄模式 · 单拍", "拍摄模式 · 群拍"),
     ("单触点 · 关", "单触点 · 开"),
@@ -36,24 +37,24 @@ class Menu(Controller):
 
     def layout(self):
         # Screen changes destroy the previous object asynchronously.
-        self.screen = self.call(0x08033E40, 0)
+        self.screen = self.call(hw.active, 0)
         super().layout()
 
     def settle_page(self):
         self.settle()
-        self.screen = self.call(0x08033E40, 0)
+        self.screen = self.call(hw.active, 0)
         # Finish the native 300/800 ms transition timers like lv_timer_handler.
-        for offset, flag, fn in ((0x80, 14, 0x08020628), (0x7C, 13, 0x08020618)):
+        for offset, flag, fn in ((0x80, 14, hw.switch_timer), (0x7C, 13, hw.exit_timer)):
             if self.byte(PAGE + flag):
                 timer = self.rd(PAGE + offset)
                 check(self.rd(timer + 8) == fn + 1 and self.rd(timer + 16) == 1, "Transition timer")
                 self.call(fn, timer)
-                self.call(0x080441D4, timer)
+                self.call(hw.timer_delete, timer)
         self.settle()
         self.layout()
 
     def switch(self, page):
-        self.call(0x08020638, page, 0)
+        self.call(hw.switch, page, 0)
         self.settle_page()
         check(self.byte(PAGE + 7) == page, "Page transition failed")
         if page == 3:
@@ -62,7 +63,7 @@ class Menu(Controller):
             check(self.rd(TX_SCREEN) == self.screen, "Did not return to TX")
 
     def tile(self, idx):
-        return self.call(0x0803D98C, self.rd(CONTAINER), idx)
+        return self.call(hw.child, self.rd(CONTAINER), idx)
 
     def caption(self):
         return self.text(self.rd(CAPTION))
@@ -71,15 +72,15 @@ class Menu(Controller):
         self.settle()
         obj = self.tile(idx)
         check(self.rd(CURRENT, 1) == self.rd(PAGE + 5, 1) == idx, f"Tile {idx} logical focus")
-        check(self.call(0x0803936C, self.rd(FOCUS)) == obj, f"Tile {idx} encoder focus")
+        check(self.call(hw.focused, self.rd(FOCUS)) == obj, f"Tile {idx} encoder focus")
         check(self.rect(obj) == (128, 40, 191, 103), f"Tile {idx} position: {self.rect(obj)}")
         check(self.hit(160, 72) == obj, f"Tile {idx} touch hit")
         x, y, end, bottom = self.rect(self.rd(CAPTION))
         check(0 <= x < end < 320 and 103 < y < bottom < 172, "Title clipped: " + self.caption())
 
     def check_order(self, show_optical, direct=True):
-        check(self.call(0x0803D9B2, self.rd(CONTAINER)) == 20, "Wrong carousel length")
-        order = [i for i in IDS if (i != 1 or show_optical) and (i != TX or direct)]
+        check(self.call(hw.count, self.rd(CONTAINER)) == len(IDS) + 1, "Wrong carousel length")
+        order = [i for i in IDS if (i != hw.optical_id or show_optical) and (i != TX or direct)]
         for i in IDS:
             o = self.tile(i)
             check(bool(self.byte(o + 0x1C) & 1) == (i not in order), f"Hidden tile {i}")
@@ -88,7 +89,7 @@ class Menu(Controller):
         return order
 
     def goto(self, idx):
-        self.call(0x0803924C, self.tile(idx))
+        self.call(hw.focus, self.tile(idx))
         self.settle()
         self.centered(idx)
 
@@ -140,7 +141,7 @@ def verify_storage(stock, image):
                     bad[offset] ^= 1 << bit
                     settings._boot(u, bytes(bad))
                     check(
-                        not u.mem_read(FLAGS, 1)[0] and settings._mask(u) == 7,
+                        not u.mem_read(FLAGS, 1)[0] and settings._mask(u) == hw.initial,
                         "Bad options accepted",
                     )
                     corrupt += 1
@@ -203,25 +204,25 @@ def verify_menu(image, screens: Path | None = None, direct=True):
         check(d.byte(FLAGS) == 2 and d.caption() not in titles[0], "All-Shoot enabled with Legacy")
         d.goto(PIN)
         d.click()
-        for addr, value in ((0x20000580, 2), (0x20000582, 0), (0x200005D0, 0x1A)):
+        for addr, value in ((hw.shoe_mode, 2), (hw.mode + 1, 0), (hw.shot, 0x1A)):
             before = d.byte(addr)
             d.byte(addr, value)
             d.menu_press()
             check(not d.byte(FLAGS), "Incompatible Legacy selection")
             d.byte(addr, before)
-        d.goto(13)
+        d.goto(OPT_TILE)
         d.byte(TCM, 1)
         for j in range(4):
             d.byte(OPT, 2)
             d.byte(OPT_RAM, 2)
             d.click()
-            d.centered(13)
+            d.centered(OPT_TILE)
             d.check_order(j % 2 == 0, direct)
             check(d.byte(TCM) == 1, "Hidden optical toggle changed TCM")
             if j % 2:
                 check(not d.byte(OPT) and not d.byte(OPT_RAM), "Photocell still enabled")
         check(not d.frames, "Radio frame issued by menu")
-        for idx, page in ((0, 4), (2, 4), (7, 4), (11, 7)):
+        for idx, page in ((0, 4), (hw.optical_id + 1, 4), (7, 4), (hw.tiles - 1, 7)):
             d.goto(idx)
             d.click()
             d.settle_page()

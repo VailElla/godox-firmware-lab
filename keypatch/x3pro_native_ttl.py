@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
-"""Godox X3 Pro 全 5 款家族（STM32U5x9 Cortex-M33 主控 + STM32F0 热靴子 MCU）多品牌可扩展原厂 TTL 协议引擎。
+"""Godox X3 Pro 全 5 款家族（STM32U5x9 Cortex-M33 主控 + STM32F0 热靴子 MCU）多品牌可扩展原版 TTL 协议引擎。
 
 架构与内存布局（严格零碰撞，与 keypatch 0x081C0000..0x081CFFFF、x3pro_led_prog 0x081D0000..0x081E7FFF、
 Shadow Flash 环形存储区 0x081EC000..0x081F3FFF 均 0 字节重叠）：
 - 主控代码洞：`0x081E8000..0x081EBFFF`（16 KiB，全 5 款 C/S/N/F/O 均实测全 `0xFF`），魔数头 `b"XT\\x01\\xBA"` + 4B 品牌码；
 - 热靴内嵌镜像：`0x081F4000+`（主控开机校验和自动 IAP 刷写 STM32F0 热靴子 MCU）；
-- 掉电持久化字节：`TTL_PROTO_RAM = 0x20000E11`（`SHADOW_RAM + 0xD9`，0=神牛原版，1=品牌原厂，随原厂 224B 环形区掉电保存）；
+- 掉电持久化字节：`TTL_PROTO_RAM = 0x20000E11`（`SHADOW_RAM + 0xD9`，0=Godox原版，1=品牌原版，随原版 224B 环形区掉电保存）；
 - 易失运行槽：
   - `TTL_A0_PUSH_REQ_RAM = 0x200010A3`（1B，机内切换后异步热推 `0xA0` 至热靴，避免阻塞触摸回调）；
   - `TTL_ITEM_RAM = 0x20182400`（0x3E4 B，设置页独立第 16 项 `SetView_Item` 对象，紧邻 `PRESET_ITEM_RAM=0x20182000`）；
   - `TTL_TELEM_RAM = 0x20182800`（64 B，`0xBA` 帧遥测快照：`hdr/b4/mask/hss/raw/aux/fec/eff`）。
 
-当前全 5 款机型均已完整启用双 MCU 原厂 TTL 协议引擎（统一输出 8 units/EV `0xE0..0xE5` 与线性 1/1..1/8192 TCM）：
+当前全 5 款机型均已完整启用双 MCU 原版 TTL 协议引擎（统一输出 8 units/EV `0xE0..0xE5` 与线性 1/1..1/8192 TCM）：
 - **X3 Pro-C (`x3pro`, Canon E-TTL II, Proto `0x10`)**：热靴与 X3-C V1.38 0 字节差（复用 `x3c_canon_ttl` 124B 桩），25B `0xBA` + `0xB1` 预闪；
 - **X3 Pro-S (`x3pros`, Sony ADI/P-TTL, Proto `0x20`)**：94B SPI/Delay 去重双洞热靴桩，22B `0xBA` + `0xB2` 预闪，根除 HSS 下溢 +3 EV 爆闪与 `cam_fec` 误判；
 - **X3 Pro-N (`x3pron`, Nikon i-TTL, Proto `0x30`)**：94B 去重双洞热靴桩（`raw_base=0x20000028`, `sp+0x0C` 重试），21B `0xBA` + `0xB1` 顺序预闪，根除高 ISO 归零、HSS 8-bit 回绕、20% TCM 拉伸误差及 D/E 组强转 M；
@@ -39,20 +39,20 @@ import x3pro_led_prog as _led_prog  # noqa: E402
 # ===========================================================================
 # 公共 Flash / SRAM 地址常量（全 5 款 X3Pro 均经 Capstone 0 引用验证）
 # ===========================================================================
-NTTL_INJ_BASE = 0x081E8000       # 16 KiB 主控原厂 TTL 协议引擎专属代码洞（紧邻 led_prog 结束 0x081E8000）
+NTTL_INJ_BASE = 0x081E8000       # 16 KiB 主控原版 TTL 协议引擎专属代码洞（紧邻 led_prog 结束 0x081E8000）
 NTTL_INJ_SIZE = 0x4000           # 0x081E8000..0x081EBFFF（严格 < 0x081EC000 Shadow Flash 保护区）
 NTTL_MAGIC = b"XT\x01\xBA"       # 4B 自动探测魔数头（X3Pro Native TTL v1, 0xBA）
 
-SHADOW_RAM = 0x20000D38          # 224 B (0xE0) Flash 环形区镜像（原厂仅用到 +0xD8）
+SHADOW_RAM = 0x20000D38          # 224 B (0xE0) Flash 环形区镜像（原版仅用到 +0xD8）
 TTL_PROTO_RAM = 0x20000E11       # SHADOW_RAM + 0xD9 (1B): 0=标准原版, 1=精准线性协议（掉电持久化）
-FORCE_SAVE_RAM = 0x2000067D      # 写 1 触发原厂 save_shadow_to_flash
+FORCE_SAVE_RAM = 0x2000067D      # 写 1 触发原版 save_shadow_to_flash
 TTL_A0_PUSH_REQ_RAM = 0x200010A3 # 1B 易失标志：GUI tick 异步热推 0xA0 至热靴
 TTL_ITEM_RAM = 0x20182400        # 0x3E4 B：SetView 独立第 16 项 SetView_Item 静态对象
 TTL_TELEM_RAM = 0x20182800       # 64 B：0xBA 帧遥测快照（+00 hdr/+01 b4/+02 mask/+03 hss/+04..08 raw/+09..0D pre/+0E..12 fec/+13..17 eff）
 
 # ===========================================================================
-# Font[43] 预渲染校准 4bpp A4 缺失中文 15 字形（Noto Sans SC 36px，1:1 对齐原厂基线/度量）
-# 通用 7 字：准/协/原/性/标/精/议（全 5 卡口共用，'T'/'L'/'版'/'线' 在全 5 款 X3Pro 原厂 Font[43] 中均已存在）
+# Font[43] 预渲染校准 4bpp A4 缺失中文 15 字形（Noto Sans SC 36px，1:1 对齐原版基线/度量）
+# 通用 7 字：准/协/原/性/标/精/议（全 5 卡口共用，'T'/'L'/'版'/'线' 在全 5 款 X3Pro 原版 Font[43] 中均已存在）
 # ===========================================================================
 TTL_FONT43_GLYPHS_ZLIB_B64 = (
     "eNrlmUmOLDUQQO9S6154dvpfBbHwFAIJCRZMEuLuRHjO8VcDG4TV6srOep22wzHnN3+8fnl9EcxJ9fH67fWFPr7DD/Hx+vnH"
@@ -143,22 +143,22 @@ class HotshoePatchSpec:
     cave2_va: int = 0
     cave2_size: int = 0
     offs: tuple[int, ...] = ()
-    spi0_orig96_hex: str = ""    # 原厂 spi0_va 起 96B（2B spi0 + 94B cave1），支持无原厂镜像可逆还原
-    dly0_orig2_hex: str = ""     # 原厂 dly0_va 起 2B
-    cave2_orig_hex: str = ""     # 原厂 cave2_va 起 len(offs) B
+    spi0_orig96_hex: str = ""    # 原版 spi0_va 起 96B（2B spi0 + 94B cave1），支持无原版镜像可逆还原
+    dly0_orig2_hex: str = ""     # 原版 dly0_va 起 2B
+    cave2_orig_hex: str = ""     # 原版 cave2_va 起 len(offs) B
     b6_noop_stubs: tuple[int, ...] = ()  # Unicorn 全函数实跑时需 stub 的 GPIO/timer 辅助函数
 
 
 @dataclass(frozen=True)
 class X3ProNativeTtlSpec:
-    """X3Pro 单款机型的双 MCU 原厂 TTL 协议规格表。"""
+    """X3Pro 单款机型的双 MCU 原版 TTL 协议规格表。"""
     device_id: str               # "x3pro" / "x3pros" / "x3pron" / "x3prof" / "x3proo"
     ver_id: str                  # "x3pro_c" / "x3pro_s" / "x3pro_n" / "x3pro_f" / "x3pro_o"
     brand_key: str               # "canon" / "sony" / "nikon" / "fuji" / "olympus"
     proto_id: int                # 0xE0 高 4 位品牌 ID：1=Canon, 2=Sony, 3=Nikon, 4=Fuji, 5=OM
     brand_tag: bytes             # 4B 魔数品牌码（b"CAN\x00" 等）
-    brand_cn: str                # "佳能" / "索尼" / "尼康" / "富士" / "奥巴"
-    brand_proto_name: str        # "佳能原厂 E-TTL II" 等
+    brand_cn: str                # "Canon" / "Sony" / "Nikon" / "Fuji" / "奥巴"
+    brand_proto_name: str        # "Canon原版 E-TTL II" 等
     # 机内设置菜单文案（TouchGFX Font[43] 中文 / Font[42]&Font[27] 英文）
     menu_cn: str                 # "TTL协议"
     menu_en: str                 # "TTL Protocol"
@@ -187,7 +187,7 @@ class X3ProNativeTtlSpec:
     disp_b2_orig: int            # 含 Thumb bit
     disp_ba_slot: int
     disp_ba_orig: int            # 含 Thumb bit
-    # 主控 2.4G RF、延时、HSS 预装与 TCM
+    # 主控 2.4G RF、延时、HSS 快门与 TCM
     send_prop_fn: int
     send_short_fn: int
     delay_us_tim_fn: int
@@ -383,8 +383,8 @@ X3PRO_NATIVE_TTL_SPECS: dict[str, X3ProNativeTtlSpec] = {
         brand_key="canon",
         proto_id=1,
         brand_tag=b"CAN\x00",
-        brand_cn="佳能",
-        brand_proto_name="精准线性 TTL (佳能卡口)",
+        brand_cn="Canon",
+        brand_proto_name="精准线性 TTL (Canon卡口)",
         menu_cn="TTL协议",
         menu_en="TTL Protocol",
         stock_cn="标准原版协议",
@@ -443,8 +443,8 @@ X3PRO_NATIVE_TTL_SPECS: dict[str, X3ProNativeTtlSpec] = {
         brand_key="sony",
         proto_id=2,
         brand_tag=b"SON\x00",
-        brand_cn="索尼",
-        brand_proto_name="精准线性 TTL (索尼卡口)",
+        brand_cn="Sony",
+        brand_proto_name="精准线性 TTL (Sony卡口)",
         menu_cn="TTL协议",
         menu_en="TTL Protocol",
         stock_cn="标准原版协议",
@@ -503,8 +503,8 @@ X3PRO_NATIVE_TTL_SPECS: dict[str, X3ProNativeTtlSpec] = {
         brand_key="nikon",
         proto_id=3,
         brand_tag=b"NIK\x00",
-        brand_cn="尼康",
-        brand_proto_name="精准线性 TTL (尼康卡口)",
+        brand_cn="Nikon",
+        brand_proto_name="精准线性 TTL (Nikon卡口)",
         menu_cn="TTL协议",
         menu_en="TTL Protocol",
         stock_cn="标准原版协议",
@@ -563,8 +563,8 @@ X3PRO_NATIVE_TTL_SPECS: dict[str, X3ProNativeTtlSpec] = {
         brand_key="fuji",
         proto_id=4,
         brand_tag=b"FUJ\x00",
-        brand_cn="富士",
-        brand_proto_name="精准线性 TTL (富士卡口)",
+        brand_cn="Fuji",
+        brand_proto_name="精准线性 TTL (Fuji卡口)",
         menu_cn="TTL协议",
         menu_en="TTL Protocol",
         stock_cn="标准原版协议",
@@ -696,17 +696,17 @@ def is_enabled_device(device_or_ver_id: str) -> bool:
 def make_native_ttl_option(device_or_ver_id: str) -> dict:
     """构造符合 keypatch/INTERFACE.md 规范的 native_ttl 布尔选项字典（严格 0 Emoji）。"""
     sp = get_spec(device_or_ver_id)
-    proto = sp.brand_proto_name if sp is not None else "原厂 TTL"
+    proto = sp.brand_proto_name if sp is not None else "原版 TTL"
     return {
         "id": "native_ttl",
         "type": "bool",
         "default": True,
-        "label": "多品牌原厂 TTL 协议引擎（%s，机内实时切换）" % proto,
+        "label": "多品牌原版 TTL 协议引擎（%s，机内实时切换）" % proto,
         "desc": (
-            "开启（默认）：在 0x081E8000 注入双 MCU 原厂 TTL 协议引擎并同步修补内嵌热靴子 MCU 镜像（开机自动更新热靴）；"
-            "设置页新增独立第 16 项「TTL协议 / TTL Protocol」（支持触屏与旋钮），可实时切换「神牛原版协议 / %s」（掉电持久化并异步热推 0xA0）；"
-            "原厂模式下彻底消除相机机身偏置、支持 32-bit 饱和防爆闪/黑屏、cam_fec 防双重补偿、HSS 预闪零越界及 1/1..1/8192 无损线性 TCM；"
-            "神牛模式下 100%% 保持原厂行为；关闭：不注入原厂 TTL 引擎与热靴补丁" % (sp.native_cn if sp else "原厂协议")
+            "开启（默认）：在 0x081E8000 注入双 MCU 原版 TTL 协议引擎并同步修补内嵌热靴子 MCU 镜像（开机自动更新热靴）；"
+            "设置页新增独立第 16 项「TTL协议 / TTL Protocol」（支持触屏与旋钮），可实时切换「Godox原版协议 / %s」（掉电持久化并异步热推 0xA0）；"
+            "原版模式下彻底消除相机机身偏置、支持 32-bit 饱和防爆闪/黑屏、cam_fec 防双重补偿、HSS 预闪零越界及 1/1..1/8192 无损线性 TCM；"
+            "标准模式下 100%% 保持原版行为；关闭：不注入原版 TTL 引擎与热靴补丁" % (sp.native_cn if sp else "原版协议")
         ),
         "risk": "low",
         "filename_tag": {False: "nonttl"},
@@ -1062,10 +1062,10 @@ def _bl_bytes(src: int, dst: int) -> bytes:
 
 
 # ===========================================================================
-# 主控 STM32U5x9 原厂 TTL 协议引擎代码生成（0x081E8000..0x081EBFFF）
+# 主控 STM32U5x9 原版 TTL 协议引擎代码生成（0x081E8000..0x081EBFFF）
 # ===========================================================================
 def build_main_native_ttl_injection(nspec: X3ProNativeTtlSpec) -> tuple[bytes, dict]:
-    """在 0x081E8000 组装主控侧完整原厂 TTL 协议引擎，返回 (code_bytes, layout_dict)。"""
+    """在 0x081E8000 组装主控侧完整原版 TTL 协议引擎，返回 (code_bytes, layout_dict)。"""
     a = _TtlAsm(NTTL_INJ_BASE)
 
     # 0) 8B 固定标识头（魔数 + 4B 品牌标签）
@@ -1073,8 +1073,8 @@ def build_main_native_ttl_injection(nspec: X3ProNativeTtlSpec) -> tuple[bytes, d
     a.emit(nspec.brand_tag)
 
     # 1) 异步热推 0xA0 辅助函数 hlp_push_a0_async()
-    #    调用原厂 d0_build_fn 刷新 d0_buf[0..22]（已含 TTL_PROTO_MODE @ [7]），
-    #    拼装 24B [0xA0, d0_buf[0..22]] 后调用原厂 hs_master_tx_fn(sp, 24)（自动附加 0xA1 校验和发 25B）。
+    #    调用原版 d0_build_fn 刷新 d0_buf[0..22]（已含 TTL_PROTO_MODE @ [7]），
+    #    拼装 24B [0xA0, d0_buf[0..22]] 后调用原版 hs_master_tx_fn(sp, 24)（自动附加 0xA1 校验和发 25B）。
     a.label("hlp_push_a0_async")
     a.push(0x30, lr=True)            # push {r4, r5, lr} (12B)
     a.sub_sp(28)                     # +28B = 40B (8B 对齐)
@@ -1107,13 +1107,13 @@ def build_main_native_ttl_injection(nspec: X3ProNativeTtlSpec) -> tuple[bytes, d
     a.bne("sd0_stock")
     a.orr_imm(1, 1, 1)               # r1 = 0x8101 (buf[7]=1 -> HS 0x2000011F=1, buf[8]=0x81 不变)
     a.label("sd0_stock")
-    a.strh_w_imm12(1, 4, 7)          # 重建原厂 strh.w r1, [r4, #7]
+    a.strh_w_imm12(1, 4, 7)          # 重建原版 strh.w r1, [r4, #7]
     a.pop(0x05)
     a.bx_lr()
 
     # 3) hook_spi_rx_hdr（在 spi_rx_hdr_hook 处 4B `b.w` 跳入）
     #    原 4B: `subs r0, #0xa0; cmp r0, #0x40`
-    #    识别扩展帧头 0xBA -> rx_len=ba_frame_len (20..25), rx_csum=0xBB -> 跳 spi_rx_len_epilog；其余 100% 走原厂 TBH！
+    #    识别扩展帧头 0xBA -> rx_len=ba_frame_len (20..25), rx_csum=0xBB -> 跳 spi_rx_len_epilog；其余 100% 走原版 TBH！
     a.label("hook_spi_rx_hdr")
     a.cmp_imm(0, 0xBA)
     a.bne("hdr_orig")
@@ -1157,8 +1157,8 @@ def build_main_native_ttl_injection(nspec: X3ProNativeTtlSpec) -> tuple[bytes, d
             a.b_w("hlp_div3_round")  # 尾调用 round(-4 * sx8(fec) / 3)
 
     # 5) hook_rx_b1（替换 disp_tbl[0xB1 - 0xB0] 槽位；入口 r4=rx_idx_ram, r5=rx_buf_ram）
-    #    - TTL_PROTO_RAM != 1：零改动直跳原厂 disp_b1_orig！
-    #    - TTL_PROTO_RAM == 1：原厂模式预闪（Canon/Nikon 顺序预闪，剥离 bit7 HSS 标志防数组越界，
+    #    - TTL_PROTO_RAM != 1：零改动直跳原版 disp_b1_orig！
+    #    - TTL_PROTO_RAM == 1：精准线性模式预闪（Canon/Nikon 顺序预闪，剥离 bit7 HSS 标志防数组越界，
     #      10B 步长扫描 g_groups[0..4]，发射 0xE0(proto_id<<4) / 0xE1 / 0xE5 + 0xB4=3）。
     proto_hi = (nspec.proto_id & 0x0F) << 4
     a.label("hook_rx_b1")
@@ -1267,9 +1267,9 @@ def build_main_native_ttl_injection(nspec: X3ProNativeTtlSpec) -> tuple[bytes, d
     a.b_w(nspec.spi_rx_done_exit)
 
     # 5b) hook_rx_b2（仅 Sony / Fuji / OM 启用：热靴预闪命令为 0xB2 [0xB2, grp, pre_pwr, csum]）
-    #     - TTL_PROTO_RAM != 1：零改动直跳原厂 disp_b2_orig；
-    #     - TTL_PROTO_RAM == 1：在保持 r4=rx_idx_ram / r5=rx_buf_ram 完整前提下，先发品牌原厂预闪会话头
-    #       0xE0(proto_hi | gr<<1) / 0xE1(b4_pre) / 0xE5(group=0x50, pre_mask)，再交还原厂 disp_b2_orig
+    #     - TTL_PROTO_RAM != 1：零改动直跳原版 disp_b2_orig；
+    #     - TTL_PROTO_RAM == 1：在保持 r4=rx_idx_ram / r5=rx_buf_ram 完整前提下，先发品牌原版预闪会话头
+    #       0xE0(proto_hi | gr<<1) / 0xE1(b4_pre) / 0xE5(group=0x50, pre_mask)，再交还原版 disp_b2_orig
     #       执行精确预闪发包（0xB3=0 / 0xB1 / 0xC0 / 0xB9=pre_pwr / 0xB4=3），确保相机测光预闪能量 100% 准确！
     if nspec.disp_b2_slot != 0:
         a.label("hook_rx_b2")
@@ -1353,14 +1353,14 @@ def build_main_native_ttl_injection(nspec: X3ProNativeTtlSpec) -> tuple[bytes, d
 
     # 6) hook_rx_ba（替换 disp_tbl[0xBA - 0xB0] 槽位；入口 r4=rx_idx_ram, r5=rx_buf_ram）
     #    多品牌原生 0xBA 遥测帧解析 + 32-bit 有符号饱和 eff_b0 (统一 8 u/EV, 0xC0=1/1, 0x80=1/256)
-    #    + 2.4G 0xE0..0xE5 + HSS 预装 + 遥测快照 + TCM 缓冲
+    #    + 2.4G 0xE0..0xE5 + HSS 快门 + 遥测快照 + TCM 缓冲
     a.label("hook_rx_ba")
     a.mov_addr(0, TTL_PROTO_RAM)
     a.ldrb(0, 0, 0)
     a.cmp_imm(0, 1)
     a.bne_far("ba_done_direct")
 
-    # 维护原厂主闪状态字节（同 0xB6 路径）
+    # 维护原版主闪状态字节（同 0xB6 路径）
     a.mov_addr(0, nspec.rx_b6_flag_ram)
     a.movs(1, 1)
     a.strb(1, 0, 0)
@@ -1525,7 +1525,7 @@ def build_main_native_ttl_injection(nspec: X3ProNativeTtlSpec) -> tuple[bytes, d
         a.label("om_is_hss")
         a.movs(6, 1)
         a.label("om_hss_done")
-        # cam_fec_applied = ((sync & 0x0F) != 0x0A)（松下/奥巴 0x08/0x18 机身代算 FEC 模式防双重补偿）
+        # cam_fec_applied = ((sync & 0x0F) != 0x0A)（Panasonic/奥巴 0x08/0x18 机身代算 FEC 模式防双重补偿）
         a.movs(7, 0)
         a.ldrb(0, 5, 1)
         a.movs(1, 0x0F)
@@ -1586,6 +1586,9 @@ def build_main_native_ttl_injection(nspec: X3ProNativeTtlSpec) -> tuple[bytes, d
     a.bl("hlp_tx_delay")
     a.mov_addr(0, nspec.rx_hss_ram)
     a.strb(6, 0, 0)
+
+    from families import shoot_x3
+    a.bl(shoot_x3.PRO)  # BA replaces the normal B6 final preparation.
 
     # 循环 g = 0..4 (Groups A..E)：32-bit 饱和计算 eff_b0 (统一 8 u/EV)，更新快照 + TCM 缓冲 + 发射 0xE2..0xE5
     # 栈帧 24B (8B 对齐)：[0]=g, [4]=raw, [8]=aux_e2, [12]=fec, [16]=ttl_mask, [20]=eff_b0
@@ -1758,7 +1761,7 @@ def build_main_native_ttl_injection(nspec: X3ProNativeTtlSpec) -> tuple[bytes, d
         a.lsrs_imm(2, 2, 1)          # (hss_param - 0x15) >> 1
         a.adds_reg(0, 0, 2)
         a.label("om_calc_fec")
-        a.cmp_imm(7, 0)              # (sync & 0x0F) != 0x0A -> 松下/奥巴机身已代算 FEC，防双重补偿
+        a.cmp_imm(7, 0)              # (sync & 0x0F) != 0x0A -> Panasonic/奥巴机身已代算 FEC，防双重补偿
         a.bne("ba_calc_done")
         a.mov(2, 0)
         a.ldr_sp(0, 12)
@@ -1850,23 +1853,33 @@ def build_main_native_ttl_injection(nspec: X3ProNativeTtlSpec) -> tuple[bytes, d
     a.strb(1, 3, 0x02)
     a.add_sp(24)
 
-    # 发射主闪同步臂 0xB4 = 2，若 HSS 则预装热靴高速同步触发
+    # B3 selects HSS. B6 has a separate request for a one-byte preload
+    # (byte 2), but Direct EV's BA has no such field. Its receivers can
+    # be waiting for D5 19, including manual groups without an E5 packet.
+    # Keep rx_hss_ram intact for shutter timing and the single HSS send.
+    a.mov_addr(1, nspec.prearm_flag_ram)
+    a.movs(0, 0)
+    a.strb(0, 1, 0)
+    # Manual groups never see a group E5. Select the same decoder as
+    # TTL groups so a previous fast-preload profile cannot leave them
+    # listening for a single byte when B4 arms the main flash.
+    a.cmp_imm(6, 1)
+    a.bne("ba_arm_full")
+    a.movs(0, 0x50)
+    a.movs(1, 0xC0)
+    a.movs(2, 1)
+    a.bl("hlp_tx_delay")
+    a.label("ba_arm_full")
     a.movs(0, 0x50)
     a.movs(1, 0xB4)
     a.movs(2, 2)
     a.bl("hlp_tx_delay")
-    a.cmp_imm(6, 1)
-    a.bne("ba_done_direct")
-    a.mov_addr(1, nspec.prearm_flag_ram)
-    a.movs(0, 0x28)
-    a.strb(0, 1, 0)
-    a.bl(nspec.hotshoe_prearm_fn)
 
     a.label("ba_done_direct")
     a.b_w(nspec.spi_rx_done_exit)    # r4 仍为 rx_idx_ram
 
     # 7) hook_canon_tcm（在 tcm_conv_fn 处 4B `b.w` 跳入）
-    #    - TTL_PROTO_RAM != 1：使用 r3 检测（100% 保护入口 r0/r1/r2！），精确重建原厂前 4B 并跳回 tcm_conv_fn + 4；
+    #    - TTL_PROTO_RAM != 1：使用 r3 检测（100% 保护入口 r0/r1/r2！），精确重建原版前 4B 并跳回 tcm_conv_fn + 4；
     #    - TTL_PROTO_RAM == 1：无损线性映射 (8 units/EV -> 10 units/EV)，支持 1/1..1/8192 全扩展档位！
     #      关键极性实证：X3Pro `g_sys_cfg[+2] == 0` 为 0.3 EV（按 10*q+{0,3,7} 贴齐），`!= 0` 为 0.1 EV！
     a.label("hook_canon_tcm")
@@ -1876,11 +1889,11 @@ def build_main_native_ttl_injection(nspec: X3ProNativeTtlSpec) -> tuple[bytes, d
     a.beq("tcm_canon")
     # Godox 原版回退（此时 r0, r1, r2 均零破坏！）
     if nspec.tcm_has_push_r4r5:
-        a.push(0x30)                 # 重建原厂 push {r4, r5}
-        a.mov_addr(3, nspec.tcm_brand_ram)  # 重建原厂 ldr r3, [pc, #...] (=0x20000097)
+        a.push(0x30)                 # 重建原版 push {r4, r5}
+        a.mov_addr(3, nspec.tcm_brand_ram)  # 重建原版 ldr r3, [pc, #...] (=0x20000097)
     else:
-        a.mov_addr(3, nspec.tcm_brand_ram)  # 重建原厂 ldr r3, [pc, #...]
-        a.ldrb(3, 3, 0)              # 重建原厂 ldrb r3, [r3]
+        a.mov_addr(3, nspec.tcm_brand_ram)  # 重建原版 ldr r3, [pc, #...]
+        a.ldrb(3, 3, 0)              # 重建原版 ldrb r3, [r3]
     a.b_w(nspec.tcm_conv_fn + 4)
 
     a.label("tcm_canon")
@@ -1932,7 +1945,7 @@ def build_main_native_ttl_injection(nspec: X3ProNativeTtlSpec) -> tuple[bytes, d
 
     blob = a.build()
     if len(blob) > NTTL_INJ_SIZE:
-        raise ValueError("原厂 TTL 主控注入区 %d B 超过预留 %d B" % (len(blob), NTTL_INJ_SIZE))
+        raise ValueError("原版 TTL 主控注入区 %d B 超过预留 %d B" % (len(blob), NTTL_INJ_SIZE))
     layout = {
         "base": NTTL_INJ_BASE,
         "size": len(blob),
@@ -2018,7 +2031,7 @@ def build_hs_dual_cave_94b_injection(hs: HotshoePatchSpec) -> tuple[bytes, bytes
     fix.append(("beq", len(buf), "tx"))
     emit(b"\x00\x00")
 
-    # mode == 0：精确恢复 hook_va 处原厂 4B 语义并返回
+    # mode == 0：精确恢复 hook_va 处原版 4B 语义并返回
     emit(struct.pack("<H", 0x4608))  # mov r0, r1
     op = hs.mode0_restore_op
     if op == "ptr_add_imm_and_r1":
@@ -2217,7 +2230,7 @@ def _build_hotshoe_regions(nspec: X3ProNativeTtlSpec, orig_image: bytes | None,
 def native_ttl_patched_regions(nspec: X3ProNativeTtlSpec, orig_image: bytes | None = None,
                                base: int = 0x08020000,
                                include_hotshoe: bool = True) -> tuple[list[tuple[int, bytes, bytes, str]], dict]:
-    """生成主控 + 内嵌热靴的全部原厂 TTL 补丁点 (va, before, after, desc) 与符号表。"""
+    """生成主控 + 内嵌热靴的全部原版 TTL 补丁点 (va, before, after, desc) 与符号表。"""
     main_blob, main_layout = build_main_native_ttl_injection(nspec)
     hs_mode_va = nspec.hs_spec.mode_ram if nspec.hs_spec is not None else 0
     regions: list[tuple[int, bytes, bytes, str]] = [
@@ -2239,7 +2252,7 @@ def native_ttl_patched_regions(nspec: X3ProNativeTtlSpec, orig_image: bytes | No
             nspec.disp_b1_slot,
             struct.pack("<I", nspec.disp_b1_orig),
             struct.pack("<I", main_layout["hook_rx_b1"] | 1),
-            "SPI1 RX 0xB1 分发槽 0x%08X -> hook_rx_b1（Proto 0x%02X 预闪零越界，神牛模式回原厂）"
+            "SPI1 RX 0xB1 分发槽 0x%08X -> hook_rx_b1（Proto 0x%02X 预闪零越界，标准模式回原版）"
             % (nspec.disp_b1_slot, nspec.proto_id << 4),
         ),
     ]
@@ -2248,7 +2261,7 @@ def native_ttl_patched_regions(nspec: X3ProNativeTtlSpec, orig_image: bytes | No
             nspec.disp_b2_slot,
             struct.pack("<I", nspec.disp_b2_orig),
             struct.pack("<I", main_layout["hook_rx_b2"] | 1),
-            "SPI1 RX 0xB2 分发槽 0x%08X -> hook_rx_b2（Proto 0x%02X 预闪 0xE0/0xE1/0xE5 + 原厂触发，神牛模式回原厂）"
+            "SPI1 RX 0xB2 分发槽 0x%08X -> hook_rx_b2（Proto 0x%02X 预闪 0xE0/0xE1/0xE5 + 原版触发，标准模式回原版）"
             % (nspec.disp_b2_slot, nspec.proto_id << 4),
         ))
     regions += [
@@ -2263,14 +2276,14 @@ def native_ttl_patched_regions(nspec: X3ProNativeTtlSpec, orig_image: bytes | No
             nspec.tcm_conv_fn,
             nspec.tcm_orig4,
             _bw_bytes(nspec.tcm_conv_fn, main_layout["hook_canon_tcm"]),
-            "TCM 转换 0x%08X -> hook_canon_tcm（1/1..1/8192 无损线性映射 0.1/0.3 EV，神牛模式回原厂）"
+            "TCM 转换 0x%08X -> hook_canon_tcm（1/1..1/8192 无损线性映射 0.1/0.3 EV，标准模式回原版）"
             % nspec.tcm_conv_fn,
         ),
         (
             NTTL_INJ_BASE,
             b"\xff" * len(main_blob),
             main_blob,
-            "原厂 TTL 协议引擎主控代码洞 0x%08X（%d/%d B，%s）"
+            "原版 TTL 协议引擎主控代码洞 0x%08X（%d/%d B，%s）"
             % (NTTL_INJ_BASE, len(main_blob), NTTL_INJ_SIZE, nspec.brand_proto_name),
         ),
     ]
@@ -2283,7 +2296,7 @@ def native_ttl_patched_regions(nspec: X3ProNativeTtlSpec, orig_image: bytes | No
 
 
 def detect_native_ttl(patched: bytes, base: int = 0x08020000) -> bool:
-    """零歧义自动检测镜像中是否已注入原厂 TTL 协议引擎（0x081E8000 魔数头）。"""
+    """零歧义自动检测镜像中是否已注入原版 TTL 协议引擎（0x081E8000 魔数头）。"""
     off = NTTL_INJ_BASE - base
     if off < 0 or off + 4 > len(patched):
         return False
@@ -2294,10 +2307,10 @@ def overlay_native_ttl(patched: bytes, device_or_ver_id: str, log: list[dict],
                        kp_regions: list[tuple[int, bytes, bytes, str]],
                        base: int = 0x08020000,
                        check_led_prog: bool = True) -> bytes:
-    """在 keypatch 与 x3pro_led_prog 之后无冲突叠加原厂 TTL 双 MCU 补丁，并严格断言 0 字节重叠。"""
+    """在 keypatch 与 x3pro_led_prog 之后无冲突叠加原版 TTL 双 MCU 补丁，并严格断言 0 字节重叠。"""
     nspec = get_spec(device_or_ver_id)
     if nspec is None or nspec.hs_spec is None:
-        raise ValueError("机型 %s 尚未启用原厂 TTL 热靴配置" % device_or_ver_id)
+        raise ValueError("机型 %s 尚未启用原版 TTL 热靴配置" % device_or_ver_id)
 
     # 校验 0x081E8000..0x081EBFFF 在叠加前为 100% 全 0xFF 空白
     cave_off = NTTL_INJ_BASE - base
@@ -2548,7 +2561,7 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
         out.append((
             m0_godox_ok and len(m0_godox_raw) == 10 and m0_godox_frame[0] == 0xB6
             and m0_godox_frame[3] == 0xA0 and m0_godox_frame[4] == 0x98,
-            "热靴 STM32F0 Godox 原版实证: 9B 0xB6=%s (cam_id=0x1B 原厂-8偏置 grpA=0x%02X grpB=0x%02X)"
+            "热靴 STM32F0 Godox 原版实证: 9B 0xB6=%s (cam_id=0x1B 原版-8偏置 grpA=0x%02X grpB=0x%02X)"
             % (m0_godox_frame.hex(" "), m0_godox_frame[3] if len(m0_godox_frame) > 3 else 0,
                m0_godox_frame[4] if len(m0_godox_frame) > 4 else 0),
         ))
@@ -2573,7 +2586,7 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
         exp_a_e5_ref = 0x78
         out.append((
             all_canon_ok and len(unique_frames) == 1 and len(ba_ref_frame) == 25,
-            "热靴 STM32F0 Canon 原厂 6 机身零偏置实证 (09/11/1B/21/39/27 + stale_179=1): 全部产出完全一致 25B 0xBA (csum=0x%02X)"
+            "热靴 STM32F0 Canon 原版 6 机身零偏置实证 (09/11/1B/21/39/27 + stale_179=1): 全部产出完全一致 25B 0xBA (csum=0x%02X)"
             % (ba_ref_frame[24] if len(ba_ref_frame) == 25 else 0),
         ))
     else:
@@ -2597,7 +2610,7 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
         m1_nack_ok = (r_nack["pc"] == hs.epilog_va and retry_nack == 1)
         out.append((
             m0_rest_ok and m1_ack_ok and m1_nack_ok,
-            "热靴 STM32F0 94B 双洞桩实证 (%s): mode0原厂恢复=%s | mode1 %dB 0xBA+ACK(retry=%d)=%s | NACK(retry=%d)=%s"
+            "热靴 STM32F0 94B 双洞桩实证 (%s): mode0原版恢复=%s | mode1 %dB 0xBA+ACK(retry=%d)=%s | NACK(retry=%d)=%s"
             % (nspec.device_id, m0_rest_ok, nspec.ba_frame_len, retry_ack, m1_ack_ok, retry_nack, m1_nack_ok),
         ))
 
@@ -2853,7 +2866,7 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
             % (nspec.ba_frame_len, nspec.proto_id << 4, len(rf_props), tcm_vals[0], tcm_vals[2], telem[2]),
         ))
 
-        # ---- 5 & 6) 各品牌实证原厂爆闪/溢出/断层 Bug 根除 + HSS 预装 + 防双重补偿 ----
+        # ---- 5 & 6) 各品牌实证原版爆闪/溢出/断层 Bug 根除 + HSS 快门 + 防双重补偿 ----
         uc.mem_write(nspec.glob_flags_ram, b"\x00")
         if nspec.brand_key == "canon":
             _setup_groups([(1, 0xC0), (0, 0x00), (1, 0xC0), (0, 0x00), (0, 0x00)])
@@ -2865,7 +2878,7 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
                 raw_b0=[0x04, 0x00, 0xF8, 0x00, 0x00],
                 pre_ref=[0xB0, 0xA0, 0x90, 0xA0, 0xA0],
             )
-            uc.mem_write(nspec.prearm_flag_ram, b"\x00")
+            uc.mem_write(nspec.prearm_flag_ram, b"\x28")
             uc.mem_write(nspec.rx_hss_ram, b"\x00")
             rf_props.clear(); prearm_cnt[0] = 0
             _feed_spi_frame(ba_sat_raw[:25])
@@ -2875,8 +2888,8 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
             b4_e1 = [v for g, k, v in rf_props if g == 0x50 and k == 0xE1]
             ok_sat = (
                 ok_m0_sat and a_e5 == [0x00] and c_e5 == [0xFF] and hdr_e0 == [0x11] and b4_e1 == [0x25]
-                and uc.mem_read(nspec.rx_hss_ram, 1)[0] == 1 and uc.mem_read(nspec.prearm_flag_ram, 1)[0] == 0x28
-                and prearm_cnt[0] == 1
+                and uc.mem_read(nspec.rx_hss_ram, 1)[0] == 1 and uc.mem_read(nspec.prearm_flag_ram, 1)[0] == 0
+                and prearm_cnt[0] == 0
             )
             out.append((
                 ok_sat,
@@ -2903,9 +2916,9 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
             ))
 
         elif nspec.brand_key == "sony":
-            # Bug #1: HSS 负 FEC 下溢 +3 EV 爆闪 (raw=0x0A, fec=+18(-3EV) -> 0x6F 而非原厂 0x1E 爆闪!) + 极端上溢钳位 0xFF
+            # Bug #1: HSS 负 FEC 下溢 +3 EV 爆闪 (raw=0x0A, fec=+18(-3EV) -> 0x6F 而非原版 0x1E 爆闪!) + 极端上溢钳位 0xFF
             _setup_groups([(1, 0xC0), (0, 0x00), (1, 0xC0), (0, 0x00), (0, 0x00)])
-            uc.mem_write(nspec.prearm_flag_ram, b"\x00")
+            uc.mem_write(nspec.prearm_flag_ram, b"\x28")
             uc.mem_write(nspec.rx_hss_ram, b"\x00")
             rf_props.clear(); prearm_cnt[0] = 0
             # [sync=0x1A, grp0..4, fec0..4(A=+18/-3EV, C=-18/+3EV), raw0..4(A=0x0A, C=0xFF), hss_aux=0, cam_fec=1, aux70=0, mi_rx9=0x2A]
@@ -2917,12 +2930,12 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
             b4_e1 = [v for g, k, v in rf_props if g == 0x50 and k == 0xE1]
             ok_son_bug = (
                 a_e5 == [0x6F] and c_e5 == [0xFF] and hdr_e0 == [0x21] and b4_e1 == [0x25]
-                and uc.mem_read(nspec.rx_hss_ram, 1)[0] == 1 and uc.mem_read(nspec.prearm_flag_ram, 1)[0] == 0x28
-                and prearm_cnt[0] == 1
+                and uc.mem_read(nspec.rx_hss_ram, 1)[0] == 1 and uc.mem_read(nspec.prearm_flag_ram, 1)[0] == 0
+                and prearm_cnt[0] == 0
             )
             out.append((
                 ok_son_bug,
-                "Sony 原厂 HSS +3EV 爆闪缺陷根除 + 32-bit 钳位实证: raw=0x0A/fec=-3EV->0x%02X(零爆闪) raw=0xFF->0x%02X hdr=0x%02X prearm=0x%02X"
+                "Sony 原版 HSS +3EV 爆闪缺陷根除 + 32-bit 钳位实证: raw=0x0A/fec=-3EV->0x%02X(零爆闪) raw=0xFF->0x%02X hdr=0x%02X prearm=0x%02X"
                 % (a_e5[0] if a_e5 else -1, c_e5[0] if c_e5 else -1, hdr_e0[0] if hdr_e0 else -1,
                    uc.mem_read(nspec.prearm_flag_ram, 1)[0]),
             ))
@@ -2939,7 +2952,7 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
             s08_e5 = [v for g, k, v in rf_props if g == 0x0A and k == 0xE5]
             s08_e0 = [v for g, k, v in rf_props if g == 0x50 and k == 0xE0]
             out.append((
-                cf_e5 == [0x80] and cf_e0 == [0x28] and s08_e5 == [0x54] and s08_e0 == [0x21] and prearm_cnt[0] == 1,
+                cf_e5 == [0x80] and cf_e0 == [0x28] and s08_e5 == [0x54] and s08_e0 == [0x21] and prearm_cnt[0] == 0,
                 "Sony cam_fec=2 防双重补偿(eff=0x%02X hdr=0x%02X) + sync=0x08 特殊HSS(eff=0x%02X hdr=0x%02X) 实证"
                 % (cf_e5[0] if cf_e5 else -1, cf_e0[0] if cf_e0 else -1,
                    s08_e5[0] if s08_e5 else -1, s08_e0[0] if s08_e0 else -1),
@@ -2948,7 +2961,7 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
         elif nspec.brand_key == "nikon":
             # Bug #1 (ISO > 0x60 如 Z8/Z9 扩展高感 ISO 409600 = 0x6C 不归零/不锁 0xC0) + Bug #2 (HSS 8-bit uxtb 回绕根除!)
             _setup_groups([(1, 0xC0), (0, 0x00), (1, 0xC0), (0, 0x00), (0, 0x00)])
-            uc.mem_write(nspec.prearm_flag_ram, b"\x00")
+            uc.mem_write(nspec.prearm_flag_ram, b"\x28")
             uc.mem_write(nspec.rx_hss_ram, b"\x00")
             rf_props.clear(); prearm_cnt[0] = 0
             # [sync=0x1A, is_hss=1, iso=0x6C(>0x60!), cam_fec=0, grp0..4, fec0..4(C=-18/+3EV), rawA=0xFA, rawB=0, rawC=0xA0, cam_flags=0, eshutter=0]
@@ -2966,7 +2979,7 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
             ok_nik_bug = (
                 iso_a == [0x87] and iso_c == [0x63] and iso_e0 == [0x31]
                 and wr_a == [0xB3] and wr_e1 == [0x25]
-                and uc.mem_read(nspec.prearm_flag_ram, 1)[0] == 0x28 and prearm_cnt[0] == 1
+                and uc.mem_read(nspec.prearm_flag_ram, 1)[0] == 0 and prearm_cnt[0] == 0
             )
             out.append((
                 ok_nik_bug,
@@ -2989,7 +3002,7 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
             ))
 
         elif nspec.brand_key == "fuji":
-            # Bug #1: gen1 Normal raw=0x1C/0x1D/0x1E 平滑单调 (0x70/0x71/0x73)，彻底根除原厂 raw=0x1D->0x1E +0.8 EV 断层跳变!
+            # Bug #1: gen1 Normal raw=0x1C/0x1D/0x1E 平滑单调 (0x70/0x71/0x73)，彻底根除原版 raw=0x1D->0x1E +0.8 EV 断层跳变!
             _setup_groups([(1, 0xC0), (0, 0x00), (1, 0xC0), (1, 0xC0), (0, 0x00)])
             rf_props.clear(); prearm_cnt[0] = 0
             ba_fuj_smooth = _mk_ba([0x0A, 1, 0, 0, 0, 0, 6, 0, 0, 6, 0, 0, 0, 0, 0, 0x1C, 0, 0x1D, 0x1E, 0])
@@ -3004,7 +3017,7 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
             ))
             # gen0(8 u/EV) HSS + cam_mode=2 防双重补偿 + 32-bit 钳位 (破除 0x50/0x58 硬天花板)
             _setup_groups([(1, 0xC0), (0, 0x00), (1, 0xC0), (0, 0x00), (0, 0x00)])
-            uc.mem_write(nspec.prearm_flag_ram, b"\x00")
+            uc.mem_write(nspec.prearm_flag_ram, b"\x28")
             rf_props.clear(); prearm_cnt[0] = 0
             ba_fuj_g0 = _mk_ba([0x1A, 0, 2, 0, 0, 0, 6, 0, 6, 6, 0xEE, 0, 0, 0, 0, 0x1E, 0, 0xD0, 0, 0])
             _feed_spi_frame(ba_fuj_g0)
@@ -3014,14 +3027,14 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
             g0_e1 = [v for g, k, v in rf_props if g == 0x50 and k == 0xE1]
             out.append((
                 g0_a == [0x80] and g0_c == [0xFF] and g0_e0 == [0x49] and g0_e1 == [0x25]
-                and uc.mem_read(nspec.prearm_flag_ram, 1)[0] == 0x28 and prearm_cnt[0] == 1,
+                and uc.mem_read(nspec.prearm_flag_ram, 1)[0] == 0 and prearm_cnt[0] == 0,
                 "Fuji gen0(8u/EV) HSS + cam_mode=2 防双重补偿 + 32-bit 钳位实证: A=0x%02X C=0x%02X hdr=0x%02X prearm=0x%02X"
                 % (g0_a[0] if g0_a else -1, g0_c[0] if g0_c else -1, g0_e0[0] if g0_e0 else -1,
                    uc.mem_read(nspec.prearm_flag_ram, 1)[0]),
             ))
             # Fuji sync=0x08 FP-HSS (fp_flag=1, fp_sub=1) + 机身代算 FEC 防重补 + 0x2A 后帘同步实证
             _setup_groups([(1, 0xC0), (0, 0x00), (0, 0x00), (0, 0x00), (0, 0x00)])
-            uc.mem_write(nspec.prearm_flag_ram, b"\x00")
+            uc.mem_write(nspec.prearm_flag_ram, b"\x28")
             rf_props.clear(); prearm_cnt[0] = 0
             ba_fuj_fp08 = _mk_ba([0x08, 1, 0, 1, 1, 0, 6, 6, 6, 6, 0x12, 0, 0, 0, 0, 0x28, 0, 0, 0, 0])
             _feed_spi_frame(ba_fuj_fp08)
@@ -3034,7 +3047,7 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
             r2_e0 = [v for g, k, v in rf_props if g == 0x50 and k == 0xE0]
             r2_e1 = [v for g, k, v in rf_props if g == 0x50 and k == 0xE1]
             out.append((
-                fp_a == [0x78] and fp_e0 == [0x49] and fp_e1 == [0x25] and prearm_cnt[0] == 1
+                fp_a == [0x78] and fp_e0 == [0x49] and fp_e1 == [0x25] and prearm_cnt[0] == 0
                 and r2_e0 == [0x44] and r2_e1 == [0x2D],
                 "Fuji 卡口 sync=0x08 FP-HSS/机身代算防重补 + 0x2A 后帘同步实证: eff=0x%02X hdr=0x%02X rear=(0x%02X,0x%02X)"
                 % (fp_a[0] if fp_a else -1, fp_e0[0] if fp_e0 else -1,
@@ -3044,10 +3057,10 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
         else:  # olympus
             # Bug #1 (HSS 负 FEC 下溢 +3 EV 爆闪) + Bug #2 (HSS 8-bit uxtb 上溢黑片: raw=0xCA + hss_param=0x6D -> 0xFF 非 0x0C!)
             _setup_groups([(1, 0xC0), (0, 0x00), (1, 0xC0), (0, 0x00), (0, 0x00)])
-            uc.mem_write(nspec.prearm_flag_ram, b"\x00")
+            uc.mem_write(nspec.prearm_flag_ram, b"\x28")
             uc.mem_write(nspec.rx_hss_ram, b"\x00")
             rf_props.clear(); prearm_cnt[0] = 0
-            # pkt2_raw=0x85 (bit7=1 触发 HSS!), hss_param=0x6D (+44), rawA=0xCA (原厂 uxtb 回绕 0x0C!), rawC=0x05/fecC=+18(-3EV)
+            # pkt2_raw=0x85 (bit7=1 触发 HSS!), hss_param=0x6D (+44), rawA=0xCA (原版 uxtb 回绕 0x0C!), rawC=0x05/fecC=+18(-3EV)
             ba_om_ovf = _mk_ba([0x0A, 0x6D, 0x85, 0, 6, 0, 6, 6, 0, 0, 0x12, 0, 0, 0xCA, 0, 0x05, 0, 0])
             _feed_spi_frame(ba_om_ovf)
             ov_a = [v for g, k, v in rf_props if g == 0x0A and k == 0xE5]
@@ -3056,12 +3069,12 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
             ov_e1 = [v for g, k, v in rf_props if g == 0x50 and k == 0xE1]
             ok_om_ovf = (
                 ov_a == [0xFF] and ov_c == [0x80] and ov_e0 == [0x51] and ov_e1 == [0x25]
-                and uc.mem_read(nspec.rx_hss_ram, 1)[0] == 1 and uc.mem_read(nspec.prearm_flag_ram, 1)[0] == 0x28
-                and prearm_cnt[0] == 1
+                and uc.mem_read(nspec.rx_hss_ram, 1)[0] == 1 and uc.mem_read(nspec.prearm_flag_ram, 1)[0] == 0
+                and prearm_cnt[0] == 0
             )
             out.append((
                 ok_om_ovf,
-                "OM 原厂 HSS 8-bit uxtb 上溢黑片根除 + pkt2 bit7 HSS 实证: raw=0xCA/param=0x6D->0x%02X(零黑片) C=0x%02X hdr=0x%02X prearm=0x%02X"
+                "OM 原版 HSS 8-bit uxtb 上溢黑片根除 + pkt2 bit7 HSS 实证: raw=0xCA/param=0x6D->0x%02X(零黑片) C=0x%02X hdr=0x%02X prearm=0x%02X"
                 % (ov_a[0] if ov_a else -1, ov_c[0] if ov_c else -1, ov_e0[0] if ov_e0 else -1,
                    uc.mem_read(nspec.prearm_flag_ram, 1)[0]),
             ))
@@ -3072,11 +3085,11 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
             _feed_spi_frame(ba_om_und)
             un_a = [v for g, k, v in rf_props if g == 0x0A and k == 0xE5]
             out.append((
-                un_a == [0x54] and prearm_cnt[0] == 1,
-                "OM 原厂 HSS 负FEC下溢 +3EV 爆闪根除实证: hss_param=0x15/raw=0x05/fec=-3EV->0x%02X(严格降3EV零爆闪)"
+                un_a == [0x54] and prearm_cnt[0] == 0,
+                "OM 原版 HSS 负FEC下溢 +3EV 爆闪根除实证: hss_param=0x15/raw=0x05/fec=-3EV->0x%02X(严格降3EV零爆闪)"
                 % (un_a[0] if un_a else -1),
             ))
-            # 松下/OM sync=0x08 机身代算 FEC 防重补 + 0x2A 后帘同步实证
+            # Panasonic/OM sync=0x08 机身代算 FEC 防重补 + 0x2A 后帘同步实证
             _setup_groups([(1, 0xC0), (0, 0x00), (0, 0x00), (0, 0x00), (0, 0x00)])
             rf_props.clear(); prearm_cnt[0] = 0
             ba_om_08 = _mk_ba([0x08, 0x15, 0x20, 0, 6, 6, 6, 6, 0x12, 0, 0, 0, 0, 0x20, 0, 0, 0, 0])
@@ -3090,12 +3103,12 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
             r2_e1 = [v for g, k, v in rf_props if g == 0x50 and k == 0xE1]
             out.append((
                 o8_a == [0x96] and o8_e0 == [0x58] and r2_e0 == [0x54] and r2_e1 == [0x2D],
-                "松下/OM 卡口 sync=0x08 机身代算防重补 + 0x2A 后帘同步实证: eff=0x%02X hdr=0x%02X rear=(0x%02X,0x%02X)"
+                "Panasonic/OM 卡口 sync=0x08 机身代算防重补 + 0x2A 后帘同步实证: eff=0x%02X hdr=0x%02X rear=(0x%02X,0x%02X)"
                 % (o8_a[0] if o8_a else -1, o8_e0[0] if o8_e0 else -1,
                    r2_e0[0] if r2_e0 else -1, r2_e1[0] if r2_e1 else -1),
             ))
 
-        # ---- 7) 原厂预闪实证（Canon/Nikon: 0xB1 顺序+HSS bit7；Sony/Fuji/OM: 0xB2 0xE0..0xE5 + 原厂触发）----
+        # ---- 7) 原版预闪实证（Canon/Nikon: 0xB1 顺序+HSS bit7；Sony/Fuji/OM: 0xB2 0xE0..0xE5 + 原版触发）----
         _setup_groups([(1, 0xC0), (1, 0xC0), (0, 0xC0), (0, 0x00), (1, 0xC0)])   # A(0), B(1), E(4) -> mask=0x13
         uc.mem_write(TTL_PROTO_RAM, b"\x01")
         uc.mem_write(nspec.glob_flags_ram, b"\x80")   # Gr bit7=1 -> E0 bit1=1
@@ -3128,7 +3141,7 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
             )
             out.append((
                 b2_head_ok and b2_tail_ok,
-                "Proto 0x%02X 0xB2 预闪实证: 0xE0(0x%02X)/0xE1(0x23)/0xE5(0x13)=%s + 原厂0xB1/0xB9(0x%02X)/0xB4=3=%s"
+                "Proto 0x%02X 0xB2 预闪实证: 0xE0(0x%02X)/0xE1(0x23)/0xE5(0x13)=%s + 原版0xB1/0xB9(0x%02X)/0xB4=3=%s"
                 % (proto_hi, proto_hi | 0x02, b2_head_ok, pre_pwr, b2_tail_ok),
             ))
 
@@ -3148,11 +3161,11 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
         pre_stock_ok = (not any(0xE0 <= k <= 0xE5 for _g, k, _v in rf_props)) and any(k in (0xB1, 0xB4) for _g, k, _v in rf_props)
         out.append((
             (not has_native_cmd) and has_stock_b9 and pre_stock_ok,
-            "Godox 原版模式 (mode=0) 100%%向后兼容实证: 0xB6->原厂0xB9=%s 零0xE0..0xE5=%s | 0x%02X预闪走原厂=%s"
+            "Godox 原版模式 (mode=0) 100%%向后兼容实证: 0xB6->原版0xB9=%s 零0xE0..0xE5=%s | 0x%02X预闪走原版=%s"
             % (has_stock_b9, not has_native_cmd, nspec.preflash_cmd, pre_stock_ok),
         ))
 
-        # ---- 9) 线性 TCM（1/1..1/8192 在 0.1 EV step=1 与 0.3 EV step=0 + 真实 caller + 神牛回退）----
+        # ---- 9) 线性 TCM（1/1..1/8192 在 0.1 EV step=1 与 0.3 EV step=0 + 真实 caller + Godox回退）----
         uc.mem_write(TTL_PROTO_RAM, b"\x01")
         uc.mem_write(nspec.g_sys_cfg + 1, b"\x82")    # min_power = 1/8192 (0x82 = 130)
         uc.mem_write(nspec.g_sys_cfg + 2, b"\x01")    # X3Pro: 1 = 0.1 EV
@@ -3594,14 +3607,14 @@ def _verify_x3pro_ttl_ui(spec, nspec: X3ProNativeTtlSpec, patched: bytes,
             % (cn_r0, cn_r1, en_r0, en_r1, no_row2, a0_sent_ok, san_ff, san_keep1, key_intact),
         ))
 
-        # 4) KEY_PAGE=2 旋钮交互隔离（Encoder_Inc 保持原厂上限 1；Encoder_Click Row 0 -> tick#1 切回神牛=0 -> tick#2 热推 0xA0；s1_tick 兜底热推）
+        # 4) KEY_PAGE=2 旋钮交互隔离（Encoder_Inc 保持原版上限 1；Encoder_Click Row 0 -> tick#1 切回Godox=0 -> tick#2 热推 0xA0；s1_tick 兜底热推）
         p7_inc_fn = struct.unpack_from("<I", patched, ex.enc_inc_p7_slot - base)[0] & ~1
         p7_clk_fn = struct.unpack_from("<I", patched, ex.enc_clk_p7_slot - base)[0] & ~1
         uc.mem_write(xf.KEY_PAGE_FLAG_RAM, b"\x02")
         uc.mem_write(xf.KEY_UI_READY_RAM, b"\x01")
         uc.mem_write(TTL_PROTO_RAM, b"\x01")
         uc.mem_write(TTL_A0_PUSH_REQ_RAM, b"\x00")
-        # 4a) Encoder_Inc page=7 在 KEY_PAGE=2 下走原厂 (上限 1，不进入 Row 2)
+        # 4a) Encoder_Inc page=7 在 KEY_PAGE=2 下走原版 (上限 1，不进入 Row 2)
         ar_en, _ = xf._detect_anti_replay(spec, patched)
         enc_inc_iso = True
         if ar_en:
@@ -3609,7 +3622,7 @@ def _verify_x3pro_ttl_ui(spec, nspec: X3ProNativeTtlSpec, patched: bytes,
             uc.reg_write(UC_ARM_REG_CPSR, 0x01000000)
             uc.emu_start(p7_inc_fn | 1, ex.enc_inc_p7_orig & ~1, count=200)
             enc_inc_iso = ((uc.reg_read(UC_ARM_REG_PC) & ~1) == (ex.enc_inc_p7_orig & ~1))
-        # 4b) Encoder_Click page=7 idx=0 (神牛原版) -> KEY_DIST_ENC_REQ=1 -> tick#1 切回 TTL_PROTO=0 -> tick#2 异步 0xA0 (byte[8]=0)
+        # 4b) Encoder_Click page=7 idx=0 (Godox原版) -> KEY_DIST_ENC_REQ=1 -> tick#1 切回 TTL_PROTO=0 -> tick#2 异步 0xA0 (byte[8]=0)
         uc.mem_write(ex.enc_state_ram, bytes([0, 0]))
         uc.mem_write(xf.KEY_DIST_ENC_REQ_RAM, b"\x00")
         uc.reg_write(UC_ARM_REG_SP, stack_top)

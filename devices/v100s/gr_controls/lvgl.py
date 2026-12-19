@@ -1,4 +1,4 @@
-"""V100S LCD, touch and encoder emulation for the opt-in TX Gr controls.
+"""V100 LCD, touch and encoder emulation for the opt-in TX Gr controls.
 
 Run the firmware's own scatter loader, LVGL and TX task, with no USB or
 physical flash. Board I/O is replaced at the LCD, touch, delay and radio
@@ -6,6 +6,8 @@ boundaries. The input image is supplied by verify.py, never by a device.
 """
 
 import struct
+
+from targets import hw
 
 from PIL import Image
 from unicorn import (
@@ -28,8 +30,6 @@ from unicorn.arm_const import (
 BASE = 0x08008000
 S = 0x1000FD18
 STOP = 0x081FF000
-LIST = 0x20001604
-FOCUS = 0x20000A38
 
 
 class Board:
@@ -52,42 +52,42 @@ class Board:
         self.frames = []
         self.rf = []
         u.hook_add(UC_HOOK_MEM_INVALID, self.bad)
-        for a in [0x802517C, 0x80509A0, 0x801FAD8, 0x8025114]:
+        for a in [hw.lcd, hw.sample, hw.fifo, hw.delay]:
             u.hook_add(UC_HOOK_CODE, self.stub, begin=a, end=a)
         self.call(0x80081AC, end=0x800827E)
         if not start_ui:
             return
         # Start the native display, input devices, and demo TX Gr screen.
-        for x in [0x080386F4, 0x0803ECE8, 0x0803ED48]:
+        for x in [hw.lv_init, hw.driver_init, hw.input_init]:
             self.call(x)
         for p, n in {
             0x20000042: 0,
             0x20000050: 1,
-            0x2000038C: role,
-            0x2000038D: 10,
-            0x2000059B: 0,
-            0x200003E8: 1,
+            hw.role: role,
+            hw.channel: 10,
+            hw.blocked: 0,
+            hw.configured: 1,
             0x20000035: 0,
             0x20000036: 0,
             0x20000049: 0,
-            0x2000134A: language,
+            hw.language: language,
             0x2000005A: 1,
         }.items():
             self.wr(p, n)
-        self.wr(0x20000513, bytes([mode]) + b"\1" * 6)
-        self.wr(0x20000520, bytes([30, 40, 50, 60, 70, 80]))
-        self.wr(0x20000556, b"\1" * 5)
-        self.call(0x08045ABC)
-        self.screen = self.call(0x08031754, 0)
-        self.top = self.call(0x0803172E, 0)
-        self.system = self.call(0x0803171C, 0)
+        self.wr(hw.local_mode, bytes([mode]) + b"\1" * 6)
+        self.wr(hw.power_first, bytes([30, 40, 50, 60, 70, 80][1 - hw.first_row:]))
+        self.wr(hw.flag_first, b"\1" * 5)
+        self.call(hw.scene_init)
+        self.screen = self.call(hw.get_screen, 0)
+        self.top = self.call(hw.get_top, 0)
+        self.system = self.call(hw.get_system, 0)
         self.layout()
-        self.disp = self.call(0x080316C4)
-        self.timer = self.rd(self.rd(self.rd(0x20000A2C)) + 0x14)
-        self.long = self.rd(self.rd(self.rd(0x20000A2C)) + 0x1C, 2)
+        self.disp = self.call(hw.display)
+        self.timer = self.rd(self.rd(self.rd(hw.touch)) + 0x14)
+        self.long = self.rd(self.rd(self.rd(hw.touch)) + 0x1C, 2)
         self.refresh = self.rd(self.disp + 4)
         self.redraw = self.rd(self.refresh + 8) & ~1
-        self.anim = list(self.search(0x802347D))
+        self.anim = list(self.search(hw.anim | 1))
         assert len(self.anim) == 1
         self.poll()
 
@@ -116,15 +116,15 @@ class Board:
 
     def stub(self, u, addr, n, data):
         # LCD flush, touch sample, CC2500 FIFO and board delay.
-        if addr == 0x802517C:
+        if addr == hw.lcd:
             rect = struct.unpack("<hhhh", u.mem_read(u.reg_read(UC_ARM_REG_R1), 8))
             self.frames.append((rect, u.reg_read(UC_ARM_REG_R2)))
             ptr = self.rd(u.reg_read(UC_ARM_REG_R0) + 12)
             self.wr(ptr + 16, 0, 2)
-        elif addr == 0x80509A0:
+        elif addr == hw.sample:
             self.wr(u.reg_read(UC_ARM_REG_R1), self.sample)
-        elif addr == 0x801FAD8:
-            self.rf.append(bytes(u.mem_read(0x200003BB, 4)).hex())
+        elif addr == hw.fifo:
+            self.rf.append(bytes(u.mem_read(hw.buffer, 4)).hex())
         u.reg_write(UC_ARM_REG_PC, u.reg_read(UC_ARM_REG_LR))
 
     def call(self, a, *args, end=STOP, count=30000000):
@@ -143,21 +143,21 @@ class Board:
 
     def layout(self):
         for s in (self.screen, self.top, self.system):
-            self.call(0x803EA24, s)
+            self.call(hw.layout, s)
 
     def rect(self, o):
         return struct.unpack("<4h", self.u.mem_read(o + 20, 8))
 
     def child(self, o, i):
-        return self.call(0x803B574, o, i)
+        return self.call(hw.child, o, i)
 
     def children(self, o):
-        return [self.child(o, i) for i in range(self.call(0x803B59A, o))]
+        return [self.child(o, i) for i in range(self.call(hw.count, o))]
 
     def render(self, name=None):
         self.frames.clear()
         self.layout()
-        self.call(0x803CD10, self.screen)
+        self.call(hw.invalidate, self.screen)
         self.call(self.redraw, self.refresh)
         rect, p = self.frames[-1]
         assert rect == (0, 0, 479, 359), rect
@@ -173,7 +173,7 @@ class Board:
         return frame
 
     def poll(self):
-        self.call(0x804272C)
+        self.call(hw.poll)
         self.layout()
 
     def settle(self, cycles=10, dt=100):
@@ -181,16 +181,16 @@ class Board:
         self.sample = struct.pack("<hh10xBB", 240, 175, 0, 0)
         self.wr(0x40020010, 0x2000, 4)
         for _ in range(cycles):
-            self.call(0x8041DC8, dt)
-            self.call(0x8041E40)
-            self.screen = self.call(0x8031754, 0)
+            self.call(hw.tick, dt)
+            self.call(hw.timer)
+            self.screen = self.call(hw.get_screen, 0)
             self.poll()
 
     def input(self, x, y, down, dt=25, poll=True):
         self.sample = struct.pack("<hh10xBB", x, y, down, 0)
-        self.call(0x8041DC8, dt)
-        self.call(0x8037FA4, self.timer)
-        self.call(0x802347C, self.anim[0] - 8)
+        self.call(hw.tick, dt)
+        self.call(hw.task, self.timer)
+        self.call(hw.anim, self.anim[0] - 8)
         if poll:
             self.poll()
 
@@ -201,14 +201,14 @@ class Board:
         self.input(x, y, 0, 40, poll=poll)
 
     def scroll(self, y):
-        self.call(0x803E1B8, self.rd(LIST), y, 0)
+        self.call(hw.scroll, self.rd(hw.list_view), y, 0)
         self.layout()
 
     def wheel(self, delta=0, down=False):
         self.wr(0x20000028, delta & 0xFFFFFFFF, 4)
         self.wr(0x40020010, 0 if down else 0x2000, 4)
-        self.call(0x08041DC8, 30)
-        self.call(0x8037FA4, self.rd(self.rd(self.rd(0x20000A30)) + 0x14))
+        self.call(hw.tick, 30)
+        self.call(hw.task, self.rd(self.rd(self.rd(hw.encoding)) + 0x14))
         self.poll()
 
     def drag(self, x, y, x2, y2, n=8, dt=27):
@@ -220,8 +220,8 @@ class Board:
     def sync(self, cycles=1):
         self.rf.clear()
         for j in range(cycles):
-            self.call(0x08041DC8, 25)
-            self.call(0x80180D4)
+            self.call(hw.tick, 25)
+            self.call(hw.sync)
         return list(self.rf)
 
     def bottom(self):
@@ -235,7 +235,7 @@ class Board:
         assert self.rd(S + 7, 1) == 1
 
     def row(self, i):
-        return self.child(self.rd(LIST), i + 1)
+        return self.child(self.rd(hw.list_view), i + hw.first_row)
 
     def open(self, i):
         row = self.row(i)

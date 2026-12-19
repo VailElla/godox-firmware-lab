@@ -22,6 +22,7 @@
 | `container.py` / `dfuse.py` / `fri.py` | G3 V2.0 容器、ST DfuSe `.dfu` 与 G1 `.fri` 容器编解码 |
 | `selftest.py` | 全注册表或指定机型的多选项变体严格回归自检 |
 | [`verify_x3pro_scan.py`](verify_x3pro_scan.py) | X3 Pro 五个版本的[频道扫描回归与复现方法](../docs/X3Pro频道扫描.md) |
+| [群拍、高速同步与 Direct EV TTL](../docs/SHOOT.md) | 98 个发射端的菜单入口、X5 同步、低功率边界和离线验证命令 |
 
 ---
 
@@ -44,8 +45,13 @@ python keypatch/keypatch.py patch --device x3c --key 0xD798 --verify
 python keypatch/keypatch.py patch --device ad200 --key 0xD798 --verify
 
 # 5. 开启可选高级参数示例
-#    - iT30Pro S 主控 Gr 九宫格、四槽预设和单组遥控（默认关闭，配合 1/1024 选项可遥控至 1/8192）
-python keypatch/keypatch.py patch --device it30pros --key 0xD798 --opt tx_gr_scroll=true --verify
+#    - 三个系列的单组操作均默认关闭。将 --device 换成对应卡口的设备 ID。
+#    - X3 Pro 单组同屏调节（x3pros / x3pro / x3pron / x3prof / x3proo，C 版为 x3pro）
+python keypatch/keypatch.py patch --device x3pro --key 0xD798 --opt group_controls=true --verify
+#    - V100 主控 Gr 选组与单组调节（v100s / v100c / v100n / v100f / v100o）
+python keypatch/keypatch.py patch --device v100n --key 0xD798 --opt tx_gr_scroll=true --verify
+#    - iT30Pro 主控 Gr 九宫格、四槽预设和单组遥控（it30pros / it30proc / it30pron / it30prof / it30proo / it30prol）
+python keypatch/keypatch.py patch --device it30prol --key 0xD798 --opt tx_gr_scroll=true --verify
 #    - 独立 128-bit AR 安全密钥（推荐开启抗重放时全套设备共用，彻底杜绝 16-bit 密钥离线穷举）
 python keypatch/keypatch.py patch --device x3c --key 0xD798 --ar-secret "你的独立口令或32位HEX" --verify
 #    - 从 txt 文件派生 AR 密钥（SHA-256 文件原始字节前 128 位；也可把短口令写进 txt 后自动填入）

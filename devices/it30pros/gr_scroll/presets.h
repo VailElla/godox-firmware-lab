@@ -1,4 +1,4 @@
-/* iT30Pro S V1.07 only. The native settings scan uses the final 25 x 80
+/* iT30Pro. The native settings scan uses the final 25 x 80
  * bytes at 0x0800b800 in erase sector 2. Nothing below is an erase-on-save
  * path. Never write the application, native settings, or the board word at
  * 0x08008000. A foreign or damaged journal fails closed. */
@@ -71,27 +71,27 @@ static int append_scene(unsigned n, const Scene *value) {
     unsigned irq = lock();
     const Scene *dest = journal + n;
     int ok = 0;
-    if (irq || B(0x2000181c) || (FLASH_STATUS & 0x10000u) || !(FLASH_CONTROL & 0x80000000u) ||
+    if (irq || B(K_FLASH_BUSY) || (FLASH_STATUS & 0x10000u) || !(FLASH_CONTROL & 0x80000000u) ||
         !erased(dest))
         goto out;
-    /* Use the same unlock / word-program / lock calls as 0x0801da44.
+    /* Use the same unlock / word-program / lock calls as the native writer.
      * value always lives on the stack. Verify all data before committing. */
-    ok = !CALL(0x08011cb4, unsigned, void)();
+    ok = !CALL(K_FLASH_UNLOCK, unsigned, void)();
     for (unsigned j = 0; ok && j < NWORDS; ++j) {
         if (j == NWORDS - 1) {
             /* The erased check can populate the data cache. Invalidate it
              * before comparing the full payload, then commit one last word. */
-            CALL(0x080104f0, void, void)();
+            CALL(K_INVALIDATE_CACHE, void, void)();
             for (unsigned k = 0; k < j; ++k)
                 if (*(volatile u32 *)&dest->words[k] != value->words[k]) ok = 0;
             if (!ok) break;
         }
         u32 address = (u32)&dest->words[j];
         FLASH_STATUS = 0xf3;
-        ok = !CALL(0x08011bf0, unsigned, unsigned, u32, u32, u32)(2, address, value->words[j], 0);
+        ok = !CALL(K_FLASH_PROGRAM, unsigned, unsigned, u32, u32, u32)(2, address, value->words[j], 0);
     }
-    CALL(0x08011bdc, void, void)();
-    CALL(0x080104f0, void, void)();
+    CALL(K_FLASH_LOCK, void, void)();
+    CALL(K_INVALIDATE_CACHE, void, void)();
     ok = ok && (FLASH_CONTROL & 0x80000000u) && equal_scene(value, dest);
 out:
     unlock(irq);
@@ -112,12 +112,12 @@ void gr_rollover(void) {
             ++count;
         }
     }
-    CALL(0x080104b8, void, void)();
-    B(0x200003cd) = 0;
-    CALL(0x0801da44, void, unsigned)(0);
+    CALL(K_ERASE, void, void)();
+    B(K_RECORD_INDEX) = 0;
+    CALL(K_EEP_WRITE, void, unsigned)(0);
     if (!count || B(LOG_END) != 0x5a) return;
     for (unsigned i = 0; i < 80; ++i)
-        if (B(LOG_END + i) != B(0x20000bb4u + i)) return;
+        if (B(LOG_END + i) != B(K_READ_RECORD + i)) return;
     if (!read_index(&book) || book.next) return;
     for (unsigned s = 0; s < count; ++s)
         if (!append_scene(s, keep + s)) break;
@@ -127,7 +127,7 @@ void gr_rollover(void) {
  * Keep old rows byte-for-byte when no flash CCT is known. The top nibble
  * is always nonzero for 18..100, so a previous reader declines this
  * scene instead of treating flash temperature as continuous light.
- * EV compensation (-18..18) fits in six signed bits. Percent fits in 7.
+ * EV compensation (up to ±24) fits in six signed bits. Percent fits in 7.
  * A separate tag protects ordinary rows with a damaged high nibble. */
 static unsigned flash_code(const struct saved_row *v) {
     if (v->flags < 16) return 0;
@@ -158,11 +158,11 @@ static int scene_valid(const Scene *r) {
             if (v->flags || v->power || v->fec || v->pct || v->cct || v->mm) return 0;
             continue;
         }
-        if (mode > OFF || v->power > limit() || f < -18 || f > 18 ||
+        if (mode > OFF || v->power > limit() || f < -FEC_LIMIT || f > FEC_LIMIT ||
             v->mm == 255 || (pct && (pct < 10 || pct > 100)) ||
             (v->cct && (v->cct < 18 || v->cct > 100)) || (lamp == FIXED && !pct))
             return 0;
-        if (mode == TTL && (!ttl_group(i) || ++ttl > 3)) return 0;
+        if (mode == TTL && (!ttl_group(i) || ++ttl > SLOTS)) return 0;
         if (mode == MANUAL && !v->power && r->boost != !!B(0x2001ff40)) return 0;
     }
     return r->reserved[0] == marker && r->reserved[1] == 0;
@@ -221,7 +221,7 @@ static int recall_scene(unsigned s) {
     const Scene *r = book.slot[s];
     if (!r || !scene_valid(r)) return 0;
     unsigned irq = lock();
-    if (S->busy || !TX || IS_MULTI || (B(0x20000079) & 0x80) || B(0x200005d0)) {
+    if (S->busy || !TX || IS_MULTI || (B(0x20000079) & 0x80) || B(K_SHOT)) {
         unlock(irq);
         return 0;
     }
@@ -268,7 +268,7 @@ static int recall_scene(unsigned s) {
     load_slots();
     S->pending = 1;
     bind_view();
-    B(0x200003cf) = 1;
+    B(K_DIRTY) = 1;
     unlock(irq);
     return 1;
 }

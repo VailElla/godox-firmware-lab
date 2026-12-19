@@ -10,8 +10,8 @@
 * 密钥模式（KEY_ON_FLAG != 0，或（当前 ID == 99 且 ID-OFF 标志 == 0））：
     写 CC2500 SYNC1/SYNC0 = KEY             -> 发一次原始帧（密钥灯收到）
     现算并写 SYNC = floor(50024/(当前ID+1))  -> 再发一次原始帧（同 CH/同 ID 普通灯收到）
-  发完同步字停留在该普通同步字（= 原厂同 ID 状态），收包/后续帧不受影响。
-* 否则：原厂行为，只发一次（同步字由原厂 0x08014864 在初始化/改 ID 时设置，本补丁不动它）。
+  发完同步字停留在该普通同步字（= 原版同 ID 状态），收包/后续帧不受影响。
+* 否则：原版行为，只发一次（同步字由原版 0x08014864 在初始化/改 ID 时设置，本补丁不动它）。
 
 实现（原位字节补丁，文件长度不变）
 --------------------------------
@@ -24,8 +24,8 @@
    0x080F0000 起。
 3. 注入代码通过"蹦床"调用原函数体（原函数前 4 字节是 push 参数 + 载入 GPIO
    基址的 PC 相对 LDR，蹦床用等价指令重建后再 B.W 跳到原函数 +4），因此
-   原厂组帧/发送逻辑 100% 保留，只是包了一层"改同步字 + 调用两次"。
-4. 第二帧的普通同步字用 Cortex-M4 硬件 UDIV 现算，不调用原厂 0x08014864
+   原版组帧/发送逻辑 100% 保留，只是包了一层"改同步字 + 调用两次"。
+4. 第二帧的普通同步字用 Cortex-M4 硬件 UDIV 现算，不调用原版 0x08014864
    （后者带 SCAL + 1ms 延时，会拖慢双发）。
 
 代码洞复核（详见 keypatch/dev/x3c/NOTES.md）
@@ -54,7 +54,7 @@ import ext_8192  # noqa: E402
 import x3c_canon_ttl  # noqa: E402
 from families import x3_family  # noqa: E402
 
-RAM_DIST = x3_family.RAM_DIST          # 0x20000056: 原厂引闪距离(0=1-100m->KEY OFF, 1=0-30m->KEY ON)
+RAM_DIST = x3_family.RAM_DIST          # 0x20000056: 原版引闪距离(0=1-100m->KEY OFF, 1=0-30m->KEY ON)
 LEGACY_KEY_ON_FLAG_RAM = x3_family.LEGACY_KEY_ON_FLAG_RAM  # 0x20001080
 KEY_ON_VAL = x3_family.KEY_ON_VAL      # 1
 KEY_OFF_VAL = x3_family.KEY_OFF_VAL    # 0
@@ -264,7 +264,7 @@ DEVICE["notes"] = (
 DEVICE["usage"] = {
     **dict(DEVICE.get("usage") or {}),
     "canon_ttl": (
-        "设置 -> TTL协议 / TTL Proto（Page 17）：点击切换「标准原版协议（RF: 0xB9 Stock，兼容未改机原厂灯）」或"
+        "设置 -> TTL协议 / TTL Proto（Page 17）：点击切换「标准原版协议（RF: 0xB9 Stock，兼容未改机原版灯）」或"
         "「精准线性协议（RF: 0xE0-E5 Direct，通用 APEX-8 线性 32-bit 饱和运算 + 精确线性 TCM）」，自动保存并热推热靴 MCU 即时生效"
     ),
 }
@@ -293,12 +293,12 @@ SEND_PROP_RESUME = 0x08011850
 INJ_BASE = 0x080EE000
 INJ_SIZE = 0x400                   # 预留 1 KiB（实际注入约 0xDA 字节）
 INJ_END = INJ_BASE + INJ_SIZE
-INJ_ORIG = b"\xff" * INJ_SIZE      # 原厂该区域为擦除态 0xFF
+INJ_ORIG = b"\xff" * INJ_SIZE      # 原版该区域为擦除态 0xFF
 
 # ---- RAM 变量（已由静态复核 + 反编译确认） -----------------------------------
 ID_RAM = 0x20000055                # 当前 ID 字节（main 主循环常量槽 0x08034330 传入）
 ID_OFF_FLAG_RAM = 0x20000143       # ID-OFF/特殊状态标志（同步字配置路由分支）
-# 机内密钥开关：默认指向独立持久化影子字节 0x20000E0D (save_shadow+0x89)，彻底不占用原厂 RAM_DIST(引闪距离)；
+# 机内密钥开关：默认指向独立持久化影子字节 0x20000E0D (save_shadow+0x89)，彻底不占用原版 RAM_DIST(引闪距离)；
 # touch_ui=False 时回退到 LEGACY_KEY_ON_FLAG_RAM (0x20001080)。
 KEY_ON_FLAG_RAM = UI_SPEC.persisted_key_ram
 TX_GATE_RAM = 0x20000146           # 组帧函数发送门控（非 0 则不发送）
@@ -341,7 +341,7 @@ def _original_image() -> bytes:
     return common.read_file(os.path.join(root, DEVICE["image"]))
 
 ID_KEY_MODE = 99                   # 兼容旧方案的密钥模式 ID（v3 仍保留该触发条件）
-SYNC_NUMERATOR = common.ID_NUMERATOR   # 50024 = 0xC368（原厂同步字公式分子）
+SYNC_NUMERATOR = common.ID_NUMERATOR   # 50024 = 0xC368（原版同步字公式分子）
 ID99_SYNC = SYNC_NUMERATOR // (ID_KEY_MODE + 1)   # 50024/100 = 500 = 0x01F4（仅供文档/测试）
 ID99_HI = (ID99_SYNC >> 8) & 0xFF
 ID99_LO = ID99_SYNC & 0xFF
@@ -358,13 +358,13 @@ LOW_SEND_PROP = 0x0801708C         # 低层：发送 4 字节 FIFO 帧
 #   bit0 = GPIOA bit9 (mask 0x200, PA9)
 #   bit1 = GPIOA bit8 (mask 0x100, PA8)
 #   bit2 = GPIOB bit15(mask 0x8000, PB15)
-# 原厂行为见 NOTES §10/§11。物理丝印（M/C / ⚡ / 拨轮）无法静态确证 →
+# 原版行为见 NOTES §10/§11。物理丝印（M/C / ⚡ / 拨轮）无法静态确证 →
 # 先用"探针版"（长按三个键分别闪 1/2/3 次）让用户确认键位。
 KEYSCAN_FN = 0x0800CC30
 KEYSCAN_RESUME = 0x0800CC34
 KEYSCAN_ENTRY_BEFORE = bytes.fromhex("2de9f05f")   # push.w {r4,r5,r6,r7,r8,sb,sl,fp,ip,lr}
-KEYSCAN_LONG1_CMP = 0x0800CD14     # cmp r0,#0x28（bit1 原厂长按阈值）
-KEYSCAN_LONG2_CMP = 0x0800CD76     # cmp r0,#0x1E（bit2 原厂长按阈值）
+KEYSCAN_LONG1_CMP = 0x0800CD14     # cmp r0,#0x28（bit1 原版长按阈值）
+KEYSCAN_LONG2_CMP = 0x0800CD76     # cmp r0,#0x1E（bit2 原版长按阈值）
 KEYSCAN_CMP_BEFORE = bytes.fromhex("2828")
 KEYSCAN_CMP2_BEFORE = bytes.fromhex("1e28")
 KEYSCAN_CMP_DISABLED = bytes.fromhex("ff28")
@@ -387,28 +387,28 @@ BTN_KEYBTN2_TICKS = 30
 # 若探针显示拨轮/⚡ 分别是别的键，只改下面两组常量后重建（不用改其它代码）。
 BTN_WHEEL_PORT, BTN_WHEEL_MASK = BTN0_PORT, BTN0_MASK
 BTN_TRIG_PORT, BTN_TRIG_MASK = BTN2_PORT, BTN2_MASK
-BTN_DISABLE_ORIGINAL_LONG = True   # 手势占用的 bit1/bit2 原厂长按动作禁用
+BTN_DISABLE_ORIGINAL_LONG = True   # 手势占用的 bit1/bit2 原版长按动作禁用
 
 # 按键手势私有 RAM（KEY_ON=0x20001080；0x20001084..8F 已被 ui-x3c 占用）
 BTN_RAM0_CNT, BTN_RAM0_FIRED = 0x20001090, 0x20001091
 BTN_RAM1_CNT, BTN_RAM1_FIRED = 0x20001092, 0x20001093
 BTN_RAM2_CNT, BTN_RAM2_FIRED = 0x20001094, 0x20001095
 STATE_RAM = 0x20000030             # 按键状态结构基址（r7）
-STATE_INHIBIT_RAM = 0x20000035     # state[5]：原厂"按键锁"计数（本补丁不再据此跳过手势）
+STATE_INHIBIT_RAM = 0x20000035     # state[5]：原版"按键锁"计数（本补丁不再据此跳过手势）
 CHANNEL_RAM = 0x20000054           # 当前信道（1-based）
 GROUP_TABLE_RAM = 0x20000B68       # 16 组设置表，每项 6 字节
 READ_KEY = 0x08022EB4              # gpio_read_key(port, mask)：返回 0=按下
 SET_CHANNEL = 0x08014814           # 设置信道 ch（0-based）
-SET_SYNC = 0x08014864              # 按 ID 设置同步字（原厂，用于广播后恢复）
+SET_SYNC = 0x08014864              # 按 ID 设置同步字（原版，用于广播后恢复）
 BTN_PROP_GROUP = 0x50
 BTN_PROP_POWER = 0xD1
 BTN_PROP_LAMP = 0xB1
 BTN_TEST_CMD = 0x09
 
-# ---- 原厂关机链路（证据见 NOTES §12）---------------------------------------
-SHUTDOWN_WRAPPER = 0x08035FD0   # 原厂长按关机上层流程（内部调 0x08010C00）
+# ---- 原版关机链路（证据见 NOTES §12）---------------------------------------
+SHUTDOWN_WRAPPER = 0x08035FD0   # 原版长按关机上层流程（内部调 0x08010C00）
 SHUTDOWN_BODY = 0x08010C00      # 关机本体：停显示/RF -> 关屏 -> 等待 -> 断电序列
-TEARDOWN_DISPLAY = 0x08013CDC   # 原厂长按分支关机前的显示收尾
+TEARDOWN_DISPLAY = 0x08013CDC   # 原版长按分支关机前的显示收尾
 BTN_KEYBTN4_TICKS1 = 30         # 1.5s：切密钥
 BTN_KEYBTN4_TICKS2 = 400        # 20s：关机（按 30 tick≈1.5s 换算）
 BTN_RAM_WHEEL_CNT16 = 0x20001096   # u16 长按计数
@@ -424,7 +424,7 @@ BTN_RAM5_STREAK = 0x20001098    # u8 连续按下次数（去抖）
 TICK_RAM = 0x20000310          # u32 1ms tick（读 0x080334D8 / 加 0x080334EC；0x2000030C 锁字节）
 BTN7_CLICK_MS = 300            # 短按上限
 BTN7_DOUBLE_MS = 400           # 双击间隔上限
-IWDG_FEED = 0x0803BA4C         # 原厂喂狗函数（写 IWDG_KR=0xAAAA；main/按键扫描都会调）
+IWDG_FEED = 0x0803BA4C         # 原版喂狗函数（写 IWDG_KR=0xAAAA；main/按键扫描都会调）
 BTN7_BUDGET = 8                # 每次主循环最多发 8 帧（分块，降低射频负载）
 BTN7_CHUNK_MS = 100            # 两批之间的最小间隔（ms），降低平均发射占空比（全 ID 广播约 40 秒）
 BTN7_LAST_TICK = 0x200010B0    # u32 上一批时间戳
@@ -525,7 +525,7 @@ class _Asm:
 
     def udiv(self, rd: int, rn: int, rm: int) -> None:
         # UDIV (T1): hw1 = 0xFBB0 | Rn, hw2 = 0xF0F0 | (Rd<<8) | Rm
-        # 与原厂 0x0801486C 的 `udiv r4,r1,r0` = b1 fb f0 f4 编码一致。
+        # 与原版 0x0801486C 的 `udiv r4,r1,r0` = b1 fb f0 f4 编码一致。
         self.emit(struct.pack("<HH", 0xFBB0 | (rn & 0xF),
                               0xF0F0 | ((rd & 0xF) << 8) | (rm & 0xF)))
 
@@ -746,7 +746,7 @@ def _emit_dispatch(a: _Asm, single_label: str, keymode_label: str,
     """密钥模式判定（v3）：
 
         if (KEY_ON_FLAG != 0) or (当前ID == 99 and ID-OFF标志 == 0) -> keymode
-        否则 -> single_label（原厂单发）
+        否则 -> single_label（原版单发）
     """
     ram = KEY_ON_FLAG_RAM if flag_ram is None else flag_ram
     a.movw(3, ram & 0xFFFF)
@@ -838,7 +838,7 @@ def _patched_regions(key: int, flag_ram: int | None = None,
                      led_mgr: bool = True,
                      anti_replay: bool = False,
                      ar_send_addr: int = 0) -> list[tuple[int, bytes, bytes, str]]:
-    """返回 [(addr, before, after, desc)]；before 取自已确认的原厂常量。"""
+    """返回 [(addr, before, after, desc)]；before 取自已确认的原版常量。"""
     return x3_family._core_patched_regions(
         UI_SPEC, key, flag_ram=flag_ram, led_mgr=led_mgr,
         anti_replay=anti_replay, ar_send_addr=ar_send_addr)
@@ -861,7 +861,7 @@ def apply_legacy_ui(data: bytes, key: int) -> tuple[bytes, list[dict]]:
 
     inj_code, _layout = build_injection(key, flag_ram=LEGACY_KEY_ON_FLAG_RAM)
 
-    # 版本/完整性校验：两个入口必须与原厂一致；注入区必须是擦除态 0xFF
+    # 版本/完整性校验：两个入口必须与原版一致；注入区必须是擦除态 0xFF
     got = bytes(data[_off(SEND_SHORT):_off(SEND_SHORT) + 4])
     if got != SEND_SHORT_ENTRY:
         raise ValueError("0x%08X 原始字节不匹配：期望 %s 实际 %s（固件版本不符）"
@@ -921,7 +921,7 @@ def apply_legacy_ui(data: bytes, key: int) -> tuple[bytes, list[dict]]:
 # 离线验证
 # ===========================================================================
 def _unpatch(patched: bytes) -> bytes:
-    """把补丁还原成原厂字节（原厂 harness 自证用）。含核心补丁 + UI 补丁。"""
+    """把补丁还原成原版字节（原版 harness 自证用）。含核心补丁 + UI 补丁。"""
     buf = bytearray(patched)
     buf[_off(SEND_SHORT):_off(SEND_SHORT) + 4] = SEND_SHORT_ENTRY
     buf[_off(SEND_PROP):_off(SEND_PROP) + 4] = SEND_PROP_ENTRY
@@ -929,7 +929,7 @@ def _unpatch(patched: bytes) -> bytes:
         buf[_off(UI_SPEC.hotshoe_prearm):_off(UI_SPEC.hotshoe_prearm) + 4] = UI_SPEC.hotshoe_prearm_orig
         buf[_off(UI_SPEC.hotshoe_prearm_chk):_off(UI_SPEC.hotshoe_prearm_chk) + 4] = UI_SPEC.hotshoe_prearm_chk_orig
     buf[_off(INJ_BASE):_off(INJ_END)] = INJ_ORIG
-    # 还原 UI 补丁区域：用原厂镜像与 ui_patch 的差异集逐字节恢复
+    # 还原 UI 补丁区域：用原版镜像与 ui_patch 的差异集逐字节恢复
     try:
         ui = _load_ui_patch()
         if ui is not None:
@@ -1040,14 +1040,14 @@ def _check_short(patched: bytes, key: int, ident: int, id_off: int,
                  led_mgr: bool = True) -> tuple[bool, str]:
     image = patched if patched_mode else _unpatch(patched)
     res = _uc_run(image, SEND_SHORT, (cmd,), ident, id_off, key_on, flag_ram=flag_ram)
-    label = "补丁版" if patched_mode else "原厂(自证)"
+    label = "补丁版" if patched_mode else "原版(自证)"
     if res["error"]:
         return False, "send_short ID=%d %s 执行失败: %s" % (ident, label, res["error"])
     calls = res["calls"]
     seq = _fmt_calls(calls)
     if not patched_mode:
         ok = calls == [("send_short", None, None)]
-        return ok, ("send_short ID=%-2d KEY_ON=%d %s: 单发(原厂) | %s"
+        return ok, ("send_short ID=%-2d KEY_ON=%d %s: 单发(原版) | %s"
                     % (ident, key_on, label, seq))
     keymode = bool(key_on) or (ident == ID_KEY_MODE and id_off == 0)
     wl = (0x09, 0x19, 0x1A, 0x21, 0x29, 0x88, 0x89) if led_mgr else (0x09, 0x19, 0x1A, 0x21, 0x29)
@@ -1067,7 +1067,7 @@ def _check_short(patched: bytes, key: int, ident: int, id_off: int,
     if keymode:
         ok = calls == [("send_short", None, None)]
         return ok, ("send_short(cmd=0x%02X) ID=%-2d KEY_ON=%d %s(密钥模式/白名单外): "
-                    "保持原厂单发（不写 SYNC） | %s"
+                    "保持原版单发（不写 SYNC） | %s"
                     % (cmd, ident, key_on, label, seq))
     ok = calls == [("send_short", None, None)]
     return ok, ("send_short ID=%-2d KEY_ON=%d %s(普通模式, id_off=%d): 单发 | %s"
@@ -1079,14 +1079,14 @@ def _check_prop(patched: bytes, key: int, ident: int, id_off: int,
                 flag_ram: int | None = None) -> tuple[bool, str]:
     image = patched if patched_mode else _unpatch(patched)
     res = _uc_run(image, SEND_PROP, (0x50, 0x09, 0x00), ident, id_off, key_on, flag_ram=flag_ram)
-    label = "补丁版" if patched_mode else "原厂(自证)"
+    label = "补丁版" if patched_mode else "原版(自证)"
     if res["error"]:
         return False, "send_property ID=%d %s 执行失败: %s" % (ident, label, res["error"])
     calls = res["calls"]
     seq = _fmt_calls(calls)
     if not patched_mode:
         ok = calls == [("send_prop", None, None)]
-        return ok, ("send_property ID=%-2d KEY_ON=%d %s: 单发(原厂) | %s"
+        return ok, ("send_property ID=%-2d KEY_ON=%d %s: 单发(原版) | %s"
                     % (ident, key_on, label, seq))
     keymode = bool(key_on) or (ident == ID_KEY_MODE and id_off == 0)
     if keymode:
@@ -1138,7 +1138,7 @@ def verify_legacy_ui(patched: bytes, key: int) -> list[tuple[bool, str]]:
             results.append((got == after, "入口 0x%08X = %s（%s）"
                             % (addr, got.hex(" "), desc)))
 
-    # 3) 与原厂差异必须只落在补丁区（核心 + UI）
+    # 3) 与原版差异必须只落在补丁区（核心 + UI）
     orig = _unpatch(patched)
     diffs = [i for i in range(len(patched)) if patched[i] != orig[i]]
     expected = _expected_diff_offsets(key, flag_ram=LEGACY_KEY_ON_FLAG_RAM)
@@ -1153,7 +1153,7 @@ def verify_legacy_ui(patched: bytes, key: int) -> list[tuple[bool, str]]:
     except Exception:  # noqa: BLE001
         ui_expected = set()
     results.append((set(diffs) == (expected | ui_expected),
-                    "与原厂差异 %d 字节（核心 %d + UI %d），offset=%s（应恰为并集，前 12 个）"
+                    "与原版差异 %d 字节（核心 %d + UI %d），offset=%s（应恰为并集，前 12 个）"
                     % (len(diffs), len(expected), len(ui_expected),
                        [("0x%05X" % d) for d in diffs[:12]])))
 
@@ -1210,7 +1210,7 @@ def verify_legacy_ui(patched: bytes, key: int) -> list[tuple[bool, str]]:
         ok, msg = _check_prop(patched, key, ident, 0, key_on, True,
                               flag_ram=LEGACY_KEY_ON_FLAG_RAM)
         results.append((ok, msg))
-    # 原厂镜像自证：同一 harness 应看到"只发一次、不写 SYNC"
+    # 原版镜像自证：同一 harness 应看到"只发一次、不写 SYNC"
     for ident, key_on in ((99, 0), (5, 0)):
         ok, msg = _check_short(patched, key, ident, 0, key_on, False,
                                flag_ram=LEGACY_KEY_ON_FLAG_RAM)
@@ -1219,7 +1219,7 @@ def verify_legacy_ui(patched: bytes, key: int) -> list[tuple[bool, str]]:
                           flag_ram=LEGACY_KEY_ON_FLAG_RAM)
     results.append((ok, msg))
 
-    # 5) UI 补丁验证（在"原厂+UI"独立镜像上验证，避免核心补丁差异影响其检查）
+    # 5) UI 补丁验证（在"原版+UI"独立镜像上验证，避免核心补丁差异影响其检查）
     try:
         ui = _load_ui_patch()
         if ui is None:
@@ -1229,7 +1229,7 @@ def verify_legacy_ui(patched: bytes, key: int) -> list[tuple[bool, str]]:
             ui_img, _ui_log = ui.apply_ui(orig_img, _ui_opts(key))
             for ok2, msg2 in ui.verify_ui(ui_img, _ui_opts(key)):
                 results.append((ok2, "[UI] " + msg2))
-            # 最终镜像里 UI 区域必须与"原厂+UI"一致
+            # 最终镜像里 UI 区域必须与"原版+UI"一致
             same = all(ui_img[i] == patched[i] for i in ui_expected)
             results.append((same, "[UI] 最终镜像的 UI 区域与 ui_patch 输出一致"))
     except Exception as exc:  # noqa: BLE001
@@ -1307,7 +1307,7 @@ def _btn_key_bit(port: int, mask: int):
 
 
 def _btn_cfg(mode: str) -> dict:
-    """返回某模式的按键绑定/阈值/需禁用的原厂长按位。"""
+    """返回某模式的按键绑定/阈值/需禁用的原版长按位。"""
     extra_disable = set()
     if mode == "keyprobe":
         buttons = [
@@ -1319,7 +1319,7 @@ def _btn_cfg(mode: str) -> dict:
         threshold = BTN_PROBE_TICKS
     elif mode == "keybtn4":
         # 最终两段式：拨轮/M/C(bit0) 长按 30 tick 切密钥、400 tick 关机；
-        # ⚡(bit1) 长按广播；bit2(PB15) 不绑定、保持原厂。
+        # ⚡(bit1) 长按广播；bit2(PB15) 不绑定、保持原版。
         buttons = [
             ("wheel", BTN0_PORT, BTN0_MASK, "toggle",
              BTN_RAM_WHEEL_CNT16, BTN_RAM_WHEEL_FIRED1),
@@ -1329,7 +1329,7 @@ def _btn_cfg(mode: str) -> dict:
         actions = ["toggle", "broadcast", "shutdown"]
         threshold = BTN_KEYBTN4_TICKS1
     elif mode in ("keybtn7", "keybtn8"):
-        # keybtn5 行为（M/C 两段式 + ⚡ 原厂）+ 双击 ⚡ 全 ID 广播；无长按广播。
+        # keybtn5 行为（M/C 两段式 + ⚡ 原版）+ 双击 ⚡ 全 ID 广播；无长按广播。
         buttons = [
             ("wheel", BTN0_PORT, BTN0_MASK, "toggle",
              BTN_RAM_WHEEL_CNT16, BTN_RAM_WHEEL_FIRED1),
@@ -1347,7 +1347,7 @@ def _btn_cfg(mode: str) -> dict:
         threshold = BTN_KEYBTN5_TICKS1
         extra_disable = set()
     elif mode == "keybtn11":
-        # keybtn5 行为 + 双击 ⚡(PA8) 全 ID 广播（M/C 双击是原厂关机，不可用）
+        # keybtn5 行为 + 双击 ⚡(PA8) 全 ID 广播（M/C 双击是原版关机，不可用）
         buttons = [
             ("wheel", BTN0_PORT, BTN0_MASK, "toggle",
              BTN_RAM5_CNT16, BTN_RAM5_STREAK),
@@ -1356,14 +1356,14 @@ def _btn_cfg(mode: str) -> dict:
         threshold = BTN_KEYBTN5_TICKS1
         extra_disable = set()
     elif mode == "keybtn5":
-        # 单计数器健壮版：无广播；⚡(bit1) 完全不动（原厂长按 0x28 恢复）。
+        # 单计数器健壮版：无广播；⚡(bit1) 完全不动（原版长按 0x28 恢复）。
         buttons = [
             ("wheel", BTN0_PORT, BTN0_MASK, "toggle",
              BTN_RAM5_CNT16, BTN_RAM5_STREAK),
         ]
         actions = ["toggle", "shutdown"]
         threshold = BTN_KEYBTN5_TICKS1
-        extra_disable = set()          # bit1/bit2 都保持原厂
+        extra_disable = set()          # bit1/bit2 都保持原版
     elif mode == "keybtn4_k1":
         # 诊断 K1：与 keybtn4 完全相同，仅把 stage2(关机) 阈值抬到 0xFFFF ≈ 永不触发。
         buttons = [
@@ -1376,8 +1376,8 @@ def _btn_cfg(mode: str) -> dict:
         threshold = BTN_KEYBTN4_TICKS1
     elif mode in ("keybtn4_nobc_a", "keybtn4_nobc_b"):
         # 无广播变体：只有 bit0(拨轮/M/C) 两段式（1.5s 切密钥 / 20s 关机）。
-        # A: ⚡(bit1) 原厂长按阈值恢复 0x28（原厂关机）；不绑定广播。
-        # B: ⚡(bit1) 原厂长按禁用（0xFF）且不绑定任何动作。
+        # A: ⚡(bit1) 原版长按阈值恢复 0x28（原版关机）；不绑定广播。
+        # B: ⚡(bit1) 原版长按禁用（0xFF）且不绑定任何动作。
         buttons = [
             ("wheel", BTN0_PORT, BTN0_MASK, "toggle",
              BTN_RAM_WHEEL_CNT16, BTN_RAM_WHEEL_FIRED1),
@@ -1388,7 +1388,7 @@ def _btn_cfg(mode: str) -> dict:
             extra_disable = {1}
     elif mode == "keybtn3":
         # 用户实机探针最终确认：拨轮/M/C = bit0(PA9)，⚡ = bit1(PA8)，
-        # bit2(PB15) 不是按键（编码器旋转相关），完全不绑定、保持原厂。
+        # bit2(PB15) 不是按键（编码器旋转相关），完全不绑定、保持原版。
         buttons = [
             ("wheel", BTN0_PORT, BTN0_MASK, "toggle",
              BTN_RAM0_CNT, BTN_RAM0_FIRED),
@@ -1463,7 +1463,7 @@ def _emit_button_watch(a: _Asm, prefix: str, port: int, mask: int,
 
 def _emit_pa9_gesture_watch(a: _Asm) -> None:
     """bit0/PA9 三手势：
-    - 短按：本函数不动（原厂短按逻辑照常）
+    - 短按：本函数不动（原版短按逻辑照常）
     - 双击（两次短按 <300ms、按下沿间隔 <400ms）：start_broadcast
     - 长按 30 tick：切 KEY_ON（并取消双击判定）
     - 继续按住 400 tick：关机；>600 tick 看门狗清零
@@ -1942,7 +1942,7 @@ def _emit_two_stage_watch(a: _Asm, prefix: str, port: int, mask: int,
 
 
 def _emit_shutdown(a: _Asm) -> None:
-    """原厂关机：显示收尾 + 原厂长按关机流程（内部调 0x08010C00 关机本体）。"""
+    """原版关机：显示收尾 + 原版长按关机流程（内部调 0x08010C00 关机本体）。"""
     a.label("shutdown")
     a.push(0x10, lr=True)              # push {r4, lr}
     a.bl(TEARDOWN_DISPLAY)
@@ -1988,7 +1988,7 @@ def _emit_toggle(a: _Asm, key: int | None = None,
     a.movs(0, BTN_BEEP_CMD)
     a.strb_imm(0, 6, 1)
     a.bl(LOW_SEND_SHORT)
-    # 恢复当前 ID 的公共同步字（保持原厂收包/后续单发状态）
+    # 恢复当前 ID 的公共同步字（保持原版收包/后续单发状态）
     _emit_ordinary_sync(a, hi=True)
     _emit_ordinary_sync(a, hi=False)
     a.label("toggle_done")
@@ -2022,7 +2022,7 @@ def _emit_probe(a: _Asm, n_frames: int) -> None:
 
 
 def _emit_broadcast(a: _Asm, key: int) -> None:
-    """32 频道广播引闪（走原厂高层发送，KEY_ON=1 时 core 自动双发）。"""
+    """32 频道广播引闪（走原版高层发送，KEY_ON=1 时 core 自动双发）。"""
     a.label("broadcast")
     a.push(0x170, lr=True)
     a.movs(4, 0)
@@ -2164,13 +2164,15 @@ def _btn_patched_regions(key: int, mode: str = "keybtn2",
     if 1 in cfg["disable_bits"]:
         regions.append((KEYSCAN_LONG1_CMP, KEYSCAN_CMP_BEFORE,
                         KEYSCAN_CMP_DISABLED,
-                        "bit1 原厂长按阈值 cmp #0x28 -> #0xFF（禁原厂长按，改由注入处理）"))
+                        "bit1 原版长按阈值 cmp #0x28 -> #0xFF（禁原版长按，改由注入处理）"))
     if 2 in cfg["disable_bits"]:
         regions.append((KEYSCAN_LONG2_CMP, KEYSCAN_CMP2_BEFORE,
                         KEYSCAN_CMP_DISABLED,
-                        "bit2 原厂长按阈值 cmp #0x1E -> #0xFF（禁原厂长按，改由注入处理）"))
+                        "bit2 原版长按阈值 cmp #0x1E -> #0xFF（禁原版长按，改由注入处理）"))
     regions.append((BTN_INJ_BASE, BTN_INJ_ORIG[:len(inj_code)], inj_code,
                     "按键手势注入（%s）：%s" % (mode, " / ".join(cfg["actions"]))))
+    from families import shoot_x3
+    regions.extend(shoot_x3.regions(UI_SPEC))
     return regions
 
 
@@ -2490,7 +2492,7 @@ def _uc_btn_env(patched: bytes, state: dict):
     rec = {"read_key": [], "low_send": [], "set_channel": [], "wreg": [],
            "send_prop": [], "send_short": [], "set_sync": [], "shutdown": 0}
     bit_masks = {BTN0_MASK: "k0", BTN1_MASK: "k1", BTN2_MASK: "k2"}
-    # 完整按键扫描（0x0800CC30）时其它会被调用到的原厂外设/动作函数，
+    # 完整按键扫描（0x0800CC30）时其它会被调用到的原版外设/动作函数，
     # 测试中一律用"记录桩"直接返回，避免未建模外设/长延时干扰。
     extra_stubs = {0x08017018, 0x08012540, 0x0801C118,
                    0x08022E34, 0x08022E38, 0x08035FD0, 0x08013CDC}
@@ -2797,13 +2799,13 @@ def _check_nobc(patched: bytes, key: int, mode: str) -> tuple[bool, str]:
     ok = v3 == 0 and sd4 == 1
     ok_all &= ok
     msgs.append("松开后再按 30 tick：KEY_ON=%d(应0) 关机次数仍=%d(应1)" % (v3, sd4))
-    # 4) ⚡ 长按：A=原厂关机路径被调用；B=完全无动作
+    # 4) ⚡ 长按：A=原版关机路径被调用；B=完全无动作
     n_bc0 = (len(rec["set_channel"]), len(rec["send_prop"]), len(rec["send_short"]),
              len(rec["low_send"]))
     sd0 = rec["shutdown"]
     v_before = _uc_read_byte(uc, KEY_ON_FLAG_RAM)
     state["k1"] = True
-    for _ in range(50):            # 原厂阈值 40：A 版应触发原厂关机路径
+    for _ in range(50):            # 原版阈值 40：A 版应触发原版关机路径
         _uc_btn_call(uc, KEYSCAN_FN)
     state["k1"] = False
     _uc_btn_call(uc, KEYSCAN_FN)
@@ -2813,7 +2815,7 @@ def _check_nobc(patched: bytes, key: int, mode: str) -> tuple[bool, str]:
     v_after = _uc_read_byte(uc, KEY_ON_FLAG_RAM)
     if mode == "keybtn4_nobc_a":
         ok = sd1 > sd0
-        msgs.append("⚡ 长按：原厂关机 0x08035FD0 调用=%d(应>0)、无广播帧=%s"
+        msgs.append("⚡ 长按：原版关机 0x08035FD0 调用=%d(应>0)、无广播帧=%s"
                     % (sd1 - sd0, n_bc0 == n_bc1))
         ok_all &= ok and (n_bc0 == n_bc1)
     else:
@@ -3018,7 +3020,7 @@ def _check_keybtn5(patched: bytes, key: int,
     ok = cnt2 == 0 and _uc_read_byte(uc, ram) == 0
     ok_all &= ok
     msgs.append("MODER=输出时：计数器=%d(应0)、未切密钥=%s" % (cnt2, ok))
-    # 6) ⚡(bit1) 完全原厂：完整扫描长按 50 次 → 原厂关机路径被调用（A 行为）
+    # 6) ⚡(bit1) 完全原版：完整扫描长按 50 次 → 原版关机路径被调用（A 行为）
     sd0 = rec["shutdown"]
     b_cnt0 = (len(rec["set_channel"]), len(rec["send_prop"]),
               len(rec["send_short"]), len(rec["low_send"]))
@@ -3033,7 +3035,7 @@ def _check_keybtn5(patched: bytes, key: int,
     ok = (rec["shutdown"] > sd0 and b_cnt0 == b_cnt1
           and v_before == _uc_read_byte(uc, ram))
     ok_all &= ok
-    msgs.append("⚡ 长按走原厂关机路径=%d(应>0)、无广播=%s、密钥不变=%s"
+    msgs.append("⚡ 长按走原版关机路径=%d(应>0)、无广播=%s、密钥不变=%s"
                 % (rec["shutdown"] - sd0, b_cnt0 == b_cnt1,
                    v_before == _uc_read_byte(uc, ram)))
     return ok_all, "keybtn5：" + "; ".join(msgs)
@@ -3189,7 +3191,7 @@ def _check_keybtn7(patched: bytes, key: int, mode: str = "keybtn7") -> tuple[boo
 
 def _check_short_original(patched: bytes, key: int, mode: str,
                           flag_ram: int | None = None) -> tuple[bool, str]:
-    """完整按键扫描 0x0800CC30：短按走原厂，不触发手势。"""
+    """完整按键扫描 0x0800CC30：短按走原版，不触发手势。"""
     ram = KEY_ON_FLAG_RAM if flag_ram is None else flag_ram
     state = {"k0": False, "k1": False, "k2": False,
              "key_on": 0, "inhibit": 0, "id": 5, "flag_ram": ram}
@@ -3202,9 +3204,9 @@ def _check_short_original(patched: bytes, key: int, mode: str,
         state[kname] = False
         ok_ret &= _uc_btn_call(uc, KEYSCAN_FN)
     v = _uc_read_byte(uc, ram)
-    flag = _uc_read_byte(uc, 0x200003EB)   # bit1 短按 release 原厂会翻转
+    flag = _uc_read_byte(uc, 0x200003EB)   # bit1 短按 release 原版会翻转
     ok = ok_ret and v == 0 and flag == 1
-    return ok, ("完整扫描短按：三键短按后 KEY_ON=%d(应0)、bit1 原厂标志 0x200003EB=%d(应1)、"
+    return ok, ("完整扫描短按：三键短按后 KEY_ON=%d(应0)、bit1 原版标志 0x200003EB=%d(应1)、"
                 "全程正常返回=%s" % (v, flag, ok_ret))
 
 
@@ -3311,7 +3313,7 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
         results.append((got_led == led_inj and rest_led == b"\xff" * len(rest_led),
                         "扩展菜单/常亮灯注入区 0x%08X（%d/%d B）内容一致且余量全 0xFF"
                         % (UI_SPEC.led_inj_base, len(led_inj), UI_SPEC.led_inj_size)))
-    # 差异范围与原厂 sha256 还原校验
+    # 差异范围与原版 sha256 还原校验
     orig = _unpatch_keys(patched, key, mode, flag_ram=flag_ram,
                          touch_ui=touch_ui, led_mgr=led_mgr,
                          anti_replay=anti_replay, tx_id=tx_id,
@@ -3325,7 +3327,7 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
         x3_family._restore_boot_clamp_minpwr(orig_buf, UI_SPEC)
         orig = bytes(orig_buf)
     results.append((common.sha256_hex(orig) == DEVICE["sha256"],
-                    "还原原厂镜像 sha256 精确匹配（补丁区域外 0 改动）"))
+                    "还原原版镜像 sha256 精确匹配（补丁区域外 0 改动）"))
     # 预设页开关必须与镜像实际内容一致：调用方要求「关」但镜像里还残留预设页注入，
     # 或要求「开」却没注入，都说明 apply 与 verify 对 preset 的理解已经漂移。
     results.append((bool(has_pr) == bool(opt_preset and x3_preset.has_preset(UI_SPEC)),
@@ -3343,7 +3345,7 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
                                                  preset=has_pr, canon_ttl=canon_ttl,
                                                  devinfo_batt=devinfo_batt_opt))
         results.append((set(diffs) == expected,
-                        "与原厂差异 %d 字节，全部落在补丁区（越界 %d，touch_ui=%s, led_mgr=%s, anti_replay=%s, tx_id=%d, usb_trigger=%s, canon_ttl=%s, min=1/%s, max=%s）"
+                        "与原版差异 %d 字节，全部落在补丁区（越界 %d，touch_ui=%s, led_mgr=%s, anti_replay=%s, tx_id=%d, usb_trigger=%s, canon_ttl=%s, min=1/%s, max=%s）"
                         % (len(diffs), len([d for d in diffs if d not in expected]),
                            touch_ui, led_mgr, anti_replay, tx_id, usb_trigger, canon_ttl, min_power, overdrive_lv)))
     try:
@@ -3391,7 +3393,7 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
     results.append((True, "Unicorn %s 按键测试（mode=%s，阈值 %d 次扫描）"
                     % (uc_ver, mode, cfg["threshold"])))
     ok, msg = _check_short_original(patched, key, mode, flag_ram=flag_ram)
-    results.append((ok, "短按完全走原厂: %s" % msg))
+    results.append((ok, "短按完全走原版: %s" % msg))
     if mode == "keyprobe":
         ok, msg = _check_probe(patched, key)
     elif mode.startswith("keybtn4_nobc"):

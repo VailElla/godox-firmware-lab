@@ -34,6 +34,7 @@ from lvgl import (
     TX_UI,
     check,
 )
+from targets import hw
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn.arm_const import (
     UC_ARM_REG_LR,
@@ -71,7 +72,7 @@ class Flash:
         u.hook_add(UC_HOOK_MEM_READ, self.clear_flags, begin=SR, end=SR + 3)
         u.hook_add(UC_HOOK_MEM_WRITE, self.register, begin=KEY, end=CR + 3)
         u.hook_add(UC_HOOK_MEM_WRITE, self.program, begin=0x08000000, end=0x080FFFFF)
-        u.hook_add(UC_HOOK_CODE, self.inject, begin=0x08011BF0, end=0x08011BF0)
+        u.hook_add(UC_HOOK_CODE, self.inject, begin=hw.flash_program, end=hw.flash_program)
 
     def contents(self):
         return bytes(self.d.u.mem_read(SECTOR, END - SECTOR))
@@ -116,10 +117,10 @@ class Flash:
 
     def rollover(self):
         d = self.d
-        d.u.reg_write(UC_ARM_REG_R4, 0x200003CC)
+        d.u.reg_write(UC_ARM_REG_R4, hw.eep)
         d.u.reg_write(UC_ARM_REG_R5, 0)
-        d.call(0x08016B2A, end=0x08016B36)
-        check(d.u.reg_read(UC_ARM_REG_SP) == 0x2001F478, "Rollover stack imbalance")
+        d.call(hw.rollover, end=hw.rollover_end)
+        check(d.u.reg_read(UC_ARM_REG_SP) == hw.stack, "Rollover stack imbalance")
         self.idle()
 
 
@@ -140,7 +141,7 @@ class Panel(Controller):
         key = self.hit(238, 132)
         check(key != self.rd(ENTRY), "Footer targets overlap")
         if dial:
-            self.call(0x0803924C, self.rd(ENTRY))
+            self.call(hw.focus, self.rd(ENTRY))
             self.turn(1)
             check(self.focused() == key, "Cannot reach presets with dial")
             self.click()
@@ -148,20 +149,20 @@ class Panel(Controller):
             self.tap(key)
         panel = self.rd(POPUP)
         check(panel and self.rd(STATE + 15, 1) == 3, "Preset page did not open")
-        check(self.call(0x0803D9B2, panel) == 9, "Wrong number of preset controls")
-        self.buttons_p = [self.call(0x0803D98C, panel, i) for i in range(8)]
+        check(self.call(hw.count, panel) == 9, "Wrong number of preset controls")
+        self.buttons_p = [self.call(hw.child, panel, i) for i in range(8)]
         for item in self.buttons_p:
             self.center(item)
 
     def focused(self):
-        return self.call(0x0803936C, self.rd(FOCUS))
+        return self.call(hw.focused, self.rd(FOCUS))
 
     def action(self, button):
         self.tap(self.buttons_p[button])
         self.flash.idle()
 
     def summary(self, slot):
-        return self.text(self.call(0x0803D98C, self.buttons_p[slot], 0))
+        return self.text(self.call(hw.child, self.buttons_p[slot], 0))
 
     def action_text(self, button):
         return self.text(self.buttons_p[button])
@@ -186,7 +187,7 @@ def verify_faults(image):
     d.action(SAVE)
     check(d.summary(P1) == "储存" and not f.programs, "Unconfirmed first append")
     d.action(USE)
-    check(d.summary(P1) == "ABC" and len(f.programs) == RECORD // 4, "First append")
+    check(d.summary(P1) == hw.default_groups and len(f.programs) == RECORD // 4, "First append")
     check([a for a, _ in f.programs] == list(range(LOG, LOG + RECORD, 4)), "Commit order")
     first = bytes(d.u.mem_read(LOG, RECORD))
     check(first == crc_record(first), "Record CRC")
@@ -199,7 +200,7 @@ def verify_faults(image):
     d.presets()
     d.action(SAVE)
     d.action(CLOSE)
-    check(d.summary(P1) == "ABC" and len(f.programs) == RECORD // 4, "Cancelled overwrite")
+    check(d.summary(P1) == hw.default_groups and len(f.programs) == RECORD // 4, "Cancelled overwrite")
     original = f.contents()
     # Every possible cut before the final commit, with a clean application
     # boot from the entire surviving sector. Failures must leave the lock set.
@@ -220,9 +221,9 @@ def verify_faults(image):
         )
         e = Panel(image, after)
         e.presets()
-        check(e.summary(P1) == "ABC", "Torn overwrite replaced live entry")
+        check(e.summary(P1) == hw.default_groups, "Torn overwrite replaced live entry")
         e.action(USE)
-        check(not e.rd(POPUP) and e.rd(MASK, 2) == 7, "Could not apply prior scene")
+        check(not e.rd(POPUP) and e.rd(MASK, 2) == hw.initial, "Could not apply prior scene")
     f.fail_word = 0
     d.action(SAVE)
     d.action(USE)
@@ -326,7 +327,7 @@ def verify_focus_and_modes(image):
         d.update()
 
     def zoom():
-        title = d.call(0x0803D98C, d.controls[ZOOM], 0)
+        title = d.call(hw.child, d.controls[ZOOM], 0)
         return d.text(title), d.label(ZOOM)
 
     # A changing lens must not change the visible AUTO tile. The next tap
@@ -467,12 +468,10 @@ def verify_swap(image, output=None):
     owner = [
         (addr, d.rd(addr, length))
         for addr, length in (
-            (0x200003D9, 1),
-            (0x200003DC, 1),
+            (hw.channel, 1),
+            (hw.id, 1),
             (0x2001FF58, 2),
-            (0x20000581, 1),
-            (0x2000058C, 1),
-            (0x200005AC, 1),
+            *(((hw.mode, 1), (hw.power, 1), (hw.fec, 1)) if hw.first else ()),
         )
     ]
     previous = d.live()
@@ -488,10 +487,10 @@ def verify_swap(image, output=None):
     d.action(DELETE)
     d.action(CLOSE)
     check(d.summary(P1) == "AD1" and d.live() == previous and not d.frames, "Preview leak")
-    d.u.mem_write(0x200005D0, b"\1")
+    d.u.mem_write(hw.shot, b"\1")
     d.action(USE)
     check(d.live() == previous and d.rd(POPUP) and not d.frames, "Busy restore")
-    d.u.mem_write(0x200005D0, b"\0")
+    d.u.mem_write(hw.shot, b"\0")
     d.action(P1)
     d.action(USE)
     d.snap()
@@ -546,7 +545,7 @@ def verify_swap(image, output=None):
     check(e.rd(MASK, 2) == names_mask("AD1"), "Cold recall mask")
     frames = e.drain()
     check(command("D", 0xBC, 130) in frames and command("D", 0xB2, 47) in frames, "Cold recall")
-    e.call(0x0800C908)  # actual factory reset, including sector erase and native write
+    e.call(hw.flash_wait)  # actual factory reset, including sector erase and native write
     e.flash.idle()
     check(
         e.flash.erases == 1 and bytes(e.u.mem_read(LOG, PAGE - LOG)) == b"\xff" * (PAGE - LOG),
@@ -584,7 +583,8 @@ def verify_guards(image):
     d.drain()
     d.presets()
     state = d.live(), d.rd(MASK, 2)
-    for illegal in ["F", "1", "2", "3", "ABCD", "BCDE"]:
+    excess = ["ABCD", "BCDE"] if hw.first else ["ABCDE"]
+    for illegal in ["F", "1", "2", "3", *excess]:
         damaged = bytearray(row)
         for group in illegal:
             damaged[8 + GROUPS.index(group) * 6] = 0  # TTL
@@ -595,7 +595,7 @@ def verify_guards(image):
     d.u.mem_write(LOG, row)
     d.action(CLOSE)
     d.snap()
-    d.u.mem_write(0x20000F21, b"\1")
+    d.u.mem_write(hw.language, b"\1")
     initial = d.heap()[0]
     for index in range(8):
         d.presets()
@@ -614,7 +614,7 @@ def verify_guards(image):
         d.select(name)
         d.drain()
         j, _ = d.named(name)
-        d.call(0x0803924C, d.rd(TX_UI + 4 + 4 * j))
+        d.call(hw.focus, d.rd(TX_UI + 4 + 4 * j))
         d.snap()
         d.click(hold=True)
         sent = d.drain()
@@ -627,11 +627,11 @@ def verify_guards(image):
         check(d.rd(STATE + 16 + index, 1) == 2, "Dial did not cycle back to OFF")
         d.drain()
     d.presets()
-    d.u.mem_write(0x20000580, b"\2")
+    d.u.mem_write(hw.shoe_mode, b"\2")
     d.update()
     check(not d.rd(POPUP) and d.rd(DIAL, 1) == 0, "Preset panel leaked into Multi")
     return {
-        "rejected_ttl": 6,
+        "rejected_ttl": 4 + len(excess),
         "cancel_cycles": 8,
         "languages": ["zh", "en"],
         "encoder_manual_only": "F123",
@@ -672,17 +672,17 @@ def verify_confirmations(image, output=None):
         prompt(slot, SAVE, "储存")
         d.action(USE)
         check(
-            d.summary(slot) == "ABC" and len(f.programs) == before[1] + RECORD // WORD,
+            d.summary(slot) == hw.default_groups and len(f.programs) == before[1] + RECORD // WORD,
             "Confirmed first save was not exactly one record",
         )
         before = prompt(slot, SAVE, "覆盖")
         d.action(CLOSE)
-        check(d.summary(slot) == "ABC" and quiet() == before, "Cancelled overwrite")
+        check(d.summary(slot) == hw.default_groups and quiet() == before, "Cancelled overwrite")
         before = prompt(slot, DELETE, "删除")
         if slot == P2 and output is not None:
             d.save_png(output / "tx-delete.png")
         d.action(CLOSE)
-        check(d.summary(slot) == "ABC" and quiet() == before, "Cancelled delete")
+        check(d.summary(slot) == hw.default_groups and quiet() == before, "Cancelled delete")
         prompt(slot, DELETE, "删除")
         d.action(USE)
         check(
@@ -713,7 +713,7 @@ def verify_confirmations(image, output=None):
             d.click()
             if not accept:
                 check(quiet() == prior, "Double SET committed a change")
-        check(d.summary(P1) == ("空槽" if key == DELETE else "ABC"), "Wrong dial result")
+        check(d.summary(P1) == ("空槽" if key == DELETE else hw.default_groups), "Wrong dial result")
     check(len(f.programs) == 2 * RECORD // WORD and not f.erases, "Duplicate writes by dial")
     d.click()  # Deliberately leave encoder focus on Apply before touching Save.
     before = quiet()
@@ -721,7 +721,7 @@ def verify_confirmations(image, output=None):
     d.click()
     check(d.summary(P1) == "空槽" and quiet() == before, "Touch then SET confirmed accidentally")
     d.action(CLOSE)
-    d.u.mem_write(0x20000F21, b"\1")
+    d.u.mem_write(hw.language, b"\1")
     d.presets()
     for key, label in ((SAVE, "Save"), (SAVE, "Replace"), (DELETE, "Delete")):
         d.action(key)
@@ -769,7 +769,7 @@ def verify_both_temperatures(image):
         d.back()
         d.drain()
     # Keep a signed compensation even when the current mode is M.
-    d.u.mem_write(0x200005AD, bytes([0xEE, 18, 0xFF]))
+    d.u.mem_write(hw.fec + 1, bytes([0xEE, 18, 0xFF]))
     d.update()
     d.presets()
     d.action(SAVE)
@@ -788,7 +788,7 @@ def verify_both_temperatures(image):
         frames = fresh.drain()
         check(frames.count(command("A", 0xD8, 42)) == 2, "Lost continuous LED K")
         check(frames.count(command("A", 0xD1, 35)) == 2, "Packed CCT altered brightness")
-        check(fresh.u.mem_read(0x200005AD, 3) == bytes([0xEE, 18, 0xFF]), "Packed CCT altered FEC")
+        check(fresh.u.mem_read(hw.fec + 1, 3) == bytes([0xEE, 18, 0xFF]), "Packed CCT altered FEC")
         for i, name in enumerate("ABCDEF123"):
             check(frames.count(command(name, 0xC3, 56 + i)) == 2 * use_flash, "Recalled flash K")
         fresh.detail("A")

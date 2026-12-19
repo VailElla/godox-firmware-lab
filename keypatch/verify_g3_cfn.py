@@ -44,7 +44,7 @@ class G3MenuTests(unittest.TestCase):
     def test_menu_edits_are_local(self):
         # 即便 CI 没有原版文件，也要阻止菜单扩容再次覆盖共享功率常量和绘字出口。
         for module, protected, wrap, store, reg, index in (
-            (v, ((0x08005130, 2), (0x080043AA, 4)), 0x08005196, 0x08005192, UC_ARM_REG_R3, 9),
+            (v, ((0x08005130, 2), (0x080043AA, 4)), 0x08005196, 0x08005192, UC_ARM_REG_R3, 10),
             (ad, ((0x08004860, 2),), 0x080048BA, 0x080048A6, UC_ARM_REG_R1, 11),
         ):
             src = bytes(module.SPEC.image_size)
@@ -72,7 +72,8 @@ class G3MenuTests(unittest.TestCase):
         src = path.read_bytes()
         h = module.SPEC.cfn_handlers
         stubs = {st: (lambda uc: None) for st in h.stubs}
-        variants = [(module.apply(src, KEY, {"anti_replay": ar})[0], mode)
+        options = {"unlock_1024": False} if module is v else {}
+        variants = [(module.apply(src, KEY, {"anti_replay": ar, **options})[0], mode)
                     for ar in (False, True) for mode in range(3 if ar else 2)]
 
         def turn(image, mode, entry, before):

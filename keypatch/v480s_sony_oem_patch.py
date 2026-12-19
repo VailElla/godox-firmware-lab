@@ -1,22 +1,22 @@
 # -*- coding: utf-8 -*-
-"""Godox V480 S (Sony MI) 原厂协议增强与机内色温开关补丁器。
+"""Godox V480 S (Sony MI) 原版协议增强与机内色温开关补丁器。
 
-在保留 V9.1.2 私有同步字/抗重放/1024/菜单/索尼钳位全部功能完整不变的前提下，施加 6 层可独立开关的修复：
+在保留 V9.1.2 私有同步字/抗重放/1024/菜单/Sony钳位全部功能完整不变的前提下，施加 6 层可独立开关的修复：
 前 5 层位于内置热靴子 MCU 镜像（偏移 0x0B0000..0x0B7FFF，映射 VA 0x08002000..0x08009FFF，
 ARMv6-M Cortex-M0 纯 Thumb-1）；第 6 层（`ct_menu`，可用 `--no-ct-menu` 关闭以保持主控区 0 字节改动）
 在主控 STM32F4 空闲代码洞（0x080A0100）追加独立的机内设置菜单开关 **闪光 CT / Flash CT**：
-- `5300K`（官方宣称 `v480s` 曲线，默认）<-> `5600K`（原厂 F60RM 原值 `stock-8bit` 曲线）
-- 经 `flash[0x4F]` bit 4 随原厂参数页自动断电保存、恢复出厂归零；
+- `5300K`（官方宣称 `v480s` 曲线，默认）<-> `5600K`（原版 F60RM 原值 `stock-8bit` 曲线）
+- 经 `flash[0x4F]` bit 4 随原版参数页自动断电保存、恢复出厂归零；
 - 经主控→热靴内部 SPI3 `0xD0` 空闲字节 `sp[6]` (`0x20000350[7]`) 实时同步，无需重启或拔灯即可生效。
 
 各层清单：
 
 1. **Zoom 双向错位修复 + IVNf/VNf 焦段指数对齐** (`zoom_fix`):
    - 修复 B2F `cmd 0x1E`（机身菜单→闪光灯变焦，`0x080078DE..0x08007905`）：
-     原厂错把 Sony 24/28/35mm 全映射为 `0x12`(28mm)、50/70/85mm 顺延低一档；
+     原版错把 Sony 24/28/35mm 全映射为 `0x12`(28mm)、50/70/85mm 顺延低一档；
      修复为精确 1:1 映射 `24..105mm -> 0x11..0x17`，135/200mm 钳位至 `0x17`(105mm)。
    - 修复 F2B `0x4F` 状态回报与 `IVNf/VNf` GN 表（`0x080082B8` -> `cave_remap_zoom_idx`）：
-     原厂把 V480 S 主控焦段索引 `1..7`（24..105mm）直接送入 0-based `V100S` 查表，
+     原版把 V480 S 主控焦段索引 `1..7`（24..105mm）直接送入 0-based `V100S` 查表，
      导致 24~70mm 全程虚报高一档焦段与虚高约 +0.6 EV 的 `IVNf/VNf` 闪光指数；
      修复为 `1..6 -> 0..5`（24, 28, 35, 50, 70, 85mm）、`7 -> 7`（105mm），
      同时保持 Auto Zoom 标志与 14mm 广角散光片路径不变。
@@ -35,7 +35,7 @@ ARMv6-M Cortex-M0 纯 Thumb-1）；第 6 层（`ct_menu`，可用 `--no-ct-menu`
      （保留 Multi 中性 `0x80` 及 `0x08008020` 跳转垫板不动），支持两种预设与自定义曲线：
      - `v480s`（默认）：基于 V480 S 标称 5300K ± 300K 与 Sony 实证极性（高色温/低功率：
        `B=sb[even]` 增、`A=sb[odd]` 减）的保守双节点功率斜率曲线；
-     - `stock-8bit`：保留原厂 5600K 实时色温数值，仅补齐 `Frame0` 的 8-bit 模式。
+     - `stock-8bit`：保留原版 5600K 实时色温数值，仅补齐 `Frame0` 的 8-bit 模式。
 5. **相机待机唤醒不闪修复** (`wake_fix`):
    - **修复 5A（在线状态即时同步与防吞包，`0x080068C2` -> `cave_sync_b0`）**：
      相机从待机唤醒后，若主控仍处于离线态 (`0x20000380[8] bit6 == 0`)，跳过 200ms 轮询等待
@@ -74,6 +74,7 @@ for _p in (str(_REPO_ROOT), str(_KEYPATCH_DIR)):
         sys.path.insert(0, _p)
 
 from flasher.firmware_probe import pack_g3_v2_container, unpack_g3_v2_container
+from families import shoot_touch
 from families.cm4_v100 import (
     COL_AMBER,
     COL_CYAN,
@@ -98,7 +99,7 @@ HS_BASE = 0x08002000
 HS_CAVE_VA = 0x080095D0  # 0x080095C8..0x08009FFF 全 0xFF，4 字节对齐，剩余 2,608 B
 HS_CAVE_END = 0x0800A000
 
-# 挂钩点与原厂期望字节（全部逐字节实证校验，不匹配则拒绝打补丁）
+# 挂钩点与原版期望字节（全部逐字节实证校验，不匹配则拒绝打补丁）
 HOOK_MAIN_INIT_VA = 0x0800901C
 HOOK_MAIN_INIT_ORIG = bytes.fromhex("faf7eaf9")  # bl #0x080033f4
 ORIG_BOOT_CALLEE_VA = 0x080033F4
@@ -123,7 +124,7 @@ HOOK_CT_MAN_VA = 0x08008004
 HOOK_CT_MAN_ORIG = bytes.fromhex("c00724d07d20")  # lsls r0, r0, #31; beq 0x8008052; movs r0, #0x7d
 HOOK_CT_MAN_RESUME_VA = 0x0800802A
 
-# 第 5 层（相机待机唤醒修复）挂钩点与原厂字节
+# 第 5 层（相机待机唤醒修复）挂钩点与原版字节
 HOOK_WAKE_SYNC_B0_VA = 0x080068C2
 HOOK_WAKE_SYNC_B0_ORIG = bytes.fromhex("124801780129")  # ldr r0, [pc,#0x48]; ldrb r1, [r0]; cmp r1, #1
 
@@ -177,6 +178,9 @@ MAIN_V9_CAVE_START = 0x08090000
 MAIN_CT_CAVE_END = 0x080B8000
 
 MAIN_EXT_SRAM = 0x2005D210
+# ldrb.w r3,[r2,#0xc3] at the Shoot-aware packer. A standalone
+# application of this CT patch must also support the older V9 layout.
+_SHOOT_LOAD = bytes.fromhex("92f8c33003f00103db00")
 MAIN_CT_OFF_FLAG = 0x120       # u8: 0=5300K(官方宣称 v480s), 1=5600K(原值 stock-8bit)
 MAIN_CT_OFF_INIT = 0x121       # u8: 0xC7 初始化守卫
 MAIN_CT_INIT_MAGIC = 0xC7
@@ -225,7 +229,7 @@ CT_MENU_ICON = "C"
 #   Norm Low (1/256): (B_lo, A_lo)
 #   HSS High:         (B_hss_hi, A_hss_hi)
 #   HSS Low:          (B_hss_lo, A_hss_lo)
-# 实证方向（来自 A7M5 0x0B7053C4 及原厂 HVL-F60RM 曲线）：
+# 实证方向（来自 A7M5 0x0B7053C4 及原版 HVL-F60RM 曲线）：
 #   更高色温/偏蓝(低功率/HSS) -> B(偶字节)增大, A(奇字节)减小
 #   更低色温/偏暖(5300K vs 5600K) -> B(偶字节)减小, A(奇字节)增大
 CT_PROFILES: dict[str, tuple[bytes, bytes]] = {
@@ -234,8 +238,8 @@ CT_PROFILES: dict[str, tuple[bytes, bytes]] = {
         bytes.fromhex("7b857e82827c8479"),  # Wide:   叠加油性广角片 (+1, +1) 偏移 + 功率斜率
     ),
     "stock-8bit": (
-        bytes.fromhex("7c827c82827a827a"),  # 原厂 V100S/F60RM Direct 值（仅修复 Frame0 进 8-bit）
-        bytes.fromhex("7d837f80837b8578"),  # 原厂 V100S/F60RM Wide 值
+        bytes.fromhex("7c827c82827a827a"),  # 原版 V100S/F60RM Direct 值（仅修复 Frame0 进 8-bit）
+        bytes.fromhex("7d837f80837b8578"),  # 原版 V100S/F60RM Wide 值
     ),
 }
 
@@ -651,7 +655,7 @@ def _discover_v9_main_hooks(main_img: bytes) -> dict:
         if dec is None or dec[0] != expect_kind or not (MAIN_V9_CAVE_START <= dec[1] < MAIN_CT_CAVE_END):
             raise ValueError(
                 f"{name} @ 0x{va:08X} 未检测到 V9.1.2 {expect_kind.upper()} 钩子 (bytes={raw4.hex()})；"
-                "若输入为原厂裸固件请传 --no-ct-menu"
+                "若输入为原版裸固件请传 --no-ct-menu"
             )
         return dec[1], raw4
 
@@ -667,7 +671,7 @@ def _discover_v9_main_hooks(main_img: bytes) -> dict:
         )
     v9_menu_click, orig_menu_click = req_branch(MAIN_HOOK_MENU_CLICK_VA, "bw", "main_menu_click")
 
-    # 0x080193B4: unlock_1024=True 时为 B.W cave_sony_tx_clamp + NOP；unlock_1024=False 时为原厂 6B
+    # 0x080193B4: unlock_1024=True 时为 B.W cave_sony_tx_clamp + NOP；unlock_1024=False 时为原版 6B
     tx_off = MAIN_HOOK_TX_D1_VA - MAIN_BASE
     tx_raw6 = bytes(main_img[tx_off : tx_off + 6])
     dec_tx = _decode_t2_branch(MAIN_HOOK_TX_D1_VA, tx_raw6[:4])
@@ -694,6 +698,7 @@ def _discover_v9_main_hooks(main_img: bytes) -> dict:
     return {
         "cave_va": cave_va,
         "v9_pack": v9_pack,
+        "shoot": _SHOOT_LOAD in main_img[v9_pack - MAIN_BASE:v9_pack - MAIN_BASE + 40],
         "orig_pack": orig_pack,
         "v9_unpack": v9_unpack,
         "orig_unpack": orig_unpack,
@@ -744,14 +749,20 @@ def _build_main_ct_menu_cave(v9: dict) -> tuple[bytes, dict[str, int]]:
     a.label("oei_done")
     a.pop([0, 1], pc=True)
 
-    # 2) oem_pack: Flash 打包 (flash[0x4F] bit4=CT_FLAG, bit5=AR, bit6=KEY, bit7=OPT_HIDE, bit0..3=原厂)
+    # 2) [0x4F] bit3=Shoot (new layout), bit4=CT, bit5=AR, bit6=KEY, bit7=OPT.
+    shoot = v9["shoot"]
     a.label("oem_pack")
     a.push([2, 3])
     a.ldr_lit(2, MAIN_EXT_SRAM)
     a.ldrb_i(3, 2, 0x13)
     a.cmp_i(3, PERSIST_MAGIC)
     a.bcond("ne", "opk_store")
-    a.and_i(1, 1, 0x0F)                     # 保留原厂低 4 位 (0x2000005E 实测为 0/1 步进)
+    a.and_i(1, 1, 7 if shoot else 15)
+    if shoot:
+        a.ldrb_w_i(3, 2, shoot_touch.FLAG)
+        a.and_i(3, 3, 1)
+        a.lsls_i(3, 3, 3)
+        a.orrs(1, 3)
     a.ldrb_w_i(3, 2, MAIN_CT_OFF_FLAG)      # CT_FLAG -> bit 4
     a.and_i(3, 3, 1)
     a.lsls_i(3, 3, 4)
@@ -792,7 +803,11 @@ def _build_main_ct_menu_cave(v9: dict) -> tuple[bytes, dict[str, int]]:
     a.lsrs_i(1, 0, 7)
     a.and_i(1, 1, 1)
     a.strb_i(1, 2, 0x11)                    # OPT_HIDE_FLAG (bit 7)
-    a.and_i(0, 0, 0x0F)                     # 清除高位标志，完整还原原厂 0x2000005E
+    if shoot:
+        a.lsrs_i(1, 0, 3)
+        a.and_i(1, 1, 1)
+        a.strb_w_i(1, 2, shoot_touch.FLAG)
+    a.and_i(0, 0, 7 if shoot else 15)
     a.b("oupk_magic")
     a.label("oupk_virgin")
     a.movs_i(1, 0)
@@ -800,6 +815,8 @@ def _build_main_ct_menu_cave(v9: dict) -> tuple[bytes, dict[str, int]]:
     a.strb_i(1, 2, 0x10)
     a.strb_i(1, 2, 0x11)
     a.strb_w_i(1, 2, 0xC0)
+    if shoot:
+        a.strb_w_i(1, 2, shoot_touch.FLAG)
     a.label("oupk_magic")
     a.movs_i(1, PERSIST_MAGIC)
     a.strb_i(1, 2, 0x13)
@@ -826,7 +843,7 @@ def _build_main_ct_menu_cave(v9: dict) -> tuple[bytes, dict[str, int]]:
     if v9["v9_tx_clamp"] is not None:
         a.bw_abs(v9["v9_tx_clamp"])
     else:
-        a.emit(MAIN_TX_D1_STOCK_6)          # unlock_1024=False 时直接执行被置换的原厂 6B
+        a.emit(MAIN_TX_D1_STOCK_6)          # unlock_1024=False 时直接执行被置换的原版 6B
         a.bw_abs(MAIN_TX_D1_RESUME_VA)
     a.flush_pool()
 
@@ -870,7 +887,7 @@ def _build_main_ct_menu_cave(v9: dict) -> tuple[bytes, dict[str, int]]:
     a.b("uct_done")
     a.label("uct_val_stock")
     a.mov(0, 5)
-    a.adr_str(1, CT_MENU_VAL_STOCK)         # "5600K" (原厂原值)
+    a.adr_str(1, CT_MENU_VAL_STOCK)         # "5600K" (原版原值)
     a.bl_abs(MAIN_LV_SET_TEXT)
     a.mov(0, 5)
     a.movw(1, COL_CYAN)
@@ -957,7 +974,7 @@ def _patch_main_bytes(main_img: bytearray, va: int, orig: bytes, repl: bytes, na
             f"{name} @ 0x{va:08X} 主控 V9.1.2 期望字节不匹配!\n"
             f"  期望: {orig.hex()}\n"
             f"  实际: {actual.hex()}\n"
-            f"  提示: --ct-menu 需基于 V9.1.2 固件打补丁，若使用原厂裸包请加 --no-ct-menu"
+            f"  提示: --ct-menu 需基于 V9.1.2 固件打补丁，若使用原版裸包请加 --no-ct-menu"
         )
     main_img[off : off + len(repl)] = repl
 
@@ -985,7 +1002,7 @@ def _build_code_cave(
     if need_boot:
         asm.label("cave_boot_init")
         asm.emit(_t_push(0x70, lr=True))        # push {r4, r5, r6, lr}
-        asm.bl_abs(ORIG_BOOT_CALLEE_VA)         # bl #0x080033f4 (保留原厂初始化调用)
+        asm.bl_abs(ORIG_BOOT_CALLEE_VA)         # bl #0x080033f4 (保留原版初始化调用)
 
         if ct_fix:
             # Frame0 (0x2000018C, len 0x51): 升级 8-bit CT 并写入 Direct 校准点 + 重算校验和
@@ -1061,7 +1078,7 @@ def _build_code_cave(
         asm.emit(_t_bx_lr())
 
     # 2. cave_write_ct: 写入 8B 色温表至 [r6+0x0A..0x11]（保留 r0..r7 全部寄存器！）
-    #    启用 ct_menu 时，动态读取 [0x20000350+7] bit0：0 -> 主表(5300K 官方宣称)，1 -> 副表(5600K 原厂原值)
+    #    启用 ct_menu 时，动态读取 [0x20000350+7] bit0：0 -> 主表(5300K 官方宣称)，1 -> 副表(5600K 原版原值)
     if ct_fix:
         asm.label("cave_write_ct")
         asm.emit(_t_push(0x0F, lr=True))        # push {r0, r1, r2, r3, lr}
@@ -1075,7 +1092,7 @@ def _build_code_cave(
             asm.emit(_t_ldrb_imm(2, 2, 7))      # byte[7] = 主控 sp[6] CT 开关
             asm.emit(_t_lsls_imm(2, 2, 31))     # bit0 -> Z
             asm.bcond(COND_EQ, "ct_mode_primary")
-            asm.emit(_t_adds_imm8(1, 16))       # 1 -> 切至 5600K 原厂原值表 (+16B)
+            asm.emit(_t_adds_imm8(1, 16))       # 1 -> 切至 5600K 原版原值表 (+16B)
             asm.label("ct_mode_primary")
         asm.emit(_t_mov_lo(0, 6))               # r0 = r6 (frame base)
         asm.emit(_t_adds_imm8(0, 0x0A))         # r0 = &frame[0x0A]
@@ -1109,7 +1126,7 @@ def _build_code_cave(
         # 4a. cave_sync_b0: 替换 0x080068C2，唤醒时跳过 200ms 等待并禁止吞掉 camera_online 0->1
         asm.label("cave_sync_b0")
         asm.emit(_t_push(0x10, lr=True))        # push {r4, lr}
-        # 保持原厂三项硬件安全门控: active==1, mi_busy==0, firing==0
+        # 保持原版三项硬件安全门控: active==1, mi_busy==0, firing==0
         asm.ldr_u32(0, RAM_FLAG_ACTIVE)
         asm.emit(_t_ldrb_imm(1, 0, 0))
         asm.emit(_t_cmp_imm(1, 1))
@@ -1157,20 +1174,20 @@ def _build_code_cave(
         asm.ldr_u32(0, RAM_D0_CHANGED)
         asm.emit(_t_ldrb_imm(0, 0, 0))
         asm.emit(_t_cmp_imm(0, 0))
-        asm.bcond(COND_EQ, "sb0_send")          # D0 未变 -> 按原厂发送 0xB0
+        asm.bcond(COND_EQ, "sb0_send")          # D0 未变 -> 按原版发送 0xB0
 
         # D0 有变化：若 camera_online(bit6) 正在 0 -> 1 跳变，绝不能吞包！必须发送 0xB0！
         asm.ldr_u32(0, RAM_B0_SENT)
         asm.emit(_t_ldrb_imm(1, 0, 8))
         asm.emit(_t_lsls_imm(1, 1, 25))
-        asm.bcond(COND_MI, "sb0_swallow")       # 原本已在线 -> 保持原厂不回写 UI 修改
+        asm.bcond(COND_MI, "sb0_swallow")       # 原本已在线 -> 保持原版不回写 UI 修改
         asm.ldr_u32(0, RAM_B0_CUR)
         asm.emit(_t_ldrb_imm(1, 0, 8))
         asm.emit(_t_lsls_imm(1, 1, 25))
         asm.bcond(COND_MI, "sb0_send")          # 0 -> 1 唤醒跳变 -> 立即发送 0xB0!
 
         asm.label("sb0_swallow")
-        asm.bl_abs(HS_FN_COPY_B0_CACHE)         # 原厂逻辑：仅更新缓存 0x368 -> 0x380
+        asm.bl_abs(HS_FN_COPY_B0_CACHE)         # 原版逻辑：仅更新缓存 0x368 -> 0x380
         asm.b("sb0_done")
 
         asm.label("sb0_send")
@@ -1266,7 +1283,7 @@ def _patch_hs_bytes(hs: bytearray, va: int, orig: bytes, repl: bytes, name: str)
     actual = bytes(hs[off : off + len(orig)])
     if actual != orig:
         raise ValueError(
-            f"{name} @ 0x{va:08X} 原厂字节不匹配!\n"
+            f"{name} @ 0x{va:08X} 原版字节不匹配!\n"
             f"  期望: {orig.hex()}\n"
             f"  实际: {actual.hex()}"
         )
@@ -1285,7 +1302,7 @@ def patch_v480s_sony_oem(
     ct_profile: str = "v480s",
     ct_custom: str | None = None,
 ) -> tuple[bytes, dict]:
-    """对 V480 S G3 V2.0 容器固件施加 Sony 原厂协议增强与机内色温开关补丁。"""
+    """对 V480 S G3 V2.0 容器固件施加 Sony 原版协议增强与机内色温开关补丁。"""
     cinfo = unpack_g3_v2_container(in_bytes)
     if cinfo is None:
         raise ValueError("输入文件不是合法的 Godox G3 V2.0 容器（未检测到尾部魔数）")
@@ -1507,7 +1524,7 @@ def patch_v480s_sony_oem(
 
     if any((zoom_fix, model_fix, caps_fix, ct_fix, wake_fix)):
         assert hs_sum_after != hs_sum_before, (
-            "热靴镜像 32 位字节和碰巧与原厂相同，主控不会自动刷新 STM32F0！"
+            "热靴镜像 32 位字节和碰巧与原版相同，主控不会自动刷新 STM32F0！"
         )
 
     out_bytes = pack_g3_v2_container(bytes(payload), cinfo["name"])
@@ -1560,7 +1577,7 @@ def unpatch_sony_oem_to_v9(
     patched_bytes: bytes,
     v9_entries: list[tuple[int, bytes, bytes, str]],
 ) -> bytes:
-    """精确可逆还原 6 层 Sony OEM 补丁回 V9.1.2 镜像（供 v480s.verify() 与原厂 SHA-256 闭环校验）。"""
+    """精确可逆还原 6 层 Sony OEM 补丁回 V9.1.2 镜像（供 v480s.verify() 与原版 SHA-256 闭环校验）。"""
     cinfo = unpack_g3_v2_container(patched_bytes)
     if cinfo is None:
         raise ValueError("非合法 G3 V2.0 容器")
@@ -1606,7 +1623,7 @@ def unpatch_sony_oem_to_v9(
                 if va in v9_by_va:
                     off = va - MAIN_BASE
                     main_img[off : off + len(v9_by_va[va])] = v9_by_va[va]
-            # 0x080193B4: 若 V9.1.2 启用了 sony_guard 则还原 V9.1.2 字节，否则还原原厂 6B
+            # 0x080193B4: 若 V9.1.2 启用了 sony_guard 则还原 V9.1.2 字节，否则还原原版 6B
             tx_off = MAIN_HOOK_TX_D1_VA - MAIN_BASE
             if MAIN_HOOK_TX_D1_VA in v9_by_va:
                 main_img[tx_off : tx_off + len(v9_by_va[MAIN_HOOK_TX_D1_VA])] = v9_by_va[MAIN_HOOK_TX_D1_VA]
@@ -1828,7 +1845,7 @@ def verify_v480s_sony_oem(
             run_5a(0, 0, 0)[0] == 1          # 0ms 立即唤醒
             and run_5a(1, 0, 1)[0] == 1      # D0 变动不吞 camera_online 0->1
             and run_5a(0, 1, 0)[0] == 0      # 在线稳态零冗余
-            and run_5a(1, 1, 1) == (0, 1)    # 在线 UI 修改保持原厂不回写
+            and run_5a(1, 1, 1) == (0, 1)    # 在线 UI 修改保持原版不回写
         )
         check(w5a_ok, "唤醒修复 5A: 在线态 0ms 即时同步与防吞包验证通过")
 
@@ -1933,36 +1950,42 @@ def verify_v480s_sony_oem(
             mu.mem_write(MAIN_BASE, main_img)
             return mu
 
-        # 6A: Flash pack/unpack 16 组合 + 空白 0xFF + 恢复出厂
+        # Check the composed image after the CT patch replaces pack and unpack.
+        from itertools import product
+
+        shoot = _SHOOT_LOAD in main_img[MAIN_V9_CAVE_START - MAIN_BASE:]
         p_ok = True
-        for step in (0, 1):
-            for ct in (0, 1):
-                for key_f in (0, 1):
-                    for opt_f in (0, 1):
-                        m1 = make_m4()
-                        m1.mem_write(MAIN_EXT_SRAM + 0x13, bytes([PERSIST_MAGIC]))
-                        m1.mem_write(MAIN_EXT_SRAM + MAIN_CT_OFF_FLAG, bytes([ct]))
-                        m1.mem_write(MAIN_EXT_SRAM + 0x10, bytes([key_f]))
-                        m1.mem_write(MAIN_EXT_SRAM + 0x11, bytes([opt_f]))
-                        m1.reg_write(UC_ARM_REG_SP, 0x2007F000)
-                        m1.reg_write(UC_ARM_REG_R0, 0x20039100)
-                        m1.reg_write(UC_ARM_REG_R1, step)
-                        m1.reg_write(UC_ARM_REG_LR, main_stop | 1)
-                        m1.emu_start(MAIN_HOOK_PACK_VA | 1, main_stop, count=2000)
-                        pk = m1.mem_read(0x20039100 + 0x4F, 1)[0]
-                        m2 = make_m4()
-                        m2.mem_write(0x20039100 + 0x4F, bytes([pk]))
-                        m2.reg_write(UC_ARM_REG_SP, 0x2007F000)
-                        m2.reg_write(UC_ARM_REG_R0, 0x20039100)
-                        m2.emu_start(MAIN_HOOK_UNPACK_VA | 1, MAIN_UNPACK_RESUME_VA, count=2000)
-                        if (
-                            m2.reg_read(UC_ARM_REG_R0) != step
-                            or m2.mem_read(MAIN_EXT_SRAM + MAIN_CT_OFF_FLAG, 1)[0] != ct
-                            or m2.mem_read(MAIN_EXT_SRAM + 0x10, 1)[0] != key_f
-                            or m2.mem_read(MAIN_EXT_SRAM + 0x11, 1)[0] != opt_f
-                        ):
-                            p_ok = False
-        check(p_ok, "主控第 6 层 Flash 持久化 (bit4 CT 与原厂 0.1/0.3 步进及 V9.1.2 零冲突)")
+        for step, ct, key_f, opt_f, ar, all_shoot in product(
+            (0, 1), (0, 1), (0, 1), (0, 1), (0, 1), (0, 1) if shoot else (0,)
+        ):
+            m1 = make_m4()
+            m1.mem_write(MAIN_EXT_SRAM + 0x13, bytes([PERSIST_MAGIC]))
+            m1.mem_write(MAIN_EXT_SRAM + MAIN_CT_OFF_FLAG, bytes([ct]))
+            m1.mem_write(MAIN_EXT_SRAM + 0x10, bytes([key_f]))
+            m1.mem_write(MAIN_EXT_SRAM + 0x11, bytes([opt_f]))
+            m1.mem_write(MAIN_EXT_SRAM + shoot_touch.FLAG, bytes([all_shoot]))
+            m1.mem_write(MAIN_EXT_SRAM + 0xC0, bytes([ar]))
+            m1.reg_write(UC_ARM_REG_SP, 0x2007F000)
+            m1.reg_write(UC_ARM_REG_R0, 0x20039100)
+            m1.reg_write(UC_ARM_REG_R1, step)
+            m1.reg_write(UC_ARM_REG_LR, main_stop | 1)
+            m1.emu_start(MAIN_HOOK_PACK_VA | 1, main_stop, count=2000)
+            pk = m1.mem_read(0x20039100 + 0x4F, 1)[0]
+            m2 = make_m4()
+            m2.mem_write(0x20039100 + 0x4F, bytes([pk]))
+            m2.reg_write(UC_ARM_REG_SP, 0x2007F000)
+            m2.reg_write(UC_ARM_REG_R0, 0x20039100)
+            m2.emu_start(MAIN_HOOK_UNPACK_VA | 1, MAIN_UNPACK_RESUME_VA, count=2000)
+            if (
+                m2.reg_read(UC_ARM_REG_R0) != step
+                or m2.mem_read(MAIN_EXT_SRAM + shoot_touch.FLAG, 1)[0] != all_shoot
+                or m2.mem_read(MAIN_EXT_SRAM + 0xC0, 1)[0] != ar
+                or m2.mem_read(MAIN_EXT_SRAM + MAIN_CT_OFF_FLAG, 1)[0] != ct
+                or m2.mem_read(MAIN_EXT_SRAM + 0x10, 1)[0] != key_f
+                or m2.mem_read(MAIN_EXT_SRAM + 0x11, 1)[0] != opt_f
+            ):
+                p_ok = False
+        check(p_ok, "主控 Flash 持久化：Shoot、CT、步进、KEY、光控和 AR 互不干扰")
 
         # 6B: 菜单创建、中英标题、点击切换 5300K<->5600K + SPI3 sp[6] 转发
         m_ui = make_m4()
@@ -2012,6 +2035,17 @@ def verify_v480s_sony_oem(
             and txts.get(ct_val) == CT_MENU_VAL_STOCK
             and m_ui.mem_read(MAIN_SAVE_FLAG_ADDR, 1)[0] == 1
         )
+        if shoot:
+            shoot_row, shoot_title, shoot_value = rows[-2]
+            m_ui.reg_write(UC_ARM_REG_SP, 0x2007EFE8)
+            m_ui.mem_write(0x2007EFE8 + 20, struct.pack("<I", main_stop | 1))
+            m_ui.reg_write(UC_ARM_REG_R4, shoot_row)
+            m_ui.reg_write(UC_ARM_REG_R6, MAIN_MENU_UI_STRUCT)
+            m_ui.emu_start(MAIN_HOOK_MENU_CLICK_VA | 1, main_stop, count=10000)
+            check(txts.get(shoot_title) == "Shoot" and txts.get(shoot_value) == "ALL"
+                  and m_ui.mem_read(MAIN_EXT_SRAM + shoot_touch.FLAG, 1)[0] == 1
+                  and m_ui.mem_read(MAIN_EXT_SRAM + MAIN_CT_OFF_FLAG, 1)[0] == 1,
+                  "Shoot 与 CT 菜单独立点击")
         # SPI3 sp[6] 转发检查
         sp6_ok = True
         for fv in (0, 1):
@@ -2033,14 +2067,14 @@ def verify_v480s_sony_oem(
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
-        description="Godox V480 S (Sony MI) 原厂协议增强与机内色温开关补丁器"
+        description="Godox V480 S (Sony MI) 原版协议增强与机内色温开关补丁器"
     )
     p.add_argument(
         "--in",
         dest="in_path",
         type=Path,
         required=True,
-        help="输入基础固件 (.bin，如 V9.1.2 输出包或原厂 V480S_V1.03.bin)",
+        help="输入基础固件 (.bin，如 V9.1.2 输出包或原版 V480S_V1.03.bin)",
     )
     p.add_argument(
         "--out",

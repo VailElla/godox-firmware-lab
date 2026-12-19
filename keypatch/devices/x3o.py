@@ -3,7 +3,7 @@
 
 基于 `keypatch/families/x3_family.py`：
 - 本版（V1.09）部分 RAM 变量相对 X3-S/N/F 平移 -4 字节：`SAVE_SHADOW_RAM=0x20000D7C`，独立持久化 KEY 字节为 `0x20000E05`；
-- 100% 保留原厂「设置 → 引闪距离 (Trigger Dist: 0-30m / 1-100m)」及其原生 PA(0x3E) 衰减（`0x8D`）；
+- 100% 保留原版「设置 → 引闪距离 (Trigger Dist: 0-30m / 1-100m)」及其原生 PA(0x3E) 衰减（`0x8D`）；
 - 默认启用 `touch_ui=True` + `led_mgr=True`：在设置网格独立新增「LED灯 / LED Lamp」（全 16 组 ALL/A..F/0..9）
   与「KEY模式 / KEY Mode（KEY ON / KEY OFF）」磁贴；
 - 长按拨轮/M/C（PA9, mask 0x200）≈1.5s 与独立触屏页、主屏顶部金色 KEY 徽章 100% 实时联动；
@@ -19,7 +19,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
-from families import x3_family  # noqa: E402
+from families import x3_family, x3_shutter  # noqa: E402
 
 RAM_DIST = x3_family.RAM_DIST
 LEGACY_KEY_ON_FLAG_RAM = x3_family.LEGACY_KEY_ON_FLAG_RAM
@@ -221,8 +221,8 @@ DEVICE = x3_family.make_device_dict(SPEC)
 
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    return x3_family.apply(SPEC, data, key, options=options)
+    return x3_shutter.apply(SPEC, data, key, options=options)
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
-    return x3_family.verify(SPEC, patched, key, options=options)
+    return x3_shutter.verify(SPEC, patched, key, options=options)
