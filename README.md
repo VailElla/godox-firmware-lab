@@ -1,6 +1,6 @@
 <div align="center">
 
-# Godox Firmware Lab · 固件研究工坊（V9.1.2-r4 · 含 PR #52）
+# Godox Firmware Lab · 固件研究工坊（V9.1.2-r5）
 
 **全系 125 款神牛闪光灯 / 引闪器开源固件研究、增强与 G1-G3 统一刷机工坊（非官方个人研究项目）：**
 **📱 X3 / X2T / XProII 共 22 款引闪器全线支持 Type-C OTG 直连手机引闪专业闪光灯 · 主力引闪器全能力大满贯（`1/8192–1.3/1` + 机内多槽位预设 + `A–F & 0–9` 16 分组）· 全系 98 发射端 / 83 接收端精准线性 TTL 协议引擎（Direct EV TTL · `0xE0..0xE5`）· All-Shoot 群拍与全卡口主控单组调节 · 防扫频爆闪 · 三层防重放爆闪 · X3 Pro 统控智云 / 神牛 / 斯丹德 / 爱图仕 Amaran / 影器 INKEE 五品牌常亮灯并开启闪光模式 · G1/G2/G3 三代合一免导出自动识别直刷！**
@@ -9,7 +9,7 @@
 原位补丁、独立菜单零占用原厂功能、容器打包与 Unicorn 2.1.4 离线验证全部在本地完成，原厂固件不改动、支持一键恢复原厂。
 
 [![License](https://img.shields.io/github/license/shengmojiaogexing/godox-firmware-lab?color=blue&cacheSeconds=300)](LICENSE)
-[![Version](https://img.shields.io/badge/version-V9.1.2--r4%20%2B%20PR%2352-orange)](#核心功能与优势)
+[![Version](https://img.shields.io/badge/version-V9.1.2--r5-orange)](#核心功能与优势)
 [![Devices](https://img.shields.io/badge/devices-125%20supported-success)](#-设备支持矩阵全系-125-款完美支持)
 [![Anti-Replay](https://img.shields.io/badge/anti--replay-SPECK--64%2F128%20%2B%20PHY-blueviolet)](#工作原理与三层抗重放架构)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](#快速开始与使用动线)
@@ -132,7 +132,7 @@
 1. **漫展 / 活动现场极易串闪误触**：任何一台同信道同 ID 的原厂引闪器都能触发你的灯；
 2. **极易被廉价 SDR 录制重放**：即便改了静态私有同步字，攻击者只需用 50 元左右的 ESP32-S3（`esp-sdr`）或 HackRF 录制你按一次快门的原始 RF 波形，就能无限次重放闪光。
 
-本项目（**V9.1.2-r4 · 含 PR #52**）在**不改动任何硬件**的前提下，通过纯软件原位固件补丁，为全系 **125 款设备** 同时提供**两级安全防护**与**全套拍摄互操作增强**：
+本项目（**V9.1.2-r5**）在**不改动任何硬件**的前提下，通过纯软件原位固件补丁，为全系 **125 款设备** 同时提供**两级安全防护**与**全套拍摄互操作增强**：
 
 ```text
 KEY = OFF  →  50024 / (ID + 1)                           # 随时一键切回原厂，与未刷机设备无缝混用
@@ -374,7 +374,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 > 灯与引闪器必须刷入**同一把密钥**的固件；若开启 **`AR`（抗重放）**，参与联动的引闪器与闪光灯需同时切换至 `AR` 档。
 > 详细刷机步骤与救砖方法见 [`keypatch/README.md`](keypatch/README.md)。
 >
-> **📱 Android 手机悬浮引闪器 & 幻梦 AI 修图 App**：预编译 APK 请从 [GitHub Releases](https://github.com/shengmojiaogexing/godox-firmware-lab/releases) 下载（`OpenFlashStudio-Android-v4.3.x.apk`），使用与编译说明见 [`android_trigger/README.md`](android_trigger/README.md)。
+> **📱 Android 手机悬浮引闪器 & 幻梦 AI 修图 App**：预编译 APK 请从 [GitHub Releases](https://github.com/shengmojiaogexing/godox-firmware-lab/releases) 下载（当前 `OpenFlashStudio-Android-v4.3.3.apk`），使用与编译说明见 [`android_trigger/README.md`](android_trigger/README.md)。
 
 ### 4. All-Shoot 群拍、全卡口单组调节与 HSS / 低功率
 
@@ -594,7 +594,7 @@ PR #52 对 X3 Pro 五个卡口的列表/组卡最低功率滚轮做了修正：�
 <details>
 <summary><b>X3 Pro N 控制 AD200 Pro II 造型灯色温没反应？</b></summary>
 
-AD200 Pro II V1.05 原厂两路无线处理会忽略 X3 Pro 发出的 `A9 <组> D8 <百K>` 调温指令；本版灯端已补上 D8 接收并映射到 2800–6000 K。X3 Pro 全 5 卡口（C/S/N/F/O）的造型灯拨轮都会发送该指令，本轮仅 S 版滑条做了跟手性优化并完成实机配对验证，N/C/F/O 为离线链路验证、待实机复测。请同时更新 **AD200 Pro II** 与 **X3 Pro** 到 V9.1.2-r4 构建，确保同一 CH/ID/组与 KEY，造型灯设为 FREE 固定亮度，再依次试 2800 / 4200 / 6000 K。若仍无效，请附 X3 Pro 与灯端固件版本、灯头型号（H200 II / H200J II 等）与操作视频。
+AD200 Pro II V1.05 原厂两路无线处理会忽略 X3 Pro 发出的 `A9 <组> D8 <百K>` 调温指令；本版灯端已补上 D8 接收并映射到 2800–6000 K。X3 Pro 全 5 卡口（C/S/N/F/O）的造型灯拨轮都会发送该指令，本轮仅 S 版滑条做了跟手性优化并完成实机配对验证，N/C/F/O 为离线链路验证、待实机复测。请同时更新 **AD200 Pro II** 与 **X3 Pro** 到 V9.1.2-r5（或最新 main）构建，确保同一 CH/ID/组与 KEY，造型灯设为 FREE 固定亮度，再依次试 2800 / 4200 / 6000 K。若仍无效，请附 X3 Pro 与灯端固件版本、灯头型号（H200 II / H200J II 等）与操作视频。
 
 </details>
 
@@ -736,15 +736,17 @@ V860II-N (G3) / AD600BM (G3) 保持原厂 M 档功率序列，**不另加 1/1024
 
 ---
 
-## 更新日志（Changelog · v1.0.0 -> v9.1.2-r4 + PR #52）
+## 更新日志（Changelog · v1.0.0 -> v9.1.2-r5）
 
-### 2026-12-20 · PR #52 全卡口主控、All-Shoot 群拍与 HSS / Direct EV 修复（v9.1.2-r4 后续）
+### v9.1.2-r5（2026-12-20 · PR #52/#56 全卡口主控、All-Shoot 群拍与 HSS / Direct EV 修复 + EXE/APK 重建）
 
 - **社区协作合入**：合并 [PR #52](https://github.com/shengmojiaogexing/godox-firmware-lab/pull/52)（[@VailElla](https://github.com/VailElla)，含 [PR #56](https://github.com/shengmojiaogexing/godox-firmware-lab/pull/56) / issue #55 的 iT32 设置页修复）：全卡口主控单组调节、All-Shoot 单拍/群拍、HSS 快门与低功率修复、Direct EV TTL 扩展及 X3 Pro 显示修复。
 - **全卡口单组与 All-Shoot**：X3 Pro / V100 / iT30Pro 的单组调节由 S 版扩展至全部 16 款（`group_controls` / `tx_gr_scroll`，默认关闭）；98 个主控可在设备上切换单拍（ONE）/ 群拍（ALL），新增 53 个机内菜单入口；群拍在拍摄准备阶段重发本机组参数，保留独立测光、关闭组与 APP 控制。iT32 系列通过磁吸数据包同步 X5 的拍摄模式选择。各系列入口、分组范围与复测步骤见 [`docs/SHOOT.md`](docs/SHOOT.md)。
 - **HSS / 低功率 / Direct EV**：修正 X3 Pro S 与 AD200 Pro II 在 Direct EV + HSS 下 BA 准备阶段只发 `D5`、灯端等待完整快门指令的问题（保留 B3 同步标志并使用 `D5 19`；B6 仅在协议要求时预装快速触发）；M 高速同步沿用所选功率范围，修正显示回写、拨轮、拖动、重绘、无线接收与计时器查表；AD200 Pro II 默认可选 1/1024、实验选项可到 1/8192，iT30 Pro 手动调节可拖过 1/16；低功率扩展档位未经实灯测光标定，相邻档位在硬件下限附近可能无差别或不稳定。
 - **显示修复**：iT32 / iT32WZ 修正 KEY、OPT 设置磁贴 RGB565 颜色与 16 B 大字形记录（`LV_FONT_FMT_TXT_LARGE`），恢复中文标题与状态栏配色（PR #56，已关闭 issue #55）；X3 Pro 五卡口修正最低功率滚轮 `1.1/1` / `1.3/1` 的字距、进度条与四组显示条边界。
 - **验证与边界**：新增 `verify_hss` / `verify_direct_ev` / `verify_touch_power` / `verify_shoot*` / `verify_x3pro_display` 等离线回放并接入 CI；本地就绪镜像严格自检 124 台通过（AD100 Pro II 需自备 V1.07 镜像），PR 作者分叉环境含该镜像时 125 台通过；CI 与本机新增回放均通过。本版仅含源码、测试与文档，未做实机刷写或测光，快门帘覆盖、无线时序与极低功率出光仍需硬件验证。
+- **桌面端与 Android 重建**：`OpenFlashStudio.exe`（v9.1.2-r5，16,222,259 B / 15.47 MB，SHA-256 `AD98D75BCB99AB7B65606C8825ECDBCE55331A308C946EDC70A590504547745F`）与 `OpenFlashStudio-Android-v4.3.3.apk`（`versionCode=18 / versionName=4.3.3`，31,993,318 B / 30.51 MB，SHA-256 `96CDD118370EE9668F5CC756037EC4FF1C7B0C8F3A6AC42F2942051D3754AA3F`）已重新打包，包含 PR #52/#56 全部代码与最新设备/选项；已同步更新 GitHub Releases 与官网下载区。
+- **构建验证**：EXE 无头启动 `/api/health` 返回 `9.1.2-r5`、125 款设备，`x3pro` 含 `group_controls`、`v100n` 含 `tx_gr_scroll`；APK `testDebugUnitTest` + `assembleDebug` 通过，`aapt2` 确认包名 `io.github.shengmojiaogexing.openflashtrigger`、`versionCode=18 / versionName=4.3.3`，`app.imy` 内含 `shoot_*` / `hss_*` / `compact_direct` 等新增模块。
 - **文档同步**：README 更新 Direct EV 覆盖为 98 发射端 / 83 接收端，新增 All-Shoot/全卡口单组与 HSS 特性说明、群拍/单组/HSS/iT32 显示 FAQ、`docs/SHOOT.md` 链接、项目结构与测试命令，并补充社区贡献署名。
 
 ### v9.1.2-r4（2026-12-18 · AR 文件派生 + Android 重编）

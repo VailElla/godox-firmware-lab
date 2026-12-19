@@ -1,4 +1,4 @@
-# OpenFlash 全能工作站（Android · v4.3.2）
+# OpenFlash 全能工作站（Android · v4.3.3）
 
 纯原生 Kotlin Android 旗舰一体化应用（无 WebView / H5 依赖），完整整合 **125 款神牛设备定制固件生成 + G1/G2/G3 USB-C OTG 防变砖直刷 + 手机引闪拍摄悬浮窗 + 五品牌 BLE 常亮灯协同 + 16 步灯光编程 + AI 修图**：
 
@@ -9,6 +9,7 @@
   - 完整原生 USB-C OTG 刷机台，覆盖 **G1 (`.fri` Atmel XMEGA DFU)**、**G2 (`.dfu` STM32 ST DfuSe + Bootloader 保护)**、**G3 V2.0 & Legacy (`.bin`/`.zip` USB HID IAP + 实时 `0xA0->0xA1` 握手防降级与严格主干防碰撞)**。
 - **X3 / X2T / XProII 全系（共 22 款，Type-C USB OTG 直连引闪）** 与 **X3 Pro 全系 BLE 双向直连**。
 - **五品牌原生 BLE 常亮灯中控**：神牛 Godox BLE Mesh、智云 Zhiyun ZYBL、斯丹德 Sidande SIS / Nor_Photo、爱图仕 Amaran Telink BLE SIG Mesh、**影器 INKEE 金乌无连接 BLE 广播 (`0x004E`)**，支持 Group A–F 绑定、HYBRID 快门爆闪同步与 16 步时间轴编程。
+- **v4.3.3 同步 PR #52 / #56**：移动端 Python 核心已重新同步全卡口主控单组调节（X3 Pro / V100 / iT30Pro，共 16 款）、All-Shoot 单拍/群拍、HSS 快门与低功率修复、Direct EV TTL 扩展以及 iT32 / X3 Pro 显示修复。
 
 > [!TIP]
 > **从神牛密钥工坊（`studio`）一站式下载**：启动 `启动神牛密钥工坊.bat` 后，点击页面右上角 **「手机协同 App · X3 固件」** 即可一键下载最新版 APK（或从 [GitHub Releases](https://github.com/shengmojiaogexing/godox-firmware-lab/releases) 获取 `OpenFlashStudio-Android-v4.3.x.apk`）以及 X3 全系双向固件。
