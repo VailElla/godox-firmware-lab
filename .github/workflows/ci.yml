@@ -32,6 +32,9 @@ jobs:
       - name: Device registry
         run: python keypatch/keypatch.py list
 
+      - name: iT32 settings tiles and font records
+        run: python keypatch/verify_it32_ui.py -v
+
       - name: V100 RC9 manual power sliders
         run: python keypatch/verify_v100_slider.py -v
 

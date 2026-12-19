@@ -47,13 +47,17 @@ def decode_ar_cn_glyphs() -> list[tuple[int, int, int, int, int, int, bytes]]:
 def build_menu_font(
     fb_va: int, get_dsc_fmt_va: int, get_bmp_va: int, height: int, baseline: int, bpp: int,
     glyphs: tuple[tuple[int, int, int, int, int, int, bytes], ...],
+    *, large_glyphs: bool = False,
 ) -> bytes:
     """按码点升序编码稀疏字库，字宽单位为 1/16 px，位图逐字节对齐。"""
     assert (fb_va & 3) == 0
     dsc_va = fb_va + 0x1C
     cmap_va = fb_va + 0x34
     gdsc_va = fb_va + 0x48
-    ulist_va = gdsc_va + 8 * (len(glyphs) + 1)
+    # LV_FONT_FMT_TXT_LARGE changes the glyph records, even when both
+    # builds use the same 28-byte lv_font_t. Include the reserved glyph 0.
+    record = struct.Struct("<IIHHhh" if large_glyphs else "<IBBbb")
+    ulist_va = gdsc_va + record.size * (len(glyphs) + 1)
     bmp_va = ulist_va + ((2 * len(glyphs) + 3) & ~3)
 
     lv_font = struct.pack(
@@ -74,13 +78,16 @@ def build_menu_font(
     cmap = struct.pack("<IHHIIHH", r_start, r_len, 1, ulist_va, 0, len(glyphs), 3)
     assert len(cmap) == 0x14
 
-    gdscs = bytearray(8)  # glyph_id=0 空保留槽
+    gdscs = bytearray(record.size)  # glyph_id=0 空保留槽
     ulist = bytearray()
     bmps = bytearray()
     for cp, adv16, bw, bh, ox, oy, bdata in glyphs:
         assert len(bdata) == (bw * bh * bpp + 7) // 8
-        w0 = (len(bmps) & 0xFFFFF) | ((adv16 & 0xFFF) << 20)
-        gdscs.extend(struct.pack("<IBBbb", w0, bw, bh, ox, oy))
+        if large_glyphs:
+            gdscs.extend(record.pack(len(bmps), adv16, bw, bh, ox, oy))
+        else:
+            w0 = (len(bmps) & 0xFFFFF) | ((adv16 & 0xFFF) << 20)
+            gdscs.extend(record.pack(w0, bw, bh, ox, oy))
         ulist.extend(struct.pack("<H", cp - r_start))
         bmps.extend(bdata)
     while len(ulist) & 3:
