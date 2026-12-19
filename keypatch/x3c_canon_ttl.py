@@ -5,7 +5,7 @@
 
 核心特性（机内「设置 -> TTL协议 / TTL Proto」可实时切换，掉电持久记忆）：
 1. **双协议零侵入切换（标准原版协议 vs 精准线性协议）**：
-   - 持久化状态字节：`save_shadow_ram + 0x6F` = ``0x20000DF3``（原厂 0 引用，随 ``save_wrap()`` 写入原生 Flash ``0x080F7800``）；
+   - 持久化状态字节：`save_shadow_ram + 0x6F` = ``0x20000DF3``（原版 0 引用，随 ``save_wrap()`` 写入原生 Flash ``0x080F7800``）；
    - ``0``（及未写态 ``0xFF``）= **标准原版协议**：热靴 MCU 与主控 100% 走默认 ``0xB6`` / ``0xB9`` / 默认 TCM，完全兼容未改机灯具；
    - ``1`` = **精准线性协议**：热靴与主控同步切换至 8 units/EV Direct EV TTL 引擎，并通过 ``0xD0``/``0xA0`` 空闲字节 8 实时同步至热靴 RAM ``0x2000011F``。
 2. **热靴 MCU（STM32F0 Cortex-M0，内嵌于主固件 ``0x080F8000`` / 文件偏移 ``0x0F3800``）**：
@@ -17,7 +17,7 @@
    - **32-bit 有符号饱和 APEX-8 线性方程**：``eff_b0 = clamp(raw_b0 + (0xA0 - pre_ref) - (cam_fec ? 0 : sx8(fec)), 0, 255)``，彻底消除低档负 FEC 下溢爆闪与高档正 FEC 上溢黑屏；
    - **修复 HSS 预闪 OOB 越界缺陷**：``0xB1`` 预闪处理先剥离 bit 7（HSS 标志）再判组号，支持全部 A..E 多组独立顺序预闪与 Gr 混合模式；
    - **精确线性 TCM 转换（``1/1..1/8192``）**：绕过经验灯头偏移表与 ``1/256`` 截断，按 8 units/EV -> 10 units/EV 精确换算并支持 0.1 EV / 0.3 EV 步进；
-   - **机内 AMOLED 切换页（Page 17，「TTL协议 / TTL Proto」）**：内嵌 7 个 4bpp 抗锯齿缺失中文字形（准/协/原/性/标/精/议，fallback -> 原厂 ``font_cn``），零豆腐块，点击即时保存并异步热推 ``0xA0`` 生效。
+   - **机内 AMOLED 切换页（Page 17，「TTL协议 / TTL Proto」）**：内嵌 7 个 4bpp 抗锯齿缺失中文字形（准/协/原/性/标/精/议，fallback -> 原版 ``font_cn``），零豆腐块，点击即时保存并异步热推 ``0xA0`` 生效。
 """
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ MAIN_SPI_RX_RET = 0x08012E48                        # pop.w {r3..fp, pc}
 
 MAIN_SPI_DISP_HOOK = 0x08012FDE
 MAIN_SPI_DISP_ORIG = bytes.fromhex("1a2a28d2")      # cmp r2, #0x1a; bhs 0x08013034
-MAIN_SPI_TBB_RESUME = 0x08012FE2                    # 原厂 tbb [pc, r2]
+MAIN_SPI_TBB_RESUME = 0x08012FE2                    # 原版 tbb [pc, r2]
 MAIN_SPI_OOB_EXIT = 0x08013034
 MAIN_SPI_DONE_EXIT = 0x0801366A                     # strb.w r7(=0), [sl, #2]; b -> pop
 
@@ -78,7 +78,7 @@ MAIN_TCM_HOOK = 0x080166CC
 MAIN_TCM_ORIG = bytes.fromhex("2de9f04f")           # push.w {r4..fp, lr}
 MAIN_TCM_RESUME = 0x080166D0
 
-MAIN_DELAY_US_FN = 0x0801C118                       # 原厂 SPI1/RF 帧间延时（参数 0xC8）
+MAIN_DELAY_US_FN = 0x0801C118                       # 原版 SPI1/RF 帧间延时（参数 0xC8）
 MAIN_TCM_BUF_RAM = 0x200000BC                       # u16[5] TCM 能量缓冲（供长按 TCM 转换读取）
 MAIN_GLOB_FLAGS_RAM = 0x20000034                    # bit7 = Gr 标志等
 MAIN_GR_PEND_RAM = 0x20000110                       # 置 1 使 0xB7 补发 0x21
@@ -93,7 +93,7 @@ HS_CAVE_SIZE = 0x80                                 # 128 B (0x08007D9C..0x08007
 HS_SPI_TX_FN = 0x08004878                           # spi1_xfer_byte(u8) -> u8
 HS_DELAY_FN = 0x08004960                            # delay_short(u8)
 HS_B6_EPILOG_VA = 0x08004D38                        # 释放 SPI1 CS 并 pop {r1..r7, pc}
-HS_MODE_RAM = 0x2000011F                            # 由 0xD0/0xA0 字节 8 写入（原厂 0 读）
+HS_MODE_RAM = 0x2000011F                            # 由 0xD0/0xA0 字节 8 写入（原版 0 读）
 HS_RAW_BASE_RAM = 0x20000137                        # 原始 Canon 状态块基址
 
 # 23 字节相对于 0x20000137 的偏移表（覆盖 cam_fec / mode_sync / grp_mode[5] / fec[5] / b4 / raw_b0[5] / pre_ref[5]）
@@ -120,7 +120,7 @@ CTTL_STR_CANON_EN = "Direct EV TTL"
 CTTL_STR_STAT_GODOX = "RF: 0xB9 Stock"
 CTTL_STR_STAT_CANON = "RF: 0xE0-E5 Direct"
 
-# 7 个缺失的 4bpp 抗锯齿中文点阵（准/协/原/性/标/精/议，按码点升序，adv=26 oy=-2 对齐原厂 font_cn lh=33 bl=8）
+# 7 个缺失的 4bpp 抗锯齿中文点阵（准/协/原/性/标/精/议，按码点升序，adv=26 oy=-2 对齐原版 font_cn lh=33 bl=8）
 _CTTL_CN_GLYPHS_ZLIB_B64 = (
     "eNqVld+LG1UUx89MJpPJr3YeqoZgmzwpVGrmD6hsQB9UCjPSBxEWzKMvkiCFPLQw86S1ggmCSrrK5KEi"
     "BGl2KxRlwRR1BbGQReyDWWJ2K4JtYTNNNrvJ5Mf13HtnkqW/wPsw82Hu95w55557z/3ljWTiKWE2ATbO"
@@ -147,7 +147,7 @@ CANON_TTL_OPTION = {
     "id": "canon_ttl",
     "label": "精准线性 TTL 引擎 · Direct EV TTL（机内双协议热切）",
     "description": (
-        "默认启用：基于热靴通信实测与通用 APEX-8 线性曝光模型，为 X3-C（佳能卡口）双 MCU 增强 TTL 引擎，"
+        "默认启用：基于热靴通信实测与通用 APEX-8 线性曝光模型，为 X3-C（Canon卡口）双 MCU 增强 TTL 引擎，"
         "在设置菜单独立新增「TTL协议 / TTL Proto」切换页（支持「标准原版协议 / Stock TTL」与「精准线性协议 / Direct EV TTL」掉电记忆实时热切）。"
         "切至精准线性协议时：消除机身经验偏置与 8-bit 下溢爆闪缺陷，采用 32-bit 饱和运算、多组顺序预闪、Gr 混合、HSS 标定与 1/1..1/8192 无损线性 TCM，"
         "并通过统一 2.4G 扩展帧（0xE0..0xE5）向兼容闪光灯透传线性功率；切回标准原版协议则 100% 保持默认行为"
@@ -314,13 +314,13 @@ def build_hs_canon_ttl_injection() -> tuple[bytes, dict]:
     a.cmp_imm(0, 1)
     a.bcc("beq", "hs_canon_tx")
 
-    # Godox 原版模式 (0)：从 0x2000011F 导出原厂 r0=0x2000016F (+0x50), r1=0x2000013D (+0x1E) 并返回
+    # Godox 原版模式 (0)：从 0x2000011F 导出原版 r0=0x2000016F (+0x50), r1=0x2000013D (+0x1E) 并返回
     a.mov(0, 1)
     a.adds_imm8(0, 0x50)                  # r0 = 0x2000016F
     a.adds_imm8(1, 0x1E)                  # r1 = 0x2000013D
-    a.bx(14)                              # bx lr -> 100% 原厂路径
+    a.bx(14)                              # bx lr -> 100% 原版路径
 
-    # Canon 原厂模式 (1)：直接流式发送 25B 0xBA 原始 Canon 遥测帧，彻底绕过所有机身 ID 魔改与下溢漏洞
+    # Canon 原版模式 (1)：直接流式发送 25B 0xBA 原始 Canon 遥测帧，彻底绕过所有机身 ID 魔改与下溢漏洞
     a.label("hs_canon_tx")
     a.mov(6, 1)
     a.adds_imm8(6, 0x18)                  # r6 = 0x20000137 (HS_RAW_BASE_RAM)
@@ -447,7 +447,7 @@ def build_main_canon_ttl_injection(spec) -> tuple[bytes, dict]:
 
     # 1b) hook_sync_a0_mode（在 0x080144F0 与 0x080146B4 处 BL 调入；r0=glob_mod, r3=0x20000C8D）
     a.label("hook_sync_a0_mode")
-    a.strb_imm(0, 3, 7)                   # 还原原厂 strb r0, [r3, #7]
+    a.strb_imm(0, 3, 7)                   # 还原原版 strb r0, [r3, #7]
     _emit_addr(a, 0, CTTL_PROTO_RAM)
     a.ldrb(0, 0, 0)
     a.cmp_imm(0, 1)
@@ -480,7 +480,7 @@ def build_main_canon_ttl_injection(spec) -> tuple[bytes, dict]:
     a.b_w(MAIN_SPI_HDR_UNK)
 
     # -------------------------------------------------------------------------
-    # 3) SPI1 RX 分发钩子（0x08012FDE：拦截 0xBA 及 Canon 模式下的 0xB1，其余 100% 回原厂 TBB）
+    # 3) SPI1 RX 分发钩子（0x08012FDE：拦截 0xBA 及 Canon 模式下的 0xB1，其余 100% 回原版 TBB）
     #    入口寄存器：r2 = cmd - 0xB0, r4=0, r5=1, r6=3, r7=0, r8=grp_ram, sl=0x200000A0, fp=0x20000C72
     # -------------------------------------------------------------------------
     a.label("hook_spi_rx_dispatch")
@@ -492,7 +492,7 @@ def build_main_canon_ttl_injection(spec) -> tuple[bytes, dict]:
     a.ldrb(4, 4, 0)
     a.cmp_imm(4, 1)
     a.beq("canon_rx_b1")
-    a.movs(4, 0)                          # 严格还原 r4 = 0 再走原厂 TBB
+    a.movs(4, 0)                          # 严格还原 r4 = 0 再走原版 TBB
     a.label("disp_stock")
     a.cmp_imm(2, 0x1A)
     a.bhs("disp_oob")
@@ -501,7 +501,7 @@ def build_main_canon_ttl_injection(spec) -> tuple[bytes, dict]:
     a.b_w(MAIN_SPI_OOB_EXIT)
 
     # -------------------------------------------------------------------------
-    # 4) canon_rx_b1：佳能原厂模式预闪分发（修复原厂 HSS bit7 越界缺陷，发射 0xE0/0xE1/0xE5 + 0xB4=3）
+    # 4) canon_rx_b1：Canon原版模式预闪分发（修复原版 HSS bit7 越界缺陷，发射 0xE0/0xE1/0xE5 + 0xB4=3）
     # -------------------------------------------------------------------------
     a.label("canon_rx_b1")
     # 保存状态位 [sl+8] = 1
@@ -554,7 +554,7 @@ def build_main_canon_ttl_injection(spec) -> tuple[bytes, dict]:
     a.ldrb(0, 0, 0); a.lsrs_imm(0, 0, 7); a.lsls_imm(0, 0, 1)
     a.movs(2, 0x10); a.orrs(2, 0); a.orrs(2, 5)
     a.movs(0, 0x50); a.movs(1, 0xE0); a.bl("hlp_tx_delay")
-    # 2) 0xE1 佳能 0xB4 预闪码
+    # 2) 0xE1 Canon 0xB4 预闪码
     a.movs(0, 0x50); a.movs(1, 0xE1); a.mov(2, 7); a.bl("hlp_tx_delay")
     # 3) 0xE5 活跃预闪组掩码
     a.movs(0, 0x50); a.movs(1, 0xE5); a.mov(2, 6); a.bl("hlp_tx_delay")
@@ -574,13 +574,13 @@ def build_main_canon_ttl_injection(spec) -> tuple[bytes, dict]:
     a.pop(0x08, pc=True)
 
     # -------------------------------------------------------------------------
-    # 5) canon_rx_ba：佳能原厂模式主闪（接收 25B 0xBA，零魔改 32-bit 饱和计算，发射 0xE0..0xE5 + 更新 TCM）
+    # 5) canon_rx_ba：Canon原版模式主闪（接收 25B 0xBA，零魔改 32-bit 饱和计算，发射 0xE0..0xE5 + 更新 TCM）
     #    fp = 0x20000C72:
     #      [1]=cam_fec_applied, [2]=mode_sync, [3..7]=hs_grp_mode[0..4],
     #      [8..12]=fec_canon[0..4], [13]=b4_state, [14..18]=raw_b0[0..4], [19..23]=pre_ref[0..4]
     # -------------------------------------------------------------------------
     a.label("canon_rx_ba")
-    # 维护原厂主控 SPI1 状态字节（同 0xB6 入口）
+    # 维护原版主控 SPI1 状态字节（同 0xB6 入口）
     a.movs(0, 1)
     _strb_w_reg(a, 0, 10, 0x10)           # [sl, #0x10] = 1
     a.movs(0, 0)
@@ -631,6 +631,9 @@ def build_main_canon_ttl_injection(spec) -> tuple[bytes, dict]:
     a.movs(0, 0x50); a.movs(1, 0xE1); a.mov(2, 5); a.bl("hlp_tx_delay")
     a.movs(0, 0x50); a.movs(1, 0xB3); a.mov(2, 6); a.bl("hlp_tx_delay")
     _strb_w_reg(a, 6, 10, 0x0F)           # [sl, #0x0F] = is_hss
+
+    from families import shoot_x3
+    a.bl(shoot_x3.X3)  # BA replaces the normal B6 final preparation.
 
     # 循环 g = 0..4 (Groups A..E)：32-bit 饱和计算 eff_b0，写入快照 + TCM 缓冲 + 发射 0xE2..0xE5
     a.sub_sp(24)                          # [0]=g, [4]=raw_b0, [8]=pre_ref, [12]=fec, [16]=ttl_mask (8B 对齐)
@@ -701,19 +704,30 @@ def build_main_canon_ttl_injection(spec) -> tuple[bytes, dict]:
     a.strb_imm(1, 3, 0x02)                # last_ttl_mask
     a.add_sp(24)
 
-    # 发射主闪同步臂 0xB4 = 2，若 HSS 则预装热靴高速同步触发
-    a.movs(0, 0x50); a.movs(1, 0xB4); a.movs(2, 2); a.bl("hlp_tx_delay")
-    a.cmp_imm(6, 1); a.bne("ba_exit")
+    # A BA frame has no one-byte preload bit. Keep the HSS timing flag,
+    # clear stale preloads and select the full D5 19 receiver profile for
+    # manual groups as well as groups which already received E5.
     _emit_addr(a, 1, spec.prearm_flag_ram)
-    a.movs(0, 0x28); a.strb_imm(0, 1, 0)
-    a.bl(spec.hotshoe_prearm)
+    a.movs(0, 0)
+    a.strb_imm(0, 1)
+    a.cmp_imm(6, 1)
+    a.bne("ba_arm")
+    a.movs(0, 0x50)
+    a.movs(1, 0xC0)
+    a.movs(2, 1)
+    a.bl("hlp_tx_delay")
+    a.label("ba_arm")
+    a.movs(0, 0x50)
+    a.movs(1, 0xB4)
+    a.movs(2, 2)
+    a.bl("hlp_tx_delay")
 
     a.label("ba_exit")
     a.movs(7, 0)                          # 严格还原 r7 = 0 供 0x0801366A 清 rx_idx
     a.b_w(MAIN_SPI_DONE_EXIT)
 
     # -------------------------------------------------------------------------
-    # 6) hook_canon_tcm（0x080166CC）：佳能模式精确线性 TCM (1/1..1/8192, 0.1/0.3 EV)，神牛模式 100% 原厂
+    # 6) hook_canon_tcm（0x080166CC）：Canon模式精确线性 TCM (1/1..1/8192, 0.1/0.3 EV)，Godox模式 100% 原版
     #    入口 r0 = eff_b0 (u8), 返回 r0 = manual_code (0x00=1/1 .. min_power_max)
     # -------------------------------------------------------------------------
     a.label("hook_canon_tcm")
@@ -721,7 +735,7 @@ def build_main_canon_ttl_injection(spec) -> tuple[bytes, dict]:
     a.ldrb(1, 1, 0)
     a.cmp_imm(1, 1)
     a.beq("tcm_canon")
-    # Godox 模式：执行原厂序言 push.w {r4..fp, lr} 并跳回 0x080166D0
+    # Godox 模式：执行原版序言 push.w {r4..fp, lr} 并跳回 0x080166D0
     a.emit(MAIN_TCM_ORIG)
     a.b_w(MAIN_TCM_RESUME)
 
@@ -741,7 +755,7 @@ def build_main_canon_ttl_injection(spec) -> tuple[bytes, dict]:
     a.cmp_reg(0, 2); a.bls("tcm_chk_step")
     a.mov(0, 2)
     a.label("tcm_chk_step")
-    # 若 step_mode == 1 (0.3 EV)，按原厂 10*q + {0, 3, 7} 网格四舍五入贴齐
+    # 若 step_mode == 1 (0.3 EV)，按原版 10*q + {0, 3, 7} 网格四舍五入贴齐
     _emit_addr(a, 3, spec.step_mode_ram)
     a.ldrb(3, 3, 0)
     a.cmp_imm(3, 1); a.bne("tcm_ret")
@@ -788,8 +802,8 @@ def build_main_canon_ttl_injection(spec) -> tuple[bytes, dict]:
     ui_items = [
         (14,  12,  46,  46, 0x00, 0x01, "s_cttl_back",   "s_cttl_back"),   # 0: 圆形返回
         (72,  12, 224,  46, 0xFF, 0x00, "s_cttl_en",     "s_cttl_cn"),     # 1: 悬浮无底框标题
-        (14,  84, 340, 118, 0x04, 0x01, "s_godox_en",    "s_godox_cn"),    # 2: 神牛原版单选卡
-        (14, 218, 340, 118, 0x08, 0x01, "s_canon_en",    "s_canon_cn"),    # 3: 佳能原厂单选卡
+        (14,  84, 340, 118, 0x04, 0x01, "s_godox_en",    "s_godox_cn"),    # 2: Godox原版单选卡
+        (14, 218, 340, 118, 0x08, 0x01, "s_canon_en",    "s_canon_cn"),    # 3: Canon原版单选卡
         (14, 354, 340,  64, 0x0C, 0x02, "s_stat_godox",  "s_stat_godox"),  # 4: 底部技术状态条
     ]
 
@@ -1133,9 +1147,9 @@ def canon_ttl_patched_regions(spec) -> list[tuple[int, bytes, bytes, str]]:
          "0xA0#2 同步帧字节+8: BL -> 注入 TTL_PROTO_MODE 至热靴 0x2000011F"),
         # 主控 SPI1 RX 接收 0xBA (25B) 与 Canon 模式 0xB1 预闪
         (MAIN_SPI_HDR_HOOK, MAIN_SPI_HDR_ORIG, _bw(MAIN_SPI_HDR_HOOK, mlo["hook_spi_rx_hdr"]),
-         "SPI1 RX 帧头识别: B.W -> 扩展 0xBA(25B, csum=0xBB) 佳能原始遥测帧"),
+         "SPI1 RX 帧头识别: B.W -> 扩展 0xBA(25B, csum=0xBB) Canon原始遥测帧"),
         (MAIN_SPI_DISP_HOOK, MAIN_SPI_DISP_ORIG, _bw(MAIN_SPI_DISP_HOOK, mlo["hook_spi_rx_dispatch"]),
-         "SPI1 RX 分发: B.W -> Canon 0xBA/0xB1 私有协议 0xE0..0xE5（神牛模式回原厂 TBB）"),
+         "SPI1 RX 分发: B.W -> Canon 0xBA/0xB1 私有协议 0xE0..0xE5（Godox模式回原版 TBB）"),
         # 主控 TCM 精确线性转换
         (MAIN_TCM_HOOK, MAIN_TCM_ORIG, _bw(MAIN_TCM_HOOK, mlo["hook_canon_tcm"]),
          "TCM tcm_convert_fn(0x080166CC): B.W -> 8->10 units/EV 线性无损 TCM（支持 1/1..1/8192）"),
@@ -1241,20 +1255,20 @@ def verify_canon_ttl_suite(spec, orig: bytes, patched: bytes, key: int,
         uc.emu_start(0x08004BC0 | 1, 0, count=200000)
         return uc.reg_read(UC_ARM_REG_R0), spi_tx
 
-    # A1) Godox 模式 (0)：发送 9B 0xB6 + 0xFF ACK 读（共 10 字节），保持原厂机身偏置
+    # A1) Godox 模式 (0)：发送 9B 0xB6 + 0xFF ACK 读（共 10 字节），保持原版机身偏置
     ret_g, tx_g = run_hs_4bc0(
         mode_flag=0, cam_id=0x1B, b4_state=0x0A, cam_fec=1, mode_sync=0x00,
         grp_modes=[0, 0, 6, 6, 6], raw_b0=[0xA8, 0xA0, 0x80, 0x80, 0x80],
         pre_ref=[0xA0] * 5, fec_canon=[0] * 5,
     )
     ok_hs_godox = (ret_g == 0 and len(tx_g) == 10 and tx_g[0] == 0xB6
-                   and tx_g[3] == 0xA0 and tx_g[4] == 0x98)  # cam 0x1B 原厂 -8 偏置保留
+                   and tx_g[3] == 0xA0 and tx_g[4] == 0x98)  # cam 0x1B 原版 -8 偏置保留
     results.append((ok_hs_godox,
-                    "[热靴 M0] Godox 原版模式(0): ret=%d len=%d hdr=0x%02X grpA=0x%02X(原厂0x1B-8) grpB=0x%02X"
+                    "[热靴 M0] Godox 原版模式(0): ret=%d len=%d hdr=0x%02X grpA=0x%02X(原版0x1B-8) grpB=0x%02X"
                     % (ret_g, len(tx_g), tx_g[0] if tx_g else 0,
                        tx_g[3] if len(tx_g) > 3 else 0, tx_g[4] if len(tx_g) > 4 else 0)))
 
-    # A2) Canon 模式 (1)：6 款不同佳能机身 ID + stale_179=1 全部输出完全一致的零偏置 25B 0xBA！
+    # A2) Canon 模式 (1)：6 款不同Canon机身 ID + stale_179=1 全部输出完全一致的零偏置 25B 0xBA！
     canon_frames = []
     for cid, b4s in ((0x09, 0x0A), (0x11, 0x0A), (0x1B, 0x0A), (0x21, 0x0A), (0x39, 0x0A), (0x27, 0x0A)):
         r_c, tx_c = run_hs_4bc0(
@@ -1271,7 +1285,7 @@ def verify_canon_ttl_suite(spec, orig: bytes, patched: bytes, key: int,
     ok_hs_canon = all(x[0] for x in canon_frames) and len({x[1] for x in canon_frames}) == 1
     sample_ba_frame = canon_frames[0][1]
     results.append((ok_hs_canon,
-                    "[热靴 M0] Canon 原厂模式(1): 6款机身ID(0x09/11/1B/21/39/27)+stale179 零偏置输出 100%% 逐字节一致 (25B 0xBA, csum OK)"))
+                    "[热靴 M0] Canon 原版模式(1): 6款机身ID(0x09/11/1B/21/39/27)+stale179 零偏置输出 100%% 逐字节一致 (25B 0xBA, csum OK)"))
 
     # -----------------------------------------------------------------------
     # B) 主控 MCU (AT32F435 Cortex-M4F) Unicorn 仿真环境
@@ -1418,7 +1432,7 @@ def verify_canon_ttl_suite(spec, orig: bytes, patched: bytes, key: int,
                     "[主控 M4] SPI1 0xBA -> 2.4G 0xE0..0xE5 (Gr 混合 TTL+M+OFF): ack=%s frames=%d/%d TCM=(0x%02X,0x%02X,0x%02X)"
                     % (rec["spi_ack"], len(rec["send_prop"]), len(want_rf_ba), tcm_a, tcm_b, tcm_e)))
 
-    # B3) 极端饱和防爆闪/防黑屏 + 现代机身 cam_fec=1 无双倍补偿 + HSS 预装触发
+    # B3) 极端饱和防爆闪/防黑屏 + 现代机身 cam_fec=1 无双倍补偿 + HSS 完整快门指令
     _, tx_sat = run_hs_4bc0(
         mode_flag=1, cam_id=0x36, b4_state=0x1A, cam_fec=0, mode_sync=0x10,
         grp_modes=[0, 0, 6, 6, 0],
@@ -1429,6 +1443,7 @@ def verify_canon_ttl_suite(spec, orig: bytes, patched: bytes, key: int,
     uc, rec = make_main_uc()
     uc.mem_write(CTTL_PROTO_RAM, b"\x01")
     uc.mem_write(spec.grp_ram, bytes(grp_init))
+    uc.mem_write(spec.prearm_flag_ram, b"\x28")
     feed_spi1_frame(uc, bytes(tx_sat[:25]))
     eff_map = {g: v for (g, k, v) in rec["send_prop"] if k == 0xE5}
     hdr_val = [v for (g, k, v) in rec["send_prop"] if k == 0xE0]
@@ -1436,7 +1451,8 @@ def verify_canon_ttl_suite(spec, orig: bytes, patched: bytes, key: int,
     prearm_flag = uc.mem_read(spec.prearm_flag_ram, 1)[0]
     ok_sat = (eff_map == {0x0A: 0x00, 0x0B: 0xFF, 0x0E: 0xB0}
               and hdr_val == [0x11] and b4_val == [0x25]
-              and rec["prearm"] == 1 and prearm_flag == 0x28)
+              and rec["prearm"] == 0 and prearm_flag == 0
+              and rec["send_prop"][-2:] == [(0x50, 0xC0, 1), (0x50, 0xB4, 2)])
     results.append((ok_sat,
                     "[主控 M4] 32-bit 饱和防爆闪/防黑屏 + HSS: A=0x%02X(应00) B=0x%02X(应FF) E=0x%02X(应B0) HSS_prearm=%d"
                     % (eff_map.get(0x0A, -1), eff_map.get(0x0B, -1), eff_map.get(0x0E, -1), rec["prearm"])))
@@ -1465,7 +1481,7 @@ def verify_canon_ttl_suite(spec, orig: bytes, patched: bytes, key: int,
     feed_spi1_frame(uc, bytes([0xB1, 0x0B, (0xB2 + 0x0B) & 0xFF]))
     pre_b = list(rec["send_prop"])
     rec["send_prop"].clear()
-    # HSS ALL 预闪 (含 bit7=0x80 曾触发原厂越界!): [0xB1, 0xD0, (0xB2+0xD0)&0xFF]
+    # HSS ALL 预闪 (含 bit7=0x80 曾触发原版越界!): [0xB1, 0xD0, (0xB2+0xD0)&0xFF]
     feed_spi1_frame(uc, bytes([0xB1, 0xD0, (0xB2 + 0xD0) & 0xFF]))
     pre_hss = list(rec["send_prop"])
     ok_pre = (pre_b == [(0x50, 0xE0, 0x10), (0x50, 0xE1, 0x63), (0x50, 0xE5, 0x22), (0x0B, 0xB4, 0x03)]
@@ -1473,7 +1489,7 @@ def verify_canon_ttl_suite(spec, orig: bytes, patched: bytes, key: int,
     results.append((ok_pre,
                     "[主控 M4] Canon 0xB1 顺序单组(B->0x63/mask0x22) + HSS bit7(0xD0->0x05/mask0x13) 零越界"))
 
-    # B6) Godox 模式 (0)：0xB6 完全走原厂 0xB9，零 0xE0..0xE5 泄漏
+    # B6) Godox 模式 (0)：0xB6 完全走原版 0xB9，零 0xE0..0xE5 泄漏
     uc, rec = make_main_uc()
     uc.mem_write(CTTL_PROTO_RAM, b"\x00")
     uc.mem_write(0x20000033, b"\x01")      # brand = Canon
@@ -1482,9 +1498,9 @@ def verify_canon_ttl_suite(spec, orig: bytes, patched: bytes, key: int,
     keys_g = [k for (_g, k, _v) in rec["send_prop"]]
     ok_g_back = (0xB9 in keys_g and not any(0xE0 <= k <= 0xE5 for k in keys_g))
     results.append((ok_g_back,
-                    "[主控 M4] Godox 模式(0) 100%% 向下兼容原厂: 仅发 0xB9 无 0xE0..0xE5 泄漏"))
+                    "[主控 M4] Godox 模式(0) 100%% 向下兼容原版: 仅发 0xB9 无 0xE0..0xE5 泄漏"))
 
-    # B7) 精确线性 TCM 验证（1/1..1/8192, 0.1 EV & 0.3 EV + Godox 原厂回归）
+    # B7) 精确线性 TCM 验证（1/1..1/8192, 0.1 EV & 0.3 EV + Godox 原版回归）
     uc, _ = make_main_uc()
     uc.mem_write(CTTL_PROTO_RAM, b"\x01")
     uc.mem_write(spec.min_power_ram, bytes([0x82]))   # 1/8192
@@ -1497,7 +1513,7 @@ def verify_canon_ttl_suite(spec, orig: bytes, patched: bytes, key: int,
     tcm_03_cases = [(0xC0, 0x00), (0xB8, 0x0A), (0xB5, 0x0D), (0xB3, 0x11),
                     (0xA0, 0x28), (0x80, 0x50), (0x70, 0x64), (0x58, 0x82)]
     tcm_03_ok = all(call_main(uc, MAIN_TCM_HOOK, r0=b0) == want for b0, want in tcm_03_cases)
-    # 切回 Godox 模式 (0)：验证原厂 TCM 仍走 0x80..0xC0 查表
+    # 切回 Godox 模式 (0)：验证原版 TCM 仍走 0x80..0xC0 查表
     uc.mem_write(CTTL_PROTO_RAM, b"\x00")
     uc.mem_write(0x20000033, b"\x01")
     uc.mem_write(0x2000006B, b"\x01")
@@ -1505,7 +1521,7 @@ def verify_canon_ttl_suite(spec, orig: bytes, patched: bytes, key: int,
     uc.mem_write(spec.step_mode_ram, b"\x00")
     godox_tcm_v = call_main(uc, MAIN_TCM_HOOK, r0=0xA0)
     results.append((tcm_01_ok and tcm_03_ok and godox_tcm_v <= 0x50,
-                    "[主控 M4] Canon 线性 TCM (0.1EV=%s, 0.3EV=%s, 覆盖 1/1..1/8192) + Godox 原厂 TCM=0x%02X"
+                    "[主控 M4] Canon 线性 TCM (0.1EV=%s, 0.3EV=%s, 覆盖 1/1..1/8192) + Godox 原版 TCM=0x%02X"
                     % (tcm_01_ok, tcm_03_ok, godox_tcm_v)))
 
     # B8) Page 17 UI 构建 + 抗 lv_indev_data_t(0x20001148..0x2000115B) 覆写回归 + 触摸切换 + 异步 0xA0 标志

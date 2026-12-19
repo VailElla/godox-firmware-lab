@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Godox AD100Pro II（原厂 ``AD100ProII_RF433V1_07``）—— 私有密钥（CC2500 16 位同步字）
+"""Godox AD100Pro II（原版 ``AD100ProII_RF433V1_07``）—— 私有密钥（CC2500 16 位同步字）
 补丁 + 第 14 项菜单注入（候选 A，见 ``devices/ad100proii/docs/05_ui_recon.md`` §3）。
 
 == 私有密钥 ==
 
-原理（与 AD200Pro II、AD300Pro II 同构）：原厂同步字函数是
+原理（与 AD200Pro II、AD300Pro II 同构）：原版同步字函数是
 
 ```c
 sync = 50024 / (id + 1);
@@ -20,7 +20,7 @@ sync = KEY ^ (id & 0x7F);
 
 两处补丁都在原函数体内、等长替换，不新增代码洞。
 
-| 位置 | 原厂 | 补丁后 | 长度 |
+| 位置 | 原版 | 补丁后 | 长度 |
 |---|---|---|---|
 | `0x08016BB8` | `movw r4, #0xC368`（50024） | `movw r4, #KEY` | 4 B |
 | `0x08016BD2` | `adds r6, #1` + `udiv r4, r4, r6` | `ubfx r6, r6, #0, #7` + `eors r4, r6` | 6 B |
@@ -32,9 +32,9 @@ sync = KEY ^ (id & 0x7F);
 行 11→funnel(7)、行 12→funnel(5)，**其余行（1..10 与 13）落到 0x08016A82 只翻转
 val_mode 标志**，从不调用激活漏斗 → v1 的 P4 陷阱（idx==13）永远不触发。
 
-v2 方案（原厂 Type 项同款"值循环"思路，每点击一次循环切换）：
+v2 方案（原版 Type 项同款"值循环"思路，每点击一次循环切换）：
 
-| 点 | VA | 原厂字节 | 补丁后 |
+| 点 | VA | 原版字节 | 补丁后 |
 |---|---|---|---|
 | P1 | `0x0800DC14` | `0C 2D`（`cmp r5,#0xC`） | `0D 2D`（DOWN 键钳位 12→13） |
 | P1b | `0x08016A58` | `0C 28`（`cmp r0,#0xC`） | `0D 28`（点击分发器行 13 改道 row-12 的 funnel(5) 路径） |
@@ -49,9 +49,9 @@ v2 方案（原厂 Type 项同款"值循环"思路，每点击一次循环切换
 - tail_menu14_build（P2）：追加第 14 行 **四件套**（行/图标/标题/值标签），值标签
   x=0xEE、y=623、63×25，挂 ASCII 字体 0x0803B1D4，文本按状态字节取 "OFF"/"ON"/"AR"。
 - tail_refresh14（P3）：idx==13 时对行 14 施加高亮并同步值标签文本/字体。
-- tail_sync_dispatch（S1）：按状态字节分支——0（关）→ adds/udiv 走原厂算法
+- tail_sync_dispatch（S1）：按状态字节分支——0（关）→ adds/udiv 走原版算法
   50024/(ID+1)；1/2（开/抗重放）→ KEY^(ID&0x7F)（KEY 存尾部数据区 word，apply 时写入）。
-  开机 RAM 清零 → 状态默认 0 = 原厂算法，与 EEPROM 无关保持一致。
+  开机 RAM 清零 → 状态默认 0 = 原版算法，与 EEPROM 无关保持一致。
   **阶段划分：抗重放（状态 2）本阶段行为 = 开（同 KEY 算法），值标签显示 AR；
   完整 SPECK-64/128 双发为下一轮**（可移植 AD200 的 antireplay.emit_speck64_128_thumb1）。
 
@@ -60,12 +60,12 @@ v2 方案（原厂 Type 项同款"值循环"思路，每点击一次循环切换
 三态值 0/1/2 存 EEPROM 影子块 +0x1D（RAM 0x20000A01，pack 不写/boot 不读/diff 不比/
 全镜像零字面量引用的唯一自由字节），两个触点：
 
-| 点 | VA | 原厂字节 | 补丁后 |
+| 点 | VA | 原版字节 | 补丁后 |
 |---|---|---|---|
-| K1 | `tail_click14` 内部追加 | （不改原厂指令） | `strb state,[0x20000A01]` + `bl 0x0801676C`(pack_fill) + `bl 0x08016738`(commit) |
+| K1 | `tail_click14` 内部追加 | （不改原版指令） | `strb state,[0x20000A01]` + `bl 0x0801676C`(pack_fill) + `bl 0x08016738`(commit) |
 | K2 | `0x08015C22` | `9c f8 1a 00`（`ldrb.w r0,[ip,#0x1a]`） | `b.w tail_restore_key` |
 
-- K1 照原厂 UI 立即保存范式（0x08011968/0x0801491A 同款调用对）：pack_fill 重建影子块
+- K1 照原版 UI 立即保存范式（0x08011968/0x0801491A 同款调用对）：pack_fill 重建影子块
   32B 但唯独不写 +0x1D（刚写的状态保留），commit 走页环写 Flash（自带临界区+读回校验）。
 - K2 尾钩（0x08015C22 是 4B 槽、指令边界、无分支入点，已扫描确认）：读 0x20000A01 →
   钳 ≤2（>2 归 0，覆盖首刷垃圾值）→ 写 0x200005A0 → 重放 `ldrb.w r0,[ip,#0x1a]` →
@@ -86,15 +86,15 @@ v2 方案（原厂 Type 项同款"值循环"思路，每点击一次循环切换
 | 站点 | VA | 原字节 | 钩子 |
 |---|---|---|---|
 | P1 | 0x08015FEC | ldr r3,[pc,#0x2C]+ldrb（0b4b 1b7b） | b.w od11_scale：能量函数入口；OD11 且 mode&3!=1 时 d×8/5 + cap 5500→9000（movw #0x2328），否则复刻前 4B 回 0x08015FF0（原 44B 区+池逐字节不变） |
-| P2 | 0x0800DA58 | F_A push.w（2de9 f05f） | b.w od11_dec：OD11 且 val==0 → 清 OD11+重绘+bx lr（减弱一步=回 1/1）；val!=0 → 归一化清 OD11 回原厂 |
-| P3 | 0x080112E8 | F_F push.w | b.w od11_inc：val==0 且 !OD11 → 置 OD11+重绘+bx lr；val==0 且 OD11 → 维持；val!=0 → 清 OD11 回原厂 |
-| P4..P7 | 0x08014C92/CBA/16314/16340 | cmp+beq / cmp+strb 对 | b.w rf_od11_g1/g2/j1/j2：r2==0xFE 且非 HSS → 变量=0 + OD11=1（g2 直写绕过 [117] 0x14 下限）；其余码（含 0xFF TTL 与 HSS 0xFE）清 OD11 后逐指令复刻原厂对（F_J 阈值用 1/1024 新饱和值 0x64，承接原 A10/A12） |
-| P8 | 0x08013990 | cmp r0,#0+beq（0028 7ed0） | b.w od11_disp：r0==0（整档）且 r5==100（val=0）且 OD11 → **"1.1/1"**：分子（+0x90）set_text "1.1"（尾部数据区 STR_OD11_NUM11_VA）+ 换字库 0x0804C990（'1' bh21 = 与原厂分子同高，且含 '.'；本就用 "1024"，零改动纯引用）+ set_pos(0x4B,0x40)，**显式 hide "+"**（+0xA0；本分支绕过原厂 0x08013A92 的 "+"-hide），slash(+0x98) 0x78/0x40、分母(+0x94) 0x8C/0x3F，子标签(+0x9C) 置空，b.w 0x08013AA6；退出路径 bl od11_num_restore 复原（分子文本/字库/位置 + slash/分母坐标）；其余逐指令复刻 |
+| P2 | 0x0800DA58 | F_A push.w（2de9 f05f） | b.w od11_dec：OD11 且 val==0 → 清 OD11+重绘+bx lr（减弱一步=回 1/1）；val!=0 → 归一化清 OD11 回原版 |
+| P3 | 0x080112E8 | F_F push.w | b.w od11_inc：val==0 且 !OD11 → 置 OD11+重绘+bx lr；val==0 且 OD11 → 维持；val!=0 → 清 OD11 回原版 |
+| P4..P7 | 0x08014C92/CBA/16314/16340 | cmp+beq / cmp+strb 对 | b.w rf_od11_g1/g2/j1/j2：r2==0xFE 且非 HSS → 变量=0 + OD11=1（g2 直写绕过 [117] 0x14 下限）；其余码（含 0xFF TTL 与 HSS 0xFE）清 OD11 后逐指令复刻原版对（F_J 阈值用 1/1024 新饱和值 0x64，承接原 A10/A12） |
+| P8 | 0x08013990 | cmp r0,#0+beq（0028 7ed0） | b.w od11_disp：r0==0（整档）且 r5==100（val=0）且 OD11 → **"1.1/1"**：分子（+0x90）set_text "1.1"（尾部数据区 STR_OD11_NUM11_VA）+ 换字库 0x0804C990（'1' bh21 = 与原版分子同高，且含 '.'；本就用 "1024"，零改动纯引用）+ set_pos(0x4B,0x40)，**显式 hide "+"**（+0xA0；本分支绕过原版 0x08013A92 的 "+"-hide），slash(+0x98) 0x78/0x40、分母(+0x94) 0x8C/0x3F，子标签(+0x9C) 置空，b.w 0x08013AA6；退出路径 bl od11_num_restore 复原（分子文本/字库/位置 + slash/分母坐标）；其余逐指令复刻 |
 
 第六轮真机反馈修订（15_fix_history.md）：**P9 "+"-锚点 cave 连同第四~五轮为 "+" 建立的
 全部机制（plus_anchor 分流段、独立单字形 '+' 字体 lv_font_t/fmt/cmap/gdsc/位图、PLUS_* 常量与
-断言）整体撤除**，0x08013ACA 的 18B 恢复原厂字节、填充带 0x0806328C..0x08065000 回归全 0xFF；
-原厂 align_to（0x08013ADC）恢复每次都执行（其对象 "+" 在我们分支已被显式 hide，视觉无影响）。
+断言）整体撤除**，0x08013ACA 的 18B 恢复原版字节、填充带 0x0806328C..0x08065000 回归全 0xFF；
+原版 align_to（0x08013ADC）恢复每次都执行（其对象 "+" 在我们分支已被显式 hide，视觉无影响）。
 
 
 持久化位域扩展：EEPROM 影子块 +0x1D = ``KEY三态&3 | OD11<<2``（合法 0..6；>6 垃圾双双归 0），
@@ -102,20 +102,20 @@ K1 写侧 ``tail_click14`` 读 OD11_FLAG orr 位 2，K2 ``tail_restore_key`` 解
 显示 **"1.1/1"**（第六轮 15 号修复历史 R6修订，取代第二~五轮的 "1.1/1" → "1+/1" 系列）：
 分子 label（显示结构 +0x90 槽）**文本改成 "1.1"**（尾部数据区 4B 追加，STR_OD11_NUM11_VA
 @0x08065458；原数据区 24B → 28B）+ ATTR774 换字库 **0x0804C990**（该字库本是 W-D 用于
-"1024" 的小字库：`'1'` bh21 与原厂分子 0x0804B0AC 同高、含 `.`，"1.1" 宽 39.7px —— 零改动、
+"1024" 的小字库：`'1'` bh21 与原版分子 0x0804B0AC 同高、含 `.`，"1.1" 宽 39.7px —— 零改动、
 纯引用）+ set_pos(0x4B,0x40)；**显式 LVG_HIDE([r4+0xA0])**（本分支 b.w 0x08013AA6 会绕过
-原厂 0x08013A92 的 "+"-hide，不 hide 则从分档位（工厂显示 "+0.x"）切到 1.1/1 后 "+" 残留）；
+原版 0x08013A92 的 "+"-hide，不 hide 则从分档位（工厂显示 "+0.x"）切到 1.1/1 后 "+" 残留）；
 slash（+0x98）0x78/0x40、分母（+0x94）0x8C/0x3F，子标签（+0x9C）置空串 0x08013D44，
-b.w 0x08013AA6 继续原厂 band 定尺寸。布局：分子 75..114.7、slash 120..137.6、
-分母 140..176.6 < 320 ✓。退出 od11_num_restore：分子 set_text 回原厂 "1"（0x0802EC40）
-+ 字库 0x0804B0AC + (0x4B,0x40)，slash (0x5C,0x40)、分母 (0x6D,0x3F)（原厂位）；
-**"+" 全程零改动**（字库/坐标都不碰，原厂每次自行 align，"其他档位保持原厂样式"由此天然成立）。
+b.w 0x08013AA6 继续原版 band 定尺寸。布局：分子 75..114.7、slash 120..137.6、
+分母 140..176.6 < 320 ✓。退出 od11_num_restore：分子 set_text 回原版 "1"（0x0802EC40）
++ 字库 0x0804B0AC + (0x4B,0x40)，slash (0x5C,0x40)、分母 (0x6D,0x3F)（原版位）；
+**"+" 全程零改动**（字库/坐标都不碰，原版每次自行 align，"其他档位保持原版样式"由此天然成立）。
 Type=0 十进制路径 v1 不动（OD11 时显示 "10.0"）。HSS/Multi 排除：scale 洞 mode&3==1 整体早退
 + F_A/F_F 入口归一化。
 
 == 功率下限解锁 1/1024（14 号 §10 合流增量终值 + 11 号 §8/§10/§11）==
 
-在 1/512（§8 v2）基础上按 14 号 §10 定稿合流（对原厂镜像直接取 0x64 终值）：
+在 1/512（§8 v2）基础上按 14 号 §10 定稿合流（对原版镜像直接取 0x64 终值）：
 钳位/门禁/TTL 退出默认 0x64（F_J 两处 cmp 阈值 0x08016314/0x08016340 由 P6/P7 洞内
 复刻指令承接）、**W-A** F_I [117] 白名单 40B 原位重写为算术判据（合法集 {0x14+10k |
 k=0..8} 含 0x5A/0x64，0x08015C7E..83 死代码区经全镜像扫描证实可覆盖）、**W-B** S3 取串
@@ -125,17 +125,17 @@ k=0..8} 含 0x5A/0x64，0x08015C7E..83 死代码区经全镜像扫描证实可�
 站点 0x08013AA6 4B 洞（"1024" 146.5px 溢出 band1 箱宽 136px → 1024 档换子标签字库
 0x0804C990，0x200005AB 缓存去抖，cave 复刻 B17 cmp r5,#0x27+bhi）。
 val=0x64 → R[0]=28 → 1/1024，t0.1 = 1/28571；val=0x5B..0x63 → 分母 "1024" + 子标签
-0.9..0.1（2^ceil(val/10) 原厂公式自然延伸，与 X3 系 0x5B..0x63 格式约定一致）；
-0xFE/0xFF 特殊码：0xFF TTL 原厂放行语义不变（RF 洞逐指令复刻），0xFE 由 OD11 RF 钩子
+0.9..0.1（2^ceil(val/10) 原版公式自然延伸，与 X3 系 0x5B..0x63 格式约定一致）；
+0xFE/0xFF 特殊码：0xFF TTL 原版放行语义不变（RF 洞逐指令复刻），0xFE 由 OD11 RF 钩子
 在进钳位前截获转 1.1/1，不落 val 域；0x5B..0x64 经 B14 新门禁放行为合法功率码。
 
 == 主屏顶部 KEY 色块徽标（13_topbar_badge.md §6 样式定稿）==
 
 单 label 胶囊（TOP_MID(0,6)，radius16/PAD_H8/PAD_V5/BG_OPA255，ASCII 字体 0x0803B1D4），
 状态读三态运行字节 0x200005A0：0=隐藏、1="KEY"+金 0x00FD9F0A 黑字、2="AR"+青 0x0000E5FF 黑字
-（>2 钳 0）。两个补丁点共 14 B 原厂改写：
+（>2 钳 0）。两个补丁点共 14 B 原版改写：
 
-| 点 | VA | 原厂字节 | 补丁后 |
+| 点 | VA | 原版字节 | 补丁后 |
 |---|---|---|---|
 | C1 | `0x0802EECA` | `60 68 bd e8 f8 43 fb f7 ea bc`（10B 构建尾） | `b.w badge_create` + 3×nop（原 10B 移入 badge_create 尾重植） |
 | T1 | `0x0802C1D2` | `e8 f7 e7 fa`（bl 0x080147A4） | `bl badge_poll`（poll 尾 b.w 补回分发器） |
@@ -159,7 +159,7 @@ B16/B18 + W-D 洞承接 B17）+ 索引基 rsb 0x50→0x64（2 处）
 + 表基址 literal 改指 R（3 处）+ F_D2 主路径 ldr imm（1 处）
 + F_D2 备用曲线分支 14 B 等长重写（settings[+1]==1 时 subs/bcc 补偿，弱端回主表 R）
 + F_F 退出 TTL 默认 0x5A（可选 #28）——**表数据零字节改动、零代码洞**。
-val=0x5A → R[10]=32 = 厂家标定 1.0（1/512）；HSS 1/128（0x46）与出厂默认 0x50 全保留。
+val=0x5A → R[10]=32 = 厂家标定 1.0（1/512）；HSS M 同步扩展，出厂默认值不变。
 与三态菜单/K2 持久化零交叠（F_I 两处 0x08015C58/5C 距 K2 返回点 0x08015C26 独立；
 0x0800F100 literal 与 P4 改写区 0x0800F104 相邻不重叠），Unicorn boot 全流程共存验证。
 
@@ -224,7 +224,7 @@ SHADOW_BASE = 0x200009E4      # EEPROM 影子块基址（32B，Flash 页镜像�
 SHADOW_FREE_OFF = 0x1D        # 唯一自由字节偏移（pack 不写/boot 不读/diff 不比）
 KEY_PERSIST_ADDR = 0x20000A01  # = SHADOW_BASE + SHADOW_FREE_OFF，三态值落盘位
 PACK_FILL_FN = 0x0801676C     # pack_fill：live → 重建影子块 32B（不写 +0x1D）
-COMMIT_FN = 0x08016738        # commit：页环写 Flash（临界区+读回校验，原厂立即保存范式）
+COMMIT_FN = 0x08016738        # commit：页环写 Flash（临界区+读回校验，原版立即保存范式）
 K2_HOOK_SITE = 0x08015C22     # boot 解包内联校验段 4B 槽（指令边界，无分支入点）
 K2_RESUME = 0x08015C26        # K2 重放后回原流的汇合点（strb r0,[r2=0x20000034]）
 K2_ORIG_BYTES = bytes.fromhex("9cf81a00")  # ldrb.w r0,[ip,#0x1a]（影子块 +0x1A 读出）
@@ -245,18 +245,18 @@ P3_REFRESH_ENTRY = 0x08012F94  # 刷新总控入口
 P4_FUNNEL_ENTRY = 0x0800F104   # 激活漏斗入口
 S1_SYNC_DIV = 0x08016BD2       # sync_writer adds r6,#1 / udiv（→ 尾部三态 dispatch）
 # RF1 = Sub / 外部模块同步字（0x0800CEAC），与 RF2(sync_writer) 逻辑同构、寄存器角色镜像对称：
-# 原厂 `movw r6,#0xC368 / adds r4,#1 / udiv r4,r6,r4`（被除数 r6、id r4）。全镜像仅两处
+# 原版 `movw r6,#0xC368 / adds r4,#1 / udiv r4,r6,r4`（被除数 r6、id r4）。全镜像仅两处
 # movw#0xC368，另一处即 0x08016BB8。2026-12-06 补覆盖（上游 cm4_proii 同时覆盖 sync1/sync2）。
 # ★ 实扫调用面：该函数有 3 个活跃调用点 0x0800D79E / 0x0800D7E2 / 0x0800E89A
 #   （均 `ldrb r0,[rX,#0x12]` 取 RF 配置块 id 后直调），0x0800D7C6..D7E2 正是 433 通道
 #   「地址/ID 变化 → 重写同步字」的配置循环 → RF1 路径真机是活的。
 #   ★ 本镜像基址是 0x0800C000（不是 0），按 0 做全镜像扫描会漏掉全部调用点。
 #   关 KEY 后 RF1 停在私有同步字 → 见 docs/20_keyoff_resync.md。
-S2_SYNC_MOVW = 0x0800CEB0      # RF1 `movw r6,#0xC368`（保持原厂：关态直接用它跑原厂算法）
+S2_SYNC_MOVW = 0x0800CEB0      # RF1 `movw r6,#0xC368`（保持原版：关态直接用它跑原版算法）
 S2_SYNC_DIV = 0x0800CECA       # RF1 `adds r4,#1 / udiv r4,r6,r4`（6B → b.w sync1_dispatch + nop）
 SYNC1_RESUME = 0x0800CED0      # RF1 udiv 之后第一条指令（两条路径汇合点）
 RF1_SYNC_FN = 0x0800CEAC       # void sync1(uint8_t id)：RF1 同步字全流程（SIDLE→写 SYNC1/0→SCAL→SRX）
-RF_ID_ADDR = 0x200009BE        # 0x200009AC+0x12：原厂 RF 配置块的通道 ID 字节（4 处 RF2 调用点
+RF_ID_ADDR = 0x200009BE        # 0x200009AC+0x12：原版 RF 配置块的通道 ID 字节（4 处 RF2 调用点
                                # 与 0x0800E89A 的 RF1 调用点同源：均 ldrb r0,[rX,#0x12] 后直调）
 RESYNC_VA = 0x08065930         # 同步字即时重下发段（接 sync1_dispatch(0x..900..92C) 之后）
 REFRESH_BODY = 0x08012F98      # 刷新函数 prologue 之后
@@ -269,7 +269,7 @@ CLICK_DISPATCH_INNER = 0x08016A4E  # 菜单点击分发器 sel_row 分支段（�
 # ---- 主屏顶部 KEY 色块徽标（13_topbar_badge.md §6 样式定稿；单 label + 按状态切 bg/文本） ----
 C1_BADGE_SITE = 0x0802EECA     # 主屏构建尾钩：10B（ldr r0,[r4,#4]+pop.w{r3..r8,sb,lr}+b.w invalidate）
 C1_BADGE_ORIG = bytes.fromhex("6068bde8f843fbf7eabc")
-T1_BADGE_SITE = 0x0802C1D2     # 主循环每 tick UI 入口：bl 0x080147A4（原厂字节 e8 f7 e7 fa）
+T1_BADGE_SITE = 0x0802C1D2     # 主循环每 tick UI 入口：bl 0x080147A4（原版字节 e8 f7 e7 fa）
 T1_BADGE_ORIG = bytes.fromhex("e8f7e7fa")
 MAIN_BUILD_FN = 0x0802E34C     # 主屏构建函数（page 1，r0 = 0x200003E8）
 REDRAW_DISPATCH = 0x080147A4   # 每 tick 重绘分发器（poll 尾补回调用）
@@ -338,7 +338,7 @@ DESTROY_B = 0x080277E0         # 漏斗销毁序列 2/3
 DESTROY_C = 0x0802794C         # 漏斗销毁序列 3/3
 FOCUS_FN = 0x08021EE8          # 焦点/有效性检查（page13 路径跳过）
 
-# 原厂构建函数里各循环用到的常量（adr/字面量，capstone 核对）
+# 原版构建函数里各循环用到的常量（adr/字面量，capstone 核对）
 STYLE_ROW = 0x0802F384         # 循环1 f26B3C 的样式指针（adr r1,#0x3fc）
 STYLE_TXT = 0x0802F394         # 循环2/3 f26BAA 的样式指针（adr r1）
 ROW_STYLE_GLYPH = 0x08042CD8   # 循环1 attr 0x57 常量
@@ -350,12 +350,12 @@ WHITE = 0x00FFFFFF             # mvn 0xFF000000（循环2/3 的 f218A4 实参）
 ROW14_Y = 47 * 13              # 611（47*i，i=13）
 ICON14_X, ICON14_Y = 0x0E, 47 * 13 + 7    # 14, 618（capstone：movs r1,#0xE）
 TITLE14_X, TITLE14_Y = 0x34, 47 * 13 + 10  # 0x34, 621
-VAL14_X, VAL14_Y = 0xEE, 47 * 13 + 12     # 238, 623（原厂值标签 y=12+47*i，行0 实测 0xEE/0xC）
-VAL14_W, VAL14_H = 0x3F, 0x19             # 63×25（原厂行 0 值标签 set_size）
+VAL14_X, VAL14_Y = 0xEE, 47 * 13 + 12     # 238, 623（原版值标签 y=12+47*i，行0 实测 0xEE/0xC）
+VAL14_W, VAL14_H = 0x3F, 0x19             # 63×25（原版行 0 值标签 set_size）
 ICON14_TEXT = b"\xee\xa4\x8c\x00"          # 原图标表首项 4 B UTF-8
 TITLE14_TEXT = b"KEY\x00"
 
-# 第 14 项菜单 5 补丁点：(VA, 原厂字节, 说明) —— 原厂锚点，apply 时强校验
+# 第 14 项菜单 5 补丁点：(VA, 原版字节, 说明) —— 原版锚点，apply 时强校验
 MENU14_PATCH_SITES = (
     (P1_DOWN_CLAMP, bytes.fromhex("0c2d"), "P1 DOWN 键钳位 cmp r5,#12 -> #13"),
     (P1B_MENU_DISPATCH, bytes.fromhex("0c28"), "P1b 点击分发器 cmp r0,#12 -> #13（行13 改道 funnel(5)）"),
@@ -364,7 +364,7 @@ MENU14_PATCH_SITES = (
     (P4_FUNNEL_ENTRY, bytes.fromhex("70b50446"), "P4 激活漏斗 push+mov r4,r0 -> b.w tail_activate14"),
 )
 
-# K2 持久化触点：(VA, 原厂字节, 说明)——boot 解包内联校验段唯一被改写的 4B 槽
+# K2 持久化触点：(VA, 原版字节, 说明)——boot 解包内联校验段唯一被改写的 4B 槽
 PERSIST_PATCH_SITES = (
     (K2_HOOK_SITE, K2_ORIG_BYTES, "K2 boot 解包 ldrb.w r0,[ip,#0x1a] -> b.w tail_restore_key"),
 )
@@ -378,13 +378,13 @@ ALT_TABLE_VA = 0x0803296A     # settings[+1]==1 备用曲线表（仍按旧索�
 POWER_SAT_512 = 0x5A          # 1/512 饱和值：val=0x5A → R[10]=32 → 1.0 = 1/512
 POWER_SAT_1024 = 0x64         # 1/1024 饱和值：val=0x64 → R[0]=28 → 0.0 = 1/1024
 POWER_SAT = POWER_SAT_1024    # 兼容别名（历史调用点；新代码请用 _sat(opts)）
-POWER_SAT_ORIG = 0x50         # 原厂饱和值 / 显示索引基
+POWER_SAT_ORIG = 0x50         # 原版饱和值 / 显示索引基
 DISPLAY_BASE = 0x64           # 显示层统一基址（r5 = 0x64 - val，覆盖 val 0..0x64 全域）
 
 # 最低功率档：单一下拉（enum），值与 x3 系列 min_power 命名保持一致
 MIN_POWER_DEFAULT = "1024"
 MIN_POWER_SAT = {             # 档位 -> 钳位饱和值
-    "256": POWER_SAT_ORIG,    # 原厂范围，钳位层不装载
+    "256": POWER_SAT_ORIG,    # 原版范围，钳位层不装载
     "512": POWER_SAT_512,
     "1024": POWER_SAT_1024,
 }
@@ -397,19 +397,19 @@ def _min_power(opts: dict) -> str:
 
 
 def _sat(opts: dict) -> int:
-    """按最低功率档返回钳位饱和值：1/1024 → 0x64；1/512 → 0x5A；1/256 → 0x50（原厂）。"""
+    """按最低功率档返回钳位饱和值：1/1024 → 0x64；1/512 → 0x5A；1/256 → 0x50（原版）。"""
     return MIN_POWER_SAT[_min_power(opts)]
 
 
 def _use_power(opts: dict) -> bool:
-    """是否装载功率层（Layer C）：选 1/512 或 1/1024 时为真，原厂 1/256 时为假。"""
+    """是否装载功率层（Layer C）：选 1/512 或 1/1024 时为真，原版 1/256 时为假。"""
     return _sat(opts) != POWER_SAT_ORIG
 
 
 def _use_display(opts: dict) -> bool:
     """是否装载显示/索引层（Layer D）。
 
-    三档共用：只要选 1/512、1/1024（val 可低于 0x50 → 原厂 0x50 基址会变负），
+    三档共用：只要选 1/512、1/1024（val 可低于 0x50 → 原版 0x50 基址会变负），
     或 1.1/1 开（OD11 的 val=0，分数字屏需统一基址才落对 idx0），都必须装。
     """
     return _use_power(opts) or bool(opts.get("overdrive_11"))
@@ -434,33 +434,33 @@ OD11_NUM_RESTORE_VA = 0x08065F00  # 退出 OD11 时复原分子/斜杠/分母句
 DENOM_FONT_VA = 0x08065F80    # denom_font_hook（W-D 分母字库切换洞目标）
 WL_HOOK_VA = 0x08065FE0       # wl_hook（W-A F_I [117] 白名单拦截洞目标）
 DENOM_FONT_CACHE = 0x200005AB  # 分母字体态缓存（0=大字库 0x0804AF04 / 1=中字库 0x08049010）
-OD11_EMPTY_STR_VA = 0x08013D44  # 原厂空串（val=0 整档置空子标签用；od11_disp 洞内字面量）
+OD11_EMPTY_STR_VA = 0x08013D44  # 原版空串（val=0 整档置空子标签用；od11_disp 洞内字面量）
 FONT_DENOM_BIG = 0x0804AF04   # 分母大字字库（36.6px/字，`./0-9`）
 FONT_DENOM_SMALL = 0x08049010 # 数字字库（23.875px/字，bh30；"1024"=95.5px 仍零溢出，较原子标签字库大 50%）
-FONT_NUM_FACTORY = 0x0804B0AC # 原厂分子 "1" label 字库（line_height 21 / base_line 2 / bh21 / adv 11.5）
+FONT_NUM_FACTORY = 0x0804B0AC # 原版分子 "1" label 字库（line_height 21 / base_line 2 / bh21 / adv 11.5）
 FONT_NUM_11 = 0x0804C990      # 第六轮分子 "1.1" 字库（**W-D 用于 "1024" 的既有小字库，零改动纯引用**：
                               # line_height 21 / base_line 0；cmap 0x2E..0x39（含 '.'）；'1' bh21、adv 15.94
-                              # —— 与原厂分子同高；'.' adv 7.81 → "1.1" 宽 39.7px）
-STR_OD11_NUM1_VA = 0x0802EC40 # 原厂分子串 "1"（实测 31 00；主屏构建函数字串池，restore 复原用）
+                              # —— 与原版分子同高；'.' adv 7.81 → "1.1" 宽 39.7px）
+STR_OD11_NUM1_VA = 0x0802EC40 # 原版分子串 "1"（实测 31 00；主屏构建函数字串池，restore 复原用）
 # 1.1/1 档坐标（第六轮 15 号修复历史 R6 A/B：分子文本 "1.1" 宽 39.7px 后重排整行）
 OD11_NUM_X = 0x4B             # 分子 "1.1" x（75；右缘 75+39.7=114.7）
-OD11_NUM_Y = 0x40             # 分子 y（与原厂分子同基线 0x40）
+OD11_NUM_Y = 0x40             # 分子 y（与原版分子同基线 0x40）
 OD11_SLASH_X = 0x78           # "/" x（120；右缘 120+17.6=137.6）
-OD11_Y_SLASH = 0x40           # "/" y（原厂斜杠比数字低 1px）
+OD11_Y_SLASH = 0x40           # "/" y（原版斜杠比数字低 1px）
 OD11_DENOM_X = 0x8C           # 分母 x（140；右缘 140+36.6=176.6 < 320 ✓）
-OD11_DENOM_Y = 0x3F           # 分母 y（原厂分母基线）
-OD11_NUM_RESTORE_X = 0x4B     # 工厂分子 x（restore 回原厂样式）
-OD11_NUM_RESTORE_Y = 0x40     # 工厂分子 y（原厂小字库基线 0x40）
+OD11_DENOM_Y = 0x3F           # 分母 y（原版分母基线）
+OD11_NUM_RESTORE_X = 0x4B     # 工厂分子 x（restore 回原版样式）
+OD11_NUM_RESTORE_Y = 0x40     # 工厂分子 y（原版小字库基线 0x40）
 OD11_SLASH_RESTORE_X = 0x5C   # 工厂 slash x
 OD11_DENOM_RESTORE_X = 0x6D   # 工厂分母 x
-# 第六轮：填充带（原厂文件止于 0x0806328C、TAIL_BASE=0x08065000）撤除 "+" 字体后必须全 0xFF。
+# 第六轮：填充带（原版文件止于 0x0806328C、TAIL_BASE=0x08065000）撤除 "+" 字体后必须全 0xFF。
 FILL_BAND_LO = 0x0806328C
 FILL_BAND_HI = TAIL_BASE
 # 该带内自建段清单（第六轮回退后为空：plus 字体 gdsc/位图/cmap/fmt/font 与 plus_anchor 全删）
-FILL_BAND_SEGMENTS: tuple[tuple[int, bytes], ...] = ()
 
 
-# OD11 八站点：(VA, 原厂字节, 说明)——原厂字节即 apply 前锚点（capstone 逐条复核）
+
+# OD11 八站点：(VA, 原版字节, 说明)——原版字节即 apply 前锚点（capstone 逐条复核）
 P1_SCALE_SITE = 0x08015FEC
 P2_DEC_SITE = 0x0800DA58
 P3_INC_SITE = 0x080112E8
@@ -484,10 +484,10 @@ OD11_PATCH_SITES = (
 _OD11_SITE_VAS = frozenset((P1_SCALE_SITE, P2_DEC_SITE, P3_INC_SITE, P4_RF_G1_SITE,
                             P5_RF_G2_SITE, P6_RF_J1_SITE, P7_RF_J2_SITE, P8_DISP_SITE))
 # 第六轮（15 号修复历史 R6 C1）：P9 "+"-锚点 18B 原位洞已撤除 —— 0x08013ACA..0x08013ADB 恢复为
-# 上面这条 ORIG 常量所记的原厂字节（每字节 == 原厂，等价于"该处零改动"）：
-P9_CAVE_SITE = 0x08013ACA       # 仅作"必须 == 原厂"的核对锚点（不再有任何补丁/分流段）
-P9_CAVE_ORIG = bytes.fromhex("0096d4f89410d4f8a0006ff00f0314227034")  # 18B 原厂指令（capstone 复核）
-P9_ALIGN_TO_BL_SITE = 0x08013ADC  # 原厂 bl align_to（原位、每档执行；对象 "+" 已被我们 hide）
+# 上面这条 ORIG 常量所记的原版字节（每字节 == 原版，等价于"该处零改动"）：
+P9_CAVE_SITE = 0x08013ACA       # 仅作"必须 == 原版"的核对锚点（不再有任何补丁/分流段）
+P9_CAVE_ORIG = bytes.fromhex("0096d4f89410d4f8a0006ff00f0314227034")  # 18B 原版指令（capstone 复核）
+P9_ALIGN_TO_BL_SITE = 0x08013ADC  # 原版 bl align_to（原位、每档执行；对象 "+" 已被我们 hide）
 # 能量函数保护区：0x08015FEC 除 P1 前 4B 外逐字节不变（含 bx lr + pool 0x20000028/0x200009AC）
 SCALE_PROTECT_LO = 0x08015FF0
 SCALE_PROTECT_HI = 0x08016024   # 下一函数 0x08016024 起（pool 0x08016020=0x200009AC 属本函数）
@@ -497,18 +497,18 @@ EN_CAP_ORIG_MOVW = bytes.fromhex("41f27c50")   # movw r0,#0x157C（cap 5500，�
 # 选择——==0 走十进制 "%d.%d" 大字（本地屏）；≠0 走分数字屏（"1/" 前缀 + 分母大字 + "0.%d" 子标签）。
 # 分数字屏分母 label（UI 结构 +0x94）由唯一一个 "%s" 站点 0x08013AFA 渲染，字符串取自
 # RAM 表 0x2000017C（.data 初始化 char[9][4]="256","128","64","32","16","8","4","2","1"，
-# 原厂索引 = uxtb(0x50−val)/10 ∈ 0..8）。B15 改 rsb 基址 0x64 后该路径索引 = (0x64−val)/10
+# 原版索引 = uxtb(0x50−val)/10 ∈ 0..8）。B15 改 rsb 基址 0x64 后该路径索引 = (0x64−val)/10
 # = 原索引+2 → 1/512 显示 "1/128"、val=0（1/1）索引 10 越界读到 0x200001A0 空变量 → "1/" 空白。
 # 修复：B16 把 "%s" 表基址 literal 重定向到尾部延长区的 11 槽 flash 表（idx0 空串占位 +
 # "512","256",…,"1"），B17/B18 把该屏唯一的 r5 分档阈值 cmp #0x13/#0x31 补偿 +0x14
-# （r5 基 0x64−val 与原厂 0x50−val 的索引/补偿配对，两站点均在 0x08013B2A 分组段之前的
+# （r5 基 0x64−val 与原版 0x50−val 的索引/补偿配对，两站点均在 0x08013B2A 分组段之前的
 # 分数字屏专用区——全镜像唯一入点已扫描确认）。RAM 表 0x2000017C 的 .data 初始化原样保留。
 # "1/" 前缀与分子 "1"、斜杠 "/" 是主屏构建函数（0x0802E34C，字串池 0x0802EC38 "..""/"、
 # 0x0802EC40 "1"、0x0802EC48 "256"）的静态 label，显示函数从不 set_text，仅被十进制路径
 # 成组隐藏（0x08013A5C..0x08013A80）——原样保留。
 FRACTION_TABLE_VA = 0x08065460    # 尾部延长区分母**指针表**（12×4B，W-B/W-C；B16 literal 指向此）
 FRACTION_STR_VA = 0x08065490      # 字符串块（"1024\0"…"1\0"+守卫空串，35B）
-RAM_DENOM_TBL = 0x2000017C        # 原厂 RAM 分母表（.data 初始化，零改动——补丁版不再读取）
+RAM_DENOM_TBL = 0x2000017C        # 原版 RAM 分母表（.data 初始化，零改动——补丁版不再读取）
 # §10 W-B/W-C（1/1024 定稿方案）：S3 取串 0x08013AF4 `add.w r2,r1,r0,lsl#2` 原位换
 # `ldr.w r2,[r1,r0,lsl#2]`（51f8 2020；capstone 原镜像同构实例 0x0800C5D4 实证编码，
 # doc §10.2 W-B 行给的 hex `f8b1 0000` 解码非法——勘误记录于 14 号 §10 实施状态），
@@ -542,7 +542,7 @@ RAM_SETTINGS = 0x200009AC    # 设置结构（+1 备用曲线开关 / +3 HSS / +
 RAM_CUR_PAGE_A = 0x200002EC   # 当前页面（F_A/F_F 需 ==1 走本地功率路径）
 
 # §8 全部 24 处 + §11 无线分数字屏 3 处 + §0.5 1/1024 增量（B19）= 27 处定长字节替换：
-# (VA, 原厂字节, 新字节, 说明)。原厂字节即 apply 前锚点。1/1024 增量：钳位/门禁/TTL 默认
+# (VA, 原版字节, 新字节, 说明)。原版字节即 apply 前锚点。1/1024 增量：钳位/门禁/TTL 默认
 # 0x5A→0x64（§8-A 原 13 处中 F_J 两处 cmp 阈值 0x08016314/0x08016340 被 14 号 P6/P7 洞
 # 覆盖——阈值 0x64 改由 RF 钩子洞内复刻指令承接，字节表相应 13→11 处）；B19 分母表步进
 # lsl#2→lsl#3 配合 16 槽 ×8B 新表。与三态 5 补丁点（0x0800DC14/0x08016A58/0x0802F998/
@@ -580,7 +580,7 @@ def _power_layer_c(sat: int) -> list[tuple[int, str, str, str]]:
         # -- §10.2 W-A：F_I [117] 白名单链头（4B 洞，合法值集由洞内 cmp 承接）
         (0x08015C6A, "322911d0", "50f0b9b9",
          "W-A F_I [117] 白名单链头 cmp r1,#0x32+beq -> b.w wl_hook（拦截 0x5A/0x%02X 放行，"
-         "其余复刻 cmp#0x32 回原厂链）" % sat),
+         "其余复刻 cmp#0x32 回原版链）" % sat),
     ]
 
 
@@ -613,24 +613,24 @@ def _power_layer_d() -> list[tuple[int, str, str, str]]:
         # -- §8-B 显示层 3 处
         (0x08013942, "502d", "642d", "B14 主屏放行门槛 val<=0x64（超低功率放行；0x5B..0x63 为合法功率码）"),
         (0x08013946, "c5f15000", "c5f16400", "B15 显示 rsb 索引基 0x50->0x64（配 D18 表基址）"),
-        # B15b（真机显示偏移勘误，见 11 号文档 §10）：0x08013A3C 原厂 `adds r5,#0x14` 是
+        # B15b（真机显示偏移勘误，见 11 号文档 §10）：0x08013A3C 原版 `adds r5,#0x14` 是
         # 旧基址 0x50 的"0x50−val+0x14=100−val"补偿；B15 改基址 0x64 后补偿双重计数，
         # 主屏 Type=0 十进制功率标签整体 +2.0 偏移（0x5A 显示 3.0 而非 1.0、0x50 显示 4.0
-        # 而非 2.0）。NOP 后 N=uxtb(0x64−val)=100−val 恢复原厂语义；t0.1（R 表）与
+        # 而非 2.0）。NOP 后 N=uxtb(0x64−val)=100−val 恢复原版语义；t0.1（R 表）与
         # "0.%d"（r5%10，+0x14≡0 mod 10）不受影响。唯一入点 0x08013986 beq（已全镜像扫描）。
         (0x08013A3C, "1435", "00bf",
          "B15b 显示 Type=0 分量遗留 +0x14 补偿 NOP（旧 0x50 基址补偿与 B15 新基址双重计数 → 主屏十进制档 +2.0 偏移）"),
         # -- §11 无线分数字屏 3 处（真机勘误二：1/512 显示 1/128、1/1 分母空白）
         #    分数字屏 "%s" 分母站点 0x08013AFA 是该路径唯一文本站点（0x08013B2A 分组段之前，
         #    十进制路径 0x08013A8E 直接 b 过）；B16 表基址重定向 + B17/B18 阈值补偿成对恢复
-        #    「索引基 0x64−val ↔ 原厂 0x50−val」配对语义。r5=uxtb(0x64−val)∈0..100 全域可达，
+        #    「索引基 0x64−val ↔ 原版 0x50−val」配对语义。r5=uxtb(0x64−val)∈0..100 全域可达，
         #    B17/B18 阈值（0x27/0x45）语义不变（val=0x64→r5=0 落第一分区）。
         (0x08013D58, "7c010020", struct.pack("<I", FRACTION_TABLE_VA).hex(),
-         "B16 无线分数字屏分母表基址 literal 0x2000017C -> 尾部延长区 %08X（W-C 12×4B 指针表含 1024/512/1；老档位文本逐槽与原厂 RAM 表相同）"
+         "B16 无线分数字屏分母表基址 literal 0x2000017C -> 尾部延长区 %08X（W-C 12×4B 指针表含 1024/512/1；老档位文本逐槽与原版 RAM 表相同）"
          % FRACTION_TABLE_VA),
         # B17 由 W-D 洞承接（0x08013AA6 4B b.w denom_font_hook，cave 内复刻 cmp r5,#0x27+bhi）。
         (0x08013AB8, "312d", "452d",
-         "B18 无线分数字屏分档阈值 cmp #0x31 -> #0x45（r5 基 0x64-val 与原厂 0x50-val 的 +0x14 配对补偿，保证老档位分区分档逐值一致）"),
+         "B18 无线分数字屏分档阈值 cmp #0x31 -> #0x45（r5 基 0x64-val 与原版 0x50-val 的 +0x14 配对补偿，保证老档位分区分档逐值一致）"),
         # -- §8-C 输出查表索引基 2 处
         (0x0800F09E, "c0f15000", "c0f16400", "C16 F_D2 rsb 索引基 0x50->0x64"),
         (0x0800F0E6, "c0f15000", "c0f16400", "C17 F_D3 rsb 索引基 0x50->0x64"),
@@ -678,12 +678,12 @@ def _power_sites(opts: dict) -> list[tuple[int, str, str, str]]:
             sites += _power_layer_fj(sat)
     return sites
 
-# sync_writer 两处：(VA, 原厂字节, 说明)——S1 是唯一被改写的点（movw 50024 保持原厂，
-# 作为"关"状态的算法输入），两处都做 apply 前原厂锚点校验
+# sync_writer 两处：(VA, 原版字节, 说明)——S1 是唯一被改写的点（movw 50024 保持原版，
+# 作为"关"状态的算法输入），两处都做 apply 前原版锚点校验
 PATCH_SITES = (
-    (0x08016BB8, bytes.fromhex("4cf26834"), "RF2 movw r4,#0xC368(50024)（保持原厂，锚点校验）"),
+    (0x08016BB8, bytes.fromhex("4cf26834"), "RF2 movw r4,#0xC368(50024)（保持原版，锚点校验）"),
     (S1_SYNC_DIV, bytes.fromhex("761cb4fbf6f4"), "RF2 adds r6,#1 / udiv r4,r4,r6 -> b.w tail_sync_dispatch + nop"),
-    (S2_SYNC_MOVW, bytes.fromhex("4cf26836"), "RF1 movw r6,#0xC368(50024)（保持原厂，锚点校验）"),
+    (S2_SYNC_MOVW, bytes.fromhex("4cf26836"), "RF1 movw r6,#0xC368(50024)（保持原版，锚点校验）"),
     (S2_SYNC_DIV, bytes.fromhex("641cb6fbf4f4"), "RF1 adds r4,#1 / udiv r4,r6,r4 -> b.w sync1_dispatch + nop"),
 )
 
@@ -718,8 +718,8 @@ DEVICE = {
     "sha256": "5dd2dd434e0ca531a57fd5ad397a9de1cf4e8acf2374aa6bfc5d7fed17c135dc",
     "out_size": IMAGE_OUT_SIZE,
     # 镜像尾部按 0xFF 延长到 0x08066000（357,004 -> 368,640 B）：三态菜单 / 徽标 / 功率扩展 /
-    # 同步字重下发等自建段需要 ~11.6 KB 连续代码空间，原厂镜像内没有足够代码洞。
-    # 延长区已多次真机刷入验证（G3 官方工具与第三方刷写均通过），可回刷原厂固件。
+    # 同步字重下发等自建段需要 ~11.6 KB 连续代码空间，原版镜像内没有足够代码洞。
+    # 延长区已多次真机刷入验证（G3 官方工具与第三方刷写均通过），可回刷原版固件。
     # CLI / studio / selftest 的长度校验均以本声明为准（未声明的设备仍强制等长）。
     "out_name": "AD100ProII_RF433V1_07_key{key:04X}.bin",
     "options": [
@@ -736,7 +736,7 @@ DEVICE = {
             "label": "主屏 KEY / AR 徽标",
             "default": True,
             "filename_tag": {False: "noui"},
-            "desc": "主屏顶部常驻色块，KEY 金色、AR 青色，关闭状态时隐藏。关掉则主屏与原厂一致。",
+            "desc": "主屏顶部常驻色块，KEY 金色、AR 青色，关闭状态时隐藏。关掉则主屏与原版一致。",
         },
         {
             "id": "min_power",
@@ -744,12 +744,12 @@ DEVICE = {
             "label": "最低功率档",
             "default": "1024",
             "choices": [
-                {"value": "256", "label": "1/256（原厂范围）"},
+                {"value": "256", "label": "1/256（原版范围）"},
                 {"value": "512", "label": "1/512"},
                 {"value": "1024", "label": "1/1024（默认）"},
             ],
             "filename_tag": {"256": "min256", "512": "min512"},
-            "desc": "最低档放到 1/512 或 1/1024。选 1/256 为原厂范围。1/1024 已包含 1/512。",
+            "desc": "最低档放到 1/512 或 1/1024。选 1/256 为原版范围。1/1024 已包含 1/512。M 高速同步使用相同档位，低于 1/128 的输出未经测光标定。",
         },
         {
             "id": "overdrive_11",
@@ -766,12 +766,12 @@ DEVICE = {
     ),
     "usage": {
         "on": "进入菜单第 14 项「KEY」切到 ON（私有同步字生效）或 AR（抗重放）",
-        "tip": "点击任一状态立即重写两路 CC2500 同步字并掉电保存；切回 OFF 免重启即可被原厂引闪器引闪",
-        "toggle": "菜单第 14 项：OFF = 原厂模式；ON / AR = 私有密钥模式（本版 AR 与 ON 同值，滚动码待接入）",
+        "tip": "点击任一状态立即重写两路 CC2500 同步字并掉电保存；切回 OFF 免重启即可被原版引闪器引闪",
+        "toggle": "菜单第 14 项：OFF = 原版模式；ON / AR = 私有密钥模式（本版 AR 与 ON 同值，滚动码待接入）",
         "on_state": "双通道同步字 = KEY^(ID&0x7F)，主屏显示金色 KEY / 青色 AR 徽标",
-        "off_state": "立即恢复原厂同步字公式 50024/(ID+1)，徽标隐藏",
+        "off_state": "立即恢复原版同步字公式 50024/(ID+1)，徽标隐藏",
         "indicator": "菜单第 14 项当前值（OFF/ON/AR）与主屏顶部徽标",
-        "side_effect": "不占用任何原厂菜单；切态瞬间 CC2500 短暂回到 IDLE（约 2 ms），与原厂改通道行为一致",
+        "side_effect": "不占用任何原版菜单；切态瞬间 CC2500 短暂回到 IDLE（约 2 ms），与原版改通道行为一致",
         "persistence": "是（EEPROM 影子块 +0x1D 位域 KEY&3 | OD11<<2，恢复出厂自动复位为 OFF）",
     },
 }
@@ -821,7 +821,7 @@ def _adds3(rd: int, rn: int, imm3: int) -> bytes:
 def _udiv(rd: int, rn: int, rm: int) -> bytes:
     """udiv rd, rn, rm（32 位 T1 编码；hw1=1111 1011 1011 Rn，hw2=Rd 1111 Rm 上半 1111）。
 
-    原厂 udiv r4,r4,r6 = b4 fb f6 f4 → hw1=0xFBB4 / hw2=0xF4F6，按此反推位域。
+    原版 udiv r4,r4,r6 = b4 fb f6 f4 → hw1=0xFBB4 / hw2=0xF4F6，按此反推位域。
     """
     assert 0 <= rd <= 15 and 0 <= rn <= 15 and 0 <= rm <= 15
     return struct.pack("<HH", 0xFBB0 | rn, 0xF000 | (rd << 8) | 0xF0 | rm)
@@ -1139,8 +1139,8 @@ class _Fn:
 def _asm_menu14_build(f: _Fn) -> None:
     """tail_menu14_build：r4 = 0x200003E8（页面结构体基址）。
 
-    以 i=13 复刻原厂循环 1/2/3 的创建序列（调用顺序与实参逐条一致，
-    见 05_ui_recon.md §1.3），句柄写尾部 RAM 池而非原厂槽位；
+    以 i=13 复刻原版循环 1/2/3 的创建序列（调用顺序与实参逐条一致，
+    见 05_ui_recon.md §1.3），句柄写尾部 RAM 池而非原版槽位；
     末尾补回被 P2 替换的 bl 0x08012F94。AAPCS：只写回 r0-r3/r12，r4-r7 原样保存恢复。
     """
     f.push([4, 5, 6, 7], lr=True)
@@ -1248,7 +1248,7 @@ def _asm_menu14_build(f: _Fn) -> None:
     f.load32(1, FONT_ASCII)
     f.movs(2, 0)
     f.bl(LVG_ATTR774)
-    f.ldr(0, 5, 8)                            # 重读句柄（上一调用破坏 r0；原厂循环 3 也经 [r6,#0xF8] 重读）
+    f.ldr(0, 5, 8)                            # 重读句柄（上一调用破坏 r0；原版循环 3 也经 [r6,#0xF8] 重读）
     f.load32(1, STYLE_TXT)
     f.load32(2, 0)                            # TITLE14_STR_VA，回填
     f.bl(LVG_LABEL)
@@ -1274,7 +1274,7 @@ def _asm_menu14_build(f: _Fn) -> None:
     f.movs(1, 0)
     f.movs(2, 0)
     f.bl(LVG_ATTR6CC)
-    # ---- 值标签 14（复刻原厂行 0 值标签创建序列：0x0802F1DA..0x0802F242，
+    # ---- 值标签 14（复刻原版行 0 值标签创建序列：0x0802F1DA..0x0802F242，
     #      x=0xEE / y=12+47*i / 63×25，文本按状态字节 OFF/ON/AR，固定 ASCII 字体）
     f.ldr_w(0, 4, 0xF4)
     f.bl(LVG_CREATE)
@@ -1337,7 +1337,7 @@ def _asm_refresh14(f: _Fn) -> None:
     """tail_refresh14：r0 = 页面结构体基址（原刷新函数实参，透传）。
 
     [0x200002EE]==13 时对第 14 行施加选中样式（复刻 0x08012FCE..0x0801300C），
-    随后重执行原厂 prologue 并 b.w 0x08012F98（行 0..12 高亮仍走原厂循环）。
+    随后重执行原版 prologue 并 b.w 0x08012F98（行 0..12 高亮仍走原版循环）。
     """
     f.push([0, 3, 4, 5, 6, 7], lr=True)
     f.load32(5, RAM_SEL_ROW)
@@ -1381,7 +1381,7 @@ def _asm_refresh14(f: _Fn) -> None:
     f.bl(LVG_ATTR774)
     f.label("skip")
     f.pop_w([0, 3, 4, 5, 6, 7], lr=True)
-    f.push([3, 4, 5, 6, 7], lr=True)          # 重执行原厂 prologue（F8 B5）
+    f.push([3, 4, 5, 6, 7], lr=True)          # 重执行原版 prologue（F8 B5）
     f.mov(4, 0)                               # mov r4,r0（04 46）
     f.bw(REFRESH_BODY)
 
@@ -1403,7 +1403,7 @@ def _asm_click14(f: _Fn) -> None:
     f.label("keep")
     f.strb(4, 5, 0)
     # ---- K1 持久化：+0x1D = KEY三态&3 | OD11<<2（14 号 §5 位域扩展）→ pack_fill → commit
-    #      （原厂 UI 立即保存同款调用对；pack_fill 重建影子块 32B 但唯独不写 +0x1D，
+    #      （原版 UI 立即保存同款调用对；pack_fill 重建影子块 32B 但唯独不写 +0x1D，
     #      刚写的编码值原样保留进 Flash 页；r4 保持纯三态值 0..2，值标签选择仍用 r4）
     f.load32(5, OD11_FLAG)
     f.ldrb(6, 5, 0)
@@ -1415,7 +1415,7 @@ def _asm_click14(f: _Fn) -> None:
     f.bl(PACK_FILL_FN)
     f.bl(COMMIT_FN)
     # ---- 状态已切换：立即按新状态把同步字写回 CC2500（RF2 + RF1），
-    #      修复「关 KEY 后需重启才能被原厂协议引闪」（docs/20_keyoff_resync.md）。
+    #      修复「关 KEY 后需重启才能被原版协议引闪」（docs/20_keyoff_resync.md）。
     #      点击 14 项必然改变状态（0→1→2→0），故无条件重下发，无需变化判断。
     f.bl(RESYNC_VA)
     # 清值调节模式（行 13 不进 val_mode；若残留自其它行的调节态则一并复位）
@@ -1441,7 +1441,7 @@ def _asm_activate14(f: _Fn, click_va: int) -> None:
     菜单点击分发器（0x08016A4E，见 08 v2 §根因）把行 12/13 都送 funnel(5)
     （P1b：cmp #0xC → #0xD）。此处以 cur_page==2 && sel_row==13 识别第 14 项点击：
     调 tail_click14 循环切换后直接返回（不销毁菜单页）；其余透明转发——
-    行 12 照常进入设备信息页，所有原厂路径不受影响。
+    行 12 照常进入设备信息页，所有原版路径不受影响。
     """
     f.cmp(0, 5)
     f.bcond(_COND_NE, "fwd")
@@ -1457,7 +1457,7 @@ def _asm_activate14(f: _Fn, click_va: int) -> None:
     f.push([4, 5, 6], lr=True)
     f.bl(click_va)
     f.pop([4, 5, 6], pc=True)
-    # ---- 其余：重执行原厂 prologue 并透明转发
+    # ---- 其余：重执行原版 prologue 并透明转发
     f.label("fwd")
     f.push([4, 5, 6], lr=True)                # 70 B5
     f.mov(4, 0)                               # 04 46
@@ -1467,10 +1467,10 @@ def _asm_activate14(f: _Fn, click_va: int) -> None:
 def _asm_sync_dispatch(f: _Fn) -> None:
     """tail_sync_dispatch：sync_writer 三态分发（S1 陷阱，位于原 adds/udiv 处）。
 
-    进入时 r4=50024（原厂 movw 未改）、r6=id、r5 未定义；两条路径均汇合到
-    0x08016BD8（写 SYNC1/SYNC0）。状态 0（关）→ adds/udiv 原厂算法；
+    进入时 r4=50024（原版 movw 未改）、r6=id、r5 未定义；两条路径均汇合到
+    0x08016BD8（写 SYNC1/SYNC0）。状态 0（关）→ adds/udiv 原版算法；
     1/2（开/抗重放）→ KEY^(ID&0x7F)，KEY 从尾部数据区 word 装载。
-    开机 RAM 清零 → 默认状态 0 = 原厂算法（与 4 个调用点全兼容）。
+    开机 RAM 清零 → 默认状态 0 = 原版算法（与 4 个调用点全兼容）。
     """
     f.load32(0, STATE_BYTE)
     f.ldrb(0, 0, 0)
@@ -1491,8 +1491,8 @@ def _asm_sync1_dispatch(f: _Fn) -> None:
     """sync1_dispatch：RF1（Sub / 外部模块）三态分发（S2 陷阱，0x0800CECA）。
 
     与 `_asm_sync_dispatch` 逻辑等价，**寄存器角色镜像对称**：进入时 r6=50024
-    （原厂 movw 未改）、r4=id；两条路径均汇合到 0x0800CED0。
-    - 状态 0（关）：`adds r4,#1` + `udiv r4,r6,r4` → 原厂 50024/(id+1)（结果在 r4，
+    （原版 movw 未改）、r4=id；两条路径均汇合到 0x0800CED0。
+    - 状态 0（关）：`adds r4,#1` + `udiv r4,r6,r4` → 原版 50024/(id+1)（结果在 r4，
       与后续 `lsrs r1,r4,#8` 一致）；
     - 状态 1/2（开/抗重放）：`r4 = KEY ^ (id & 0x7F)`，KEY 从尾部数据区字装载，
       不进入代码字节（与 S1 同款设计：apply 的补丁表不含密钥）。
@@ -1516,17 +1516,17 @@ def _asm_sync1_dispatch(f: _Fn) -> None:
 def _asm_resync(f: _Fn) -> None:
     """resync_rf：按**当前**三态字节 + 全局 RF id 立即把两路同步字写回芯片。
 
-    修复「关闭 KEY 后必须重启才能被原厂协议引闪」：状态字节只影响 *下一次*
+    修复「关闭 KEY 后必须重启才能被原版协议引闪」：状态字节只影响 *下一次*
     sync_writer 调用，CC2500 里已写入的 SYNC1/SYNC0 不会自己变；而从 KEY/AR
     点回「关」时，主循环的变化检测只比对 ID/频道（`0x080164B8`），状态位变化
-    不在其视野内 → 芯片一直停在私有同步字，原厂引闪器对不上。
+    不在其视野内 → 芯片一直停在私有同步字，原版引闪器对不上。
 
     本段由 click14 在「状态写入 + 落盘」之后调用：
       - RF2（内置 2.4G）：`sync_writer(id)` = 0x08016BB4，自带 SIDLE→写 SYNC1/0
-        →SCAL→SRX 全流程，读到状态 0 就走原厂 50024/(id+1)；
+        →SCAL→SRX 全流程，读到状态 0 就走原版 50024/(id+1)；
       - RF1（Sub/433）：`sync1(id)` = 0x0800CEAC，同构流程（GPIO 位脉冲 SPI，
         固定 8 拍、无死等，模块不在也只会盲写）。
-    id 取原厂 RF 配置块 `0x200009AC+0x12`（4 处 RF2 调用点 + 0x0800E89A RF1
+    id 取原版 RF 配置块 `0x200009AC+0x12`（4 处 RF2 调用点 + 0x0800E89A RF1
     调用点同源），因此不新增任何 RAM 变量，也不与 KEY 数据字耦合。
     """
     f.push([4], lr=True)
@@ -1596,7 +1596,7 @@ def _od11_flag_set(f: _Fn, val: int) -> None:
 def _asm_od11_scale(f: _Fn) -> None:
     """od11_scale：P1 洞目标（能量函数 0x08015FEC 入口，r0=d、r1=V、r2=495）。
 
-    OD11 且 mode&3!=1（HSS 整体排除）→ d×8/5 + cap 9000 复刻原厂 muls/udiv 流；
+    OD11 且 mode&3!=1（HSS 整体排除）→ d×8/5 + cap 9000 复刻原版 muls/udiv 流；
     否则复刻被替换前 4B（ldr r3,[pc,#0x2C] 池值 0x20000028 直载 + ldrb r3,[r3,#0xC]）
     后 b.w 0x08015FF0 回原流——原 44B 区（含 0x0801601C 池 0x20000028 与 0x08016020
     池 0x200009AC）逐字节不变。ip/r3 为 AAPCS scratch；push {r0} 保持 SP 4 对齐。
@@ -1621,7 +1621,7 @@ def _asm_od11_scale(f: _Fn) -> None:
     f.muls(2, 0)                              # d'×495^2
     f.muls(1, 1)                              # V^2
     f.udiv(1, 2, 1)                           # d'×(495/V)^2
-    f.load16(0, 0x2328)                       # cap 9000（原厂 movw #0x157C=5500 保持原厂）
+    f.load16(0, 0x2328)                       # cap 9000（原版 movw #0x157C=5500 保持原版）
     f.cmp_r(1, 0)
     f.bcond(_COND_HS, "ret")
     f.uxth(0, 1)
@@ -1638,7 +1638,7 @@ def _asm_od11_inc(f: _Fn) -> None:
     """od11_inc：P3 洞目标（F_F 增强入口 0x080112E8，RAM 全上下文无寄存器实参）。
 
     mode&3==2 → val=[117]，否则 [116]；val==0 且 !OD11 → 置 OD11+重绘+bx lr（进入 1.1/1）；
-    val==0 且 OD11 → bx lr 维持；val!=0 → 归一化清 OD11 后复刻 push.w 回原厂流程。
+    val==0 且 OD11 → bx lr 维持；val!=0 → 归一化清 OD11 后复刻 push.w 回原版流程。
     """
     f.load32(12, RAM_MODE34)
     f.ldrb_w(0, 12, 0)
@@ -1675,7 +1675,7 @@ def _asm_od11_dec(f: _Fn) -> None:
     """od11_dec：P2 洞目标（F_A 减弱入口 0x0800DA58）。
 
     OD11 且 [116]==0 → 清 OD11+重绘+bx lr（减弱一步 = 回 1/1，val 不动）；OD11 且
-    [116]!=0 → 归一化清 OD11 回原厂（TTL 退出/HSS 切换/模式变更自然归位）；!OD11 → 原厂。
+    [116]!=0 → 归一化清 OD11 回原版（TTL 退出/HSS 切换/模式变更自然归位）；!OD11 → 原版。
     """
     f.load32(12, OD11_FLAG)
     f.ldrb_w(0, 12, 0)
@@ -1702,12 +1702,12 @@ def _asm_od11_dec(f: _Fn) -> None:
 def _asm_od11_rf(f: _Fn, kind: str, beq_tgt: int | None, resume: int,
                  strb_reg: int, direct_store_reg: int | None = None,
                  exit_va: int | None = None, full_sat: int = POWER_SAT_1024) -> None:
-    """rf_od11_<site>：P4..P7 洞目标（每站一体，逐指令复刻原厂对）。
+    """rf_od11_<site>：P4..P7 洞目标（每站一体，逐指令复刻原版对）。
 
-    r2==0xFE 且非 HSS（G:r7 / F_J:sb==1 放行原厂钳位）→ 变量=0 + OD11=1 + 跳本站出口：
+    r2==0xFE 且非 HSS（G:r7 / F_J:sb==1 放行原版钳位）→ 变量=0 + OD11=1 + 跳本站出口：
     [116] 类无下限走 r2=0 复刻自然落位；g2 的 [117] 有 0x14 下限（0x08014CCA）必须
     直写绕过（r0=&117 现场寄存器）。其余码（普通功率码 / 0xFF TTL / HSS 0xFE）清 OD11
-    （TTL 退出/普通码覆盖/HSS 退出均自然归位）后复刻原厂对：
+    （TTL 退出/普通码覆盖/HSS 退出均自然归位）后复刻原版对：
     G 站 = cmp r2,#0xFF + 条件 b.w beq_tgt（远跳等值路径，标志位语义不变）+ b.w resume；
     F_J 站 = cmp r2,#0x64（1/1024 新阈值，承接原 A10/A12）+ strb r2,[rX] + b.w resume。
     """
@@ -1741,21 +1741,21 @@ def _asm_od11_disp(f: _Fn) -> None:
     """od11_disp：P8 洞目标（0x08013990，r0=r5%10、r5=100−val、r4=显示结构）。
 
     2026-12-06 第六轮真机反馈修订（15 号修复历史 R6 A）：**"1+/1" 改回 "1.1/1"，分子字体大小
-    与原厂分子保持一致**。第四~五轮为 "+" 建立的机制（P9 cave/plus_anchor/独立 '+' 字体）
-    整体撤除，本段只动分子/斜杠/分母三个原厂 label 与子标签：
+    与原版分子保持一致**。第四~五轮为 "+" 建立的机制（P9 cave/plus_anchor/独立 '+' 字体）
+    整体撤除，本段只动分子/斜杠/分母三个原版 label 与子标签：
       - 分子（[r4+0x90]）：set_text "1.1"（尾部数据区 STR_OD11_NUM11_VA）+ set_font
-        0x0804C990（'1' bh21 与原厂分子 0x0804B0AC 同高、含 '.'；_line_height 21 —— 本就
-        是 W-D 给 "1024" 用的小字库，**零改动纯引用**）+ set_pos(0x4B,0x40)（原厂 y）；
-      - "+"（[r4+0xA0]）：**显式 LVG_HIDE** —— 本分支 b.w 0x08013AA6 会绕过原厂
+        0x0804C990（'1' bh21 与原版分子 0x0804B0AC 同高、含 '.'；_line_height 21 —— 本就
+        是 W-D 给 "1024" 用的小字库，**零改动纯引用**）+ set_pos(0x4B,0x40)（原版 y）；
+      - "+"（[r4+0xA0]）：**显式 LVG_HIDE** —— 本分支 b.w 0x08013AA6 会绕过原版
         0x08013A92 的 "+"-hide（0x08013A9C..A4），不 hide 则从分档位（工厂显示 "+0.x"）
-        切到 1.1/1 后 "+" 残留；坐标/字库一概不碰（原厂 0x08013ACA 的 align_to 每次照跑，
+        切到 1.1/1 后 "+" 残留；坐标/字库一概不碰（原版 0x08013ACA 的 align_to 每次照跑，
         对象已隐藏，视觉无影响）；
       - slash：set_pos(0x78, 0x40)；分母：set_pos(0x8C, 0x3F)。
       布局核算（adv：分子 "1.1" 39.7、slash 17.6、分母 36.6）：
       分子 75..114.7、slash 120..137.6、分母 140..176.6 < 320 ✓。
-    子标签（[r4+0x9C]）置原厂空串 0x08013D44，然后 b.w 0x08013AA6 继续原厂 band 定尺寸。
+    子标签（[r4+0x9C]）置原版空串 0x08013D44，然后 b.w 0x08013AA6 继续原版 band 定尺寸。
     每次执行不做缓存快路径（抗页面重建）。其余路径先调 od11_num_restore 复原
-    （分子文本/字库/位置 + slash/分母坐标），再复刻原厂分支。
+    （分子文本/字库/位置 + slash/分母坐标），再复刻原版分支。
     """
     f.cmp(0, 0)
     f.bcond(_COND_NE, "repl")
@@ -1765,22 +1765,22 @@ def _asm_od11_disp(f: _Fn) -> None:
     f.ldrb_w(0, 12, 0)
     f.cmp(0, 0)
     f.bcond(_COND_EQ, "empty")
-    # ---- OD11 & val==0：1.1/1（分子文本 "1.1" + 原厂同高字库；每次执行，抗页面重建）
+    # ---- OD11 & val==0：1.1/1（分子文本 "1.1" + 原版同高字库；每次执行，抗页面重建）
     f.ldr_w(0, 4, 0x90)                         # 分子 label
     f.load32(1, STR_OD11_NUM11_VA)              # "1.1"（尾部数据区 4B）
     f.movs(2, 0)
     f.bl(LVG_SET_TEXT)                          # 分子文本 → "1.1"
     f.ldr_w(0, 4, 0x90)                         # 分子 label
-    f.load32(1, FONT_NUM_11)                    # 0x0804C990：'1' bh21 == 原厂分子同高 + 含 '.'
+    f.load32(1, FONT_NUM_11)                    # 0x0804C990：'1' bh21 == 原版分子同高 + 含 '.'
     f.movs(2, 0)
-    f.bl(LVG_ATTR774)                           # 分子字号 = 原厂分子字号
+    f.bl(LVG_ATTR774)                           # 分子字号 = 原版分子字号
     f.ldr_w(0, 4, 0x90)
     f.movs(1, OD11_NUM_X)
     f.movs(2, OD11_NUM_Y)
-    f.bl(LVG_SET_POS)                           # 分子 (0x4B,0x40)：原厂分子基线
+    f.bl(LVG_SET_POS)                           # 分子 (0x4B,0x40)：原版分子基线
     f.ldr_w(0, 4, 0xA0)                         # "+" label
     f.movs(1, 1)
-    f.bl(LVG_HIDE)                              # 必须显式隐藏：b.w 0x08013AA6 绕过原厂 hide
+    f.bl(LVG_HIDE)                              # 必须显式隐藏：b.w 0x08013AA6 绕过原版 hide
     f.ldr_w(0, 4, 0x98)                         # "/" 静态
     f.movs(1, OD11_SLASH_X)
     f.movs(2, OD11_Y_SLASH)
@@ -1790,10 +1790,10 @@ def _asm_od11_disp(f: _Fn) -> None:
     f.movs(2, OD11_DENOM_Y)
     f.bl(LVG_SET_POS)                           # 分母 (0x8C,0x3F)
     f.ldr_w(0, 4, 0x9C)                         # 子标签
-    f.load32(1, OD11_EMPTY_STR_VA)              # 原厂空串 0x08013D44
+    f.load32(1, OD11_EMPTY_STR_VA)              # 原版空串 0x08013D44
     f.movs(2, 0)
     f.bl(LVG_SET_TEXT)
-    f.bw(0x08013AA6)                          # 继续原厂 band 定尺寸（"+" 已隐藏，无需跳过 hide）
+    f.bw(0x08013AA6)                          # 继续原版 band 定尺寸（"+" 已隐藏，无需跳过 hide）
     f.label("repl")
     f.bl(OD11_NUM_RESTORE_VA)
     f.bw(0x08013994)
@@ -1805,24 +1805,24 @@ def _asm_od11_disp(f: _Fn) -> None:
 def _asm_od11_num_restore(f: _Fn) -> None:
     """退出 1.1/1 态：分子文本/字库/位置 + slash/分母坐标复原（15 号修复历史 R6 B；r4=显示结构）。
 
-    2026-12-06 第六轮：**"+" 相关复原全部删除**（不再改 "+" 的字库/坐标 —— 原厂
-    0x08013ACA 的 align_to 每档自行对位，其字库始终是原厂 0x0804C374）。段内 5 连调用，
+    2026-12-06 第六轮：**"+" 相关复原全部删除**（不再改 "+" 的字库/坐标 —— 原版
+    0x08013ACA 的 align_to 每档自行对位，其字库始终是原版 0x0804C374）。段内 5 连调用，
     无缓存守卫、每次执行（幂等、便宜），r5 不参与（任何档位同一结果）：
-    1. set_text([r4+0x90], 0x0802EC40) —— 原厂分子串 "1"（实测 31 00）；
-    2. set_font([r4+0x90], 0x0804B0AC) —— 原厂分子字库（line_height 21 / base_line 2）；
-    3. set_pos([r4+0x90], 0x4B, 0x40) —— 原厂分子位；
-    4. set_pos([r4+0x98], 0x5C, 0x40) —— slash 原厂位；
-    5. set_pos([r4+0x94], 0x6D, 0x3F) —— 分母原厂位。
-    其他档位（含十进制）由此保持原厂样式逐字节一致。不隐藏/显示 "+"（repl 路径随后原厂
-    会 show 它；empty 路径原厂 0x08013A92 会 hide）。r4 由 push/pop 保存恢复。
+    1. set_text([r4+0x90], 0x0802EC40) —— 原版分子串 "1"（实测 31 00）；
+    2. set_font([r4+0x90], 0x0804B0AC) —— 原版分子字库（line_height 21 / base_line 2）；
+    3. set_pos([r4+0x90], 0x4B, 0x40) —— 原版分子位；
+    4. set_pos([r4+0x98], 0x5C, 0x40) —— slash 原版位；
+    5. set_pos([r4+0x94], 0x6D, 0x3F) —— 分母原版位。
+    其他档位（含十进制）由此保持原版样式逐字节一致。不隐藏/显示 "+"（repl 路径随后原版
+    会 show 它；empty 路径原版 0x08013A92 会 hide）。r4 由 push/pop 保存恢复。
     """
     f.push([4], lr=True)
     f.ldr_w(0, 4, 0x90)                       # 分子 label
-    f.load32(1, STR_OD11_NUM1_VA)             # 原厂分子串 "1"
+    f.load32(1, STR_OD11_NUM1_VA)             # 原版分子串 "1"
     f.movs(2, 0)
     f.bl(LVG_SET_TEXT)                        # ① 文本复原
     f.ldr_w(0, 4, 0x90)
-    f.load32(1, FONT_NUM_FACTORY)             # 原厂分子字库 0x0804B0AC
+    f.load32(1, FONT_NUM_FACTORY)             # 原版分子字库 0x0804B0AC
     f.movs(2, 0)
     f.bl(LVG_ATTR774)                         # ② 字库复原
     f.ldr_w(0, 4, 0x90)
@@ -1875,9 +1875,9 @@ def _asm_od11_denom_font(f: _Fn) -> None:
     f.label("repl")
     f.cmp(5, 0x27)                            # 复刻 B17（r5 基 0x64−val 的 +0x14 配对）
     f.bcond(_COND_LS, "band1")
-    f.bw(0x08013AB4)                          # r5>0x27 → band2 检查（原厂流）
+    f.bw(0x08013AB4)                          # r5>0x27 → band2 检查（原版流）
     f.label("band1")
-    f.bw(0x08013AAA)                          # r5≤0x27 → band1 体（原厂流）
+    f.bw(0x08013AAA)                          # r5≤0x27 → band1 体（原版流）
 
 
 def _asm_od11_wl(f: _Fn, sat: int = POWER_SAT_1024) -> None:
@@ -1887,8 +1887,8 @@ def _asm_od11_wl(f: _Fn, sat: int = POWER_SAT_1024) -> None:
     拦截新增合法值与链头语义值：0x5A（1/512 档，恒拦）、sat（=0x64 时为 1/1024 档；
     sat=0x5A 时与上一条重合，跳过避免重复比较）、0x32（被替换首槽 cmp r1,#0x32 的 beq
     原语义）直接 b.w 0x08015C92（保留原值）；其余值复刻链头 cmp r1,#0x32（供 0x08015C6E
-    bgt 消费标志）后 b.w 回原厂 cmp 链——原厂其余 6 槽合法值、默认回写、
-    0x08015C7E 活代码全部原样。flags 语义与原厂逐位一致。
+    bgt 消费标志）后 b.w 回原版 cmp 链——原版其余 6 槽合法值、默认回写、
+    0x08015C7E 活代码全部原样。flags 语义与原版逐位一致。
     """
     f.cmp(1, POWER_SAT_512)                   # 1/512 档恒为合法值
     f.bcond(_COND_EQ, "ok")
@@ -2154,7 +2154,7 @@ def _build_tail(key: int = 0, sat: int = POWER_SAT_1024) -> dict:
     sync1_dispatch = f_s1.finalize()
     assert BADGE_RESERVED_VA + len(sync1_dispatch) <= BADGE_POLL_VA, "sync1_dispatch 超槽"
 
-    # ---- 同步字即时重下发段 resync_rf（修「关 KEY 需重启才可原厂引闪」）
+    # ---- 同步字即时重下发段 resync_rf（修「关 KEY 需重启才可原版引闪」）
     #      同一槽剩余空间 0x08065930..0x08065950（32 B），不延长镜像。
     f_rs = _Fn(RESYNC_VA)
     _asm_resync(f_rs)
@@ -2261,16 +2261,113 @@ def _build_tail(key: int = 0, sat: int = POWER_SAT_1024) -> dict:
     }
 
 
-def _fill_band_image() -> bytes:
-    """镜像填充带 0x0806328C..0x08065000 的期望内容（apply 落盘、verify 对拍）。
+# Both RF front ends call their A9 handlers with (group, property, value).
+# These sites are reached only after the active group / broadcast filter.
+_DIRECT_RX = (
+    (0x080149C0, "f948dff8e8b3", 0x08063300, 0x08014A34),
+    (0x08016044, "f44cf54b", 0x08063350, 0x080161B4),
+)
+_HSS_M = 0x080633A0
+_HSS_LOW = 0x08063400
+_M_INDEX = ((0x0800F0A2, 0x08063440), (0x0800F0EA, 0x08063460))
 
-    第六轮（15 号修复历史 R6 C）已把第四~五轮塞进该带的全部自建段撤除（独立 '+' 字体
-    gdsc/位图/cmap/fmt/lv_font_t 与 plus_anchor 分流段），清单 FILL_BAND_SEGMENTS 为空
-    → 整带必须是 0xFF（原厂固件止于 0x0806328C，此处是延长区的空白）。
-    若将来再有段落在带内，只需在 FILL_BAND_SEGMENTS 里登记，落盘/断言两侧自动同步。
-    """
+
+def _rf_power_sites(opts):
+    sat = _sat(opts)
+    for site, raw, dest, _ in _DIRECT_RX:
+        yield site, bytes.fromhex(raw), _branch(site, dest, False) + bytes.fromhex("00bf") * (
+            len(raw) // 4 - 2), "Direct EV 分组接收"
+    for site, dest in _M_INDEX:
+        yield site, bytes.fromhex("c0b20870"), _branch(site, dest, False), "M 表索引保护"
+    yield (0x0800F06A, bytes.fromhex("c0f14600"), _branch(0x0800F06A, _HSS_M, False),
+           "M HSS 独立低档表")
+    # Dial, sync transitions and both radio paths. Do not change the Multi
+    # whitelist, TTL sentinel, charge limit or the thermal cutout.
+    for va, old in (
+        (0x0800DA7A, "4ff0460c"), (0x0800DB08, "3c28"), (0x0800DB3C, "4628"),
+        (0x0800DC4E, "4628"), (0x08011308, "4ff04609"), (0x080114CE, "4628"),
+        (0x08014ACC, "4628"), (0x08014AD0, "4620"), (0x08014CB0, "462a"),
+        (0x08014CB4, "4621"), (0x08016148, "4628"), (0x0801614C, "4620"),
+        (0x0801632C, "4629"), (0x08016338, "4621"),
+    ):
+        src = bytes.fromhex(old)
+        buf = bytearray(src)
+        buf[-2] = sat - 10 if va == 0x0800DB08 else sat
+        yield va, src, bytes(buf), f"M HSS 范围与普通同步一致，最低 1/{1 << (sat // 10)}"
+
+
+def _rf_segments(opts):
+    for site, raw, dest, exit_va in _DIRECT_RX:
+        f = _Fn(dest)
+        f.cmp(1, 0xE0)
+        f.bcond(_COND_LO, "stock")
+        f.cmp(1, 0xE5)
+        f.bcond(_COND_HI, "stock")
+        f.bcond(_COND_NE, "consume")  # telemetry only
+        f.cmp(0, 0x50)
+        f.bcond(_COND_EQ, "consume")  # E5 broadcast is a preflash mask
+        f.load32(3, 0x20000021)
+        f.movs(1, 1)                 # same profile as C0=1, 8 units/EV
+        f.strb(1, 3, 0)
+        f.movs(1, 0xB9)              # let the selected slot consume r2
+        f.label("stock")
+        if site == 0x080149C0:
+            f.load32(0, 0x20000091)
+            f.load32(11, RAM_MODE34)
+        else:
+            f.load32(4, 0x20000091)
+            f.load32(3, RAM_MODE34)
+        f.bw(site + len(raw) // 2)
+        f.label("consume")
+        f.bw(exit_va)
+        yield dest, f.finalize()
+
+    # 70..0 retains the original table. Use a separate table for 71..sat
+    # and rejoin at the existing PWM unpacker. Never subtract an unbounded
+    # byte from the base, even during a mode switch with a stale TTL value.
+    sat = _sat(opts)
+    f = _Fn(_HSS_M)
+    f.cmp(0, 70)
+    f.bcond(_COND_LS, "stock")
+    f.cmp(0, sat)
+    f.bcond(_COND_LS, "low")
+    f.movs(0, 70)
+    f.label("stock")
+    f.rsb_i(0, 0, 70)
+    f.bw(0x0800F06E)
+    f.label("low")
+    f.movs(2, 0)
+    f.strb(2, 1, 0)                   # valid index for other consumers
+    f.raw(bytes.fromhex("4738"))       # subs r0, #71
+    f.load32(1, _HSS_LOW)
+    f.bw(0x0800F074)
+    yield _HSS_M, f.finalize()
+
+    # Extrapolate the 125 -> 102 compare ratio over the extra stops,
+    # preserving period 30. These are experimental, uncalibrated levels.
+    levels = (102, 83, 68, 55)
+    curve = bytearray()
+    for i in range(sat - 70):
+        stop, part = divmod(i, 10)
+        tick = (levels[stop] * (9 - part) + levels[stop + 1] * (part + 1) + 5) // 10
+        curve += struct.pack("<H", (30 << 10) | tick)
+    yield _HSS_LOW, bytes(curve)
+
+    for site, dest in _M_INDEX:
+        f = _Fn(dest)
+        f.cmp(0, 100 if _use_display(opts) else 80)
+        f.bcond(_COND_LS, "valid")
+        f.movs(0, 0)                 # stale FF must not select table[101]
+        f.label("valid")
+        f.strb(0, 1, 0)
+        f.bw(site + 4)
+        yield dest, f.finalize()
+
+
+def _fill_band_image(opts) -> bytes:
+    """Only the registered RF and HSS segments may occupy the gap."""
     image = bytearray(b"\xff" * (FILL_BAND_HI - FILL_BAND_LO))
-    for va, blob in FILL_BAND_SEGMENTS:
+    for va, blob in _rf_segments(opts):
         o = va - FILL_BAND_LO
         assert 0 <= o and o + len(blob) <= len(image), "填充带段越界 @0x%08X" % va
         assert image[o:o + len(blob)] == b"\xff" * len(blob), "填充带段重叠 @0x%08X" % va
@@ -2335,12 +2432,12 @@ def build_sync_patch(key: int) -> list[tuple[int, bytes, str]]:
     - S1 `0x08016BD2`（RF2 / 内置 CC2500，被除数 r4、id r6）；
     - S2 `0x0800CECA`（RF1 / Sub·外部模块，被除数 r6、id r4）。
 
-    两处 `movw #0xC368` 均保持原厂——"关"状态直接用它跑原厂算法（KEY 不进代码字节，
+    两处 `movw #0xC368` 均保持原版——"关"状态直接用它跑原版算法（KEY 不进代码字节，
     只在尾部数据区）。2026-12-06 补 S2（见 `docs/UPSTREAM-ALIGN.md` §3.1）。
     """
     return [
         (S1_SYNC_DIV, _branch(S1_SYNC_DIV, TAIL_SYNC_DISPATCH, link=False) + _nop(),
-         "RF2 adds/udiv -> b.w tail_sync_dispatch(0x%08X)+nop（按状态字节走 原厂/KEY 算法）"
+         "RF2 adds/udiv -> b.w tail_sync_dispatch(0x%08X)+nop（按状态字节走 原版/KEY 算法）"
          % TAIL_SYNC_DISPATCH),
         (S2_SYNC_DIV, _branch(S2_SYNC_DIV, TAIL_SYNC1_DISPATCH, link=False) + _nop(),
          "RF1 adds/udiv -> b.w sync1_dispatch(0x%08X)+nop（同一状态字节，寄存器角色镜像对称）"
@@ -2409,7 +2506,7 @@ def build_od11_patches(sat: int = POWER_SAT_1024) -> list[tuple[int, bytes, str]
         (P3_INC_SITE, _branch(P3_INC_SITE, OD11_INC_VA, link=False),
          "P3 F_F 入口 push.w -> b.w od11_inc(0x%08X)（增强越界进入 1.1/1）" % OD11_INC_VA),
         (P4_RF_G1_SITE, _branch(P4_RF_G1_SITE, OD11_RF_G1_VA, link=False),
-         "P4 G[116] cmp#FF+beq -> b.w rf_od11_g1(0x%08X)（0xFE 转 1.1/1；TTL/HSS 原厂复刻）" % OD11_RF_G1_VA),
+         "P4 G[116] cmp#FF+beq -> b.w rf_od11_g1(0x%08X)（0xFE 转 1.1/1；TTL/HSS 原版复刻）" % OD11_RF_G1_VA),
         (P5_RF_G2_SITE, _branch(P5_RF_G2_SITE, OD11_RF_G2_VA, link=False),
          "P5 G[117] cmp#FF+beq -> b.w rf_od11_g2(0x%08X)（直写绕过 0x14 下限）" % OD11_RF_G2_VA),
         (P6_RF_J1_SITE, _branch(P6_RF_J1_SITE, OD11_RF_J1_VA, link=False),
@@ -2438,18 +2535,18 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
                          % (IMAGE_SIZE, len(data)))
     digest = hashlib.sha256(data).hexdigest()
     if digest != IMAGE_SHA256:
-        raise ValueError("AD100Pro II 原厂固件 sha256 不匹配（%s），拒绝打补丁" % digest)
+        raise ValueError("AD100Pro II 原版固件 sha256 不匹配（%s），拒绝打补丁" % digest)
 
     buf = bytearray(data)
     log: list[dict] = []
-    # 密钥补丁：先对两处 sync_writer 位点做原厂锚点校验（版本漂移提前失败），
-    # S1（adds/udiv）改写为尾部三态 dispatch；movw 50024 保持原厂不动。
+    # 密钥补丁：先对两处 sync_writer 位点做原版锚点校验（版本漂移提前失败），
+    # S1（adds/udiv）改写为尾部三态 dispatch；movw 50024 保持原版不动。
     site_orig = {va: orig for va, orig, _d in PATCH_SITES}
     for va, orig, desc in PATCH_SITES:
         cur = bytes(buf[_off(va):_off(va) + len(orig)])
         if cur != orig:
             raise ValueError(
-                "补丁点 0x%08X 原厂字节不符（固件版本不符，拒绝打补丁）\n  期望 %s\n  实际 %s"
+                "补丁点 0x%08X 原版字节不符（固件版本不符，拒绝打补丁）\n  期望 %s\n  实际 %s"
                 % (va, orig.hex(" "), cur.hex(" ")))
     for va, new, desc in build_sync_patch(key):
         _apply_one(buf, log, va, site_orig[va], new, desc)
@@ -2461,7 +2558,7 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
         new = {p[0]: p[1] for p in build_persist_patches()}[va]
         assert len(new) == len(orig), (hex(va), len(new), len(orig))
         _apply_one(buf, log, va, orig, new, desc)
-    # 主屏 KEY 徽标（13 号文档）：C1 构建尾 10B + T1 每 tick 4B，原厂字节即锚点；
+    # 主屏 KEY 徽标（13 号文档）：C1 构建尾 10B + T1 每 tick 4B，原版字节即锚点；
     # 与菜单 5 点（最近 0x0802F998 距 C1 0x0802EECA 有 0xAC B）零交叠。
     for va, orig, desc in (BADGE_PATCH_SITES if opts["badge"] else ()):
         new = {p[0]: p[1] for p in build_badge_patches()}[va]
@@ -2470,16 +2567,16 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
     # 功率层（1/1024 / 1/512 / 1.1/1 三项独立）：由 _power_sites(opts) 按需拼装，
     # 分三层——Layer D 显示/索引（常量，任一档开即装）、Layer C 钳位（随饱和值）、
     # Layer FJ F_J 收码阈值（仅 OD11 关闭时补回，OD11 开时由 P6/P7 洞内 cmp 承接）。
-    # 原厂字节即锚点（版本漂移提前失败）；与 K2（0x08015C22）零交叠——F_I 两处
+    # 原版字节即锚点（版本漂移提前失败）；与 K2（0x08015C22）零交叠——F_I 两处
     # （0x08015C58/0x08015C5C）在 K2 恢复尾钩之后的独立 4B 槽，K2 的 b.w/返回点指令流
     # 不受影响（Unicorn boot 全流程共存验证）。
     for va, orig, new, desc in _power_sites(opts):
         _apply_one(buf, log, va, bytes.fromhex(orig), bytes.fromhex(new), desc)
-    # 1.1/1 满放档 OD11（14 号 §6；第六轮回归八站点）：八处 4B 定长替换，原厂字节即锚点；
+    # 1.1/1 满放档 OD11（14 号 §6；第六轮回归八站点）：八处 4B 定长替换，原版字节即锚点；
     # P6/P7（0x08016314/0x08016340）与 A10/A12 互斥——OD11 开时由洞内 cmp 承接阈值，
     # OD11 关时由 _power_layer_fj() 直接改这两处原文，两条路径永不叠加（见 _power_sites）。
-    # P9（0x08013ACA..0x08013ADB 的 "+"-锚点 18B）第六轮已撤除 → 该处与 0x08013ADC 原厂
-    # bl align_to 一样**逐字节保持原厂**（下面显式核对，防回归）。
+    # P9（0x08013ACA..0x08013ADB 的 "+"-锚点 18B）第六轮已撤除 → 该处与 0x08013ADC 原版
+    # bl align_to 一样**逐字节保持原版**（下面显式核对，防回归）。
     if opts["overdrive_11"]:
         od11_new = {p[0]: p[1] for p in build_od11_patches(sat=_sat(opts))}
         for va, orig, desc in OD11_PATCH_SITES:
@@ -2488,7 +2585,7 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
             _apply_one(buf, log, va, orig, new, desc)
     cave_cur = bytes(buf[_off(P9_CAVE_SITE):_off(P9_CAVE_SITE) + len(P9_CAVE_ORIG)])
     assert cave_cur == P9_CAVE_ORIG, (
-        "P9 \"+\"-锚点 18B（0x%08X）必须 == 原厂字节（第六轮撤除 cave 后该处零改动），实际 %s"
+        "P9 \"+\"-锚点 18B（0x%08X）必须 == 原版字节（第六轮撤除 cave 后该处零改动），实际 %s"
         % (P9_CAVE_SITE, cave_cur.hex(" ")))
     # 第五轮改道 + 第六轮：**不碰原大字库 0x0804AF04 与分子字库 0x0804C990 的任何字节**。
     # 第三轮曾改写大字库 fmt（+0x04 gdsc / +0x08 cmaps / +0x12 packed 1→2）插 gid12 '+'，
@@ -2507,9 +2604,9 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
         "after": "menu14 build/refresh/click/activate + sync dispatch(RF2) + sync1_dispatch(RF1, 0x08065900 复用槽) + restore_key + 数据(含 \"1.1\" @0x%08X) + 分母表(12×4B 指针+串块) + 徽标各段 + OD11 各段 (%d B)" % (STR_OD11_NUM11_VA, len(tail)),
         "desc": "尾部镜像 0x08065000..0x08066000（第 14 项菜单 + 主屏 KEY 徽标 + OD11，自建代码，真机已验证尾部可执行/延长可刷）",
     })
-    # 第六轮（15 号修复历史 R6 C4）：镜像填充带 0x0806328C..0x08065000 必须全 0xFF（除登记段，
-    # 当前清单为空）—— 第四~五轮的 '+' 字体数据带/plus_anchor 已整体撤除。
-    band_img = _fill_band_image()
+    for va, orig, new, desc in _rf_power_sites(opts):
+        _apply_one(buf, log, va, orig, new, desc)
+    band_img = _fill_band_image(opts)
     boff = _off(FILL_BAND_LO)
     cur = bytes(buf[boff:boff + len(band_img)])
     assert cur == b"\xff" * len(band_img) or cur == band_img, "镜像填充带非空白且与期望不符"
@@ -2519,7 +2616,7 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
             "addr": FILL_BAND_LO,
             "offset": boff,
             "before": "(0xFF 空白)",
-            "after": "填充带自建段 %d 段" % len(FILL_BAND_SEGMENTS),
+            "after": "填充带自建段 %d 段" % len(list(_rf_segments(opts))),
             "desc": "镜像填充带 0x%08X..0x%08X" % (FILL_BAND_LO, FILL_BAND_HI),
         })
     patched = bytes(buf)
@@ -2532,7 +2629,7 @@ def _apply_one(buf: bytearray, log: list[dict], va: int, orig: bytes, new: bytes
     cur = bytes(buf[off:off + len(orig)])
     if cur != orig:
         raise ValueError(
-            "补丁点 0x%08X 原厂字节不符（固件版本不符，拒绝打补丁）\n  期望 %s\n  实际 %s"
+            "补丁点 0x%08X 原版字节不符（固件版本不符，拒绝打补丁）\n  期望 %s\n  实际 %s"
             % (va, orig.hex(" "), cur.hex(" ")))
     buf[off:off + len(orig)] = new
     log.append({
@@ -2547,7 +2644,7 @@ def _apply_one(buf: bytearray, log: list[dict], va: int, orig: bytes, new: bytes
 # ---------------------------------------------------------------- 验证
 
 def _image_path() -> str:
-    """原厂固件绝对路径（兼容独立打包 GODOX_DATA_DIR 与源码仓库根）。"""
+    """原版固件绝对路径（兼容独立打包 GODOX_DATA_DIR 与源码仓库根）。"""
     repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     try:
         from keypatch import common as _common  # type: ignore
@@ -2557,10 +2654,10 @@ def _image_path() -> str:
 
 
 def _verify_disabled(patched: bytes, pairs, label: str) -> list[tuple[bool, str]]:
-    """功能关闭时的断言：对应的补丁点必须逐字节保持原厂（证明选项真的没打）。"""
+    """功能关闭时的断言：对应的补丁点必须逐字节保持原版（证明选项真的没打）。"""
     bad = [hex(va) for va, orig in pairs
            if patched[_off(va):_off(va) + len(orig)] != orig]
-    return [(not bad, "%s：已关闭（%d 处保持原厂字节）%s"
+    return [(not bad, "%s：已关闭（%d 处保持原版字节）%s"
              % (label, len(pairs), "" if not bad else "，异常: " + ", ".join(bad)))]
 
 
@@ -2695,7 +2792,7 @@ def _verify_tail_disasm(patched: bytes, key: int, opts: dict) -> list[tuple[bool
             od_detail.append("%s(%d/%d,%s)" % (name, covered, len(blob),
                                                [hex(t) for t in tgts if t not in _OD11_TARGETS[name]]))
     results.append((od_ok, "OD11 十一段 capstone 回读：全可解码且 b.w 目标白名单正确"
-                    "（scale 复刻回 0x08015FF0、inc/dec 复刻 push.w 回原厂、RF 四站复刻原厂对、"
+                    "（scale 复刻回 0x08015FF0、inc/dec 复刻 push.w 回原版、RF 四站复刻原版对、"
                     "disp \"1.1/1\" 回 0x08013AA6 band 定尺寸/置空点、num_restore 文本+字体+三坐标复原、"
                     "denom_font 复刻 cmp#0x27 分档）%s"
                     % ("" if od_ok else "（" + "; ".join(od_detail) + "）")))
@@ -2710,13 +2807,13 @@ def _verify_tail_disasm(patched: bytes, key: int, opts: dict) -> list[tuple[bool
     # KEY 数据字与密钥一致（sync dispatch 的 KEY 路径数据源）
     kw = struct.unpack("<I", patched[_off(KEY_WORD_VA):_off(KEY_WORD_VA) + 4])[0]
     results.append((kw == key, "尾部 KEY 数据字（0x%08X）= 0x%04X" % (KEY_WORD_VA, kw)))
-    # P1b：确认分发器字节已改（点击链路生效的直接证据）；关闭菜单时必须仍是原厂 cmp #12
+    # P1b：确认分发器字节已改（点击链路生效的直接证据）；关闭菜单时必须仍是原版 cmp #12
     if opts["key_menu14"]:
         results.append((patched[_off(P1B_MENU_DISPATCH):_off(P1B_MENU_DISPATCH) + 2] == b"\x0d\x28",
                         "P1b 点击分发器 0x08016A58 cmp r0,#13（行13 点击 → funnel(5) → 尾部循环切换）"))
     else:
         results.append((patched[_off(P1B_MENU_DISPATCH):_off(P1B_MENU_DISPATCH) + 2] == b"\x0c\x28",
-                        "P1b 点击分发器：菜单已关闭，cmp r0,#12 保持原厂"))
+                        "P1b 点击分发器：菜单已关闭，cmp r0,#12 保持原版"))
     return results
 
 
@@ -2922,9 +3019,9 @@ def _verify_menu14_uc(patched: bytes) -> list[tuple[bool, str]]:
         ok = len(pool_writes) == 4 and \
             {w[0] for w in pool_writes} == {POOL_ROW14, POOL_ICON14, POOL_TITLE14, POOL_VAL14}
         ok = ok and container != 0 and all(h != 0 for h in rows)
-        out.append((ok, "Unicorn 限域仿真：完整菜单构建流程（原厂 13 行循环 → P2 尾部钩子）"
+        out.append((ok, "Unicorn 限域仿真：完整菜单构建流程（原版 13 行循环 → P2 尾部钩子）"
                     "对 0x20000590..0x200005A3 的写入恰为尾部 4 次（句柄池），"
-                    "状态字节 0x200005A0 零运行时写者，原厂 13 行/容器句柄照常落结构体"))
+                    "状态字节 0x200005A0 零运行时写者，原版 13 行/容器句柄照常落结构体"))
     except Exception as e:  # noqa: BLE001
         out.append((False, "Unicorn 菜单构建流程异常: %s" % e))
     # ---- T6：K1 点击持久化——切态写影子块 +0x1D + pack_fill 真跑（+0x1D 存活）+ commit 调用发生
@@ -3091,18 +3188,18 @@ def _verify_persist_uc(patched: bytes, key: int, opts: dict) -> list[tuple[bool,
     except Exception as e:  # noqa: BLE001
         out.append((False, "Unicorn 恢复时序异常: %s" % e))
 
-    # ---- P5：原厂语义回归——同一 boot 场景下，原厂镜像与补丁镜像解包后常驻 RAM
+    # ---- P5：原版语义回归——同一 boot 场景下，原版镜像与补丁镜像解包后常驻 RAM
     #          （0x20000000..0x20001000）仅差 4 字节：0x200005A0（K2 唯一新增副作用）
     #          + 0x20000116/0x20000117（功率 §8-A.4/5 的有意副作用：测试页 settings
-    #          字节为 0xFF → F_I 钳位由原厂 0x50 变为 0x64）+ 0x200005AA（K2 位域解码
-    #          写 OD11_FLAG，测试页 +0x1D=2 → od=0 与原厂零值同值，放行集内防御性收录）。
+    #          字节为 0xFF → F_I 钳位由原版 0x50 变为 0x64）+ 0x200005AA（K2 位域解码
+    #          写 OD11_FLAG，测试页 +0x1D=2 → od=0 与原版零值同值，放行集内防御性收录）。
     #          0x08015C22 尾钩原流（r0/ip/r2/0x20000034）与标志位行为逐位一致。SP 以下的
     #          钩子瞬时 push/pop 残渣 0x2000EFD4..0x2000EFDF 不在比较范围——弹出后永不被读
     try:
         with open(_image_path(), "rb") as f:
             orig = f.read()
         if hashlib.sha256(orig).hexdigest() != IMAGE_SHA256:
-            out.append((True, "原厂语义回归跳过：本地固件 sha256 不匹配（不记为失败）"))
+            out.append((True, "原版语义回归跳过：本地固件 sha256 不匹配（不记为失败）"))
         else:
             snap = []
             for img in (orig, patched):
@@ -3123,25 +3220,25 @@ def _verify_persist_uc(patched: bytes, key: int, opts: dict) -> list[tuple[bool,
                 and snap[0][RAM_VAL116 - 0x20000000] == 0x50 \
                 and snap[0][RAM_VAL117 - 0x20000000] == 0x50 \
                 and snap[1][OD11_FLAG - 0x20000000] == 0
-            out.append((ok, "Unicorn 原厂语义回归：原厂 vs 补丁镜像同场景完整 boot 解包，"
+            out.append((ok, "Unicorn 原版语义回归：原版 vs 补丁镜像同场景完整 boot 解包，"
                         "常驻 RAM 0x20000000..0x20001000 差异 ⊆ {0x200005A0(=2), "
-                        "0x20000116/17(0x50→0x%02X, §8-A.4/5 有意钳位), 0x200005AA(od=0 与原厂同值不产生差异)}"
+                        "0x20000116/17(0x50→0x%02X, §8-A.4/5 有意钳位), 0x200005AA(od=0 与原版同值不产生差异)}"
                         "且前三者必现，0x08015C20..0x08015C2A 原流（含 0x20000034）与标志位行为逐位一致"
                         "（实际差异: %s）" % (want_pwr, ", ".join(hex(d) for d in diffs))))
     except FileNotFoundError:
-        out.append((True, "原厂语义回归跳过：本地无原厂固件"))
+        out.append((True, "原版语义回归跳过：本地无原版固件"))
     except Exception as e:  # noqa: BLE001
-        out.append((False, "Unicorn 原厂语义回归异常: %s" % e))
+        out.append((False, "Unicorn 原版语义回归异常: %s" % e))
     return out
 
 
 def _verify_sync1_uc(patched: bytes, key: int) -> list[tuple[bool, str]]:
     """Unicorn 调用级·RF1（Sub/外部模块）同步字三态覆盖（2026-12-06 补 S2）。
 
-    直调**原厂真实函数** `0x0800CEAC`（非打桩）：其 `adds r4,#1 / udiv r4,r6,r4` 6 B 已被
+    直调**原版真实函数** `0x0800CEAC`（非打桩）：其 `adds r4,#1 / udiv r4,r6,r4` 6 B 已被
     `b.w sync1_dispatch` 截获。RF1 的 SPI 辅助函数与 RF2 不同（`0x08015520` strobe /
     `0x08015536` write_reg / `0x0801516C` delay），单独打桩；其余复用 `_make_uc`。
-    断言：状态 0 → 原厂 `50024/(id+1)`；状态 1/2 → `KEY^(id&0x7F)`；写 SYNC1/SYNC0 值逐组对拍。
+    断言：状态 0 → 原版 `50024/(id+1)`；状态 1/2 → `KEY^(id&0x7F)`；写 SYNC1/SYNC0 值逐组对拍。
     """
     try:
         from unicorn import UC_HOOK_CODE
@@ -3175,7 +3272,7 @@ def _verify_sync1_uc(patched: bytes, key: int) -> list[tuple[bool, str]]:
 
         ok = True
         detail: list[str] = []
-        bases: dict[int, int] = {}       # 记录 id=0 的原厂值，验证"关态未被污染"
+        bases: dict[int, int] = {}       # 记录 id=0 的原版值，验证"关态未被污染"
         for state, tag in ((0, "关"), (1, "开"), (2, "AR")):
             for ident in (0, 1, 5, 0x7F, 0xFF):
                 uc.mem_write(STATE_BYTE, bytes([state]))
@@ -3194,7 +3291,7 @@ def _verify_sync1_uc(patched: bytes, key: int) -> list[tuple[bool, str]]:
                     detail.append("%s/id=%d: %04X!=%04X" % (tag, ident, got, want))
         out.append((ok,
                     "Unicorn RF1 同步字·三态覆盖（补 S2：0x%08X 6B → b.w sync1_dispatch(0x%08X)）："
-                    "关态 → 原厂 50024/(id+1)（id=0/1/5/0x7F/0xFF → %s）、开/AR → KEY^(id&0x7F)"
+                    "关态 → 原版 50024/(id+1)（id=0/1/5/0x7F/0xFF → %s）、开/AR → KEY^(id&0x7F)"
                     "（KEY=0x%04X，id=0 → 0x%04X）；15 组写 SYNC1/SYNC0 全对%s"
                     % (S2_SYNC_DIV, TAIL_SYNC1_DISPATCH,
                        "/".join(str(bases.get(v, "?")) for v in (0, 1, 5, 0x7F, 0xFF)),
@@ -3224,15 +3321,15 @@ def _run_resync(uc, sp: int, trap: int, cap2: dict, cap1: dict,
 def _verify_resync_uc(patched: bytes, key: int) -> list[tuple[bool, str]]:
     """Unicorn 调用级·同步字即时重下发（docs/20_keyoff_resync.md）。
 
-    这是「关闭 KEY 后必须重启才能被原厂协议引闪」的回归断言：状态字节只决定
+    这是「关闭 KEY 后必须重启才能被原版协议引闪」的回归断言：状态字节只决定
     *下一次* sync_writer 写什么，芯片里的 SYNC1/SYNC0 不会自己变。resync_rf 在
     click14 落盘后被调用，必须把**当前**状态对应的同步字立刻写回两路芯片。
 
     直调补丁段 0x08065930（不经过菜单 UI）：
-      - 状态 0 → 原厂 50024/(id+1)；
+      - 状态 0 → 原版 50024/(id+1)；
       - 状态 1/2 → KEY^(id&0x7F)；
       - RF2（0x08016BB4）与 RF1（0x0800CEAC）**逐值一致**；
-      - 专项：芯片停在 KEY 值 → 点回关 → 两路立即变成原厂值且 != KEY 值。
+      - 专项：芯片停在 KEY 值 → 点回关 → 两路立即变成原版值且 != KEY 值。
     """
     try:
         from unicorn import UC_HOOK_CODE
@@ -3281,12 +3378,12 @@ def _verify_resync_uc(patched: bytes, key: int) -> list[tuple[bool, str]]:
                     detail.append("%s/id=%d RF2=%04X RF1=%04X want=%04X"
                                   % (tag, ident, v2, v1, want))
         out.append((ok, "Unicorn 同步字即时重下发·三态 × 5 id（直调 resync_rf @0x%08X）："
-                    "状态 0 → 原厂 50024/(id+1)、1/2 → KEY^(id&0x7F)，RF2 与 RF1 逐值一致"
+                    "状态 0 → 原版 50024/(id+1)、1/2 → KEY^(id&0x7F)，RF2 与 RF1 逐值一致"
                     "（15 组双通道全对）[%s]%s"
                     % (RESYNC_VA, ", ".join(shown),
                        "" if ok else "（" + "; ".join(detail) + "）")))
 
-        # ---- 用户场景回归：芯片停在 KEY 同步字，点回关 → 无需重启即恢复原厂
+        # ---- 用户场景回归：芯片停在 KEY 同步字，点回关 → 无需重启即恢复原版
         v2_key, v1_key = _run_resync(uc, sp, trap, cap2, cap1, 1, 5)
         v2_off, v1_off = _run_resync(uc, sp, trap, cap2, cap1, 0, 5)
         want_key = (key ^ 5) & 0xFFFF
@@ -3294,8 +3391,8 @@ def _verify_resync_uc(patched: bytes, key: int) -> list[tuple[bool, str]]:
         ok2 = (v2_key, v1_key) == (want_key, want_key) \
             and (v2_off, v1_off) == (want_off, want_off) and v2_off != v2_key
         out.append((ok2, "Unicorn 回归·关 KEY 免重启：id=5 时芯片先落 KEY 同步字 "
-                    "0x%04X（两路）→ 状态点回 0 后 resync 立即改写为原厂 0x%04X"
-                    "（50024/6）且不等于 KEY 值 → 原厂协议引闪恢复，无需重启%s"
+                    "0x%04X（两路）→ 状态点回 0 后 resync 立即改写为原版 0x%04X"
+                    "（50024/6）且不等于 KEY 值 → 原版协议引闪恢复，无需重启%s"
                     % (v2_key, v2_off,
                        "" if ok2 else "（实际 RF2 %04X→%04X / RF1 %04X→%04X）"
                        % (v2_key, v2_off, v1_key, v1_off))))
@@ -3308,23 +3405,15 @@ def _verify_resync_uc(patched: bytes, key: int) -> list[tuple[bool, str]]:
 
 # R 表弱端延伸区快照（101 项厂家全量表 R[0..19]，补丁零改动守卫）
 _R_WEAK_SNAPSHOT = (28, 28, 29, 29, 30, 30, 31, 31, 31, 32, 32, 33, 33, 34, 34, 35, 35, 36, 37, 38)
-# HSS/出厂默认不变量锚点：(VA, 原厂字节, 说明)——全部 0x46/0x50 原厂钳位保留
+# Boot defaults remain intact.
 _POWER_INVARIANTS = (
-    (0x0800DA7A, "4ff0460c", "F_A HSS ip=0x46 下限保留"),
-    (0x0800DB08, "3c28", "F_A HSS cmp #0x3C 保留"),
-    (0x0800DB3C, "4628", "F_A HSS 细步 cmp #0x46 保留"),
-    (0x08014ACC, "4628", "G HSS cmp #0x46 保留"),
-    (0x08014AD0, "4620", "G HSS movs #0x46 保留"),
-    (0x08014CB0, "462a", "G [117] HSS cmp #0x46 保留"),
-    (0x0801632C, "4629", "F_J HSS cmp #0x46 保留"),
-    (0x08016338, "4621", "F_J HSS movs #0x46 保留"),
     (0x08015C4C, "4629", "F_I 瞬态 0x46 钳位保留"),
     (0x0800DF46, "5020", "F_B 出厂复位默认 0x50 保留"),
 )
 
 
 def _verify_power_static(patched: bytes, opts: dict) -> list[tuple[bool, str]]:
-    """§8-F 静态断言：改后字节 / 原厂指纹守卫 / R 表完整性 / HSS+出厂不变量 / literal 解码。
+    """§8-F 静态断言：改后字节 / 原版指纹守卫 / R 表完整性 / HSS+出厂不变量 / literal 解码。
 
     按 opts 取 `_power_sites(opts)` 作为断言对象——三项独立开关任意组合都能自洽比对。
     """
@@ -3339,12 +3428,12 @@ def _verify_power_static(patched: bytes, opts: dict) -> list[tuple[bool, str]]:
                     % (len(sites), sat,
                        " + Layer FJ F_J 收码阈值（OD11 关）" if not opts.get("overdrive_11") else "",
                        "" if not pbad else "，异常: " + ", ".join(pbad))))
-    # 2) 原厂固件指纹守卫（防错位写入：原厂字节必须与本模块记录一致）
+    # 2) 原版固件指纹守卫（防错位写入：原版字节必须与本模块记录一致）
     try:
         with open(_image_path(), "rb") as f:
             orig = f.read()
         if hashlib.sha256(orig).hexdigest() != IMAGE_SHA256:
-            results.append((True, "功率补丁点原厂指纹守卫跳过：本地固件 sha256 不匹配"))
+            results.append((True, "功率补丁点原版指纹守卫跳过：本地固件 sha256 不匹配"))
         else:
             obad = [d.split(" ")[0] for va, o, _n, d in sites
                     if orig[_off(va):_off(va) + len(o) // 2] != bytes.fromhex(o)]
@@ -3352,10 +3441,10 @@ def _verify_power_static(patched: bytes, opts: dict) -> list[tuple[bool, str]]:
                     if patched[_off(va):_off(va) + len(o) // 2] == bytes.fromhex(o)
                     and orig[_off(va):_off(va) + len(o) // 2] != bytes.fromhex(o)]
             results.append((not obad,
-                            "功率 %d 处原厂字节指纹守卫（改前锚点全部命中，无错位写入）%s"
+                            "功率 %d 处原版字节指纹守卫（改前锚点全部命中，无错位写入）%s"
                             % (len(sites), "" if not obad else "，异常: " + ", ".join(obad))))
     except FileNotFoundError:
-        results.append((True, "功率补丁点原厂指纹守卫跳过：本地无原厂固件"))
+        results.append((True, "功率补丁点原版指纹守卫跳过：本地无原版固件"))
     # 3) R 表完整性：R 区零改动（弱端快照逐字节）+ R[20..100]==table1 逐字节（patched 侧双读）
     r_vals = list(struct.unpack("<101H", patched[_off(R_TABLE_VA):_off(R_TABLE_VA) + 202]))
     t1_vals = list(struct.unpack("<81H", patched[_off(TABLE1_VA):_off(TABLE1_VA) + 162]))
@@ -3369,7 +3458,7 @@ def _verify_power_static(patched: bytes, opts: dict) -> list[tuple[bool, str]]:
     ibad = [d for va, o, d in _POWER_INVARIANTS
             if patched[_off(va):_off(va) + len(o) // 2] != bytes.fromhex(o)]
     results.append((not ibad,
-                    "HSS 隔离 + 出厂默认不变量：10 处 0x46/0x50 原厂钳位/默认值原样%s"
+                    "启动与复位默认值保持不变%s"
                     % ("" if not ibad else "，异常: " + "; ".join(ibad))))
     # 5) D20/D21 解码守卫：F_D2 主路径 ldr r1,[pc,#0x48] 必须恰指 lit 0x0800F100（=R 基址词）；
     #    §8-E stub 的 ldr r1,[pc,#0x18] @0x0800F0C2 必须恰指 lit 0x0800F0DC（=重定位 alt 基址）
@@ -3424,7 +3513,7 @@ def _verify_power_static(patched: bytes, opts: dict) -> list[tuple[bool, str]]:
     except Exception as e:  # noqa: BLE001
         results.append((False, "§11 分数字屏静态守卫异常: %s" % e))
     # 8) W-A 洞 + wl cave capstone 线性回读（0x08015C6A 4B 洞 + 尾部 od11_wl 段；
-    #    原厂链区 0x08015C6E..0x08015C91 含活代码 0x08015C7E 原样保留，由保护区断言覆盖）
+    #    原版链区 0x08015C6E..0x08015C91 含活代码 0x08015C7E 原样保留，由保护区断言覆盖）
     try:
         from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB
         md = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
@@ -3439,7 +3528,7 @@ def _verify_power_static(patched: bytes, opts: dict) -> list[tuple[bool, str]]:
         results.append((ok,
                         "W-A 白名单拦截洞 capstone 回读（饱和值 0x%02X）：0x08015C6A b.w 0x%08X（50f0b9b9），"
                         "wl cave（cmp 0x5A / 0x%02X beq 放行 + 复刻 cmp#0x32 回 0x08015C6E + b.w 0x08015C92）"
-                        "全可解码无死字节；原厂链区含活代码 0x08015C7E（bpl 0x08015C42 引用）原样保留 %s"
+                        "全可解码无死字节；原版链区含活代码 0x08015C7E（bpl 0x08015C42 引用）原样保留 %s"
                         % (sat, WL_HOOK_VA, sat, "" if ok else "（%d/%d B）" % (covered, len(blob)))))
     except Exception as e:  # noqa: BLE001
         results.append((False, "W-A capstone 回读异常: %s" % e))
@@ -3509,20 +3598,20 @@ def _verify_od11_static(patched: bytes, opts: dict | None = None) -> list[tuple[
                     % (len(expected),
                        "；W-A/W-D 归一在此（属功率层，功率档全关时不在镜像）" if len(expected) == 8 else "",
                        "" if not bad else "，异常: " + ", ".join(bad))))
-    # 1b) 第六轮撤除 P9 专项：0x08013ACA 的 18B "+"-锚点必须逐字节 == 原厂，其后原厂
+    # 1b) 第六轮撤除 P9 专项：0x08013ACA 的 18B "+"-锚点必须逐字节 == 原版，其后原版
     #     bl align_to（0x08013ADC→0x0802717C）原位保留（此前被 b.w plus_anchor + nop 覆盖）
     ins = next(iter(md.disasm(patched[_off(P9_ALIGN_TO_BL_SITE):_off(P9_ALIGN_TO_BL_SITE) + 4],
                               P9_ALIGN_TO_BL_SITE)), None)
     bl_ok = (ins is not None and ins.mnemonic == "bl" and ins.op_str.endswith("0x802717c"))
     cave = patched[_off(P9_CAVE_SITE):_off(P9_CAVE_SITE) + len(P9_CAVE_ORIG)]
     cave_ok = cave == P9_CAVE_ORIG
-    #     W-D 洞（0x08013AA6 4B b.w）不在该 18B 区间内，零交叠；plus 字体带整带 0xFF
-    band_ok = patched[_off(FILL_BAND_LO):_off(FILL_BAND_HI)] == _fill_band_image()
+    #     W-D 洞（0x08013AA6 4B b.w）不在该 18B 区间内，零交叠，只允许 RF/HSS 代码占用空白区
+    band_ok = patched[_off(FILL_BAND_LO):_off(FILL_BAND_HI)] == _fill_band_image(opts)
     results.append((bl_ok and cave_ok and band_ok,
-                    "P9 撤除专项（第六轮）：0x%08X 的 18B \"+\"-锚点逐字节 == 原厂"
+                    "P9 撤除专项（第六轮）：0x%08X 的 18B \"+\"-锚点逐字节 == 原版"
                     "（`str r6,[sp]/ldr.w r1,[r4+0x94]/ldr.w r0,[r4+0xA0]/mvn r3,#0xF/movs r2,#0x14/"
-                    "adds r4,#0x70`；旧的 b.w plus_anchor + 14×nop 已全部回退）、原厂 bl align_to"
-                    "（0x%08X→0x0802717C）每档照常执行、镜像填充带 0x%08X..0x%08X 全 0xFF"
+                    "adds r4,#0x70`；旧的 b.w plus_anchor + 14×nop 已全部回退）、原版 bl align_to"
+                    "（0x%08X→0x0802717C）每档照常执行、镜像填充带 0x%08X..0x%08X 仅含登记段"
                     "（'+' 字体 gdsc/位图/cmap/fmt/lv_font_t 与 plus_anchor 段全删）%s"
                     % (P9_CAVE_SITE, P9_ALIGN_TO_BL_SITE, FILL_BAND_LO, FILL_BAND_HI,
                        "" if (bl_ok and cave_ok and band_ok)
@@ -3545,7 +3634,7 @@ def _verify_od11_static(patched: bytes, opts: dict | None = None) -> list[tuple[
                        == orig[_off(R_TABLE_VA):_off(R_TABLE_VA) + 202]
                        and patched[_off(0x0802EC30):_off(0x0802EC60)]
                        == orig[_off(0x0802EC30):_off(0x0802EC60)])
-            # 第六轮：两个**被引用**的字库必须逐字节 == 原厂（"零改动、纯引用"的直接证据）：
+            # 第六轮：两个**被引用**的字库必须逐字节 == 原版（"零改动、纯引用"的直接证据）：
             # 分母大字库 0x0804AF04（含紧邻 fmt）+ 分子 "1.1" 字库 0x0804C990（含紧邻 fmt）
             font_ok = (patched[_off(0x0804AE6C):_off(0x0804AE6C) + 180]
                        == orig[_off(0x0804AE6C):_off(0x0804AE6C) + 180]
@@ -3559,16 +3648,16 @@ def _verify_od11_static(patched: bytes, opts: dict | None = None) -> list[tuple[
             results.append((prot_ok and cap_ok and lit_ok and snap_ok and font_ok and str_ok,
                             "OD11 静态守卫：能量函数 0x08015FF0..0x08016023 保护区逐字节不变（含 pool "
                             "0x20000028/0x200009AC）；movw #0x157C(5500) 全镜像计数不变（9000 cap 仅在 od11_scale 洞内）；"
-                            "0x200005AA/AB 原厂零字面量引用；R 表 + 字串池 0x0802EC30..0x0802EC60 快照不变；"
+                            "0x200005AA/AB 原版零字面量引用；R 表 + 字串池 0x0802EC30..0x0802EC60 快照不变；"
                             "**两字库零改动**：分母大字库 0x0804AE6C..（gdsc/cmap/fmt/lv_font_t）与分子 \"1.1\" "
-                            "字库 0x0804C8F8.. 逐字节 == 原厂、原厂 \"+\" 小字库 0x0804C374 快照不变（第六轮不再引用）；"
+                            "字库 0x0804C8F8.. 逐字节 == 原版、原版 \"+\" 小字库 0x0804C374 快照不变（第六轮不再引用）；"
                             "分子串 \"1.1\" @0x%08X = %s%s"
                             % (STR_OD11_NUM11_VA, num11.hex(" "),
                                "" if (prot_ok and cap_ok and lit_ok and snap_ok and font_ok and str_ok)
                                else "（prot=%s cap=%s lit=%s snap=%s font=%s str=%s）"
                                % (prot_ok, cap_ok, lit_ok, snap_ok, font_ok, str_ok))))
     except FileNotFoundError:
-        results.append((True, "OD11 保护区守卫跳过：本地无原厂固件"))
+        results.append((True, "OD11 保护区守卫跳过：本地无原版固件"))
     return results
 
 
@@ -3603,6 +3692,69 @@ def _make_power_uc(image: bytes):
             uc.hook_del(h)
 
     return uc, trap, run
+
+
+def _verify_direct_hss(patched, opts):
+    from unicorn.arm_const import (
+        UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_PC, UC_ARM_REG_SP,
+    )
+
+    out = []
+    uc, end, run = _make_power_uc(patched)
+    sat = _sat(opts)
+    for entry in (0x080149A0, 0x08016024):
+        def receive(group, key, value):
+            run(entry, regs=[(UC_ARM_REG_R0, group), (UC_ARM_REG_R1, key), (UC_ARM_REG_R2, value)],
+                stops=(end,))
+            return (uc.reg_read(UC_ARM_REG_PC) == end and uc.reg_read(UC_ARM_REG_SP) == _POWER_SP)
+
+        ok = True
+        for slot in (0, 4):
+            uc.mem_write(0x20000091, bytes([slot]))
+            for index in (0, 5, 6, 15):
+                uc.mem_write(RAM_SETTINGS + 16, bytes([index]))
+                group = (index + 10) % 16
+                ok &= receive(0x50, 0xC0, 3) and receive(group, 0xB9, 0xAA)
+                for k in range(0xE0, 0xE6):
+                    ok &= receive(0x50, k, 0x17)
+                ok &= receive((group + 1) % 16, 0xE5, 0xB0)
+                ok &= uc.mem_read(0x20000060 + slot, 1)[0] == 0xAA
+                ok &= uc.mem_read(0x20000021, 1)[0] == 3
+                for value in (0, 0x58, 0x70, 0xA0, 0xC0, 0xFF):
+                    ok &= receive(group, 0xE5, value)
+                    ok &= uc.mem_read(0x20000060 + slot, 1)[0] == value
+                    ok &= uc.mem_read(0x20000021, 1)[0] == 1
+        uc.mem_write(RAM_SETTINGS + 16, b"\x00")
+        uc.mem_write(RAM_MODE34, b"\x11")
+        uc.mem_write(RAM_SETTINGS + 3, b"\x01")
+        for code in (70, 71, 80, sat, sat + 1, 255):
+            ok &= receive(10, 0xBC, code)
+            ok &= uc.mem_read(RAM_VAL116, 1)[0] == (255 if code == 255 else min(sat, code))
+        out.append((ok, f"Direct EV @0x{entry:08X} 两个槽位、掩码、分组过滤、切回 B9 与 HSS M"))
+
+    ok = True
+    stops = []
+    for code in (*range(sat + 1), sat + 1, 254, 255):
+        uc.mem_write(RAM_VAL116, bytes([code]))
+        run(0x0800F064, stops=(end,))
+        cmp = int.from_bytes(uc.mem_read(0x20000056, 2), "little")
+        period = int.from_bytes(uc.mem_read(0x2000005A, 2), "little")
+        ok &= period == 30
+        if code <= 70:
+            word = struct.unpack_from("<H", patched, _off(0x08032B78) + 2 * (70 - code))[0]
+            ok &= (period << 10) | cmp == word
+        if 70 <= code <= sat:
+            stops.append(cmp)
+        if code > sat:
+            ok &= cmp == 102
+    ok &= stops == sorted(stops, reverse=True)
+    ok &= stops[::10] == [102, 83, 68, 55][:1 + (sat - 70) // 10]
+    for fn, power in ((F_D2_FN, RAM_VAL116), (F_D3_FN, RAM_VAL117)):
+        uc.mem_write(power, b"\xff")
+        run(fn, stops=(end,))
+        ok &= uc.mem_read(RAM_IDX7E, 1)[0] == 0
+    out.append((ok, f"HSS M 保留 0..70，低档比较值 {stops[::10]}，非法索引保护"))
+    return out
 
 
 def _verify_power_uc(patched: bytes, opts: dict) -> list[tuple[bool, str]]:
@@ -3711,7 +3863,7 @@ def _verify_power_uc(patched: bytes, opts: dict) -> list[tuple[bool, str]]:
         out.append((False, "Unicorn 功率·alt 曲线异常: %s" % e))
 
     # ---- U6 收包 apply（G/F_J 钳位块）：收 sat 放行、0x5A 在 sat=0x64 下也放行、0x32 下界保留
-    #         注意：功率层全关时本站洞内 cmp 阈值回原厂 0x50，故 0x5A/0x64 都被钳回 0x50。
+    #         注意：功率层全关时本站洞内 cmp 阈值回原版 0x50，故 0x5A/0x64 都被钳回 0x50。
     try:
         ok, detail = True, []
         # 每个块的合法停机点（钳位写入完成后、汇合/跳出大函数之前）
@@ -3721,7 +3873,7 @@ def _verify_power_uc(patched: bytes, opts: dict) -> list[tuple[bool, str]]:
             0x08016312: (0x08016322,),              # F_J[116]：sb 比较前
             0x0801633E: (0x0801634E,),              # F_J[117]：strb r5,[r0] 前
         }
-        # 合法收码集合：原厂下界 0x32 + 本次饱和值（0x64 时 0x5A 亦为合法子区间）
+        # 合法收码集合：原版下界 0x32 + 本次饱和值（0x64 时 0x5A 亦为合法子区间）
         if not _use_power(opts):
             codes = ((0x32, 0x32), (0x50, 0x50), (0x5A, 0x50), (0x64, 0x50))
         elif sat == POWER_SAT_1024:
@@ -3747,7 +3899,7 @@ def _verify_power_uc(patched: bytes, opts: dict) -> list[tuple[bool, str]]:
                     "0x32 原样%s [%s]" % (tag,
                                           "、0x5A 与 0x64 均为合法功率码" if sat == POWER_SAT_1024
                                           else ("、0x64 被钳回 0x5A" if _use_power(opts)
-                                                else "、功率层全关时 0x5A/0x64 均钳回原厂 0x50"),
+                                                else "、功率层全关时 0x5A/0x64 均钳回原版 0x50"),
                                           ", ".join(detail))))
     except Exception as e:  # noqa: BLE001
         out.append((False, "Unicorn 功率·收包 apply 异常: %s" % e))
@@ -3766,7 +3918,7 @@ def _verify_power_uc(patched: bytes, opts: dict) -> list[tuple[bool, str]]:
             (0x50, 0x13, 0x50, sat),                 # <0x14 下溢 → 默认 sat
         ]
         if not _use_power(opts):
-            # 功率层全关：W-A 洞不在镜像里，F_I 走原厂白名单 + A4 原厂钳 0x50
+            # 功率层全关：W-A 洞不在镜像里，F_I 走原版白名单 + A4 原版钳 0x50
             cases = [(0x5A, 0x50, 0x50, 0x50), (0x50, 0x5A, 0x50, 0x50),
                      (0x50, 0x3F, 0x50, 0x50), (0x50, 0x13, 0x50, 0x50)]
         for b4, b6, want116, want117 in cases:
@@ -3790,14 +3942,13 @@ def _verify_power_uc(patched: bytes, opts: dict) -> list[tuple[bool, str]]:
     except Exception as e:  # noqa: BLE001
         out.append((False, "Unicorn 功率·F_I/K2 共存异常: %s" % e))
 
-    # ---- U8 HSS 钳位不变：G 块 r7==1 收 0x50 → [116]=0x46
+    # ---- U8 HSS G
     try:
         uc, _t, run = _make_power_uc(patched)
         run(0x08014C92, regs=[(idx_reg, 0x50), (UC_ARM_REG_R7, 1)],
             stops=(0x08014A5C, 0x08014CA8))
         got = uc.mem_read(RAM_VAL116, 1)[0]
-        out.append((got == 0x46, "Unicorn 功率·HSS 隔离：G 块 r7==1 收 0x50 → [116]=0x46"
-                    "（1/128 独立下限原厂语义不变）"))
+        out.append((got == 0x50, "Unicorn HSS G 组接收 1/256"))
     except Exception as e:  # noqa: BLE001
         out.append((False, "Unicorn 功率·HSS 异常: %s" % e))
     return out
@@ -3812,7 +3963,7 @@ _LV_TEXT_FN = 0x08026B3C     # lv_label_set_text(label, text)
 _DSP_GROUP_CUT = 0x08013B2A  # 功率显示块下界（十进制/分数两路径在此汇入分组标签段，截断不计）
 _RAM_DENOM_ORIG = (b"256\x00128\x0064\x00\x0032\x00\x0016\x00\x00"
                    + b"8\x00\x00\x004\x00\x00\x00"
-                   + b"2\x00\x00\x001\x00\x00\x00")     # 原厂 RAM 分母表 .data 内容（0x2000017C，char[9][4]=36 B）
+                   + b"2\x00\x00\x001\x00\x00\x00")     # 原版 RAM 分母表 .data 内容（0x2000017C，char[9][4]=36 B）
 
 
 def _display_labels(image: bytes, val: int, mode: int, vtype: int = 0, od11: int = 0,
@@ -3829,7 +3980,7 @@ def _display_labels(image: bytes, val: int, mode: int, vtype: int = 0, od11: int
     至 0x08013B2A 分组段截断（停机钩子与截断判断引用同一常量 _DSP_GROUP_CUT，结构性
     保证不会漏钩流入分组段——分组段的样式辅助函数会以句柄 0 解引用，历史上曾因
     「截断判断在而钩子未注册」的中间态产生 READ_UNMAPPED 假 FAIL）。RAM 0x2000017C
-    预填原厂 .data 分母表（负对照原厂镜像需要；补丁版经 B16 不再读 RAM 表——若重定向
+    预填原版 .data 分母表（负对照原版镜像需要；补丁版经 B16 不再读 RAM 表——若重定向
     失效会被逐值断言捕获）。
 
     **分子专用捕获（第六轮）**：od11_disp 洞内会 set_text 分子 "1.1"，那不是"功率渲染项"
@@ -3882,7 +4033,7 @@ def _display_labels(image: bytes, val: int, mode: int, vtype: int = 0, od11: int
     uc.mem_write(RAM_SETTINGS + 6, bytes([vtype]))
     uc.mem_write(OD11_FLAG, bytes([od11]))           # OD11 运行字节（P8 显示钩子读取）
     uc.mem_write(DENOM_FONT_CACHE, bytes([font_cache0]))  # W-D 分母字体态缓存预置
-    uc.mem_write(RAM_DENOM_TBL, _RAM_DENOM_ORIG)     # 原厂 .data 分母表（负对照/等价对照用）
+    uc.mem_write(RAM_DENOM_TBL, _RAM_DENOM_ORIG)     # 原版 .data 分母表（负对照/等价对照用）
     trap = 0x200FFF00
     uc.mem_write(trap, b"\xfe\xe7")
     stop = {"a": None}
@@ -3958,7 +4109,7 @@ def _display_labels(image: bytes, val: int, mode: int, vtype: int = 0, od11: int
             elif tgt == _LV_TEXT_FN:
                 # 15 号第二轮：od11_disp 洞内的 set_text 有两个落点 —— 分子（第六轮 "1.1"，
                 # 按 round-2 约定不计入功率渲染项，分流进 num_text_cap）与子标签空串
-                #（0x08013D44，与 od11=0 原厂置空语义逐字一致 → 正常计入 cap）
+                #（0x08013D44，与 od11=0 原版置空语义逐字一致 → 正常计入 cap）
                 r4v = uc.reg_read(UC_ARM_REG_R4)
                 r0v = uc.reg_read(UC_ARM_REG_R0)
                 num = struct.unpack("<I", uc.mem_read(r4v + 0x90, 4))[0]
@@ -3996,7 +4147,7 @@ def _verify_display_uc(patched: bytes, opts: dict | None = None) -> list[tuple[b
 
     D1/D3 含真实钳位链路，期望值按 `_use_power(opts)` 分支：
     - 至少一档超低功率开（sat=0x64 或 0x5A）→ 收 0x5A / 旋到 0x5A 均落 0x5A，渲染 "1.0"；
-    - 两档全关（钳位回原厂 0x50）→ 同链路被钳回 0x50，渲染 "2.0"（此时显示层仍装，
+    - 两档全关（钳位回原版 0x50）→ 同链路被钳回 0x50，渲染 "2.0"（此时显示层仍装，
       只为 overdrive_11 的 val=0 与分数字屏服务）。
     D2/D4/D5/D6/D7 是纯渲染/纯查表断言，与 sat 无关。
     """
@@ -4007,7 +4158,7 @@ def _verify_display_uc(patched: bytes, opts: dict | None = None) -> list[tuple[b
 
     # D1 无线收包全链路：真 G[117] 收包块收 0x5A → [117]=0x5A → 真显示函数（mode&3==2, Type=0）
     #    → 渲染文本 "t0.1 1/25000" + "1.0"（1/512 语义；修复前偏移版渲染 "3.0"=1/128）
-    #    功率层全关时收包钳位仍是原厂 0x50 → 落 0x50、渲染 "2.0"（显示层只由 1.1/1 驱动）
+    #    功率层全关时收包钳位仍是原版 0x50 → 落 0x50、渲染 "2.0"（显示层只由 1.1/1 驱动）
     d1_want = 0x5A if use_pwr else 0x50
     d1_text = ["t0.1 1/25000", "1.0"] if use_pwr else ["t0.1 1/20512", "2.0"]
     try:
@@ -4021,7 +4172,7 @@ def _verify_display_uc(patched: bytes, opts: dict | None = None) -> list[tuple[b
                     "修复前偏移版同场景渲染 '3.0'=1/128）%s"
                     % (d1_want, texts,
                        "1/512 ↔ 显示 1.0，R[10]=32 厂家标定" if use_pwr
-                       else "功率层全关，钳位回原厂 0x50=1/256",
+                       else "功率层全关，钳位回原版 0x50=1/256",
                        "" if ok else "，实际 %s" % texts)))
     except Exception as e:  # noqa: BLE001
         out.append((False, "Unicorn 显示·无线收包全链路异常: %s" % e))
@@ -4034,14 +4185,14 @@ def _verify_display_uc(patched: bytes, opts: dict | None = None) -> list[tuple[b
         texts = _display_labels(patched, v117, 2)
         ok = v117 == 0x50 and texts == ["t0.1 1/20512", "2.0"]
         out.append((ok, "Unicorn 显示·对照场景（同无线链路收 0x50=1/256）：渲染 %s"
-                    "（与原厂出厂行为逐值一致，老档位显示不变）%s"
+                    "（与原版出厂行为逐值一致，老档位显示不变）%s"
                     % (texts, "" if ok else "，实际 %s" % texts)))
     except Exception as e:  # noqa: BLE001
         out.append((False, "Unicorn 显示·对照场景异常: %s" % e))
 
     # D3 本地旋轮链路：真 F_A 减弱调节 0x50 →（粗步 +0xA）0x5A → 渲染 "1.0"；真 F_F 增强调节
-    #    0x5A → 0x59 → 渲染 "1.1"；老档位显示回归 val=0x32 → "5.0"（与原厂逐值一致）
-    #    功率层全关时 F_A 钳回原厂 0x50，同一场景原地不动。
+    #    0x5A → 0x59 → 渲染 "1.1"；老档位显示回归 val=0x32 → "5.0"（与原版逐值一致）
+    #    功率层全关时 F_A 钳回原版 0x50，同一场景原地不动。
     #    注意粗步是 +0xA 增量：sat=0x64 时 0x50→0x5A（未到顶），sat=0x5A 时同样 0x50→0x5A（正好到顶）。
     fa_want = 0x5A if use_pwr else 0x50
     fa_text = "1.0" if use_pwr else "2.0"
@@ -4066,18 +4217,18 @@ def _verify_display_uc(patched: bytes, opts: dict | None = None) -> list[tuple[b
         detail.append("0x32→%r" % texts32[-1])
         out.append((ok, "Unicorn 显示·本地旋轮链路（真 F_A/F_F 调节 → 真显示函数 → 渲染文本）：%s"
                     "（%s；F_F 增强一档 '1.1'（1/512→1.1，增强方向语义正确）；"
-                    "0x32 显示 '5.0' 与原厂逐值一致）%s"
+                    "0x32 显示 '5.0' 与原版逐值一致）%s"
                     % ("、".join(detail),
-                       "F_A 旋到 1/512 显示 '1.0'" if use_pwr else "功率层全关，F_A 钳回原厂 0x50 显示 '2.0'",
+                       "F_A 旋到 1/512 显示 '1.0'" if use_pwr else "功率层全关，F_A 钳回原版 0x50 显示 '2.0'",
                        "" if ok else "（期望 %s/1.1/5.0）" % fa_text)))
     except Exception as e:  # noqa: BLE001
         out.append((False, "Unicorn 显示·本地旋轮链路异常: %s" % e))
 
     # D4 Type≠0 分数字屏（settings[+6]≠0，"1/" 前缀 + 分母大字 + "0.%d" 子标签）：
-    #    val=0x59 → "0.1"；r5%10==0 整档边界（val=0x5A、与原厂 val=0x50 同构）→ 原厂语义为
+    #    val=0x59 → "0.1"；r5%10==0 整档边界（val=0x5A、与原版 val=0x50 同构）→ 原版语义为
     #    **置空子标签**（0x08013A92 adr→0x08013D44 空串，"TTL" 静态串 0x08013D48 属其它站点）；
     #    r5%10 与旧 0x50 基址逐档一致（+0x14≡0 mod 10）；分母大字（"%s" 站点）含 §11 修复：
-    #    0x5A→"512"、0x50→"256"（老档位与原厂 RAM 表逐槽同文本）
+    #    0x5A→"512"、0x50→"256"（老档位与原版 RAM 表逐槽同文本）
     try:
         t_5a = _display_labels(patched, 0x5A, 1, vtype=1)
         t_59 = _display_labels(patched, 0x59, 1, vtype=1)
@@ -4085,7 +4236,7 @@ def _verify_display_uc(patched: bytes, opts: dict | None = None) -> list[tuple[b
         ok = t_5a == ["t0.1 1/25000", "", "512"] and t_59 == ["t0.1 1/24242", "0.1", "512"] \
             and t_50 == ["t0.1 1/20512", "", "256"]
         out.append((ok, "Unicorn 显示·Type≠0 分数字屏（'0.%%d' 子标签 + '%%s' 分母大字）：val=0x5A 渲染 %s、"
-                    "val=0x59 渲染 %s、对照 val=0x50 渲染 %s（整档边界（r5%%10==0）置空子标签为原厂出厂语义——0x5A 与 0x50 同构；"
+                    "val=0x59 渲染 %s、对照 val=0x50 渲染 %s（整档边界（r5%%10==0）置空子标签为原版出厂语义——0x5A 与 0x50 同构；"
                     "0.1 步进位与 0x50 旧基址逐档一致；分母 '512'/'256' 为 §11 B16 重定向表逐槽同文本）%s"
                     % (t_5a, t_59, t_50, "" if ok else "（期望 25000/''/'512'、24242/'0.1'/'512'、20512/''/'256'）")))
     except Exception as e:  # noqa: BLE001
@@ -4094,10 +4245,10 @@ def _verify_display_uc(patched: bytes, opts: dict | None = None) -> list[tuple[b
     # D7 全站点·无线分数字屏渲染文本断言（§11 真机勘误二）：每个档位 × 全部功率 label
     #    文本（t0.1 + 子标签 + 分母大字）断言，含「1/」前缀静态 label 不动点：
     #    A) val=0（1/1）→ 分母 "1" 完整渲染（修复前越界读 0x200001A0 → "1/" 空白）；
-    #       val=0x5A（1/512）→ "512"（修复前 B15 索引 +2 → "128"）；val=0x50/0 → 与原厂逐值一致；
-    #    B) 负对照：原厂镜像 val=0x5A 被门禁拦截不渲染任何 label；val=0x50/0 渲染与补丁版逐值一致；
-    #    C) 老档位 0x00..0x50 全档（分数字屏 vtype=0x50）补丁版 vs 原厂渲染文本逐值一致；
-    #    D) 解锁段 0x51..0x59 按原厂公式延伸：分母恒 "512"（2^ceil(val/10)），子标签
+    #       val=0x5A（1/512）→ "512"（修复前 B15 索引 +2 → "128"）；val=0x50/0 → 与原版逐值一致；
+    #    B) 负对照：原版镜像 val=0x5A 被门禁拦截不渲染任何 label；val=0x50/0 渲染与补丁版逐值一致；
+    #    C) 老档位 0x00..0x50 全档（分数字屏 vtype=0x50）补丁版 vs 原版渲染文本逐值一致；
+    #    D) 解锁段 0x51..0x59 按原版公式延伸：分母恒 "512"（2^ceil(val/10)），子标签
     #       (100−val)%10，t0.1=R[0x64−val] 公式值；
     #    E) 静态不动点：主屏构建函数字串池 "1"/"/"（"1/" 前缀静态 label）与默认分母 "256"
     #       原样（显示函数从不 set_text 前缀/分子，仅十进制路径成组隐藏）。
@@ -4121,7 +4272,7 @@ def _verify_display_uc(patched: bytes, opts: dict | None = None) -> list[tuple[b
               and t50_p == ["t0.1 1/20512", "", "256"] and t50_p == t50_o
               and t5a_p == ["t0.1 1/25000", "", "512"] and t5a_o == []
               and t59_p == ["t0.1 1/24242", "0.1", "512"])
-        det = "val=0:%s(原厂%s) val=0x50:%s(原厂%s) val=0x5A:%s(原厂%s) val=0x59:%s" \
+        det = "val=0:%s(原版%s) val=0x50:%s(原版%s) val=0x5A:%s(原版%s) val=0x59:%s" \
             % (t0_p, t0_o, t50_p, t50_o, t5a_p, t5a_o, t59_p)
         bad = ["0x%02X" % v for v in range(0x00, 0x51)
                if _display_labels(patched, v, 1, vtype=0x50) != _display_labels(orig, v, 1, vtype=0x50)]
@@ -4141,14 +4292,14 @@ def _verify_display_uc(patched: bytes, opts: dict | None = None) -> list[tuple[b
         ok = ok and not bad and not bad_u and ok_pre
         out.append((ok,
                     "Unicorn 显示·全站点分数字屏（§11：t0.1+子标签+分母大字+「1/」前缀不动点）：%s；"
-                    "老档位 0x00..0x50 全档渲染==原厂%s；解锁段 0x51..0x64 公式延伸（分母 512/1024 = "
+                    "老档位 0x00..0x50 全档渲染==原版%s；解锁段 0x51..0x64 公式延伸（分母 512/1024 = "
                     "2^ceil(val/10)，0x5B..0x64 显示 1024 与 X3 系格式约定一致）%s；"
                     "前缀静态串 '/' '1' '256' 原样%s"
                     % (det, "" if not bad else "，异常: " + ", ".join(bad[:8]),
                        "" if not bad_u else "，异常: " + ", ".join(bad_u[:8]),
                        "" if ok_pre else "，前缀串被改动")))
     except FileNotFoundError:
-        out.append((True, "Unicorn 显示·全站点分数字屏跳过：本地无原厂固件"))
+        out.append((True, "Unicorn 显示·全站点分数字屏跳过：本地无原版固件"))
     except Exception as e:  # noqa: BLE001
         out.append((False, "Unicorn 显示·全站点分数字屏异常: %s" % e))
 
@@ -4193,7 +4344,7 @@ def _verify_display_uc(patched: bytes, opts: dict | None = None) -> list[tuple[b
     # D6 t0.1 全档回归：A) 解锁段 0x50..0x5A（B14 门禁放行上限）渲染值 == R 表公式值
     #    max(220, int((1e6//d)*0.8)), d=R[0x64−val]；十进制档 == 100−val；
     #    B) 0x5B..0x63 被 B14 门禁拦截 → 不渲染（无越界读，优雅返回）；
-    #    C) 老档位 0x00..0x50 补丁版 vs 原厂镜像同场景渲染逐值一致（81 档）。
+    #    C) 老档位 0x00..0x50 补丁版 vs 原版镜像同场景渲染逐值一致（81 档）。
     try:
         import struct as _struct
         with open(_image_path(), "rb") as f:
@@ -4214,19 +4365,19 @@ def _verify_display_uc(patched: bytes, opts: dict | None = None) -> list[tuple[b
         for val in range(0x65, 0x68):                     # 区间 B：门禁拦截
             if _display_labels(patched, val, 1):
                 bad.append("0x%02X 门禁未拦截" % val)
-        for val in range(0x00, 0x51):                     # 区间 C：老档位 vs 原厂
+        for val in range(0x00, 0x51):                     # 区间 C：老档位 vs 原版
             if _display_labels(patched, val, 1) != _display_labels(orig, val, 1):
-                bad.append("0x%02X 与原厂不一致" % val)
+                bad.append("0x%02X 与原版不一致" % val)
             n_c += 1
         out.append((not bad,
                     "Unicorn 显示·t0.1 全档回归（%d+%d+%d=105 档）：A) 解锁段 0x50..0x64 渲染值与 R 表公式"
                     "逐值一致（0x50→1/20512 … 0x5A→1/25000 … 0x64→1/28571，端点厂家标定，1/1024 增量）；"
                     "B) 0x65..0x67 被 B14 门禁拦截不渲染（与钳位 0x64 一致，无越界读）；C) 老档位 0x00..0x50 "
-                    "补丁版 vs 原厂镜像同场景渲染逐值一致（t0.1+十进制档，R[20..100]≡table1 行为级再证）%s"
+                    "补丁版 vs 原版镜像同场景渲染逐值一致（t0.1+十进制档，R[20..100]≡table1 行为级再证）%s"
                     % (n_a, 3, n_c,
                        "" if not bad else "，异常: " + ", ".join(bad[:8]))))
     except FileNotFoundError:
-        out.append((True, "Unicorn 显示·t0.1 全档回归跳过：本地无原厂固件"))
+        out.append((True, "Unicorn 显示·t0.1 全档回归跳过：本地无原版固件"))
     except Exception as e:  # noqa: BLE001
         out.append((False, "Unicorn 显示·t0.1 全档回归异常: %s" % e))
     return out
@@ -4265,7 +4416,7 @@ def _verify_od11_uc(patched: bytes, opts: dict | None = None) -> list[tuple[bool
         run(0x08015FEC, regs=[(UC_ARM_REG_R0, d), (UC_ARM_REG_R1, v), (UC_ARM_REG_R2, 495)])
         return uc.reg_read(UC_ARM_REG_R0)
 
-    # ---- O1 能量原厂回归（非 OD11 逐值一致）+ HSS 整体排除
+    # ---- O1 能量原版回归（非 OD11 逐值一致）+ HSS 整体排除
     try:
         cases = [(4500, 495, 4500), (4500, 400, 5500), (39, 495, 39), (39, 400, 59)]
         ok, detail = True, []
@@ -4278,7 +4429,7 @@ def _verify_od11_uc(patched: bytes, opts: dict | None = None) -> list[tuple[bool
             got = energy(d, v, od11=1, hss_mode=1)
             detail.append("HSS d=%d,V=%d→%d" % (d, v, got))
             ok = ok and got == want
-        out.append((ok, "Unicorn OD11·能量原厂回归（0x08015FEC 真执行）：4500/495→4500、"
+        out.append((ok, "Unicorn OD11·能量原版回归（0x08015FEC 真执行）：4500/495→4500、"
                     "4500/400→5500（电压补偿钳位）、39→39、39/400→59；HSS（mode&3==1）即使 "
                     "OD11=1 也逐值一致（整体排除，双保险）[%s]" % ", ".join(detail)))
     except Exception as e:  # noqa: BLE001
@@ -4331,7 +4482,7 @@ def _verify_od11_uc(patched: bytes, opts: dict | None = None) -> list[tuple[bool
         s = wheel(F_A_FN, 0, 0x00, 1)                 # 减弱一步 → 回 1/1（val 不动）
         ok = ok and s == (0x00, 0)
         detail.append("F_A 0x00→0x00 od=%d" % s[1])
-        s = wheel(F_A_FN, 0, 0x00, 0)                 # 再减弱 → 原厂流 val=0x0A
+        s = wheel(F_A_FN, 0, 0x00, 0)                 # 再减弱 → 原版流 val=0x0A
         ok = ok and s == (0x0A, 0)
         detail.append("F_A 0x00→0x0A od=%d" % s[1])
         s = wheel(F_A_FN, 0, 0x32, 1)                 # val!=0 → 归一化清 OD11
@@ -4339,20 +4490,20 @@ def _verify_od11_uc(patched: bytes, opts: dict | None = None) -> list[tuple[bool
         detail.append("F_A 0x32→0x3C od=%d" % s[1])
         out.append((ok, "Unicorn OD11·调节阶梯（真 F_F/F_A 入口钩子）：9.9(val=1)→10.0(val=0) "
                     "落位不置 OD11；10.0 再增强 → OD11=1 且 val 保持 0（1.1/1）；重复增强维持；"
-                    "减弱一步 → OD11=0 回 1/1；再减弱 → 原厂流 0x0A；val!=0 调节 → 归一化清 OD11"
+                    "减弱一步 → OD11=0 回 1/1；再减弱 → 原版流 0x0A；val!=0 调节 → 归一化清 OD11"
                     "（TTL 退出/HSS 切换/模式变更同路径自然归位）[%s]" % ", ".join(detail)))
     except Exception as e:  # noqa: BLE001
         out.append((False, "Unicorn OD11·调节阶梯异常: %s" % e))
 
     # ---- O4 RF 四站：0xFE → 变量=0 + OD11=1；普通码 → OD11 清 0 且变量原样；
-    #      0xFF TTL → 原厂流 + OD11 清 0；HSS 0xFE → 原厂钳位流（G/F_J [116]→0x46）
+    #      0xFF TTL → 原版流 + OD11 清 0；HSS 0xFE 按当前最低档限幅
     #      收码 0x64 的落值 = 本站饱和值（1/1024→0x64、1/512→0x5A：洞内 cmp 阈值即 sat，
     #      超出即被本站钳回；0x5A 在两档下都是合法值）
     try:
         ok, detail = True, []
         for entry, ram, hss, stops in _RF_CASES:
             hss_reg = UC_ARM_REG_R7 if hss == "r7" else SB
-            hss_fe = 0x46 if ram == RAM_VAL116 else sat
+            hss_fe = sat
             if _use_power(opts):
                 cases = ((0xFE, 0, 0, 0x00, 1, "0xFE→OD11"),
                          (0x50, 0, 1, 0x50, 0, "0x50 清OD11"),
@@ -4361,7 +4512,7 @@ def _verify_od11_uc(patched: bytes, opts: dict | None = None) -> list[tuple[bool
                          (0xFF, 0, 1, None, 0, "0xFF TTL"),
                          (0xFE, 1, 1, hss_fe, 0, "HSS 0xFE"))
             else:
-                # 功率层全关：洞内 cmp 阈值回原厂 0x50，超限码被钳回 0x50；
+                # 功率层全关：洞内 cmp 阈值回原版 0x50，超限码被钳回 0x50；
                 # 但 0xFE（1.1/1 触发码）路径完全不依赖钳位阈值，仍正常进档。
                 cases = ((0xFE, 0, 0, 0x00, 1, "0xFE→OD11"),
                          (0x50, 0, 1, 0x50, 0, "0x50 清OD11"),
@@ -4380,18 +4531,18 @@ def _verify_od11_uc(patched: bytes, opts: dict | None = None) -> list[tuple[bool
                 detail.append("%s %s:var=0x%02X,od=%d" % (entry & 0xFFFF, tag2, got_var, got_od))
                 ok = ok and var_ok and got_od == want_od
         _rf_desc = ("收 0x5A → 放行（1/512）；收 0x64 → 本站钳至 0x%02X" % sat) if _use_power(opts) \
-            else "功率层全关：收 0x5A/0x64 均钳回原厂 0x50（钳位阈值未改）"
+            else "功率层全关：收 0x5A/0x64 均钳回原版 0x50（钳位阈值未改）"
         out.append((ok, "Unicorn OD11·RF 四站（真 P4..P7 洞，G/F_J × [116]/[117]，饱和值 0x%02X）：收 0xFE 非 HSS → "
                     "变量=0 且 OD11=1（g2 直写绕过 [117] 0x14 下限；**此路径与钳位阈值无关，故 1.1/1 可独立开启**）；"
-                    "收 0x50 → OD11 清 0 且变量=0x50；%s；收 0xFF → TTL 原厂流且 OD11 清 0；HSS 收 0xFE → "
-                    "[116] 走 0x46 钳位原厂流、[117] 落本站饱和值 0x%02X（原厂 [117] 块无 HSS 再钳位）[%s]"
+                    "收 0x50 → OD11 清 0 且变量=0x50；%s；收 0xFF → TTL 原版流且 OD11 清 0；HSS 收 0xFE → "
+                    "[116]/[117] 均按本站饱和值 0x%02X 限幅[%s]"
                     % (sat, _rf_desc, sat, ", ".join(detail))))
     except Exception as e:  # noqa: BLE001
         out.append((False, "Unicorn OD11·RF 四站异常: %s" % e))
 
     # ---- O5 显示：val=0+OD11 → 1.1/1（分子 "1.1" + 字库 0x0804C990 + "+"-hide，
-    #      功率渲染文本与 od11=0 逐字一致）；val=0 无 OD11 → 原厂置空；陈旧 OD11（val=0x32）
-    #      原厂回归不变；静态字节守卫；十进制路径（vtype=0, od11=1）不受影响
+    #      功率渲染文本与 od11=0 逐字一致）；val=0 无 OD11 → 原版置空；陈旧 OD11（val=0x32）
+    #      原版回归不变；静态字节守卫；十进制路径（vtype=0, od11=1）不受影响
     #      （disp/restore 的字体与坐标级断言见 O8d/O8c —— _display_labels 对 bl 尾部洞停机
     #      跳过，洞内调用由帧矩阵的 num_text_cap/num_font_cap 捕获）
     try:
@@ -4432,11 +4583,11 @@ def _verify_od11_uc(patched: bytes, opts: dict | None = None) -> list[tuple[bool
               and t_dec == ["t0.1 1/220", "10.0"])
         out.append((ok, "Unicorn OD11·显示（真 P8 洞 → 真显示函数渲染文本，15 号修复历史 R6 A/D）："
                     "val=0+OD11 → **1.1/1**（分子 set_text \"1.1\" + ATTR774 换字库 0x%08X"
-                    "（'1' bh21 == 原厂分子同高、含 '.'）+ set_pos(0x%02X,0x%02X)，**\"+\" 显式 hide**，"
+                    "（'1' bh21 == 原版分子同高、含 '.'）+ set_pos(0x%02X,0x%02X)，**\"+\" 显式 hide**，"
                     "slash 0x%02X、分母 0x%02X/0x%02X，子标签置空 0x08013D44，b.w 0x08013AA6；"
                     "功率渲染项文本 %s 与 od11=0 %s 逐字一致 —— 分子改文本按 round-2 约定不计入"
                     "功率渲染项，另以专项捕获断言：文本捕获 %s / 字库捕获 %s / od11=0 零捕获 %s）；"
-                    "陈旧 OD11（val=0x32 整档但 r5!=100）不误触发 → %s 与原厂逐值一致；"
+                    "陈旧 OD11（val=0x32 整档但 r5!=100）不误触发 → %s 与原版逐值一致；"
                     "十进制路径（vtype=0, od11=1）在 0x08013A8E 提前出块 → %s 不受影响；静态字节：洞内 "
                     "LVG_HIDE/SET_POS/SET_TEXT/ATTR774 bl + 0x08013AA6 + 空串/\"1.1\"/0x0804C990 字面量 "
                     "+ 三组坐标（0x%02X/0x%02X、0x%02X 与 0x%02X/0x%02X）"
@@ -4448,7 +4599,7 @@ def _verify_od11_uc(patched: bytes, opts: dict | None = None) -> list[tuple[bool
         out.append((False, "Unicorn OD11·显示异常: %s" % e))
 
     # ---- O8c od11_num_restore 行为级（15 号修复历史 R6 B）：直接调用（_display_labels 对 bl 尾部洞
-    #      停机跳过，restore 内部调用在此直测）—— 恰好 5 连调用：分子 set_text 回原厂 "1"
+    #      停机跳过，restore 内部调用在此直测）—— 恰好 5 连调用：分子 set_text 回原版 "1"
     #      (0x0802EC40) + 字库回 0x0804B0AC + set_pos(0x4B,0x40)，slash(0x5C,0x40)、分母(0x6D,0x3F)
     #      回工厂位；**无任何 "+" 动作**（字库/坐标都不碰）；r5 不参与 → 任意档位同一结果
     try:
@@ -4478,7 +4629,7 @@ def _verify_od11_uc(patched: bytes, opts: dict | None = None) -> list[tuple[bool
             return list(nr_calls)
 
         want_nr = [
-            (LVG_SET_TEXT, 0x3333, STR_OD11_NUM1_VA),              # ① 分子文本回原厂 "1"
+            (LVG_SET_TEXT, 0x3333, STR_OD11_NUM1_VA),              # ① 分子文本回原版 "1"
             (LVG_ATTR774, 0x3333, FONT_NUM_FACTORY),               # ② 分子字库回 0x0804B0AC
             (LVG_SET_POS, 0x3333, OD11_NUM_RESTORE_X, OD11_NUM_RESTORE_Y),   # ③ 分子位
             (LVG_SET_POS, 0x5555, OD11_SLASH_RESTORE_X, OD11_Y_SLASH),        # ④ slash 工厂位
@@ -4494,10 +4645,10 @@ def _verify_od11_uc(patched: bytes, opts: dict | None = None) -> list[tuple[bool
         ok = got_hi == want_nr and got_lo == want_nr \
             and not any(o == 0xFEED for _a, o, *_rest in got_hi + got_lo)
         out.append((ok, "Unicorn OD11·num_restore 行为级（直调，15 号修复历史 R6 B）：**5 连调用**逐项一致 —— "
-                    "① set_text(0x%08X, 原厂 \"1\") ② set_font(0x%08X, 原厂分子字库) "
+                    "① set_text(0x%08X, 原版 \"1\") ② set_font(0x%08X, 原版分子字库) "
                     "③ set_pos(0x%02X,0x%02X) ④ slash set_pos(0x%02X,0x%02X) ⑤ 分母 set_pos(0x%02X,0x%02X)；"
                     "r5=0x10 与 r5=0x64 结果完全相同（r5 不参与 → 任何档位统一复原），"
-                    "且全程**零 \"+\"（0xFEED）调用**（第六轮撤除 plus 机制）→ 其他档位保持原厂样式%s"
+                    "且全程**零 \"+\"（0xFEED）调用**（第六轮撤除 plus 机制）→ 其他档位保持原版样式%s"
                     % (STR_OD11_NUM1_VA, FONT_NUM_FACTORY, OD11_NUM_RESTORE_X, OD11_NUM_RESTORE_Y,
                        OD11_SLASH_RESTORE_X, OD11_Y_SLASH, OD11_DENOM_RESTORE_X, OD11_DENOM_Y,
                        "" if ok else "（hi=%s lo=%s）" % (got_hi, got_lo))))
@@ -4550,7 +4701,7 @@ def _verify_od11_uc(patched: bytes, opts: dict | None = None) -> list[tuple[bool
             (LVG_SET_TEXT, NUM, STR_OD11_NUM11_VA),                 # ① 分子文本 "1.1"
             (LVG_ATTR774, NUM, FONT_NUM_11),                         # ② 分子字库 0x0804C990
             (LVG_SET_POS, NUM, OD11_NUM_X, OD11_NUM_Y),              # ③ 分子位 (0x4B,0x40)
-            (LVG_HIDE, PLUS_LBL, 1),                                     # ④ "+" 隐藏（绕过原厂 hide 的补偿）
+            (LVG_HIDE, PLUS_LBL, 1),                                     # ④ "+" 隐藏（绕过原版 hide 的补偿）
             (LVG_SET_POS, SLASH, OD11_SLASH_X, OD11_Y_SLASH),        # ⑤ slash (0x78,0x40)
             (LVG_SET_POS, DENOM, OD11_DENOM_X, OD11_DENOM_Y),        # ⑥ 分母 (0x8C,0x3F)
             (LVG_SET_TEXT, SUB, OD11_EMPTY_STR_VA),                  # ⑦ 子标签置空
@@ -4566,16 +4717,16 @@ def _verify_od11_uc(patched: bytes, opts: dict | None = None) -> list[tuple[bool
         ]
         ok = (_norm(ours) == want_disp
               and pc_ours == 0x08013AA6                              # ⑧ 尾跳（第 8 环）
-              and pc_off == 0x08013A92                               # od11=0 → 原厂 empty 路径
+              and pc_off == 0x08013A92                               # od11=0 → 原版 empty 路径
               and _norm(off_case) == want_off                        # 零 ours 动作、零 "+" 调用
               and not any(o == PLUS_LBL for _a, o, *_r in _norm(off_case)))
         out.append((ok, "Unicorn OD11·od11_disp 行为级（直调 P8 洞，15 号修复历史 R6 A/D）：OD11=1 且 val=0 → "
                     "**8 连调用序列**逐项一致（7 次 LVGL 调用 + 尾跳 0x08013AA6）："
-                    "① 分子 set_text \"1.1\"（0x%08X）② 分子 set_font 0x%08X（'1' bh21 == 原厂分子同高）"
+                    "① 分子 set_text \"1.1\"（0x%08X）② 分子 set_font 0x%08X（'1' bh21 == 原版分子同高）"
                     "③ 分子 set_pos(0x%02X,0x%02X) ④ \"+\" hide ⑤ slash set_pos(0x%02X,0x%02X)"
                     "⑥ 分母 set_pos(0x%02X,0x%02X) ⑦ 子标签置空 0x%08X ⑧ b.w 0x08013AA6；"
-                    "OD11=0 → 原厂 empty 路径（停 0x08013A92），**恰好 5 连工厂复原、零 hide、"
-                    "零 \"+\" 调用**（分子 set_text 原厂 \"1\"(0x%08X)+set_font 0x%08X）%s"
+                    "OD11=0 → 原版 empty 路径（停 0x08013A92），**恰好 5 连工厂复原、零 hide、"
+                    "零 \"+\" 调用**（分子 set_text 原版 \"1\"(0x%08X)+set_font 0x%08X）%s"
                     % (STR_OD11_NUM11_VA, FONT_NUM_11, OD11_NUM_X, OD11_NUM_Y,
                        OD11_SLASH_X, OD11_Y_SLASH, OD11_DENOM_X, OD11_DENOM_Y, OD11_EMPTY_STR_VA,
                        STR_OD11_NUM1_VA, FONT_NUM_FACTORY,
@@ -4661,7 +4812,7 @@ def _verify_od11_uc(patched: bytes, opts: dict | None = None) -> list[tuple[bool
                         (0x5A, 0x5A), (0x64, sat), (0x3F, sat), (0x55, sat),
                         (0x13, sat), (0x6E, sat))
         else:
-            # 功率层全关：F_I 无 A4/A5 新阈值、W-A 洞亦不在镜像，全部落原厂钳位 0x50
+            # 功率层全关：F_I 无 A4/A5 新阈值、W-A 洞亦不在镜像，全部落原版钳位 0x50
             o7_cases = ((0x14, 0x14), (0x1E, 0x1E), (0x32, 0x32), (0x50, 0x50),
                         (0x5A, 0x50), (0x64, 0x50), (0x3F, 0x50), (0x55, 0x50),
                         (0x13, 0x50), (0x6E, 0x50))
@@ -4679,7 +4830,7 @@ def _verify_od11_uc(patched: bytes, opts: dict | None = None) -> list[tuple[bool
                        "合法集 {0x14+10k | k=0..8} 全放行（含 0x5A；0x64 算术合法但 1/512 档经 A4/A5 钳至 0x%02X）、"
                        "0x3F/0x55（余数≠0）、0x13（下溢）、0x6E（>0x64）→ 默认 0x%02X" % (sat, sat)
                        if _use_power(opts) else
-                       "功率层全关：W-A 洞与原厂白名单一致，0x5A/0x64/0x3F/0x55/0x13/0x6E 全部落原厂钳位 0x50",
+                       "功率层全关：W-A 洞与原版白名单一致，0x5A/0x64/0x3F/0x55/0x13/0x6E 全部落原版钳位 0x50",
                        ", ".join(detail))))
     except Exception as e:  # noqa: BLE001
         out.append((False, "Unicorn W-A 白名单异常: %s" % e))
@@ -4786,7 +4937,7 @@ def _verify_badge_static(patched: bytes) -> list[tuple[bool, str]]:
             all_ok = False
             detail.append("%s:目标异常" % name)
     results.append((all_ok, "徽标各段 capstone 线性回读：全可解码、bl/b.w 目标白名单正确"
-                    "（create 重植 10B 原厂尾；poll 尾 b.w 0x080147A4 补回分发器；"
+                    "（create 重植 10B 原版尾；poll 尾 b.w 0x080147A4 补回分发器；"
                     "style 含 prop 0x11/0x13 直调公共实现；0x08065900 槽前半为 RF1 "
                     "sync1_dispatch（唯一分支目标 0x%08X），后半 0x%08X 为 resync_rf"
                     "（RF2 0x%08X + RF1 0x%08X 即时重下发））%s"
@@ -4842,25 +4993,25 @@ def _verify_badge_static(patched: bytes) -> list[tuple[bool, str]]:
                     "ASCII 字体 0x0803B1D4（badge_create）"
                     % (BADGE_COLOR_KEY, BADGE_COLOR_KEY, BADGE_COLOR_AR, BADGE_COLOR_AR)))
 
-    # 4) 原厂锚点（版本漂移提前失败）+ RAM 选址零冲突静态证据
+    # 4) 原版锚点（版本漂移提前失败）+ RAM 选址零冲突静态证据
     try:
         with open(_image_path(), "rb") as f:
             orig = f.read()
         if hashlib.sha256(orig).hexdigest() != IMAGE_SHA256:
-            results.append((True, "徽标补丁点原厂锚点核对跳过：本地固件 sha256 不匹配"))
+            results.append((True, "徽标补丁点原版锚点核对跳过：本地固件 sha256 不匹配"))
         else:
             a_bad = [hex(va) for va, orig_b, _ in BADGE_PATCH_SITES
                      if orig[_off(va):_off(va) + len(orig_b)] != orig_b]
-            results.append((not a_bad, "徽标 C1/T1 原厂锚点字节核对（10B+4B）%s"
+            results.append((not a_bad, "徽标 C1/T1 原版锚点字节核对（10B+4B）%s"
                             % ("" if not a_bad else "，异常: " + ", ".join(a_bad))))
         lit = struct.pack("<I", RAM_BADGE_LBL)
         cnt = orig.count(lit) + orig.count(struct.pack("<I", RAM_BADGE_APPLIED))
         results.append((cnt == 0,
-                        "徽标 RAM 选址 0x200005A4/0x200005A8：原厂全镜像字面量引用计数 == 0"
+                        "徽标 RAM 选址 0x200005A4/0x200005A8：原版全镜像字面量引用计数 == 0"
                         "（05 号文档 0x20000500..0x20000600 零字面量结论复验，实际 %d；"
                         "第五轮删掉呼吸后 0x200005A9/AD/AE/AF 不再使用，选址面收窄）" % cnt))
     except FileNotFoundError:
-        results.append((True, "徽标原厂锚点核对跳过：本地无原厂固件"))
+        results.append((True, "徽标原版锚点核对跳过：本地无原版固件"))
     return results
 
 
@@ -4947,7 +5098,7 @@ def _verify_badge_uc(patched: bytes) -> list[tuple[bool, str]]:
     """
     out: list[tuple[bool, str]] = []
 
-    # ---- B1：完整主屏构建（原厂 0x0802E34C → C1 尾钩 → badge_create 全序列）
+    # ---- B1：完整主屏构建（原版 0x0802E34C → C1 尾钩 → badge_create 全序列）
     try:
         uc, _trap, calls, pw, stop_at, call = _make_badge_uc(patched)
         stop_at(LVG_INVALIDATE)                   # 重植尾 b.w invalidate 打桩停机
@@ -4974,7 +5125,7 @@ def _verify_badge_uc(patched: bytes) -> list[tuple[bool, str]]:
         ok = ok and badge_hides and badge_hides[0][2] == 1   # 状态 0 → 首帧隐藏
         ok = ok and uc.mem_read(RAM_BADGE_APPLIED, 1) == b"\x00"
         # 第五轮（15 号修复历史 R5 §1）：徽标 label 只被下发一次 BG_OPA=255（badge_style），
-        # 且从不写 TEXT_OPA（主屏其它控件自身的 BG_OPA 调用属原厂行为，与此无关）
+        # 且从不写 TEXT_OPA（主屏其它控件自身的 BG_OPA 调用属原版行为，与此无关）
         ok = ok and len(bgopa) == 1 \
             and not [c for c in calls if c[0] == LVG_TEXT_OPA and c[1] == lbl]
         wad = {w[0] for w in pw}
@@ -5130,7 +5281,7 @@ def _verify_badge_uc(patched: bytes) -> list[tuple[bool, str]]:
 
 
 def verify(patched: bytes, key: int, full: bool = True, options: dict | None = None):
-    """多层验证：静态差异 / 尾部汇编回读 / Unicorn 调用级 / 原厂自证。"""
+    """多层验证：静态差异 / 尾部汇编回读 / Unicorn 调用级 / 原版自证。"""
     results: list[tuple[bool, str]] = []
     key &= 0xFFFF
     try:
@@ -5139,15 +5290,19 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
         import common  # type: ignore
     opts = common.normalize_options(DEVICE, options)
 
-    # ---- 1) 静态：长度、密钥补丁（S1）+ 原厂 movw 锚点、5 个菜单补丁点、尾部镜像
+    results.append((patched[_off(FILL_BAND_LO):_off(FILL_BAND_HI)] == _fill_band_image(opts)
+                    and all(patched[_off(va):_off(va) + len(new)] == new
+                            for va, _, new, _ in _rf_power_sites(opts)),
+                    "双路 Direct EV 和 HSS 档位及代码逐字节校验"))
+    # ---- 1) 静态：长度、密钥补丁（S1）+ 原版 movw 锚点、5 个菜单补丁点、尾部镜像
     results.append((len(patched) == IMAGE_OUT_SIZE,
-                    "输出长度 %d B（原厂 %d B + 镜像 0xFF 延长至 0x%08X，机制已真机验证）"
+                    "输出长度 %d B（原版 %d B + 镜像 0xFF 延长至 0x%08X，机制已真机验证）"
                     % (len(patched), IMAGE_SIZE, TAIL_END)))
     expected = {va: new for va, new, _ in build_sync_patch(key)}
     same = all(patched[_off(va):_off(va) + len(want)] == want for va, want in expected.items())
     movw_ok = patched[_off(0x08016BB8):_off(0x08016BB8) + 4] == bytes.fromhex("4cf26834")
     results.append((same and movw_ok,
-                    "S1 adds/udiv -> b.w 尾部三态 dispatch + nop，且 movw #50024 保持原厂（关态算法输入）"))
+                    "S1 adds/udiv -> b.w 尾部三态 dispatch + nop，且 movw #50024 保持原版（关态算法输入）"))
 
     # 调用点锚点：4 处 bl sync_writer 必须仍在原位（上游换版本时提前失败，而不是静默错位）
     anchor_ok, anchor_bad = True, []
@@ -5185,12 +5340,12 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
 
     # 功率层（1/1024 / 1/512）：静态断言按 _power_sites(opts) 实际装载集合比对。
     # 注意：1.1/1 单开时 _use_display 为真但 _use_power 为假，此时只装 Layer D（显示），
-    # 因此这里分三种情况断言，避免把 OD11 占用的 P6/P7（属 Layer FJ）误判成"应保持原厂"。
+    # 因此这里分三种情况断言，避免把 OD11 占用的 P6/P7（属 Layer FJ）误判成"应保持原版"。
     od11_on = bool(opts["overdrive_11"])
     if _use_power(opts):
         results += _verify_power_static(patched, opts)
     elif od11_on:
-        # 1.1/1 单开：Layer D 必须在位（val=0 与分数字屏需 0x64 基址），C 必须全原厂；
+        # 1.1/1 单开：Layer D 必须在位（val=0 与分数字屏需 0x64 基址），C 必须全原版；
         # FJ 的 P6/P7 不在影像里（被 OD11 的 P6/P7 洞占用），故排除。
         d_on = _power_layer_d()
         d_bad = [d.split(" ")[0] for va, _o, new, d in d_on
@@ -5202,7 +5357,7 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
         c_off = [(va, bytes.fromhex(o)) for va, o, _n, _d in _power_layer_c(POWER_SAT_1024)]
         results += _verify_disabled(patched, c_off, "仅 1.1/1 · 钳位层（Layer C）")
     else:
-        # 三项全关：所有功率站点必须保持原厂（C + D + FJ，含 P6/P7 原文）
+        # 三项全关：所有功率站点必须保持原版（C + D + FJ，含 P6/P7 原文）
         results += _verify_disabled(
             patched,
             [(va, bytes.fromhex(o)) for va, o, _n, _d in _power_layer_c(POWER_SAT_1024)]
@@ -5215,25 +5370,25 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
     if opts["overdrive_11"]:
         results += _verify_od11_static(patched, opts)
     else:
-        # 1.1/1 关闭时：OD11 自身八站点必须保持原厂。注意 P6/P7（0x08016314/0x08016340）
+        # 1.1/1 关闭时：OD11 自身八站点必须保持原版。注意 P6/P7（0x08016314/0x08016340）
         # 在功率层开启时会由 _power_layer_fj() 改写成新饱和值，属 Layer FJ 的合法改动，
-        # 不能列入"必须原厂"清单——故按 _power_sites(opts) 剔除已被功率层占用的站点。
+        # 不能列入"必须原版"清单——故按 _power_sites(opts) 剔除已被功率层占用的站点。
         pwr_vas = {va for va, _o, _n, _d in _power_sites(opts)}
         results += _verify_disabled(
             patched,
             [(va, o) for va, o, _d in OD11_PATCH_SITES if va not in pwr_vas],
             "1.1/1 满放档")
 
-    # 静态·+0x1D 自由字节（§9.1）：原厂全镜像 0x20000A01 字面量引用计数必须为 0
+    # 静态·+0x1D 自由字节（§9.1）：原版全镜像 0x20000A01 字面量引用计数必须为 0
     try:
         with open(_image_path(), "rb") as f:
             orig_lit = f.read()
         lit_cnt = orig_lit.count(struct.pack("<I", KEY_PERSIST_ADDR))
         results.append((lit_cnt == 0,
-                        "静态·+0x1D 自由字节：原厂全镜像字面量 0x20000A01 引用计数 == 0"
+                        "静态·+0x1D 自由字节：原版全镜像字面量 0x20000A01 引用计数 == 0"
                         "（pack 不写/boot 不读/diff 不比，实际 %d）" % lit_cnt))
     except FileNotFoundError:
-        results.append((True, "静态·+0x1D 自由字节核对跳过：本地无原厂固件"))
+        results.append((True, "静态·+0x1D 自由字节核对跳过：本地无原版固件"))
     results.append((patched[_off(TAIL_BASE):_off(TAIL_END)] == _tail_for(key, _sat(opts))["image"],
                     "尾部镜像 0x08065000..0x08066000 与构建器输出逐字节一致（menu14/refresh14/"
                     "click14/activate14/sync_dispatch @0x%08X/0x%08X/0x%08X/0x%08X/0x%08X + 数据区 "
@@ -5241,23 +5396,23 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
                     % (TAIL_MENU14_BUILD, TAIL_REFRESH14, TAIL_CLICK14, TAIL_ACTIVATE14,
                        TAIL_SYNC_DISPATCH, FRACTION_TABLE_VA, BADGE_CREATE_VA, OD11_SCALE_VA)))
 
-    # 原厂锚点：5 个菜单补丁点 + 2 个 sync 位点 + 2 个徽标位点 + 8 个 OD11 站点在原厂固件中的
+    # 原版锚点：5 个菜单补丁点 + 2 个 sync 位点 + 2 个徽标位点 + 8 个 OD11 站点在原版固件中的
     # 字节必须与本模块记录一致（版本漂移提前失败）
     try:
         with open(_image_path(), "rb") as f:
             orig = f.read()
         if hashlib.sha256(orig).hexdigest() != IMAGE_SHA256:
-            results.append((True, "菜单补丁点原厂锚点核对跳过：本地固件 sha256 不匹配（不记为失败）"))
+            results.append((True, "菜单补丁点原版锚点核对跳过：本地固件 sha256 不匹配（不记为失败）"))
         else:
             a_bad = [hex(va) for va, orig_b, _ in
                      list(MENU14_PATCH_SITES) + list(PATCH_SITES) + list(PERSIST_PATCH_SITES)
                      + list(BADGE_PATCH_SITES) + list(OD11_PATCH_SITES)
                      if orig[_off(va):_off(va) + len(orig_b)] != orig_b]
-            results.append((not a_bad, "菜单/sync/K2/徽标/OD11 补丁点原厂锚点字节核对"
+            results.append((not a_bad, "菜单/sync/K2/徽标/OD11 补丁点原版锚点字节核对"
                             "（18 处；第六轮撤除 P9 后 OD11 只剩 8 个站点）%s"
                             % ("" if not a_bad else "，异常: " + ", ".join(a_bad))))
     except FileNotFoundError:
-        results.append((True, "菜单补丁点原厂锚点核对跳过：本地无原厂固件"))
+        results.append((True, "菜单补丁点原版锚点核对跳过：本地无原版固件"))
 
     results += _verify_tail_disasm(patched, key, opts)
 
@@ -5280,9 +5435,10 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
         results += _verify_persist_uc(patched, key, opts)
 
     # ---- 2b-b) Unicorn 调用级：RF1（Sub/外部模块）同步字三态覆盖（2026-12-06 补 S2）
+    results += _verify_direct_hss(patched, opts)
     results += _verify_sync1_uc(patched, key)
 
-    # ---- 2b-c) Unicorn 调用级：同步字即时重下发（关 KEY 免重启恢复原厂引闪）
+    # ---- 2b-c) Unicorn 调用级：同步字即时重下发（关 KEY 免重启恢复原版引闪）
     results += _verify_resync_uc(patched, key)
 
     # ---- 2c) Unicorn 调用级：功率解锁（§8-F 行为 8 条）
@@ -5305,7 +5461,7 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
     if opts["badge"]:
         results += _verify_badge_uc(patched)
 
-    # ---- 3) Unicorn 调用级：sync 三态（关=原厂 50024/(ID+1)，开/抗重放=KEY^(ID&0x7F)）
+    # ---- 3) Unicorn 调用级：sync 三态（关=原版 50024/(ID+1)，开/抗重放=KEY^(ID&0x7F)）
     try:
         uc, sp, trap, captured = _make_uc(patched)
         ok, detail = True, []
@@ -5326,17 +5482,17 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
             want = key ^ (ident & 0x7F)                     # 抗重放阶段 1：行为=开
             detail.append("AR id=%d:0x%04X" % (ident, got))
             ok = ok and got == want
-        results.append((ok, "Unicorn 调用级 sync 三态分支（关=原厂自证 50024/(ID+1)，"
+        results.append((ok, "Unicorn 调用级 sync 三态分支（关=原版自证 50024/(ID+1)，"
                         "开/抗重放=KEY^(ID&0x7F)）[%s]" % ", ".join(detail)))
     except Exception as e:  # noqa: BLE001
         results.append((False, "Unicorn 调用级验证异常: %s" % e))
 
-    # ---- 4) 原厂自证：同一 harness 跑原厂镜像应得 50024/(id+1)
+    # ---- 4) 原版自证：同一 harness 跑原版镜像应得 50024/(id+1)
     try:
         with open(_image_path(), "rb") as f:
             orig = f.read()
         if hashlib.sha256(orig).hexdigest() != IMAGE_SHA256:
-            results.append((True, "原厂自证跳过：本地固件 sha256 不匹配（不记为失败）"))
+            results.append((True, "原版自证跳过：本地固件 sha256 不匹配（不记为失败）"))
         else:
             uc, sp, trap, captured = _make_uc(orig)
             ok, detail = True, []
@@ -5345,8 +5501,8 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
                 want = 50024 // (ident + 1)
                 detail.append("id=%d:0x%04X" % (ident, got))
                 ok = ok and got == want
-            results.append((ok, "原厂自证：50024/(ID+1) [%s]" % ", ".join(detail)))
+            results.append((ok, "原版自证：50024/(ID+1) [%s]" % ", ".join(detail)))
     except FileNotFoundError:
-        results.append((True, "原厂自证跳过：本地无原厂固件（%s）" % DEVICE["image"]))
+        results.append((True, "原版自证跳过：本地无原版固件（%s）" % DEVICE["image"]))
 
     return results

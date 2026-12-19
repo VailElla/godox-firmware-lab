@@ -26,18 +26,18 @@
 2. **原位同长度 `.fri` 容器重打包**：
    - 依赖纯标准库 `keypatch/fri.py` 解包 ROR8(2,3,4,5) + MD5 + Intel HEX；
    - 全部 20 款的 `rf_set_id`（50..62 B）均可 100% 原位替换（48..54 B），重打包后的 `.fri`
-     与原厂文件字节长度完全一致、MD5 与每行 Intel HEX 校验和全部重算。
+     与原版文件字节长度完全一致、MD5 与每行 Intel HEX 校验和全部重算。
 3. **14 台 G1 闪光灯增强特性（`unlock_1024` / `overdrive_11` / `ui_redesign`，均默认开启且可独立开关）**：
-   - `unlock_1024`：以等价纯算术替换原厂 200B+ `p2i` 查表分支释放低 64KB 代码洞，将 Standalone/Slave 挡位与
+   - `unlock_1024`：以等价纯算术替换原版 200B+ `p2i` 查表分支释放低 64KB 代码洞，将 Standalone/Slave 挡位与
      EEPROM/2.4G 编解码扩展至 `1/1024`（安全单调递增微秒脉宽），点阵屏清晰绘制 `1/256`/`1/512`/`1/1024`；
    - `overdrive_11`（途径 A 安全满放，**绝不升压**，330V 目标阈值 `0x014A` 原封不动）：引入 `.bss` 清零的独立
-     `OD11_FLAG` 与 `LAST_M_PWR` 标记，严格维持 `1/2+0.7 ↔ 1/1 (原厂脉宽与 "1/1") ↔ 1.1/1 (8500µs 与 "1.1/1")`，
+     `OD11_FLAG` 与 `LAST_M_PWR` 标记，严格维持 `1/2+0.7 ↔ 1/1 (原版脉宽与 "1/1") ↔ 1.1/1 (8500µs 与 "1.1/1")`，
      绝不跳过 `1/1` 且与 TTL 通道完全隔离；
-   - `ui_redesign`：主拍摄界面空白区域在 KEY ON 时绘制 23×8 反白圆角 `[KEY]` 指示标，KEY OFF 与菜单界面 100% 原厂。
+   - `ui_redesign`：主拍摄界面空白区域在 KEY ON 时绘制 23×8 反白圆角 `[KEY]` 指示标，KEY OFF 与菜单界面 100% 原版。
 4. **离线真机码验证（纯标准库 AVR CPU 解释器 `AvrEmu`）**：
    - 由于 Unicorn 2.1.4 不含 AVR 架构后端，本引擎内置精确的 ATxmega AVR 机器码解释器，直接执行
      固件自身的补丁后机器码与 ROM `__udivmodhi4` 除法例程（仅桩化 SPI `WriteReg`/`WriteCmd`/`delay_us`
-     及 X1R 的 `eep_read`/`eep_write`/`bl_on`），覆盖 KEY-ON / KEY-OFF / 原厂自证 / 读者屏蔽 /
+     及 X1R 的 `eep_read`/`eep_write`/`bl_on`），覆盖 KEY-ON / KEY-OFF / 原版自证 / 读者屏蔽 /
      即时生效门 / X1R 组合键与掉电持久化全链路。
 """
 from __future__ import annotations
@@ -56,6 +56,7 @@ if _KEYPATCH_DIR not in sys.path:
 import antireplay  # noqa: E402
 import common  # noqa: E402
 import fri  # noqa: E402
+from families import avr_direct, hss_avr, shoot_avr  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -450,61 +451,61 @@ def make_device_info(spec: dict) -> dict:
                 usage = {
                     "on": "C.Fn 菜单新增独立 KEY 项设为 ON（私有密钥）或 AR（抗重放保护）",
                     "tip": (
-                        f"原厂 C.Fn LIGHT 100% 完整保留不劫持；C.Fn 扩展为 {n_new} 项，"
+                        f"原版 C.Fn LIGHT 100% 完整保留不劫持；C.Fn 扩展为 {n_new} 项，"
                         f"新增独立 KEY 项（OFF/ON/AR，改值即时重设 SYNC 并写入 EEPROM Page 1[0]）{opt_tip}{ar_tip}；"
                         f"无线 ID (OFF, 01..99) 完整保留；2.4G 群组扩展至 16 组 (A..F, 0..9)；"
                         f"全发火路径（机顶 M + 2.4G RX + S1/S2）支持 1/1024..1/1..1.1/1 及 RF 0xFE；"
                         f"版本显示 Ver 9.1.2，{txrx_txt}"
                     ),
-                    "toggle": "C.Fn 菜单 KEY 在 OFF(原厂) / ON(私有密钥) / AR(抗重放) 之间循环切换并即时生效",
+                    "toggle": "C.Fn 菜单 KEY 在 OFF(原版) / ON(私有密钥) / AR(抗重放) 之间循环切换并即时生效",
                     "on_state": "ON: SYNC=KEY^(ID&0x7F) 4B 兼容帧，主屏显示 [KEY]；AR: 12B SPECK-64/128 滚动码 + 硬件白化 + 8B 前导 + 密钥频偏，主屏显示 [AR]（重放触发 [ATK]）",
-                    "off_state": "恢复原厂公式 50024/(ID+1) 及原厂射频参数，原厂 LIGHT / CH / ID 完整保留",
+                    "off_state": "恢复原版公式 50024/(ID+1) 及原版射频参数，原版 LIGHT / CH / ID 完整保留",
                     "indicator": "C.Fn 菜单独立 KEY=OFF/ON/AR；主屏 [KEY]/[AR]/[ATK] 反白徽标；版本显示 Ver 9.1.2",
-                    "side_effect": "无（原厂 LIGHT 等全部出厂 C.Fn 项 100% 保留，新增设置独立持久化于 EEPROM Page 1）",
+                    "side_effect": "无（原版 LIGHT 等全部出厂 C.Fn 项 100% 保留，新增设置独立持久化于 EEPROM Page 1）",
                     "persistence": "是（独立 EEPROM Page 1 持久化 KEY/16组" + ("/OPT" if has_opt else "") + "，断电保持，恢复出厂同步复位）",
                 }
                 notes = (
-                    f"G1 .fri 容器原位补丁（ATxmega AVR）：100% 保留原厂 LIGHT，C.Fn 扩展为 {n_new} 项"
+                    f"G1 .fri 容器原位补丁（ATxmega AVR）：100% 保留原版 LIGHT，C.Fn 扩展为 {n_new} 项"
                     f"（独立 KEY[OFF/ON/AR] SRAM 0x{flag_addr:04X}"
                     + (f" + 独立 OPT 光控跳过开关 SRAM 0x{fe['opt_ram']:04X}" if has_opt else "")
                     + f"）+ 16 组扩展 (A..F=0x0A..0x0F, 0..9=0x00..0x09, ALL=0x50)"
                     + f" + 全发火路径 1/1024 & 途径A 1.1/1 (含 RF 0xFE，绝不改 330V 充电电压)"
                     + (f" + 三层纵深抗重放 (AVR SPECK-64/128 12B 滚动码+MAC+白化+8B前导+频偏)" if spec.get("ar_ext") else "")
-                    + f" + Ver 9.1.2 + {txrx_txt}；输出保持原厂 .fri 格式。"
+                    + f" + Ver 9.1.2 + {txrx_txt}；输出保持原版 .fri 格式。"
                 )
             elif on_val == 2:
                 usage = {
                     "on": "C.Fn LIGHT -> ON（值 2）",
-                    "tip": "12sec / OFF（值 0/1）为原厂普通模式，改值即时生效并写入 EEPROM 掉电保存；CH/ID 完全保留原厂含义",
+                    "tip": "12sec / OFF（值 0/1）为原版普通模式，改值即时生效并写入 EEPROM 掉电保存；CH/ID 完全保留原版含义",
                     "toggle": "C.Fn 菜单 LIGHT 设为 ON 开启，设为 12sec/OFF 关闭（改值即时生效）",
                     "on_state": "CC2500 同步字切换为私有 KEY，仅响应同密钥引闪器",
-                    "off_state": "恢复原厂公式 50024/(ID+1)",
+                    "off_state": "恢复原版公式 50024/(ID+1)",
                     "indicator": "C.Fn 菜单 LIGHT=ON",
-                    "side_effect": "LCD 背光固定走原厂 12sec 自动息屏档",
-                    "persistence": "是（随原厂 EEPROM 参数自动保存）",
+                    "side_effect": "LCD 背光固定走原版 12sec 自动息屏档",
+                    "persistence": "是（随原版 EEPROM 参数自动保存）",
                 }
                 notes = (
                     f"G1 .fri 容器原位补丁（ATxmega AVR）：复用 C.Fn LIGHT（SRAM 0x{flag_addr:04X}，"
                     f"{sw}[{on_val}] -> SYNC=私有 KEY，其余 -> 50024/(ID+1)）+ 2 处即时生效门 + 背光读者屏蔽"
-                    + (" + 佳能热靴同步保护" if any(m["kind"] == "protect" for m in spec["masks"]) else "")
-                    + "；输出保持原厂 .fri 容器格式（长度不变、MD5/IHEX 重算）。"
+                    + (" + Canon热靴同步保护" if any(m["kind"] == "protect" for m in spec["masks"]) else "")
+                    + "；输出保持原版 .fri 容器格式（长度不变、MD5/IHEX 重算）。"
                 )
             else:
                 usage = {
                     "on": "C.Fn LIGHT -> OFF（值 1）",
-                    "tip": "ON（出厂默认，值 2）/ 12sec（值 0）均为原厂普通模式，改值即时生效并写入 EEPROM；CH/ID 完全保留原厂含义",
+                    "tip": "ON（出厂默认，值 2）/ 12sec（值 0）均为原版普通模式，改值即时生效并写入 EEPROM；CH/ID 完全保留原版含义",
                     "toggle": "C.Fn 菜单 LIGHT 设为 OFF 开启，设为 ON/12sec 关闭（改值即时生效）",
                     "on_state": "CC2500 同步字切换为私有 KEY，仅响应同密钥引闪器",
-                    "off_state": "恢复原厂公式 50024/(ID+1)",
+                    "off_state": "恢复原版公式 50024/(ID+1)",
                     "indicator": "C.Fn 菜单 LIGHT=OFF",
-                    "side_effect": "LCD 背光固定维持原厂常亮 ON 档",
-                    "persistence": "是（随原厂 EEPROM 参数自动保存）",
+                    "side_effect": "LCD 背光固定维持原版常亮 ON 档",
+                    "persistence": "是（随原版 EEPROM 参数自动保存）",
                 }
                 notes = (
                     f"G1 .fri 容器原位补丁（ATxmega AVR）：复用 C.Fn LIGHT（SRAM 0x{flag_addr:04X}，"
                     f"{sw}[{on_val}] -> SYNC=私有 KEY，其余 -> 50024/(ID+1)）+ 2 处即时生效门 + 背光读者屏蔽"
-                    + (" + 佳能热靴同步保护" if any(m["kind"] == "protect" for m in spec["masks"]) else "")
-                    + "；输出保持原厂 .fri 容器格式（长度不变、MD5/IHEX 重算）。"
+                    + (" + Canon热靴同步保护" if any(m["kind"] == "protect" for m in spec["masks"]) else "")
+                    + "；输出保持原版 .fri 容器格式（长度不变、MD5/IHEX 重算）。"
                 )
         else:  # X1T trigger
             xe = spec.get("x1t_ext")
@@ -517,56 +518,56 @@ def make_device_info(spec: dict) -> dict:
                 usage = {
                     "on": f"C.Fn-{k_idx:02d} (KEY) 设为 On（值 1，普通私有密钥）或 Ar（值 2，抗重放模式）" if has_ar else f"C.Fn-{k_idx:02d} (KEY) 设为 On（值 1）",
                     "tip": (
-                        f"原厂 C.Fn BEEP 100% 完整保留；新增独立 C.Fn-{k_idx:02d} (KEY: {ar_key_txt}) 开关私有密钥并即时生效，"
+                        f"原版 C.Fn BEEP 100% 完整保留；新增独立 C.Fn-{k_idx:02d} (KEY: {ar_key_txt}) 开关私有密钥并即时生效，"
                         f"新增独立 C.Fn-{g_idx:02d} (GR: -A..-F/-0..-9) 扩展 16 组发射（ALL=0x50 不变）；"
                         f"功率挡位与 2.4G 发射全面解锁至 1/1024(0x64)..1/512(0x5A)..1/1(0x00)..1.1/1(0xFE)（屏幕显示 1/51、1/10、1/11）；"
                         f"无线 ID (C.Fn-{spec['id_idx']:02d}, 00..99) 完整保留；版本显示 9.1"
                     ),
                     "toggle": (
-                        f"C.Fn-{k_idx:02d} 设为 -- 恢复原厂 50024/(ID+1)，设为 On 开启私有 KEY，设为 Ar 开启三层抗重放（改值即时生效）"
+                        f"C.Fn-{k_idx:02d} 设为 -- 恢复原版 50024/(ID+1)，设为 On 开启私有 KEY，设为 Ar 开启三层抗重放（改值即时生效）"
                         if has_ar else
-                        f"C.Fn-{k_idx:02d} 设为 On 开启私有 KEY，设为 -- 恢复原厂 50024/(ID+1)（改值即时生效）"
+                        f"C.Fn-{k_idx:02d} 设为 On 开启私有 KEY，设为 -- 恢复原版 50024/(ID+1)（改值即时生效）"
                     ),
                     "on_state": (
                         "ON(1): CC2500 同步字切换为私有 KEY^(ID&0x7F)；AR(2): 在私有 SYNC 基础上启用 CC2500 数据白化 + 8B 前导(512us>403.2us) + 密钥 ISM 频偏 + 12B SPECK-64/128 滚动码与 32-bit MAC 认证帧"
                         if has_ar else
                         "CC2500 同步字切换为私有 KEY^(ID&0x7F)，仅触发同密钥闪光灯"
                     ),
-                    "off_state": "恢复原厂公式 50024/(ID+1)，原厂 BEEP / CH / ID 完整保留",
+                    "off_state": "恢复原版公式 50024/(ID+1)，原版 BEEP / CH / ID 完整保留",
                     "indicator": f"C.Fn-{k_idx:02d} 显示 --/On/Ar；C.Fn-{g_idx:02d} 显示起始组 -A..-F/-0..-9；版本显示 9.1" if has_ar else f"C.Fn-{k_idx:02d} 显示 On/--；C.Fn-{g_idx:02d} 显示起始组 -A..-F/-0..-9；版本显示 9.1",
-                    "side_effect": "无（原厂 BEEP 等全部出厂 C.Fn 项 100% 保留，KEY 与 GR 独立存放在 EEPROM Page 1）",
+                    "side_effect": "无（原版 BEEP 等全部出厂 C.Fn 项 100% 保留，KEY 与 GR 独立存放在 EEPROM Page 1）",
                     "persistence": "是（自动持久化于独立 EEPROM Page 1 槽位 [0]/[1]，断电重启保持，恢复出厂同步清零）",
                 }
                 notes = (
-                    f"G1 .fri 容器原位补丁（ATxmega AVR）：保留原厂 BEEP，C.Fn 扩展为 {n_orig + 2} 项 —— "
+                    f"G1 .fri 容器原位补丁（ATxmega AVR）：保留原版 BEEP，C.Fn 扩展为 {n_orig + 2} 项 —— "
                     f"独立 C.Fn-{k_idx:02d} (KEY: {ar_key_txt}, SRAM 0x{xe['key_ram']:04X}, EEPROM Page1[0]) + "
                     f"独立 C.Fn-{g_idx:02d} (16 组起始偏移 A..F/0..9, SRAM 0x{xe['gr_ram']:04X}, EEPROM Page1[1], "
                     f"2.4G 0xA9 线协议 0x0A..0x0F / 0x00..0x09 / ALL 0x50) + "
                     f"功率全解锁 1/1024(0x64)..1/1(0x00)..1.1/1(0xFE)（单组与 ALL 同步支持 + 段码屏 1/51, 1/10, 1/11）"
                     + (" + 三层纵深抗重放 (AVR SPECK-64/128 12B 滚动码+MAC+白化+8B前导+频偏+SFTX 600us PA保护)" if has_ar else "")
-                    + " + 版本显示 9.1；输出保持原厂 .fri 格式。"
+                    + " + 版本显示 9.1；输出保持原版 .fri 格式。"
                 )
             else:
                 usage = {
                     "on": f"{sw}（值 1）",
-                    "tip": f"{sw.split('=')[0]}=OFF（出厂默认，值 0）为原厂普通模式，改值即时生效并写入 EEPROM；CH/ID 完全保留原厂含义",
-                    "toggle": f"C.Fn 菜单 {sw} 开启私有密钥，设为 OFF 恢复原厂普通模式（改值即时生效）",
+                    "tip": f"{sw.split('=')[0]}=OFF（出厂默认，值 0）为原版普通模式，改值即时生效并写入 EEPROM；CH/ID 完全保留原版含义",
+                    "toggle": f"C.Fn 菜单 {sw} 开启私有密钥，设为 OFF 恢复原版普通模式（改值即时生效）",
                     "on_state": "CC2500 同步字切换为私有 KEY，仅触发同密钥闪光灯",
-                    "off_state": "恢复原厂公式 50024/(ID+1)",
+                    "off_state": "恢复原版公式 50024/(ID+1)",
                     "indicator": f"C.Fn 菜单 {sw}",
                     "side_effect": "屏蔽该项向远端灯发送蜂鸣器开关指令（蜂鸣器状态保持原样）",
-                    "persistence": "是（随原厂 EEPROM 参数自动保存）",
+                    "persistence": "是（随原版 EEPROM 参数自动保存）",
                 }
                 notes = (
                     f"G1 .fri 容器原位补丁（ATxmega AVR）：复用 {sw}（SRAM 0x{flag_addr:04X}，"
                     f"ON[1] -> SYNC=私有 KEY，OFF[0] -> 50024/(ID+1)）+ 即时生效门 + 远端蜂鸣器读者屏蔽；"
-                    f"输出保持原厂 .fri 容器格式（长度不变、MD5/IHEX 重算）。"
+                    f"输出保持原版 .fri 容器格式（长度不变、MD5/IHEX 重算）。"
                 )
     else:  # x1r_combo
         has_ar = bool(spec.get("ar_ext"))
         usage = {
             "on": (
-                "开机运行后同时按 CH + GR 组合键循环切换三态：OFF(0, 原厂) -> ON(1, 私有密钥) -> AR(2, 物理层抗重放) -> OFF（背光点亮确认）"
+                "开机运行后同时按 CH + GR 组合键循环切换三态：OFF(0, 原版) -> ON(1, 私有密钥) -> AR(2, 物理层抗重放) -> OFF（背光点亮确认）"
                 if has_ar else
                 "开机运行后同时按 CH + GR 组合键切换私有密钥开/关（背光点亮确认）"
             ),
@@ -581,14 +582,14 @@ def make_device_info(spec: dict) -> dict:
             "toggle": (
                 "运行期同时按 CH + GR 在 OFF(0) -> ON(1) -> AR(2, 抗重放) -> OFF(0) 之间循环切换并即时生效"
                 if has_ar else
-                "运行期同时按 CH + GR 在私有 KEY 与原厂 50024/(ID+1) 之间切换并即时生效"
+                "运行期同时按 CH + GR 在私有 KEY 与原版 50024/(ID+1) 之间切换并即时生效"
             ),
             "on_state": (
                 "ON(1): CC2500 同步字切换为私有 KEY^(ID&0x7F)；AR(2, 物理层抗重放): 在私有 SYNC 基础上启用 CC2500 数据白化(PKTCTRL0=0x40) + 8B 前导(MDMCFG1=0x42, >403.2us) + 密钥 ISM 频偏"
                 if has_ar else
                 "CC2500 同步字切换为私有 KEY^(ID&0x7F)，仅接收同密钥引闪器信号"
             ),
-            "off_state": "恢复原厂公式 50024/(ID+1) 与原厂 CC2500 物理层参数，CH/GR(16组)/ID(00..99) 完整保留",
+            "off_state": "恢复原版公式 50024/(ID+1) 与原版 CC2500 物理层参数，CH/GR(16组)/ID(00..99) 完整保留",
             "indicator": "切换时背光点亮提示，状态持久化于 EEPROM[6] (0=OFF, 1=ON, 2=AR)；按住 GR 开机显示版本 U91 (9.1)" if has_ar else "切换时背光点亮提示，状态持久化于 EEPROM[6]；按住 GR 开机显示版本 U91 (9.1)",
             "side_effect": "无（不占用 CH / GR / ID 任何挡位；受 14KB Flash 限制，AR 档为物理层抗重放，不含 12B SPECK 滚动码）" if has_ar else "无（不占用 CH / GR / ID 任何挡位）",
             "persistence": "是（自动写入独立 EEPROM 槽位 [6]，断电重启保持）",
@@ -597,7 +598,7 @@ def make_device_info(spec: dict) -> dict:
             f"G1 .fri 容器原位补丁（ATxmega AVR）：运行期 CH+GR 组合键三态密钥开关 OFF(0)/ON(1)/AR(2)（SRAM 0x{flag_addr:04X} + EEPROM[6] 持久化）"
             + (" + 物理层抗重放档位（CC2500 白化 + 8B 前导 512us>403.2us + 密钥 ISM 频偏，因 14KB Flash 限制不含 12B SPECK 滚动码）" if has_ar else "")
             + f" + 16 组扩展（A..F / 0..9，线协议 0x0A..0x0F / 0x00..0x09 / ALL 0x50）"
-            + f" + 无线 ID (00..99, 按 TEST 即时保存生效) + 版本显示 9.1 (U91)；输出保持原厂 .fri 容器格式。"
+            + f" + 无线 ID (00..99, 按 TEST 即时保存生效) + 版本显示 9.1 (U91)；输出保持原版 .fri 容器格式。"
         )
 
     info = {
@@ -640,7 +641,7 @@ def make_device_info(spec: dict) -> dict:
                 "type": "bool",
                 "default": True,
                 "filename_tag": {False: "no1024"},
-                "desc": "扩展 M/Slave/Master 挡位至 1/1024（对齐原厂 TTL 实验室微秒脉宽），点阵屏清晰显示 1/1024 与 1/512，同步扩展 2.4G/EEPROM 映射",
+                "desc": "扩展 M/Slave/Master 挡位至 1/1024（对齐原版 TTL 实验室微秒脉宽），点阵屏清晰显示 1/1024 与 1/512，同步扩展 2.4G/EEPROM 映射",
             },
             {
                 "id": "overdrive_11",
@@ -648,7 +649,7 @@ def make_device_info(spec: dict) -> dict:
                 "type": "bool",
                 "default": True,
                 "filename_tag": {False: "no11"},
-                "desc": "绝不修改 330V 电容充电目标电压；通过独立 OD11_FLAG 严格维持 1/2+0.7 <-> 1/1(原厂脉宽) <-> 1.1/1(8500us 安全满放)",
+                "desc": "绝不修改 330V 电容充电目标电压；通过独立 OD11_FLAG 严格维持 1/2+0.7 <-> 1/1(原版脉宽) <-> 1.1/1(8500us 安全满放)",
             },
             {
                 "id": "ui_redesign",
@@ -656,7 +657,7 @@ def make_device_info(spec: dict) -> dict:
                 "type": "bool",
                 "default": True,
                 "filename_tag": {False: "noui"},
-                "desc": "KEY ON/AR/重放告警时在主界面空白区域绘制反白圆角 [KEY]/[AR]/[ATK] 指示；KEY OFF 与菜单界面完全保持原厂显示",
+                "desc": "KEY ON/AR/重放告警时在主界面空白区域绘制反白圆角 [KEY]/[AR]/[ATK] 指示；KEY OFF 与菜单界面完全保持原版显示",
             },
             dict(antireplay.ANTI_REPLAY_OPTION),
         ]
@@ -689,7 +690,7 @@ def build_sync_function(spec: dict, key: int) -> bytes:
     布局::
 
         push r28                     ; 2B
-        lds  r25, FLAG_ADDR          ; 4B (r25 本函数原厂已覆盖，零额外破坏)
+        lds  r25, FLAG_ADDR          ; 4B (r25 本函数原版已覆盖，零额外破坏)
         cpi  r25, KEY_ON_VAL         ; 2B
         brne normal                  ; 2B
         ldi  r22, key & 0xFF         ; 2B (SYNC0 基值)
@@ -776,7 +777,7 @@ def build_x1r_cave(spec: dict, use_ar: bool = False) -> tuple[bytes, int, int]:
     slot = spec["eep_slot"]
 
     code = bytearray()
-    # +00: dup_reset 原入口直接跳转至等价的 orig_reset（完全保持原厂行为）
+    # +00: dup_reset 原入口直接跳转至等价的 orig_reset（完全保持原版行为）
     code += _avr_rjmp(dup_reset, orig_reset)
 
     # Entry 1: cave_boot_load —— 读取 EEPROM[6] 到 RAM[flag_addr]（AR 模式放行 0/1/2，否则放行 0/1）
@@ -1028,7 +1029,7 @@ def _emit_pwr_to_idx(a: _AvrAsm, is_8ev: bool, pwr_reg: int, idx_reg: int, tmp_r
 
 
 def _build_p2i_oem(ps: dict, base_pc: int) -> bytes:
-    """用等价 0..255 纯算术替换原厂 200B+ p2i 查表分支（释放 ~170B 低 64KB 代码洞）。"""
+    """用等价 0..255 纯算术替换原版 200B+ p2i 查表分支（释放 ~170B 低 64KB 代码洞）。"""
     a = _AvrAsm(base_pc)
     oem_max = ps["oem_max_pwr"]
     oem_idx = ps["oem_max_idx"]
@@ -1066,7 +1067,7 @@ def _build_p2i_oem(ps: dict, base_pc: int) -> bytes:
 
 
 def _build_fec_step(is_8ev: bool, is_dn: bool, exit_pc: int, base_pc: int) -> bytes:
-    """用 0..255 位精确等价纯算术替换原厂 ~370B 组 FEC 拨盘 UP/DN 分支（释放 ~660B 低 64KB 洞）。"""
+    """用 0..255 位精确等价纯算术替换原版 ~370B 组 FEC 拨盘 UP/DN 分支（释放 ~660B 低 64KB 洞）。"""
     a = _AvrAsm(base_pc)
     a.emit(_avr_mov(24, 18))
     if is_8ev:
@@ -1365,7 +1366,7 @@ def _build_dial_handler(is_down: bool, ps: dict, base_pc: int, tbl_addr: int,
 
 def _build_dec_eep(ps: dict, base_pc: int, tbl_addr: int,
                    use_1024: bool = True, use_11: bool = True) -> bytes:
-    """EEPROM/RF 解码：0..100 (0x64) -> pwr (0..0x50/0x3C)，0xFE -> 1.1/1(pwr=0,OD11=1)，0xFF 保留原厂返回值。"""
+    """EEPROM/RF 解码：0..100 (0x64) -> pwr (0..0x50/0x3C)，0xFE -> 1.1/1(pwr=0,OD11=1)，0xFF 保留原版返回值。"""
     t_lo, t_hi = _avr_neg16(tbl_addr)
     oem_idx = ps["oem_max_idx"]
     od11_flag = ps["od11_flag"]
@@ -1447,14 +1448,16 @@ def _build_enc_eep(ps: dict, base_pc: int, eep_tbl_addr: int, inv_ret: int,
     a.emit(_avr_subi(30, e_lo))
     a.emit(_avr_sbci(31, e_hi))
     a.emit(_avr_lpm_z(24))
+    a.label("done")
     a.emit(_avr_pop(31))
     a.emit(_avr_pop(30))
     a.emit(_avr_ret())
     a.label("invalid")
+    # OFF is a valid command in the 12 shared RF / EEPROM encoders.
+    a.emit(_avr_cpi(24, 0xFF))
+    a.breq("done")
     a.emit(_avr_ldi(24, inv_ret))
-    a.emit(_avr_pop(31))
-    a.emit(_avr_pop(30))
-    a.emit(_avr_ret())
+    a.rjmp("done")
     return a.link()
 
 
@@ -1524,14 +1527,14 @@ def _build_hook_vcap(ps: dict, base_pc: int, low_tbl1: int, low_tbl2: int | None
 
 
 def _build_hook_clamp(ps: dict, base_pc: int) -> bytes:
-    """Vcap<330V 脉宽限幅钩子：普通档保持 5550µs 原厂钳位；M 1.1/1 安全上放至 9200µs。"""
+    """Vcap<330V 脉宽限幅钩子：普通档保持 5550µs 原版钳位；M 1.1/1 安全上放至 9200µs。"""
     last_ram = ps["last_pwr_ram"]
     a = _AvrAsm(base_pc)
     a.emit(_avr_lds(24, last_ram))
     a.emit(_avr_sts(last_ram, 1))
     a.emit(_avr_cpi(24, 0x01))
     a.breq("od11_clamp")
-    # 原厂钳位（>= 5550 -> 保持原 r29:r28）
+    # 原版钳位（>= 5550 -> 保持原 r29:r28）
     a.emit(_avr_cpi(18, 0xAE))
     a.emit(_avr_ldi(24, 0x15))
     a.emit(_avr_cpc(19, 24))
@@ -1682,9 +1685,9 @@ def _build_hook_disp_def(ps: dict, base_pc: int) -> bytes:
 
 
 def _build_hook_case_0(ps: dict, base_pc: int) -> bytes:
-    """M_disp case 0x00 钩子：OD11_FLAG==1 且 pwr==0 时重绘 '1.1/1'，否则原厂 '1/1'。
+    """M_disp case 0x00 钩子：OD11_FLAG==1 且 pwr==0 时重绘 '1.1/1'，否则原版 '1/1'。
 
-    注意：原厂 m_disp_fn 仅用于 M 档功率渲染（Multi 档最大 1/4 不会进入 case 0x00）；
+    注意：原版 m_disp_fn 仅用于 M 档功率渲染（Multi 档最大 1/4 不会进入 case 0x00）；
     ps['multi_ram'] 实为拨盘编辑反白光标状态（转盘调功率时 ==2，按 SET 确认后归 0），
     不可用其屏蔽 1.1/1，否则转盘调至 1.1/1 时会误显示 1/1 直到按确认键才刷新。
     """
@@ -2165,7 +2168,7 @@ def _emit_ad600_flash_ext(
         a.emit(_avr_ret())
         return a.link()
 
-    gr_opt_cave = pool.alloc_code(_mk_gr_opt, "GR 按键光控 1..3 保持原厂分支")
+    gr_opt_cave = pool.alloc_code(_mk_gr_opt, "GR 按键光控 1..3 保持原版分支")
     gr_btn_orig = bytes.fromhex(fe["gr_btn_orig"])
     agb = _AvrAsm(fe["gr_btn_addr"])
     agb.emit(_avr_lds(24, fe["wireless_ram"]))
@@ -2225,7 +2228,10 @@ def _emit_ad600_flash_ext(
         f"主屏无线组显示读取 EXT_GR(0x{ext_gr:04X})",
     ))
 
-    rf_new = _avr_lds(18, ext_gr) + _avr_ldi(19, 0) + _avr_subi(18, 0xF7) + _avr_andi(18, 0x0F)
+    if spec["id"] in avr_direct.RX:
+        rf_new = avr_direct.group_code(spec, ext_gr, avr_direct.rx_code(spec, pool))
+    else:
+        rf_new = _avr_lds(18, ext_gr) + _avr_ldi(19, 0) + _avr_subi(18, 0xF7) + _avr_andi(18, 0x0F)
     patches.append((
         fe["rf_match"], bytes.fromhex(fe["rf_match_orig"]), rf_new,
         "2.4G 0xA9 16 组匹配 (A..F=0x0A..0x0F, 0..9=0x00..0x09, ALL=0x50)",
@@ -3092,7 +3098,9 @@ def _emit_famb_flash_ext(
         patches.append((ss["addr"], orig_s, sb_, f"主屏 SLAVE 徽标 #{idx_s+1} -> RX (零残留)"))
 
     # 5) C.Fn 项数扩展 N -> N+2 (含 OPT) 或 N+1 (仅 KEY) + 滚动条钳位 + 菜单渲染 + 改值钩子
-    n_new = n_orig + (2 if has_opt else 1)
+    shoot_idx = n_orig + (2 if has_opt else 1)
+    n_new = shoot_idx + 1
+    shoot_ram = shoot_avr.flag(spec, use_ar)
     key_idx = n_orig
     opt_idx = n_orig + 1
     patches.append((
@@ -3122,51 +3130,12 @@ def _emit_famb_flash_ext(
 
     # 5b) C.Fn KEY / OPT 渲染通用子程序（画左侧 3 字标签 + 右侧 OFF/ON/AR）
     # 入参: r24 = lcd_page (9,7,5,3), r22 = value (0=OFF,1=ON,2=AR), r20 = is_opt (0=KEY, 1=OPT)
-    def _mk_draw_cfn_row(addr: int) -> bytes:
-        a = _AvrAsm(addr)
-        a.emit(_avr_push(16))
-        a.emit(_avr_push(17))
-        a.emit(_avr_mov(16, 24))  # lcd_page
-        a.emit(_avr_mov(17, 22))  # val (0=OFF, 1=ON, 2=AR)
-        a.emit(_avr_and(20, 20))
-        a.brne("lbl_opt")
-        # "KEY" @ x=0x88, 0x81, 0x7A
-        for x, g in ((0x88, 0x14), (0x81, 0x0E), (0x7A, 0x22)):
-            a.emit(_avr_ldi(20, g)); a.emit(_avr_ldi(22, x)); a.emit(_avr_mov(24, 16)); a.emit(_avr_call(draw_ch))
-        a.rjmp("draw_val")
-        a.label("lbl_opt")
-        # "OPT" @ x=0x88, 0x81, 0x7A
-        for x, g in ((0x88, 0x18), (0x81, 0x19), (0x7A, 0x1D)):
-            a.emit(_avr_ldi(20, g)); a.emit(_avr_ldi(22, x)); a.emit(_avr_mov(24, 16)); a.emit(_avr_call(draw_ch))
-        a.label("draw_val")
-        a.emit(_avr_cpi(17, 0x02))
-        a.breq("val_ar")
-        a.emit(_avr_cpi(17, 0x01))
-        a.breq("val_on")
-        # "OFF" @ x=0x3D, 0x36, 0x2F
-        for x, g in ((0x3D, 0x18), (0x36, 0x0F), (0x2F, 0x0F)):
-            a.emit(_avr_ldi(20, g)); a.emit(_avr_ldi(22, x)); a.emit(_avr_mov(24, 16)); a.emit(_avr_call(draw_ch))
-        a.rjmp("row_end")
-        a.label("val_on")
-        # "ON" @ x=0x39, 0x32
-        for x, g in ((0x39, 0x18), (0x32, 0x17)):
-            a.emit(_avr_ldi(20, g)); a.emit(_avr_ldi(22, x)); a.emit(_avr_mov(24, 16)); a.emit(_avr_call(draw_ch))
-        a.rjmp("row_end")
-        a.label("val_ar")
-        # "AR" @ x=0x39, 0x32
-        for x, g in ((0x39, 0x0A), (0x32, 0x1B)):
-            a.emit(_avr_ldi(20, g)); a.emit(_avr_ldi(22, x)); a.emit(_avr_mov(24, 16)); a.emit(_avr_call(draw_ch))
-        a.label("row_end")
-        a.emit(_avr_pop(17))
-        a.emit(_avr_pop(16))
-        a.emit(_avr_ret())
-        return a.link()
-
-    draw_cfn_row_fn = pool.alloc_code(_mk_draw_cfn_row, "C.Fn 通用行绘制子程序 (KEY/OPT + OFF/ON/AR)")
+    draw_cfn_row_fn = shoot_avr.draw(pool, draw_ch)
 
     last_oem_page = (n_orig - 1) // 4
     key_page, key_row = key_idx // 4, key_idx % 4
     opt_page, opt_row = opt_idx // 4, opt_idx % 4
+    shoot_page, shoot_row = divmod(shoot_idx,4)
     cfn_hl = fe["cfn_hl"]
     cfn_hl_orig = bytes.fromhex(fe["cfn_hl_orig"])
     pg_reg = fe["cfn_page_reg"]
@@ -3177,33 +3146,32 @@ def _emit_famb_flash_ext(
         a.emit(_avr_lds(25, cfn_sel))
         a.emit(_avr_lsr(25))
         a.emit(_avr_lsr(25))
-        a.emit(_avr_cpi(25, key_page))
-        a.brne("chk_opt_pg")
-        a.emit(_avr_push(25))
-        a.emit(_avr_ldi(24, 9 - 2 * key_row))
-        a.emit(_avr_lds(22, key_ram))
-        a.emit(_avr_ldi(20, 0))
-        a.emit(_avr_call(draw_cfn_row_fn))
-        a.emit(_avr_pop(25))
-        a.label("chk_opt_pg")
+        rows = [(key_page, key_row, key_ram, 0)]
         if has_opt:
-            a.emit(_avr_cpi(25, opt_page))
-            a.brne("hl_orig")
-            a.emit(_avr_ldi(24, 9 - 2 * opt_row))
-            a.emit(_avr_lds(22, opt_ram))
-            a.emit(_avr_ldi(20, 1))
+            rows.append((opt_page, opt_row, opt_ram, 1))
+        rows.append((shoot_page, shoot_row, shoot_ram, 2))
+        for i, (page, row, at, kind) in enumerate(rows):
+            a.emit(_avr_cpi(25, page))
+            a.brne(f"skip_{i}")
+            if i != len(rows)-1:
+                a.emit(_avr_push(25))
+            a.emit(_avr_ldi(24, 9 - 2 * row))
+            a.emit(_avr_lds(22, at))
+            a.emit(_avr_ldi(20, kind))
             a.emit(_avr_call(draw_cfn_row_fn))
-        a.label("hl_orig")
+            if i != len(rows)-1:
+                a.emit(_avr_pop(25))
+            a.label(f"skip_{i}")
         a.emit(cfn_hl_orig)
         a.emit(_avr_jmp(cfn_hl + 4))
         return a.link()
 
-    cfn_hl_hook = pool.alloc_code(_mk_cfn_hl_hook, "C.Fn 统一末行追加绘制 KEY/OPT + 行反白钩子")
+    cfn_hl_hook = pool.alloc_code(_mk_cfn_hl_hook, "C.Fn 统一末行追加绘制 KEY/OPT/SHT + 行反白钩子")
     patches.append((cfn_hl, cfn_hl_orig, _avr_jmp(cfn_hl_hook),
                     f"C.Fn cfn_hl 入口挂钩 @0x{cfn_hl:05X} -> 绘制 KEY/OPT @0x{cfn_hl_hook:05X}"))
 
     # 若新增项开启了 Page 3 (如 N=11 时 OPT=12 在 Page 3)，挂钩 p1_chk (6B -> 4B jmp + 2B nop) 防止 Page 3 落入 Page 2！
-    if last_oem_page == 2 and ((key_page > 2) or (has_opt and opt_page > 2)):
+    if last_oem_page == 2 and shoot_page > 2:
         p1_chk = fe["cfn_p1_chk"]
         p1_orig = bytes.fromhex(fe["cfn_p1_orig"])
         def _mk_cfn_p1_disp(addr: int) -> bytes:
@@ -3223,6 +3191,7 @@ def _emit_famb_flash_ext(
                         f"C.Fn Page1/2/3 分派挂钩 @0x{p1_chk:05X} -> 0x{p1_disp_addr:05X}"))
 
     # 5c) C.Fn UP / DN 改值钩子（KEY: 0<->1<->2 即时刷新 SYNC；OPT: 0<->1 并在开启时退出光控 1/2）
+    toggle = shoot_avr.toggles(pool, fe, shoot_ram)
     def _mk_cfn_val(is_dn: bool):
         orig_pc = fe["cfn_val_dn"] if is_dn else fe["cfn_val_up"]
         exit_pc = fe["cfn_val_dn_exit"] if is_dn else fe["cfn_val_up_exit"]
@@ -3231,9 +3200,10 @@ def _emit_famb_flash_ext(
             a.emit(_avr_lds(24, cfn_sel))
             a.emit(_avr_cpi(24, key_idx))
             a.breq("do_key")
-            if has_opt:
-                a.emit(_avr_cpi(24, opt_idx))
-                a.breq("do_opt")
+            a.brcs("stock")
+            a.emit(_avr_call(toggle))
+            a.emit(_avr_jmp(exit_pc))
+            a.label("stock")
             a.emit(_avr_jmp(orig_pc + 4))
             a.label("do_key")
             a.emit(_avr_lds(24, key_ram))
@@ -3254,24 +3224,6 @@ def _emit_famb_flash_ext(
             a.emit(_avr_lds(24, spec["id_addr"]))
             a.emit(_avr_call(spec["sync_fn"]))
             a.emit(_avr_jmp(exit_pc))
-            if has_opt:
-                a.label("do_opt")
-                a.emit(_avr_lds(24, opt_ram))
-                a.emit(_avr_ldi(25, 1))
-                a.emit(_avr_eor(24, 25))
-                a.emit(_avr_sts(opt_ram, 24))
-                a.emit(_avr_and(24, 24))
-                a.breq("opt_done")
-                # 若打开光控跳过时正处于光控 TX(1) 或光控 RX(2)，自动切回 Normal(0)
-                a.emit(_avr_lds(24, w_ram))
-                a.emit(_avr_cpi(24, 1))
-                a.breq("clr_w")
-                a.emit(_avr_cpi(24, 2))
-                a.brne("opt_done")
-                a.label("clr_w")
-                a.emit(_avr_sts(w_ram, 1))
-                a.label("opt_done")
-                a.emit(_avr_jmp(exit_pc))
             return a.link()
         return _builder
 
@@ -3309,7 +3261,7 @@ def _emit_famb_flash_ext(
                 a.emit(_avr_ret())
                 return a.link()
             opt_fn = pool.alloc_code(_mk_opt_cn, "无线模式按键 OPT 光控跳过钩子 (Canon/Nikon)")
-        else:  # sony: 返回递增后的 r24 (1..5), 紧跟原厂 cpi r24, 5; brcs ...
+        else:  # sony: 返回递增后的 r24 (1..5), 紧跟原版 cpi r24, 5; brcs ...
             def _mk_opt_sony(addr: int) -> bytes:
                 a = _AvrAsm(addr)
                 a.emit(_avr_lds(24, w_ram))
@@ -3335,13 +3287,19 @@ def _emit_famb_flash_ext(
     # 7) EEPROM Page 1 持久化 ([0]=KEY 0/1/2, [1]=EXT_GR 0..15, [2]=OPT 0/1)
     def _mk_ee_load(addr: int) -> bytes:
         a = _AvrAsm(addr)
+        # Page 1[3]. Only 1 is ALL, including after an upgrade or an erased page.
+        a.emit(_avr_ldi(22, 3)); a.emit(_avr_ldi(24, 1)); a.emit(_avr_call(ee_rd))
+        a.emit(_avr_cpi(24, 1)); a.breq("shot_ok")
+        a.emit(_avr_ldi(24, 0))
+        a.label("shot_ok")
+        a.emit(_avr_sts(shoot_ram, 24))
         # [0] KEY_RAM
         a.emit(_avr_ldi(22, 0)); a.emit(_avr_ldi(24, 1)); a.emit(_avr_call(ee_rd))
         a.emit(_avr_cpi(24, key_max)); a.brcs("k_ok")
         a.emit(_avr_ldi(24, 0))
         a.label("k_ok")
         a.emit(_avr_sts(key_ram, 24))
-        # [1] EXT_GR (0..15); 空白时继承原厂 gr_ram (转换到 0-based)
+        # [1] EXT_GR (0..15); 空白时继承原版 gr_ram (转换到 0-based)
         a.emit(_avr_ldi(22, 1)); a.emit(_avr_ldi(24, 1)); a.emit(_avr_call(ee_rd))
         a.emit(_avr_cpi(24, 16)); a.brcs("g_ok")
         a.emit(_avr_lds(24, gr_ram))
@@ -3374,27 +3332,9 @@ def _emit_famb_flash_ext(
         return a.link()
 
     def _mk_ee_save(addr: int) -> bytes:
-        a = _AvrAsm(addr)
-        slots = [(0, key_ram), (1, ext_gr)] + ([(2, opt_ram)] if has_opt else [])
-        for off, ram in slots:
-            a.emit(_avr_ldi(22, off)); a.emit(_avr_ldi(24, 1)); a.emit(_avr_call(ee_rd))
-            a.emit(_avr_lds(20, ram))
-            a.emit(_avr_cp(24, 20)); a.breq(f"sk_{off}")
-            a.emit(_avr_ldi(22, off)); a.emit(_avr_ldi(24, 1)); a.emit(_avr_call(ee_wr))
-            a.label(f"sk_{off}")
-        a.emit(bytes.fromhex(fe["ee_save_orig"]))
-        a.emit(_avr_jmp(fe["ee_save_end"] + 4))
-        return a.link()
-
+        return shoot_avr.save(addr, fe, shoot_ram, False)
     def _mk_ee_reset(addr: int) -> bytes:
-        a = _AvrAsm(addr)
-        slots = [(0, key_ram), (1, ext_gr)] + ([(2, opt_ram)] if has_opt else [])
-        for off, ram in slots:
-            a.emit(_avr_sts(ram, 1))
-            a.emit(_avr_ldi(20, 0)); a.emit(_avr_ldi(22, off)); a.emit(_avr_ldi(24, 1)); a.emit(_avr_call(ee_wr))
-        a.emit(bytes.fromhex(fe["ee_reset_orig"]))
-        a.emit(_avr_jmp(fe["ee_reset_end"] + 4))
-        return a.link()
+        return shoot_avr.save(addr, fe, shoot_ram, True)
 
     ee_l_addr = pool.alloc_code(_mk_ee_load, "EEPROM Page1 开机加载 (KEY/EXT_GR/OPT)")
     ee_s_addr = pool.alloc_code(_mk_ee_save, "EEPROM Page1 差异保存 (KEY/EXT_GR/OPT)")
@@ -3412,7 +3352,7 @@ def _emit_famb_flash_ext(
 
     def _emit_gr_inc(a: _AvrAsm, shared_opt: bool, ret_mode: bool, end_pc: int) -> None:
         if shared_opt:
-            # Nikon TTL/M 模式与光控从灯 (w_ram==2) 共用入口：非 2.4G RX 时保持原厂 1..3 循环
+            # Nikon TTL/M 模式与光控从灯 (w_ram==2) 共用入口：非 2.4G RX 时保持原版 1..3 循环
             a.emit(_avr_lds(24, w_ram))
             a.emit(_avr_cpi(24, 4))
             a.breq("is_rf_rx")
@@ -3567,7 +3507,7 @@ def _emit_famb_flash_ext(
     patches.append((fe["draw_gr_sw"], dgs_orig, dgs_new,
                     "draw_group_box 扩展支持全部 16 组 (A..F + 0..9，保留主灯 M)"))
 
-    # 从灯组框显示调用点：wireless==4 时返回 EXT_GR(+1 if 1-based)，光控模式保持原厂 gr_ram
+    # 从灯组框显示调用点：wireless==4 时返回 EXT_GR(+1 if 1-based)，光控模式保持原版 gr_ram
     def _mk_ld_slave_gr(addr: int) -> bytes:
         a = _AvrAsm(addr)
         a.emit(_avr_lds(20, w_ram))
@@ -3582,19 +3522,20 @@ def _emit_famb_flash_ext(
         a.emit(_avr_ret())
         return a.link()
 
-    ld_sgr_fn = pool.alloc_code(_mk_ld_slave_gr, "从灯组框读取 EXT_GR (2.4G RX 16组 / 光控原厂)")
+    ld_sgr_fn = pool.alloc_code(_mk_ld_slave_gr, "从灯组框读取 EXT_GR (2.4G RX 16组 / 光控原版)")
     for idx_sg, sg in enumerate(fe["slave_gr_lds"]):
         patches.append((sg["addr"], bytes.fromhex(sg["orig_hex"]),
                         _avr_call(ld_sgr_fn),
                         f"从灯组框读取点 #{idx_sg+1} -> ld_slave_gr @0x{ld_sgr_fn:05X}"))
 
     # 2.4G 0xA9 16 组线协议匹配 (A..F=0x0A..0x0F, 0..9=0x00..0x09, ALL=0x50)
-    r_rf = fe["rf_reg"]
-    rf_new = _avr_lds(r_rf, ext_gr) + _avr_ldi(r_rf + 1, 0) + _avr_subi(r_rf, 0xF6) + _avr_andi(r_rf, 0x0F)
+    if fe["rf_reg"] != 18:
+        raise ValueError("unexpected AVR radio group register")
+    rf_new = avr_direct.group_code(spec, ext_gr, avr_direct.rx_code(spec, pool))
     patches.append((fe["rf_match"], bytes.fromhex(fe["rf_match_orig"]), rf_new,
                     "2.4G 0xA9 16 组匹配 (A..F=0x0A..0x0F, 0..9=0x00..0x09, ALL=0x50)"))
 
-    # 9) 9 款非佳能机型 (is_8ev=False) 修复 2.4G RF disp_arr 原厂 8-step 取整 BUG -> 精确 6-step 向上取整！
+    # 9) 9 款非Canon机型 (is_8ev=False) 修复 2.4G RF disp_arr 原版 8-step 取整 BUG -> 精确 6-step 向上取整！
     if fe.get("rf_disp_round"):
         ri = fe["rf_disp_round"]
         ri_orig = bytes.fromhex(ri["orig_hex"])
@@ -3775,6 +3716,8 @@ def _collect_flash_power_patches(
         w_bc = struct.unpack("<H", orig_bc)[0]
         k_bc = ((w_bc >> 4) & 0xF0) | (w_bc & 0xF)
         assert (w_bc & 0xF0F0) == 0x30A0
+        if spec["id"] in avr_direct.TX:
+            bss_ext = shoot_avr.flag(spec, use_ar) - ps["od11_flag"] + 1
         new_sum = k_bc + bss_ext
         patches.append((
             bc["addr"], orig_bc, _avr_cpi(26, new_sum & 0xFF),
@@ -3916,6 +3859,11 @@ def _collect_flash_power_patches(
             _emit_ad600_flash_ext(spec, pool, patches, use_ar)
         elif fe["kind"] == "famb":
             _emit_famb_flash_ext(spec, pool, patches, use_1024, use_11, use_ar)
+            avr_direct.flash_tx(spec, use_ar, pool, patches)
+            shoot_avr.radio(spec, use_ar, pool, patches)
+
+    if use_1024:
+        patches.extend(hss_avr.patches(spec))
 
     patches = pool.allocs + patches
     patches.sort(key=lambda item: item[0])
@@ -4019,7 +3967,7 @@ def _collect_x1t_ext_patches(
             ar_disp_v1_fn = ar_pool.alloc_code(_mk_x1t_dv1_ar, "X1T V1 LCD C.Fn KEY 显示 (--/On/Ar)")
 
     # 1) __do_clear_bss 扩展（覆盖 KEY_RAM, GR_RAM 与 49B 抗重放 SRAM）
-    bss_ext = ar["bss_total_ext"] if (use_ar and ar and ar.get("bss_total_ext")) else 2
+    bss_ext = (ar["bss_total_ext"] if (use_ar and ar and ar.get("bss_total_ext")) else 2) + 1
     assert (xe["bss_end_lo"] + bss_ext) <= 0xFF
     patches.append((
         xe["bss_cpi_addr"],
@@ -4670,7 +4618,7 @@ def _collect_x1t_ext_patches(
             asw.label(f"dh_def_{idx_dh}")
             asw.emit(_avr_jmp(dh["def"]))
 
-        sc_b = asw.link()
+        sc_b = avr_direct.extend_switch(spec, use_ar, sc["start"], asw.link(), patches)
         assert len(sc_b) <= len(sc_orig), (kind, "enc_sw_cave", len(sc_b), len(sc_orig))
         sc_b += _avr_nop() * ((len(sc_orig) - len(sc_b)) // 2)
         patches.append((sc["start"], sc_orig, sc_b,
@@ -4694,6 +4642,8 @@ def _collect_x1t_ext_patches(
         aep.label("ep_inv")
         aep.emit(_avr_ldi(24, 0x46))
         aep.emit(_avr_ret())
+        if kind == "x1ts":
+            patches.append(shoot_avr.x1ts(aep))
         ep_b = aep.link()
         assert len(ep_b) <= len(ep_orig), (kind, "enc_pwr", len(ep_b), len(ep_orig))
         ep_b += _avr_nop() * ((len(ep_orig) - len(ep_b)) // 2)
@@ -4731,6 +4681,8 @@ def _collect_x1t_ext_patches(
             assert len(ee_new) <= len(ee_orig)
             ee_new += _avr_nop() * ((len(ee_orig) - len(ee_new)) // 2)
             patches.append((eep["addr"], ee_orig, ee_new, f"X1T EEPROM 功率校验 #{idx_ep+1} 放行 1/1024..1.1/1(0xFE)"))
+    if kind == "x1tn":
+        patches.extend(shoot_avr.x1tn())
     if ar_pool is not None:
         patches = ar_pool.allocs + patches
     patches.sort(key=lambda item: item[0])
@@ -4759,7 +4711,7 @@ def _collect_payload_patches(
                 bytes.fromhex(g["new_hex"]),
                 f"C.Fn 即时生效门 #{idx + 1} @ 0x{g['addr']:05X}：修改密钥开关项/ID 均立即重设同步字",
             ))
-        # 3) 读者屏蔽 / 佳能热靴保护
+        # 3) 读者屏蔽 / Canon热靴保护
         for m in spec["masks"]:
             patches.append((
                 m["addr"],
@@ -4811,7 +4763,7 @@ def _collect_payload_patches(
             _avr_rjmp(spec["btn_rjmp_addr"], btn_combo_addr),
             f"按键分发默认分支 @ 0x{spec['btn_rjmp_addr']:05X} -> 0x{btn_combo_addr:05X}（拦截运行期 CH+GR 组合键）",
         ))
-        if use_ar:
+        if use_ar or spec.get("x1r_ext"):
             ar = spec["ar_ext"]
             ar_pool = _CavePool(spec, use_dial=False, use_eep=False)
             ci = ar["cc_init_cave"]
@@ -4821,7 +4773,9 @@ def _collect_payload_patches(
                 lp_len = len(_build_cc_init_loop(spec["write_reg_fn"], 0x0100, len(cc_vals_raw), ci["end"], a))
                 return _build_cc_init_loop(spec["write_reg_fn"], a + lp_len, len(cc_vals_raw), ci["end"], a) + cc_vals_pad
             ar_pool.alloc_at("cc_init_cave", _mk_x1r_cc_init, "CC2500 47 寄存器初始化循环压缩 (+192B 抗重放洞)")
-            ar_sync_addr = _emit_avr_anti_replay(spec, key, opts, ar_pool, patches)
+            if use_ar:
+                ar_sync_addr = _emit_avr_anti_replay(spec, key, opts, ar_pool, patches)
+            direct_rx = avr_direct.rx_code(spec, ar_pool, in_sync=use_ar)
             patches.extend(ar_pool.allocs)
         xe = spec.get("x1r_ext")
         if xe:
@@ -4871,8 +4825,10 @@ def _collect_payload_patches(
                 f"X1R GR 递减回绕 0->15 ('9') @ 0x{xe['gr_dn_ldi']:05X}",
             ))
             patches.append((
-                xe["rf_sbci"], _avr_sbci(19, 0xFF), _avr_andi(18, 0x0F),
-                f"X1R 2.4G 0xA9 组号匹配 (gr+10)&0x0F (0x0A..0x0F, 0x00..0x09, ALL 0x50) @ 0x{xe['rf_sbci']:05X}",
+                xe["rf_sbci"] - 8,
+                _avr_lds(18, xe["gr_addr"]) + _avr_ldi(19, 0) + _avr_subi(18, 0xF6) + _avr_sbci(19, 0xFF),
+                avr_direct.group_code(spec, xe["gr_addr"], direct_rx),
+                "X1R 16 组过滤与 Direct EV 接收",
             ))
             patches.append((
                 xe["test_id_rjmp"], bytes.fromhex(xe["test_id_orig_hex"]),
@@ -4885,7 +4841,8 @@ def _collect_payload_patches(
     orig_sync = bytes.fromhex(spec["orig_sync_hex"])
     if ar_sync_addr:
         is_full_ar = (spec.get("ar_ext", {}).get("tier") == "full_speck12")
-        new_sync = _avr_jmp(ar_sync_addr) + _avr_nop() * ((len(orig_sync) - 4) // 2)
+        new_sync = _avr_jmp(ar_sync_addr) + avr_direct.sync_tail(spec)
+        new_sync = new_sync.ljust(len(orig_sync), b"\x00")
         sync_desc = (
             f"同步字函数 0x{sync_fn:05X} -> 抗重放三态钩子 0x{ar_sync_addr:05X}："
             f"OFF(0)=50024/(ID+1), ON(1)=KEY^ID, AR(2)=KEY^ID+白化+8B前导"
@@ -4913,7 +4870,7 @@ def apply_spec(
     key: int,
     options: dict | None = None,
 ) -> tuple[bytes, list[dict]]:
-    """解包原厂 `.fri` -> 校验指纹与原厂字节 -> 原位打补丁 -> 无损重打包 `.fri`。"""
+    """解包原版 `.fri` -> 校验指纹与原版字节 -> 原位打补丁 -> 无损重打包 `.fri`。"""
     key = common.validate_key(key)
     opts = common.normalize_options(device_info, options)
 
@@ -5510,7 +5467,7 @@ def _unpatch_payload(
     key: int,
     options: dict | None = None,
 ) -> bytes:
-    """将补丁区逐字节还原为原厂字节（用于原厂自证与差异集合校验）。"""
+    """将补丁区逐字节还原为原版字节（用于原版自证与差异集合校验）。"""
     buf = bytearray(patched_payload)
     for addr, orig_b, _new_b, _desc in _collect_payload_patches(spec, key, options):
         buf[addr:addr + len(orig_b)] = orig_b
@@ -5593,7 +5550,7 @@ def _verify_x1t_ext(
     df = xe["df"]
 
     # 1) __do_clear_bss 清零 KEY_RAM, GR_RAM 与抗重放状态区
-    bss_ext = ar["bss_total_ext"] if (use_ar and ar and ar.get("bss_total_ext")) else 2
+    bss_ext = (ar["bss_total_ext"] if (use_ar and ar and ar.get("bss_total_ext")) else 2) + 1
     eb = AvrEmu(payload)
     for a in range(key_ram, key_ram + bss_ext):
         eb.sram[a] = 0xA5
@@ -5610,7 +5567,7 @@ def _verify_x1t_ext(
         % (bss_ext, key_ram, gr_ram, " 与 49B 抗重放区" if use_ar else ""),
     ))
 
-    # 2) 压缩代码洞与原厂 100% 等价验证（遍历全部行号/滚动/V1-V2/组数组合）
+    # 2) 压缩代码洞与原版 100% 等价验证（遍历全部行号/滚动/V1-V2/组数组合）
     def _run_cave(fw: bytes, entry: int, exit_addrs: list[int], call_fns: list[int],
                   r24_val: int, sram_init: dict[int, int]) -> tuple[str, list[tuple[int, int, int]]]:
         log: list[tuple[int, int, int]] = []
@@ -5679,7 +5636,7 @@ def _verify_x1t_ext(
                         return res
                     if _run_s(orig_payload) != _run_s(payload):
                         ok_eq = False
-    results.append((ok_eq, "X1T 压缩代码洞与原厂行组标逻辑全穷举 100% 等价"))
+    results.append((ok_eq, "X1T 压缩代码洞与原版行组标逻辑全穷举 100% 等价"))
 
     # 3) 版本显示 9.1（V2 完整 7 段 + V1 完整 7 段）
     ver_v2_calls: list[tuple[int, int]] = []
@@ -5756,7 +5713,7 @@ def _verify_x1t_ext(
         if cur != (15 - step) % 16:
             ok_gr_cyc = False
             break
-    # 原厂无线 ID 门仍有效
+    # 原版无线 ID 门仍有效
     id_hit: list[int] = []
     eid = AvrEmu(payload, stubs={
         spec["sync_fn"]: lambda e: (id_hit.append(e.regs[24]), "stop")[1],
@@ -5800,6 +5757,8 @@ def _verify_x1t_ext(
         "X1T C.Fn LCD 真机段缓冲渲染: KEY(%s 互异) + GR(A..F,0..9 全部 16 个互异非零段码)"
         % ("--/On/Ar" if use_ar else "--/On"),
     ))
+
+    results.append(shoot_avr.verify_x1t(spec, payload))
 
     # 6) EEPROM Page 1[0]/[1] 开机加载 / 保存 / 恢复出厂全闭环
     ee_store = {(1, 0): 0xFF, (1, 1): 0xFF}
@@ -5921,7 +5880,7 @@ def _verify_x1t_ext(
                 ok_dial = False
         results.append((ok_dial, "X1T 单组与 ALL 拨盘步进: 1/1024<->1/512<->1/256<->1/1<->1.1/1 (绝不跳过 1/1)"))
 
-        # 8c) V1/V2 LCD 功率显示钩子：1.1/1->(1,1,0), 1/512->(5,1,0), 1/1024->(1,0,0), 1/1->原厂(1,0x10,0)
+        # 8c) V1/V2 LCD 功率显示钩子：1.1/1->(1,1,0), 1/512->(5,1,0), 1/1024->(1,0,0), 1/1->原版(1,0x10,0)
         ok_ld = True
         for dh in pe["disp_hooks"]:
             for p_in, want_t in (
@@ -5978,6 +5937,9 @@ def _verify_flash_power_and_ui(
     max_idx = 30 if use_1024 else oem_idx
     max_pwr = ((0x50 if ps["is_8ev"] else 0x3C) if use_1024 else oem_max)
 
+    if use_1024:
+        results.extend(hss_avr.verify(spec, payload))
+
     # 1) 硬不变量：绝不修改 330V (0x014A) 高压充电目标阈值（含全部 extra_vcap_clamps 路径）
     vl_addr = ps["vcap_load"]["addr"]
     hv_addrs = [vl_addr] + [ev["vcap"] for ev in ps.get("extra_vcap_clamps", [])]
@@ -5994,7 +5956,7 @@ def _verify_flash_power_and_ui(
         % (len(hv_addrs), hv_now.hex(" ")),
     ))
 
-    # 2) p2i 0..0x5F 全区间真机码与原厂 idx_ram 100% 等价校验（void p2i(uint8_t)，全部调用点只读 idx_ram）
+    # 2) p2i 0..0x5F 全区间真机码与原版 idx_ram 100% 等价校验（void p2i(uint8_t)，全部调用点只读 idx_ram）
     p2i_ok = True
     for v in range(0x60):
         e_p = AvrEmu(payload)
@@ -6007,7 +5969,7 @@ def _verify_flash_power_and_ui(
         if e_p.sram[ps["idx_ram"]] != e_o.sram[ps["idx_ram"]]:
             p2i_ok = False
             break
-    results.append((p2i_ok, "p2i 功率->索引 (0..0x5F) 真机码与原厂 idx_ram 完全一致"))
+    results.append((p2i_ok, "p2i 功率->索引 (0..0x5F) 真机码与原版 idx_ram 完全一致"))
 
     if use_pwr:
         # 3) __do_clear_bss 清零 OD11_FLAG 与 LAST_M_PWR（兼容 +54B 抗重放跨页扩展）
@@ -6150,7 +6112,7 @@ def _verify_flash_power_and_ui(
                 "RF 0xFE->1.1/1(OD=1) & 正常清OD=0, " if use_11 else "",
             )))
 
-        # 6) M_pulse_calc 真机码实测：原厂 1/1 / 1.1/1 (330V & <330V 限幅) / 1/1024..1/256 / TTL 零污染 / 全部 Slave RX 路径
+        # 6) M_pulse_calc 真机码实测：原版 1/1 / 1.1/1 (330V & <330V 限幅) / 1/1024..1/256 / TTL 零污染 / 全部 Slave RX 路径
         def _run_pulse(pwr: int, od: int, vcap: int = 330, tbl2: int = 1,
                        entry_pc: int | None = None, stop_pc: int | None = None) -> int:
             ep = AvrEmu(payload, stubs={(stop_pc or (ps["clamp"]["addr"] + 22)): lambda e: "stop"})
@@ -6284,7 +6246,7 @@ def _verify_flash_power_and_ui(
             leak_right = any(fb_1024[p * W + x] for p in (pg, pg - 1) for x in range(0, x_min_ok))
             leak_left = any(fb_1024[p * W + x] for p in (pg, pg - 1) for x in range(x_max_ok + 1, W))
             ok_md = ok_md and nz_512 and nz_1024 and (fb_512 != fb_1024) and not leak_right and not leak_left
-        results.append((ok_md, "M_disp 帧缓冲渲染校验 (1/1原厂一致%s%s)" % (
+        results.append((ok_md, "M_disp 帧缓冲渲染校验 (1/1原版一致%s%s)" % (
             " + 1.1/1" if use_11 else "", " + 1/512 & 1/1024 无越界" if use_1024 else ""
         )))
 
@@ -6329,12 +6291,12 @@ def _verify_flash_power_and_ui(
             ok_ui = ok_ui and ok_c and (fb_u_cfn == fb_u_orig_on)
         results.append((
             ok_ui,
-            "UI [KEY] p%d x=%d..%d: KEY-ON=23B圆角反白 | KEY-OFF=原厂帧 | %s"
+            "UI [KEY] p%d x=%d..%d: KEY-ON=23B圆角反白 | KEY-OFF=原版帧 | %s"
             % (badge_page, badge_x0 + 22, badge_x0, "子屏/C.Fn隐藏+避让HSS=OK" if not ps["is_ad600"] else "r24=0"),
         ))
     else:
         ok_ui = ok_on and ok_off and (fb_u_pat_on == fb_u_orig_on) and (fb_u_pat_off == fb_u_orig_on)
-        results.append((ok_ui, "UI_redesign=False: KEY-ON/OFF 帧缓冲与原厂 100% 一致"))
+        results.append((ok_ui, "UI_redesign=False: KEY-ON/OFF 帧缓冲与原版 100% 一致"))
 
 
 def _verify_avr_anti_replay(
@@ -6366,7 +6328,7 @@ def _verify_avr_anti_replay(
     # 1) KEY=0/1/2 同步字 + CC2500 物理层寄存器 (PKTCTRL0=0x40 白化 / MDMCFG1=0x42 8B前导 / PKTLEN=12 / FREQ 频偏)
     ch_test = 7
     id_test = 37
-    # 读取原厂第 ch_test 信道的基准 (f2, f1, f0)
+    # 读取原版第 ch_test 信道的基准 (f2, f1, f0)
     etbl = AvrEmu(payload)
     etbl.load_data_section(df)
     f2_0 = etbl.sram[ar["f2_tbl"] + ch_test]
@@ -6596,7 +6558,8 @@ def _verify_famb_ext(
 
     # 1) __do_clear_bss 清零全部扩展字节（含跨页 bss_hi！）
     od_flag = ps["od11_flag"]
-    bss_ext = ar["bss_total_ext"] if (use_ar and ar) else (5 if has_opt else 4)
+    shot = shoot_avr.flag(spec, use_ar)
+    bss_ext = shot - od_flag + 1
     bc = ps["bss_cpi"]["addr"]
     bh = ps["bss_hi"]["addr"]
     eb = AvrEmu(payload)
@@ -6606,7 +6569,7 @@ def _verify_famb_ext(
     eb.regs[26] = od_flag & 0xFF
     eb.regs[27] = (od_flag >> 8) & 0xFF
     eb.stubs[bc + 6] = lambda e: "stop"
-    # 执行 bss_hi 加载 (r18) 后跳过中间原厂段，直接跑到 bc-2 清零扩展区！
+    # 执行 bss_hi 加载 (r18) 后跳过中间原版段，直接跑到 bc-2 清零扩展区！
     eb.run(bh, max_insns=1)
     eb.regs[26] = od_flag & 0xFF
     eb.regs[27] = (od_flag >> 8) & 0xFF
@@ -6619,11 +6582,12 @@ def _verify_famb_ext(
     ))
 
     # 2) Ver 9.1.2 + C.Fn KEY(OFF/ON/AR) + C.Fn OPT(OFF/ON) + 滚动条钳位 真机帧缓冲渲染
-    def _render_cfn(img: bytes, sel: int, kval: int, oval: int = 0) -> bytes:
+    def _render_cfn(img: bytes, sel: int, kval: int, oval: int = 0, all_shoot: int = 0) -> bytes:
         ec = AvrEmu(img)
         ec.load_data_section(df)
         ec.sram[cfn_sel] = sel
         ec.sram[key_ram] = kval
+        ec.sram[shot] = all_shoot
         if has_opt:
             ec.sram[opt_ram] = oval
         assert ec.run(fe["cfn_disp_entry"], max_insns=120000), ec.stop_reason
@@ -6634,7 +6598,7 @@ def _verify_famb_ext(
     ver_pat = fb_p0_pat[0x0B * W + 4:0x0B * W + 48]
     ver_orig = fb_p0_orig[0x0B * W + 4:0x0B * W + 48]
     ok_ver = any(ver_pat) and ver_pat != ver_orig and any(fb_p0_pat[0x0B * W + 3:0x0B * W + 9])
-    results.append((ok_ver, "Family B C.Fn 头部版本真机帧缓冲渲染: Ver 9.1.2 无裁切且与原厂互异"))
+    results.append((ok_ver, "Family B C.Fn 头部版本真机帧缓冲渲染: Ver 9.1.2 无裁切且与原版互异"))
 
     fb_k0 = _render_cfn(payload, n_orig, 0)
     fb_k1 = _render_cfn(payload, n_orig, 1)
@@ -6654,6 +6618,16 @@ def _verify_famb_ext(
         % (n_orig, "OFF/ON/AR" if use_ar else "OFF/ON",
            f" + OPT(idx={n_orig+1}, OFF/ON)" if has_opt else ""),
     ))
+
+    shot_idx = n_orig + (2 if has_opt else 1)
+    shot_pg = 9 - 2 * (shot_idx % 4)
+    before = _render_cfn(payload, shot_idx, 0)
+    after = _render_cfn(payload, shot_idx, 0, all_shoot=1)
+    lo, hi = (shot_pg - 1) * W, (shot_pg + 1) * W
+    visible = any(before[lo + 0x74:lo + 0x8b] + before[lo + W + 0x74:lo + W + 0x8b])
+    results.append((visible and before != after and before[:lo]+before[hi:] == after[:lo]+after[hi:],
+                    "SHT: ONE/ALL 显示、反白与相邻菜单隔离"))
+    results.append(shoot_avr.verify(spec,payload,use_ar))
 
     # 3) MASTER -> TX & SLAVE -> RX 徽标零残留真机帧缓冲渲染
     ok_txrx = True
@@ -6680,7 +6654,7 @@ def _verify_famb_ext(
         % (len(fe["master_tx_sites"]), len(fe["slave_rx_sites"])),
     ))
 
-    # 4) C.Fn KEY 改值 (0->1->2->0 / 0->2->1->0) 即时 SYNC + OPT 改值自动退出光控 + 原厂 ID 门保留
+    # 4) C.Fn KEY 改值 (0->1->2->0 / 0->2->1->0) 即时 SYNC + OPT 改值自动退出光控 + 原版 ID 门保留
     sync_hits: list[tuple[int, int]] = []
     ek = AvrEmu(payload, stubs={
         spec["sync_fn"]: lambda e: sync_hits.append((e.sram[key_ram], e.regs[24])),
@@ -6704,7 +6678,13 @@ def _verify_famb_ext(
         ok_kval = ok_kval and (ek.sram[opt_ram] == 1 and ek.sram[w_ram] == 0)
         ek.run(fe["cfn_val_dn"], max_insns=200)
         ok_kval = ok_kval and (ek.sram[opt_ram] == 0)
-    # 原厂无线 ID 门完整保留
+    ek.sram[cfn_sel] = shot_idx
+    ek.sram[w_ram] = 3
+    for direction in ("up", "dn"):
+        for value in (1, 0):
+            ok_kval &= ek.run(fe["cfn_val_"+direction],max_insns=200)
+            ok_kval &= ek.sram[shot] == value and ek.sram[w_ram] == 3 and ek.sram[key_ram] == 0
+    # 原版无线 ID 门完整保留
     id_hit: list[int] = []
     eid = AvrEmu(payload, stubs={
         spec["sync_fn"]: lambda e: (id_hit.append(e.regs[24]), "stop")[1],
@@ -6714,7 +6694,7 @@ def _verify_famb_ext(
     eid.regs[24] = spec["id_idx"]
     eid.run(fe["id_gate_start"], max_insns=30)
     ok_kval = ok_kval and (id_hit == [37])
-    results.append((ok_kval, "Family B C.Fn KEY 改值即时 SYNC + OPT 自动退出光控 + 原厂无线 ID 门完整保留"))
+    results.append((ok_kval, "Family B C.Fn KEY 改值即时 SYNC + OPT 自动退出光控 + 原版无线 ID 门完整保留"))
 
     # 5) OPT 无线模式切换测试（8 款带光控热靴灯：OPT=ON 跳过 1/2，OPT=OFF 保持 0->1->2->3->4->0）
     if has_opt and fe.get("opt_btn"):
@@ -6725,7 +6705,7 @@ def _verify_famb_ext(
             eo.sram[opt_ram] = opt_v
             assert eo.run(ob["addr"], max_insns=80)
             if ob["kind"] == "sony":
-                # sony 原厂紧接 cpi r24, 5 -> 5 回绕 0
+                # sony 原版紧接 cpi r24, 5 -> 5 回绕 0
                 return 0 if eo.regs[24] >= 5 else eo.sram[w_ram]
             return eo.sram[w_ram]
         # OPT=ON: 0 -> 3 -> 4 -> 0 (完全跳过光控 TX=1 与光控 RX=2!)
@@ -6741,7 +6721,7 @@ def _verify_famb_ext(
             w_cur = _step_mode(w_cur, 0)
             m_off.append(w_cur)
         ok_opt = (m_on == [3, 4, 0] and m_off == [1, 2, 3, 4, 0])
-        results.append((ok_opt, "Family B C.Fn OPT 光控跳过: OPT=ON -> 0->3->4->0 (跳过光控TX/RX); OPT=OFF -> 原厂 5 模式"))
+        results.append((ok_opt, "Family B C.Fn OPT 光控跳过: OPT=ON -> 0->3->4->0 (跳过光控TX/RX); OPT=OFF -> 原版 5 模式"))
 
     # 6) EEPROM Page 1 ([0]=KEY, [1]=EXT_GR, [2]=OPT) 空白保护/保存/恢复/复位全闭环
     ee_store = {(1, 0): 0xFF, (1, 1): 0xFF, (1, 2): 0xFF}
@@ -6749,30 +6729,33 @@ def _verify_famb_ext(
     def _ee_wr(e: AvrEmu): ee_store[(e.regs[24], e.regs[22])] = e.regs[20]
     el1 = AvrEmu(payload, stubs={fe["ee_rd_fn"]: _ee_rd, fe["ee_load_end"] + 4: lambda e: "stop"})
     el1.sram[gr_ram] = 3 if gr_1b else 2; el1.sram[key_ram] = 2
+    el1.sram[shot] = 1
     el1._push8(0x11); el1._push8(0x22)
     el1.run(fe["ee_load_end"], max_insns=300)
-    ok_ee = (el1.sram[key_ram] == 0 and el1.sram[ext_gr] == 2)
+    ok_ee = (el1.sram[shot] == 0 and el1.sram[key_ram] == 0 and el1.sram[ext_gr] == 2)
     es1 = AvrEmu(payload, stubs={fe["ee_rd_fn"]: _ee_rd, fe["ee_wr_fn"]: _ee_wr, fe["ee_save_end"] + 4: lambda e: "stop"})
     save_k = 2 if use_ar else 1
+    es1.sram[shot] = 1
     es1.sram[key_ram] = save_k; es1.sram[ext_gr] = 13
     if has_opt: es1.sram[opt_ram] = 1
     es1._push8(0x33); es1._push8(0x44)
     es1.run(fe["ee_save_end"], max_insns=400)
-    ok_ee = ok_ee and (ee_store[(1, 0)] == save_k and ee_store[(1, 1)] == 13 and ((not has_opt) or ee_store[(1, 2)] == 1))
+    ok_ee = ok_ee and (ee_store.get((1, 3)) == 1 and ee_store[(1, 0)] == save_k and ee_store[(1, 1)] == 13 and ((not has_opt) or ee_store[(1, 2)] == 1))
     el2 = AvrEmu(payload, stubs={fe["ee_rd_fn"]: _ee_rd, fe["ee_load_end"] + 4: lambda e: "stop"})
     el2.sram[w_ram] = 1
     el2._push8(0x55); el2._push8(0x66)
     el2.run(fe["ee_load_end"], max_insns=300)
-    ok_ee = ok_ee and (el2.sram[key_ram] == save_k and el2.sram[ext_gr] == 13 and el2.sram[gr_ram] == (1 if gr_1b else 0))
+    ok_ee = ok_ee and (el2.sram[shot] == 1 and el2.sram[key_ram] == save_k and el2.sram[ext_gr] == 13 and el2.sram[gr_ram] == (1 if gr_1b else 0))
     if has_opt:
         ok_ee = ok_ee and (el2.sram[opt_ram] == 1 and el2.sram[w_ram] == 0)
     er1 = AvrEmu(payload, stubs={fe["ee_rd_fn"]: _ee_rd, fe["ee_wr_fn"]: _ee_wr, fe["ee_reset_end"] + 4: lambda e: "stop"})
+    er1.sram[shot] = 1
     er1.sram[key_ram] = save_k; er1.sram[ext_gr] = 13
     if has_opt: er1.sram[opt_ram] = 1
     er1._push8(0x77); er1._push8(0x88)
     er1.run(fe["ee_reset_end"], max_insns=400)
-    ok_ee = ok_ee and (er1.sram[key_ram] == 0 and er1.sram[ext_gr] == 0 and ee_store[(1, 0)] == 0 and ee_store[(1, 1)] == 0)
-    results.append((ok_ee, "Family B EEPROM Page1[0..2] (KEY/EXT_GR/OPT) 空白保护/保存/恢复(gr_ram钳位)/复位全闭环"))
+    ok_ee = ok_ee and (er1.sram[shot] == 0 and ee_store.get((1, 3)) == 0 and er1.sram[key_ram] == 0 and er1.sram[ext_gr] == 0 and ee_store[(1, 0)] == 0 and ee_store[(1, 1)] == 0)
+    results.append((ok_ee, "Family B EEPROM Page1[0..3] (KEY/EXT_GR/OPT/SHT) 空白保护/保存/恢复(gr_ram钳位)/复位全闭环"))
 
     # 7) 16 组扩展: GR 按键全模式(TTL/M/Multi)循环 + 16 组框真机渲染 + 从灯组框调用点 + 2.4G 0xA9 全穷举
     gb_list = fe.get("gr_btns") or [fe["gr_btn"]]
@@ -6794,7 +6777,7 @@ def _verify_famb_ext(
         if not ok_gr:
             break
         if gb.get("shared_opt"):
-            # 光控从灯 (w_ram==2) 必须保持原厂 1..3 循环不触碰 ext_gr
+            # 光控从灯 (w_ram==2) 必须保持原版 1..3 循环不触碰 ext_gr
             eo = AvrEmu(payload, stubs={gb["end"]: lambda e: "stop"})
             eo.sram[w_ram] = 2; eo.sram[gr_ram] = 3; eo.sram[ext_gr] = 9
             if not eo.run(gb["addr"], max_insns=80) or eo.sram[gr_ram] != 1 or eo.sram[ext_gr] != 9:
@@ -6886,7 +6869,7 @@ def _verify_famb_ext(
                 ok_mtx = False; break
     results.append((ok_mtx, "Family B Master TX 拨盘 + enc_eep(1.1/1=0xFE) + 2.4G RF disp_arr 6-step 精确取整"))
 
-    # 10) 组 FEC 拨盘 UP/DN 算术压缩 0..255 全输入与原厂 100% 位精确等价
+    # 10) 组 FEC 拨盘 UP/DN 算术压缩 0..255 全输入与原版 100% 位精确等价
     if fe.get("fec_up_cave") and fe.get("fec_dn_cave"):
         ok_fec = True
         for fc in (fe["fec_up_cave"], fe["fec_dn_cave"]):
@@ -6912,7 +6895,7 @@ def _verify_famb_ext(
                     ok_fec = False; break
             if not ok_fec:
                 break
-        results.append((ok_fec, "Family B 组 FEC 拨盘 UP/DN (512/512 输入) 与原厂 100% 位精确等价"))
+        results.append((ok_fec, "Family B 组 FEC 拨盘 UP/DN (512/512 输入) 与原版 100% 位精确等价"))
 
 
 def _verify_flash_ext(
@@ -6976,11 +6959,11 @@ def _verify_flash_ext(
 
     fb_p0_orig = _render_cfn(orig_payload, 1, 0)
     fb_p0_pat = _render_cfn(payload, 1, 0)
-    # 头部 page 7: Ver 9.1.2 区域 x=6..46 非零且与原厂 Ver 2.6/1.9 互异
+    # 头部 page 7: Ver 9.1.2 区域 x=6..46 非零且与原版 Ver 2.6/1.9 互异
     ver_pat = fb_p0_pat[7 * W + 6:7 * W + 48]
     ver_orig = fb_p0_orig[7 * W + 6:7 * W + 48]
     ok_ver = any(ver_pat) and ver_pat != ver_orig and any(fb_p0_pat[7 * W + 6:7 * W + 12])
-    results.append((ok_ver, "AD600 C.Fn 头部版本真机帧缓冲渲染: Ver 9.1.2 无裁切且与原厂互异"))
+    results.append((ok_ver, "AD600 C.Fn 头部版本真机帧缓冲渲染: Ver 9.1.2 无裁切且与原版互异"))
 
     # SLAVE -> RX: page 3 'R'占 0x72..0x6E, 'X'占 0x6B..0x67 (X 递减), 旧 'AVE' 区间 0x5A..0x66 必须 0 残留
     fb_sel0_pat = _render_cfn(payload, 0, 0)
@@ -7006,7 +6989,7 @@ def _verify_flash_ext(
         % (n_orig, "OFF/ON/AR" if use_ar else "OFF/ON"),
     ))
 
-    # 3) C.Fn KEY UP/DN 切换 + 即时重设 SYNC + 原厂无线 ID 门完整保留
+    # 3) C.Fn KEY UP/DN 切换 + 即时重设 SYNC + 原版无线 ID 门完整保留
     sync_calls: list[tuple[int, int]] = []
     ek = AvrEmu(payload, stubs={
         spec["sync_fn"]: lambda e: sync_calls.append((e.sram[key_ram], e.regs[24])),
@@ -7034,7 +7017,7 @@ def _verify_flash_ext(
         sync_calls.clear()
         ek.run(fe["cfn_val_dn"], max_insns=200)
         ok_kval = ok_kval and (ek.sram[key_ram] == 0 and sync_calls == [(0, 37)])
-    # 原厂无线 ID 门仍有效
+    # 原版无线 ID 门仍有效
     id_hit: list[int] = []
     eid = AvrEmu(payload, stubs={
         spec["sync_fn"]: lambda e: (id_hit.append(e.regs[24]), "stop")[1],
@@ -7046,7 +7029,7 @@ def _verify_flash_ext(
     ok_kval = ok_kval and (id_hit == [37])
     results.append((
         ok_kval,
-        "AD600 C.Fn KEY 改值即时 SYNC(%s) + 原厂无线 ID(00..99)门完整保留"
+        "AD600 C.Fn KEY 改值即时 SYNC(%s) + 原版无线 ID(00..99)门完整保留"
         % ("OFF/ON/AR" if use_ar else "OFF/ON"),
     ))
 
@@ -7057,7 +7040,7 @@ def _verify_flash_ext(
     def _ee_wr(e: AvrEmu):
         ee_store[(e.regs[24], e.regs[22])] = e.regs[20]
     save_k = 2 if use_ar else 1
-    # 空白 EEPROM -> KEY=0, EXT_GR 继承原厂 gr_ram(3)
+    # 空白 EEPROM -> KEY=0, EXT_GR 继承原版 gr_ram(3)
     el1 = AvrEmu(payload, stubs={fe["ee_rd_fn"]: _ee_rd, fe["ee_load_end"] + 4: lambda e: "stop"})
     el1.sram[gr_ram] = 3; el1.sram[key_ram] = 1
     el1._push8(0x11); el1._push8(0x22)
@@ -7110,7 +7093,7 @@ def _verify_flash_ext(
             ok_grbtn = False
             break
         cur_og = eg.sram[gr_ram]
-    results.append((ok_grbtn, "AD600 GR 按键 16 组循环 (无线 1..16 且 gr_ram<=5 零越界 + 光控 1..3 原厂不变)"))
+    results.append((ok_grbtn, "AD600 GR 按键 16 组循环 (无线 1..16 且 gr_ram<=5 零越界 + 光控 1..3 原版不变)"))
 
     # 6) 全部 16 组组框 (A..F, 0..9) 真机帧缓冲渲染（16 个互异非零点阵）
     gr_fbs: list[bytes] = []
@@ -7152,7 +7135,7 @@ def _verify_flash_ext(
             break
     results.append((ok_rf, "AD600 2.4G 0xA9 16 组线协议全穷举 (A..F=0x0A..0x0F, 0..9=0x00..0x09, ALL=0x50)"))
 
-    # 8) AD600 算术压缩洞 (Multi UP/DN + FEC UP/DN + CC2500 47 寄存器初始化 + 22 档查表) 全输入与原厂 100% 位精确等价
+    # 8) AD600 算术压缩洞 (Multi UP/DN + FEC UP/DN + CC2500 47 寄存器初始化 + 22 档查表) 全输入与原版 100% 位精确等价
     if fe.get("cc_init_cave") and fe.get("idx2pwr_cave"):
         ok_cc = True
         # Multi UP/DN (512 cases)
@@ -7250,7 +7233,7 @@ def verify_spec(
         % (len(patches), spec["sync_fn"], spec["sync_end"] - 1),
     ))
 
-    # 3) 与原厂差异集合严格受控（补丁点之外 0 字节改动）
+    # 3) 与原版差异集合严格受控（补丁点之外 0 字节改动）
     orig_payload = _unpatch_payload(spec, payload, key, opts)
     actual_diffs = {i for i in range(len(payload)) if payload[i] != orig_payload[i]}
     expect_diffs = _expected_diff_offsets(spec, key, opts)
@@ -7260,6 +7243,8 @@ def verify_spec(
         "镜像差异审计：共改 %d 字节（期望 %d 字节，越界 %d 字节）"
         % (len(actual_diffs), len(expect_diffs), len(outside)),
     ))
+
+    results.extend(avr_direct.verify(spec, payload, opts))
 
     # 4) AvrEmu 真机码执行 —— 补丁版 KEY-ON / KEY-OFF
     key_on = spec["key_on_val"]
@@ -7322,7 +7307,7 @@ def verify_spec(
                    "" if ok else " [FAIL reason=%s want=%s]" % (r["reason"], _fmt_calls(want))),
             ))
 
-    # 4c) 原厂自证：还原后执行原厂 rf_set_id + ROM __udivmodhi4
+    # 4c) 原版自证：还原后执行原版 rf_set_id + ROM __udivmodhi4
     for ident in (0, 1, 37, 99):
         r = _emu_run_sync(spec, orig_payload, ident, 0)
         exp = common.ID_NUMERATOR // (ident + 1)
@@ -7333,7 +7318,7 @@ def verify_spec(
         ok = r["ok"] and r["calls"] == want
         results.append((
             ok,
-            "原厂自证 (ID=%-2d): SYNC=0x%04X | %s%s"
+            "原版自证 (ID=%-2d): SYNC=0x%04X | %s%s"
             % (ident, exp, _fmt_calls(r["calls"]),
                "" if ok else " [FAIL reason=%s]" % r["reason"]),
         ))
@@ -7498,7 +7483,7 @@ def verify_spec(
         emu_d.run(spec["dup_reset"], max_insns=5)
         results.append((
             hit_orig == [True],
-            "X1R dup_reset @0x%05X -> rjmp orig_reset @0x%05X（原厂重置逻辑保持不变）"
+            "X1R dup_reset @0x%05X -> rjmp orig_reset @0x%05X（原版重置逻辑保持不变）"
             % (spec["dup_reset"], spec["orig_reset"]),
         ))
 
@@ -7637,7 +7622,7 @@ def verify_spec(
                 and log_p == log_o and len(log_p) == 47
                 and ep.regs[28] == 0x34 and ep.regs[29] == 0x25
             )
-            results.append((ok_ci, "X1R CC2500 47 寄存器初始化循环压缩 100% 与原厂等价 (顺序/数值/Y寄存器完全一致)"))
+            results.append((ok_ci, "X1R CC2500 47 寄存器初始化循环压缩 100% 与原版等价 (顺序/数值/Y寄存器完全一致)"))
             _verify_avr_anti_replay(spec, payload, key, opts, results)
 
     return results

@@ -680,7 +680,9 @@ class StudioApiTest(unittest.TestCase):
             self.assertEqual(enabled, expected)
 
     def test_it30pros_gr_generate(self):
+        import common
         from devices import load
+        from families import cm4_proii as engine
         from families import it30pros_gr as gr
         from flasher.firmware_probe import inspect_firmware, g3_device_id_matches_firmware
 
@@ -696,18 +698,37 @@ class StudioApiTest(unittest.TestCase):
             end = start + len(data)
             self.assertEqual(base[start:end], b"\xff" * len(data))
             self.assertEqual(enabled[start:end], data)
-            # S stores its settings extension below Gr. The other builds use
-            # a higher block, where the optical offset can legitimately change.
-            limit = 688128 if model == "it30pros" else spec.ext.ext_cave_va - 0x0800C000
-            ttl = 0x080A8000 - 0x0800C000
+            # The default carousel owns SHT. Gr supplies its own selector,
+            # so the two setting blocks have different code and literals.
+            # Compare each whole block including padding. Keep the previous
+            # byte-for-byte check for the independent TTL code.
+            limit = 688128 if model == "it30pros" else spec.ext.ext_cave_va - engine.BASE
+            ttl = 0x080A8000 - engine.BASE
             self.assertEqual(base[ttl:limit], enabled[ttl:limit])
-            if spec.ext.car_n_items == 11:
-                changes = [(before, after) for before, after in zip(base[limit:688128],
-                                                                   enabled[limit:688128])
-                           if before != after]
-                self.assertCountEqual(changes, [(0x88, 0x48), (0x8A, 0x4A)])
-            else:
-                self.assertEqual(base[limit:688128], enabled[limit:688128])
+            start = spec.ext.ext_cave_va - engine.BASE
+            end = start + spec.ext.ext_cave_size
+            if model == "it30pros":
+                # S shares a 32 KiB reservation with Gr and the HSS helper.
+                end = gr.START - engine.BASE
+            module = load(model)
+            original = (Path(REPO) / module.DEVICE["image"]).read_bytes()[:688128]
+            for scroll, image in ((False, base), (True, enabled)):
+                opts = common.normalize_options(module.DEVICE, {"tx_gr_scroll": scroll})
+                patches, labels = engine._plan_it_ext(spec, 0xD798, original, opts)
+                (blob,) = [value for pos, _, value, _ in patches if pos == start]
+                self.assertLessEqual(start + len(blob), end)
+                self.assertEqual(image[start:end], blob + original[start + len(blob):end])
+                self.assertEqual("sht_arm" in labels, not scroll)
+                self.assertEqual("ts_shoot" in labels, not scroll)
+                if scroll:
+                    linked = gr.bind_code(spec, labels)
+                    pos = gr.START - engine.BASE
+                    self.assertEqual(enabled[pos:pos + len(linked)], linked)
+                    self.assertEqual(base[pos:pos + len(linked)], b"\xff" * len(linked))
+                    if model == "it30pros":
+                        self.assertEqual(base[pos + len(linked):ttl], enabled[pos + len(linked):ttl])
+                for text in (b"SHT\0", b"Shoot: ONE\0", b"Shoot: ALL\0"):
+                    self.assertEqual(blob.count(text), int(not scroll))
 
     # ------------------------------------------------------------------- key
     def test_key_validate_ok(self):
@@ -1329,10 +1350,15 @@ class StudioApiTest(unittest.TestCase):
         self.assertEqual(fw.get("file_size"), info["out_size"],
                          "直刷产物长度应等于 out_size，实际 %r" % (fw.get("file_size"),))
         # 直刷与导出路径必须产出同一份固件（两条路径的断言口径也要一致）。
-        # 期望值是用 README 里的示例密钥 0xD798、默认档（1/1024）跑 keypatch.py 得到的；
-        # 产物随密钥变化，所以这里固定用这把公开密钥，便于任何人复现。
-        self.assertEqual(fw.get("sha256"), "ff417ebb7ccba150435a3064c9be70f9145e5d379351f5c3d5adcf1fdd29fe14",
-                         "AD100ProII 直刷产物 sha256 应与 /api/generate 一致")
+        status, exported, _, _ = jrequest(
+            self.port, "/api/generate", "POST",
+            {"key": "0xD798", "devices": ["ad100proii"], "verify": False},
+            timeout=240)
+        self.assertEqual(status, 200, exported)
+        images = exported["build"]["files"]
+        self.assertEqual([row["device"] for row in images], ["ad100proii"])
+        self.assertEqual(images[0]["size"], info["out_size"])
+        self.assertEqual(fw["sha256"], images[0]["sha256"])
 
     def test_direct_flash_preset_option(self):
         """直刷必须能把 options.preset=false 带到产物名（证明设备增强选项没被丢弃）。"""

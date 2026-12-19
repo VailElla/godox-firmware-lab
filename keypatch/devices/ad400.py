@@ -4,19 +4,19 @@
 用户可见语义
 ------------
 1. **私有密钥开关（必选核心）**：
-   复用灯端 C.Fn 菜单第 5 项 **LIGHT**（索引 `4`，原厂 LCD 背光 `0=12sec / 1=OFF / 2=ON`，
+   复用灯端 C.Fn 菜单第 5 项 **LIGHT**（索引 `4`，原版 LCD 背光 `0=12sec / 1=OFF / 2=ON`，
    RAM `0x200013EC = settings[4]`，随 Flash 参数记录自动掉电保存）作为私有密钥开关：
-   * `LIGHT = ON (2)`              -> CC2500 SYNC1/0 = 16 位私有 KEY（拦截未配对原厂引闪器）
-   * `LIGHT = 12sec (0) / OFF (1)` -> CC2500 SYNC1/0 = 原厂 `50024 // (ID + 1)`（官方 CH/ID 完整保留）
+   * `LIGHT = ON (2)`              -> CC2500 SYNC1/0 = 16 位私有 KEY（拦截未配对原版引闪器）
+   * `LIGHT = 12sec (0) / OFF (1)` -> CC2500 SYNC1/0 = 原版 `50024 // (ID + 1)`（官方 CH/ID 完整保留）
    原位 56 字节改写 `0x0800CAFC..0x0800CB33`（无 SCAL/延时）+ C.Fn 增/减处理函数
    1 字节即时生效重定向（`0x08005088` / `0x08009C8A`）+ 屏蔽全固件唯一功能读者
    （`0x08003938`），背光恒保持默认 12 秒自动熄灭。
 
 2. **可选 `unlock_512`（默认关）：解锁 M 模式 `1/512`（0.1 EV 步进，`0x51..0x5A`）**：
    * 经 ROM 实测，AD400 Pro 表组初始化函数 `0x0800E52C` 管理的全部 3 套硬件表组中，
-     原厂 101 项 TTL 表（`0x08014048` / `0x08014464` / `0x08014880`）与 TTL-HSS 表
-     （`0x080141B4` / `0x080145D0` / `0x080149EC`）在 `[20..100]` 与原厂 M / M-HSS 表
-     **81/81 逐字节完全一致**，且 `TTL[10]` 存有原厂标定 `1/512` 脉宽：
+     原版 101 项 TTL 表（`0x08014048` / `0x08014464` / `0x08014880`）与 TTL-HSS 表
+     （`0x080141B4` / `0x080145D0` / `0x080149EC`）在 `[20..100]` 与原版 M / M-HSS 表
+     **81/81 逐字节完全一致**，且 `TTL[10]` 存有原版标定 `1/512` 脉宽：
      - Set 0：`75 µs`（1/256 为 `91 µs`，1/1 为 `4700 µs`）
      - Set 1：`71 µs`（1/256 为 `86 µs`，1/1 为 `5400 µs`）
      - Set 2：`70 µs`（1/256 为 `86 µs`，1/1 为 `5400 µs`）
@@ -31,7 +31,7 @@
      - 比例造型灯查表 `0x0800AC1A` 钳位 `power <= 0x50`（防越界读 `byte 82 = 6` 导致 1/512 反升至 28%）。
    * 扩展主屏显示 `0x08006614` 支持 `1/512` 及 `+0.1..+0.9`，放开 `-` 键、Flash 载入与
      RF `0xBC` M 功率上限至 `0x5A`（RF Multi 仍钳位 `0x50`）。
-   * 代码洞位于重定向后永久失活的 2 张原厂 M-HSS 表（`0x08014114` 160 B + `0x08014530` 160 B，零文件增容）。
+   * 代码洞位于重定向后永久失活的 2 张原版 M-HSS 表（`0x08014114` 160 B + `0x08014530` 160 B，零文件增容）。
 """
 from __future__ import annotations
 
@@ -46,6 +46,7 @@ if _KEYPATCH_DIR not in sys.path:
 
 import antireplay  # noqa: E402
 import native_ttl_rx  # noqa: E402
+from families import hss_cm0  # noqa: E402
 from families import cm0_flash  # noqa: E402
 
 DEVICE = {
@@ -60,16 +61,16 @@ DEVICE = {
     "out_name": "AD400pro_V1.50_key{key:04X}.bin",
     "container_name": "AD400Pro_V1.50_key{key:04X}_container.bin",
     "notes": "版本显示 Ver9.1.2；C.Fn 菜单扩容 13->14 新增独立 KEY 3 态开关（RAM 0x200013F5，Flash 字 0xBC 掉电保存：OFF / ON / AR 抗重放），"
-             "原厂 LIGHT（背光，项 4）100% 完整还原；SLAVE 改标为 RX；全 16 组 (A..F, 0..9, ALL=0x50) 无条件解锁；"
+             "原版 LIGHT（背光，项 4）100% 完整还原；SLAVE 改标为 RX；全 16 组 (A..F, 0..9, ALL=0x50) 无条件解锁；"
              "默认开启抗重放（12B SPECK-64/128 滚动码+白化+频偏+封堵盲闪）、M 模式（含正常/光引闪/无线 RX）1/1024 与途径 A 1.1/1（含 RF 0xFE）及主屏 [KEY] 锁标",
     "usage": {
         "on": "C.Fn 菜单第 14 项 KEY 设为 ON（普通私有 KEY）或 AR（抗重放模式）",
-        "tip": "独立 KEY 菜单项位于 C.Fn 第 4 页 RESET 下方，原厂 LIGHT 背光与无线 ID (01..99) 100% 完好；支持全 16 组与 1/1024..1/1..1.1/1（含 RF 0xFE）",
+        "tip": "独立 KEY 菜单项位于 C.Fn 第 4 页 RESET 下方，原版 LIGHT 背光与无线 ID (01..99) 100% 完好；支持全 16 组与 1/1024..1/1..1.1/1（含 RF 0xFE）",
         "toggle": "按 MENU 进入 C.Fn 翻至第 4 页 KEY，旋钮切换 OFF / ON / AR（抗重放）（即时生效）",
         "on_state": "ON 态：CC2500 同步字切换为私有 KEY^ID 并点亮主屏 [KEY] 徽章；AR 态（抗重放）：同步启用 12B SPECK-64/128 滚动码+32 位 MAC+硬件白化+密钥频偏并拦截盲闪",
-        "off_state": "CC2500 同步字与物理层回到原厂 50024/(ID+1) 4B 模式，主屏 [KEY] 徽章熄灭，完全兼容原厂引闪器",
+        "off_state": "CC2500 同步字与物理层回到原版 50024/(ID+1) 4B 模式，主屏 [KEY] 徽章熄灭，完全兼容原版引闪器",
         "indicator": "主屏右上角 [KEY] 徽章实时指示 + C.Fn 第 4 页独立 KEY 显示 OFF / ON / AR + 版本号 Ver9.1.2",
-        "side_effect": "无（原厂 LIGHT 背光、稳定色温、无线 ID 均 100% 保留原厂行为）",
+        "side_effect": "无（原版 LIGHT 背光、稳定色温、无线 ID 均 100% 保留原版行为）",
         "persistence": "是（独立 KEY/抗重放状态随 Flash 参数记录字 0xBC 掉电自动保存）",
     },
     "options": [
@@ -77,7 +78,7 @@ DEVICE = {
         {
             "id": "unlock_1024",
             "label": "解锁 1/1024 超低功率档位",
-            "description": "M 模式由 1/256 一路下探至 1/1024（0.1 EV 步进，复用 3 表组原厂 TTL 标定 61/59/57µs，主屏完整显示 1/1024，含全部 7 品牌/HSS 与电压/色温/热累计/比例造型灯越界防护）",
+            "description": "M 模式由 1/256 一路下探至 1/1024（0.1 EV 步进，复用 3 表组原版 TTL 标定 61/59/57µs，主屏完整显示 1/1024，含全部 7 品牌/HSS 与电压/色温/热累计/比例造型灯越界防护）",
             "type": "bool",
             "default": True,
             "filename_tag": {True: "1024", False: "no1024"},
@@ -93,7 +94,7 @@ DEVICE = {
         {
             "id": "overdrive_11",
             "label": "1.1/1 满放压榨档（途径 A，不改高压充电电压）",
-            "description": "在标准 1/1 之上新增独立 1.1/1 档位（拨轮 1/2+0.9 <-> 1/1 <-> 1.1/1）：保持原厂高压电容充电目标电压不变，安全延长全部 7 品牌/3 表组 1/1 脉宽 1.625×（4700/5400µs -> 7637/8775µs）并仅在该档放行补偿末级钳位至 9500µs，点阵主屏独立显示 1.1/1（关则彻底还原原厂 1/1）",
+            "description": "在标准 1/1 之上新增独立 1.1/1 档位（拨轮 1/2+0.9 <-> 1/1 <-> 1.1/1）：保持原版高压电容充电目标电压不变，安全延长全部 7 品牌/3 表组 1/1 脉宽 1.625×（4700/5400µs -> 7637/8775µs）并仅在该档放行补偿末级钳位至 9500µs，点阵主屏独立显示 1.1/1（关则彻底还原原版 1/1）",
             "type": "bool",
             "default": True,
             "filename_tag": {True: "", False: "no11"},
@@ -115,7 +116,7 @@ _ORIG_SYNC_FN = bytes.fromhex(
 )
 assert len(_ORIG_SYNC_FN) == 56
 
-# 1/512 代码洞（4 字节对齐，位于重定向后零引用的原厂 M_HSS0 / M_HSS1 表内）
+# 1/512 代码洞（4 字节对齐，位于重定向后零引用的原版 M_HSS0 / M_HSS1 表内）
 _CAVE1_BASE = 0x08014114   # 0x08014112 + 2 (160 B available)
 _CAVE1_ORIG = bytes.fromhex(
     "1332143214321432143215321532153216321632173217321731173118311831"
@@ -152,7 +153,7 @@ _UI_CAVE_ORIG = bytes.fromhex(
 )
 assert len(_UI_CAVE_ORIG) == 160
 
-# 3 套表组的原厂 TTL[0/10/20] / TTL_HSS[0/10/20] 基址
+# 3 套表组的原版 TTL[0/10/20] / TTL_HSS[0/10/20] 基址
 _TTL0_1024     = 0x08014048  # TTL0[0]  (61 µs)
 _TTL_HSS0_1024 = 0x080141B4  # TTL_HSS0[0] ((18, 50))
 _TTL1_1024     = 0x08014464  # TTL1[0]  (59 µs)
@@ -172,7 +173,7 @@ _TTL2_256      = 0x080148A8  # TTL2[20] (与 M_TBL2 81 项逐字节相同)
 _TTL_HSS2_256  = 0x08014A14  # TTL_HSS2[20] (与 M_HSS2 81 项逐字节相同)
 
 # 1.1/1 安全满放独立状态槽（零初始化 .bss 0x2000023C..0x20001837 内零引用字节）与独立代码洞
-# 位于重定向至 TTL0[20]/TTL1[20] 后零引用的原厂 Set0/Set1 M 表内，与 1/1024 及 UI 洞完全分离
+# 位于重定向至 TTL0[20]/TTL1[20] 后零引用的原版 Set0/Set1 M 表内，与 1/1024 及 UI 洞完全分离
 _OD11_FLAG = 0x20001400
 _NTTL_STATE_RAM = 0x20001404  # 4B 多品牌 Native TTL 状态块 (+0=HDR,+1=WIRE,+2=MASK,+3=EFF，零初始化 .bss)
 _NTTL_C1_VA = 0x0800DF2E      # 48B delay_us 副本洞 #1 (65 callers -> 0x0800DF88)
@@ -890,6 +891,8 @@ def _build_options(data: bytes, opts: dict) -> list[tuple[int, bytes, bytes, str
     is_512 = (not is_1024) and bool(opts.get("unlock_512"))
     is_od11 = bool(opts.get("overdrive_11"))
     power_active = is_1024 or is_512
+    if power_active:
+        patches.extend(hss_cm0.studio_banks(DEVICE["id"]))
     if is_1024:
         patches.extend(_build_power_patches(data, is_1024=True, is_od11=is_od11))
     elif is_512:
@@ -1160,7 +1163,7 @@ def _build_core_cfn_ver_grp16_patches(*, anti_replay: bool = True) -> tuple[tupl
     rf_nttl_hook = native_ttl_rx.build_cm0_rx_hook10(0x0800C136, _NTTL_C1_VA)
 
     return (
-        (0x08003010, b"\x00" * len(v4_blob), v4_blob, "独立 KEY C.Fn 分发洞 vec[4..10]（ID/KEY 刷新 SYNC，LCD 保留原厂刷新）"),
+        (0x08003010, b"\x00" * len(v4_blob), v4_blob, "独立 KEY C.Fn 分发洞 vec[4..10]（ID/KEY 刷新 SYNC，LCD 保留原版刷新）"),
         (0x08003040, (b"\xe7\x30\x00\x08" * 6)[: len(v16_blob)], v16_blob, "C.Fn INC 分发 + Flash 字 0xBC 保存 KEY 洞 vec[16..21]"),
         (0x08003068, (b"\xe7\x30\x00\x08" * 5)[: len(v26_blob)], v26_blob, "Flash 字 0xBC 载入 KEY 洞 vec[26..30]"),
         (0x08003080, b"\xe7\x30\x00\x08" * 3, v32_blob, "C.Fn INC 项 13 上限=1 洞 vec[32..34]"),
@@ -1175,11 +1178,11 @@ def _build_core_cfn_ver_grp16_patches(*, anti_replay: bool = True) -> tuple[tupl
         (0x08004CBC, bytes.fromhex("12780d26"), cm0_flash.t_bl(0x08004CBC, a_p3.labels["cfn_scroll_clamp"]), "C.Fn 滚动条索引钳位 <=12（修复项 13 越界读 0x08013C4C）"),
         (0x0800505E, bytes.fromhex("0c20"), bytes.fromhex("0d20"), "C.Fn DEC 项数扩容 13 -> 14（0..13）"),
         (0x08005078, bytes.fromhex("844b5b5c"), cm0_flash.t_bl(0x08005078, a_v42.labels["cfn_max_dec"]), "C.Fn DEC 项 13 最大值=1（不改 ROM 表）"),
-        (0x08005082, bytes.fromhex("09290dd00829f0d1"), a_dec_d.finish(), "C.Fn DEC 即时生效：ID(9)/KEY(13) 刷新 SYNC，LCD(8) 原厂生效，LIGHT(4) 完全还原"),
+        (0x08005082, bytes.fromhex("09290dd00829f0d1"), a_dec_d.finish(), "C.Fn DEC 即时生效：ID(9)/KEY(13) 刷新 SYNC，LCD(8) 原版生效，LIGHT(4) 完全还原"),
         (0x08005384, _RST_ORIG_28, rst_blob, "恢复出厂叶函数原位无 BL 压缩 (0x08005384, 28B)：默认 16 组 + 清零 RESET/KEY/OD11，完整保留 LR 供 bx lr 返回"),
         (0x08007ECC, bytes.fromhex("02d0"), bytes.fromhex("00bf"), "16 组解锁：GR 按键无条件循环全部 16 组 (A..F, 0..9)"),
         (0x08009C72, bytes.fromhex("964c245c"), cm0_flash.t_bl(0x08009C72, a_v32.labels["cfn_max_inc"]), "C.Fn INC 项 13 最大值=1（不改 ROM 表）"),
-        (0x08009C84, bytes.fromhex("092816d00828d0d1"), a_inc_d.finish(), "C.Fn INC 即时生效：ID(9)/KEY(13) 刷新 SYNC，LCD(8) 原厂生效，LIGHT(4) 完全还原"),
+        (0x08009C84, bytes.fromhex("092816d00828d0d1"), a_inc_d.finish(), "C.Fn INC 即时生效：ID(9)/KEY(13) 刷新 SYNC，LCD(8) 原版生效，LIGHT(4) 完全还原"),
         (0x08009C9A, bytes.fromhex("0c28"), bytes.fromhex("0d28"), "C.Fn INC 项数扩容 13 -> 14（0..13）"),
         (0x0800C03C, bytes.fromhex("21488030"), cm0_flash.t_bl(0x0800C03C, a_v26.labels["flash_load_key"]), "Flash 载入：从字 0xBC 恢复独立 KEY 开关并钳位 <=1"),
         (0x0800C06A, bytes.fromhex("26d0"), bytes.fromhex("00bf"), "16 组解锁：Flash 载入无条件保留全部 16 组 (0x00..0x0F)"),
@@ -1191,23 +1194,23 @@ def _build_core_cfn_ver_grp16_patches(*, anti_replay: bool = True) -> tuple[tupl
 
 
 def _verify_reader_mask(patched: bytes, orig_data: bytes | None) -> list[tuple[bool, str]]:
-    """Unicorn 实测：原厂 LIGHT 还原 + 独立 C.Fn 项 13 KEY 真实 240x128 FB 渲染 + Ver9.1.2 + SLAVE->RX + 16 组 + Flash 持久化。"""
+    """Unicorn 实测：原版 LIGHT 还原 + 独立 C.Fn 项 13 KEY 真实 240x128 FB 渲染 + Ver9.1.2 + SLAVE->RX + 16 组 + Flash 持久化。"""
     from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3  # type: ignore
 
     results: list[tuple[bool, str]] = []
     fb_addr = 0x200004E8
 
-    # 1. 原厂 LIGHT (item 4) 100% 还原验证：0x08003934 真实读取 settings[4] == 2（不再被屏蔽为 0）
+    # 1. 原版 LIGHT (item 4) 100% 还原验证：0x08003934 真实读取 settings[4] == 2（不再被屏蔽为 0）
     mu_lt = cm0_flash.run_uc_call(
         patched, 0x08003934, ram_init={0x200013EC: b"\x02"}, stop_addr=0x0800393A
     )
     r2_lt = mu_lt.reg_read(UC_ARM_REG_R2)
     results.append((
         r2_lt == 2,
-        f"Unicorn 原厂 LIGHT(项 4) 100% 还原 0x08003938：settings[4]=2 真实读得 r2={r2_lt}",
+        f"Unicorn 原版 LIGHT(项 4) 100% 还原 0x08003938：settings[4]=2 真实读得 r2={r2_lt}",
     ))
 
-    # 2. C.Fn 项数滚动 0..13 循环 + LCD(8) 原厂回调验证
+    # 2. C.Fn 项数滚动 0..13 循环 + LCD(8) 原版回调验证
     mu_w1 = cm0_flash.run_uc_call(
         patched, 0x08009BF4,
         ram_init={0x20000120 + 0x18: b"\x01", 0x20000120 + 0x19: b"\x00", 0x20000120 + 0x1A: b"\x0c"},
@@ -1237,7 +1240,7 @@ def _verify_reader_mask(patched: bytes, orig_data: bytes | None) -> list[tuple[b
     )
     results.append((
         ok_nav,
-        f"Unicorn C.Fn 14 项导航与 LCD 原厂回调：12->13->{mu_w2.mem_read(0x2000013A,1)[0]}, 0->13, LCD_cb={lcd_called[0]}",
+        f"Unicorn C.Fn 14 项导航与 LCD 原版回调：12->13->{mu_w2.mem_read(0x2000013A,1)[0]}, 0->13, LCD_cb={lcd_called[0]}",
     ))
 
     # 3. 真实 240x128 FB 执行 C.Fn 绘制 0x080041B0（不打桩字体函数！）验证 Ver9.1.2、SLAVE->RX、LIGHT 还原与独立项 13 KEY
@@ -1261,7 +1264,7 @@ def _verify_reader_mask(patched: bytes, orig_data: bytes | None) -> list[tuple[b
     fb_p0_item0 = _render_cfn(item=0)    # Row 1 不反白 -> 干净检查 RX 像素与 AVE 区域全零
     rx_px = sum(b != 0 for p in (6, 7) for b in fb_p0_item0[p * 240 + 0x1E : p * 240 + 0x34])
     ave_ghost = sum(b != 0 for p in (6, 7) for b in fb_p0_item0[p * 240 + 0x36 : p * 240 + 0x52])
-    # Page 1 Row 0 (y=3..4): 原厂 LIGHT 完整存在（x=0x44..0x54 有原 T 字母像素）
+    # Page 1 Row 0 (y=3..4): 原版 LIGHT 完整存在（x=0x44..0x54 有原 T 字母像素）
     fb_p1_item5 = _render_cfn(item=5)    # Row 0 不反白 -> 干净检查 LIGHT 5 字母全部存在
     light_tail_px = sum(b != 0 for p in (3, 4) for b in fb_p1_item5[p * 240 + 0x42 : p * 240 + 0x52])
     # Page 3: item=12 时 Row 1 (y=6..7) 不反白，x=0x1E..0x42 存在清晰 "KEY" 像素；item=13 时右侧 OFF/ON 与箭头/反白随 key_val 变化
@@ -1383,6 +1386,7 @@ def _verify_power_tier(patched: bytes, orig_data: bytes | None, is_1024: bool) -
     )
 
     results: list[tuple[bool, str]] = []
+    results.append(hss_cm0.verify_studio(DEVICE["id"], patched, cm0_flash.BASE))
     max_pwr = 0x64 if is_1024 else 0x5A
     tag = "1/1024" if is_1024 else "1/512"
     want_t0 = _TTL0_1024 if is_1024 else _TTL0_512
@@ -1469,7 +1473,7 @@ def _verify_power_tier(patched: bytes, orig_data: bytes | None, is_1024: bool) -
     )
     h1_a = struct.unpack("<H", mu_h1.mem_read(0x20003004, 2))[0]
     h1_b = struct.unpack("<H", mu_h1.mem_read(0x20003000, 2))[0]
-    ok_hss = (h1_a, h1_b) == (18, 50)
+    ok_hss = (h1_a, h1_b) == (12 if is_1024 else 16, 50)
     results.append((
         ok_hss,
         f"Unicorn {tag} HSS 查表 0x08004050：power=0x{max_pwr:02X} 输出={(h1_a, h1_b)}",
@@ -1509,7 +1513,7 @@ def _verify_power_tier(patched: bytes, orig_data: bytes | None, is_1024: bool) -
         )
         th_o = mu_tho.reg_read(UC_ARM_REG_R0) & 0xFF
         ok_th = ok_th and (th_o != 0)
-        results.append((ok_th, f"Unicorn {tag} 热累计防越界：power=0x{max_pwr:02X} 查得={th_p}（原厂越界={th_o}）"))
+        results.append((ok_th, f"Unicorn {tag} 热累计防越界：power=0x{max_pwr:02X} 查得={th_p}（原版越界={th_o}）"))
     else:
         results.append((ok_th, f"Unicorn {tag} 热累计防越界：power=0x{max_pwr:02X} 查得={th_p}"))
 
@@ -1533,7 +1537,7 @@ def _verify_power_tier(patched: bytes, orig_data: bytes | None, is_1024: bool) -
         )
         md_o = mu_mdo.mem_read(0x20003003, 1)[0]
         ok_md = ok_md and (md_o != 10)
-        results.append((ok_md, f"Unicorn {tag} 比例造型灯防越界：power=0x{max_pwr:02X} 亮度={md_p}%（原厂越界={md_o}%）"))
+        results.append((ok_md, f"Unicorn {tag} 比例造型灯防越界：power=0x{max_pwr:02X} 亮度={md_p}%（原版越界={md_o}%）"))
     else:
         results.append((ok_md, f"Unicorn {tag} 比例造型灯防越界：power=0x{max_pwr:02X} 亮度={md_p}%"))
 
@@ -1787,7 +1791,7 @@ def _verify_od11(patched: bytes, max_pwr: int, want_t0: int) -> list[tuple[bool,
 
 def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list[tuple[bool, str]]:
     results: list[tuple[bool, str]] = []
-    # 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) + 原厂 0xB9 回归 Unicorn 实证（常驻必测）
+    # 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) + 原版 0xB9 回归 Unicorn 实证（常驻必测）
     from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2  # type: ignore
 
     def _rx_nttl(wire: int, key_b: int, val_b: int, *,

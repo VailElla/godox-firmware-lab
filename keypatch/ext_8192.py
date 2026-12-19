@@ -24,15 +24,15 @@ X3_MIN_POWER_STOPS: dict[str, tuple[int, int, int]] = {
     # key -> (n_stops, max_pwr_code, boot_clamp_cmp_imm)
     # boot_clamp_fn: sub.w r0, r3, #0x3D; cmp r0, #imm; blo ok; movs r3, #0x50
     #
-    # 原厂档位事实（X3-S V1.25 与 X3-C V1.38 原厂镜像实测一致）：
+    # 原版档位事实（X3-S V1.25 与 X3-C V1.38 原版镜像实测一致）：
     #   滚轮字符串表仅 "1/128\n1/256\n1/512" 三档，1/1024 及以下不存在；
-    #   原厂 boot_clamp 立即数为 0x3B（0x080262EE: a3 f1 3d 00 | 3b 28），
+    #   原版 boot_clamp 立即数为 0x3B（0x080262EE: a3 f1 3d 00 | 3b 28），
     #   即 sub.w r0,r3,#0x3D 后 cmp r0,#0x3B，对应 n_stops=4（=1/1024）。
     #
-    # 故「原厂」真实下限为 1/512（3 档），此前把 n_stops=2（只有 1/128~1/256）
-    # 标注为「原厂」是错误的：它比原厂砍掉 1/128 一档，属削减而非原厂还原。
-    # 现以 "stock" 表示原厂：3 档滚轮 + 原厂 clamp 立即数 0x3B（_patch_boot_clamp_minpwr
-    # 在 bc_imm == 0x3B 时直接跳过，boot clamp 保持原厂字节不变）。
+    # 故「原版」真实下限为 1/512（3 档），此前把 n_stops=2（只有 1/128~1/256）
+    # 标注为「原版」是错误的：它比原版砍掉 1/128 一档，属削减而非原版还原。
+    # 现以 "stock" 表示原版：3 档滚轮 + 原版 clamp 立即数 0x3B（_patch_boot_clamp_minpwr
+    # 在 bc_imm == 0x3B 时直接跳过，boot clamp 保持原版字节不变）。
     "stock": (3, 0x5A, 0x3B),
     "512": (3, 0x5A, 0x1E),
     "1024": (4, 0x64, 0x3B),
@@ -54,17 +54,17 @@ MINPWR_ROLLER_OPTS_8192 = x3_minpwr_roller_opts(7)
 
 X3_MIN_POWER_OPTION = {
     "id": "min_power",
-    "label": "最低功率下限（1/512 原厂 ~ 1/8192 实验）",
+    "label": "最低功率下限（1/512 原版 ~ 1/8192 实验）",
     "description": (
         "自定义机内 Min.Power 滚轮与功率调节可下探的最低档位："
-        "【1/512】为原厂范围（原厂滚轮仅 1/128、1/256、1/512 三档）；"
+        "【1/512】为原版范围（原版滚轮仅 1/128、1/256、1/512 三档）；"
         "【1/1024】适配多数增强灯固件（默认）；"
         "【1/2048 / 1/4096 / 1/8192】为高风险实验性超低功率档位（小数 -1.0~-3.0），需搭配支持对应档位的闪光灯固件；"
         "灯端试刷如遇黑屏不开机或芯片位置发热，请立即拔电池断电并回刷稳定版。"
     ),
     "type": "enum",
     "choices": [
-        {"value": "stock", "label": "1/512（原厂）"},
+        {"value": "stock", "label": "1/512（原版）"},
         {"value": "1024", "label": "1/1024（默认）"},
         {"value": "2048", "label": "1/2048（实验·高风险）"},
         {"value": "4096", "label": "1/4096（实验·高风险）"},
@@ -87,7 +87,7 @@ UNLOCK_8192_OPTION = {
         "高风险实验功能：在 1/1024 基础上进一步下探至 1/2048 (0x6E) / 1/4096 (0x78) / 1/8192 (0x82)，"
         "AD100 Pro OLED 清晰显示 4 位数（最低 14us），AD200 / AD200 Pro / VerA 段码屏显示 1/048、1/096、1/192（最低 22~75us）。"
         "【特殊安全提醒】极短微脉宽逼近硬件与灯管极限；若刷入后出现黑屏不开机、仅响一声无显示、按键无响应或屏幕背面芯片位置异常发热，"
-        "请立即拔出电池彻底断电（切勿持续通电以防损坏主板），随后改刷关闭 1/8192 的稳定固件或原厂固件，一切风险自担。"
+        "请立即拔出电池彻底断电（切勿持续通电以防损坏主板），随后改刷关闭 1/8192 的稳定固件或原版固件，一切风险自担。"
     ),
     "type": "bool",
     "default": False,
@@ -97,17 +97,17 @@ UNLOCK_8192_OPTION = {
 
 OVERDRIVE_LEVEL_OPTION = {
     "id": "overdrive_level",
-    "label": "最高功率上限（1/1 原厂 / 1.1/1 / 1.3/1）",
+    "label": "最高功率上限（1/1 原版 / 1.1/1 / 1.3/1）",
     "description": (
         "自由设定最高输出功率上限："
-        "【1/1 原厂】彻底关闭超频，最高档止步原厂 1/1；"
+        "【1/1 原版】彻底关闭超频，最高档止步原版 1/1；"
         "【1.1/1】默认稳妥满放档；"
         "【1.3/1】仅作娱乐测试，大幅拉长 IGBT 导通脉宽压榨余电（不升压但 IGBT/灯管发热陡增），"
         "严禁高频连闪，一切硬件损坏风险完全自担。"
     ),
     "type": "enum",
     "choices": [
-        {"value": "off", "label": "1/1（原厂 · 关闭超频）"},
+        {"value": "off", "label": "1/1（原版 · 关闭超频）"},
         {"value": "1.1", "label": "1.1/1（默认）"},
         {"value": "1.3", "label": "1.3/1（高风险 · 娱乐烧机自负）"},
     ],
@@ -1102,7 +1102,8 @@ def verify_ad100_8192(patched: bytes) -> list[tuple[bool, str]]:
     def call_pulse(pwr: int, od11: int = 0) -> int:
         uc.mem_write(0x2000017D, b"\x00"); uc.mem_write(0x2000019C, bytes([pwr])); uc.mem_write(0x20000480 + 11, bytes([od11]))
         uc.reg_write(UC_ARM_REG_SP, 0x20001800); uc.reg_write(UC_ARM_REG_LR, SENT | 1)
-        uc.emu_start(0x08006760 | 1, SENT, count=5000)
+        # The M lookup starts after the HSS literal pool.
+        uc.emu_start(0x08006770 | 1, SENT, count=5000)
         return uc.reg_read(UC_ARM_REG_R0) & 0xFFFF
 
     res = []
@@ -1118,7 +1119,8 @@ def verify_ad100_8192(patched: bytes) -> list[tuple[bool, str]]:
     uc.mem_write(0x2000017D, b"\x00"); uc.mem_write(0x2000019C, bytes([0x82]))
     uc.reg_write(UC_ARM_REG_SP, 0x20001800); uc.reg_write(UC_ARM_REG_LR, SENT | 1)
     uc.emu_start(0x08006730 | 1, SENT, count=5000)
-    res.append((uc.mem_read(0x200001AA, 1)[0] == 10, "Unicorn 1/8192 HSS 防越界钳位至 1/128"))
+    res.append((uc.mem_read(0x200001AA, 1)[0] == 0 and uc.mem_read(0x200001D8, 2) == b"\x0f\x00",
+                "Unicorn 1/8192 HSS 使用独立低功率输出"))
 
     ok_d = True
     for pwr, od, want_bg in [(0x82, 0, [8, 1, 9, 2]), (0x78, 0, [4, 0, 9, 6]), (0x6E, 0, [2, 0, 4, 8]), (0x64, 0, [1, 0, 2, 4]), (0x00, 1, [1])]:
@@ -1436,7 +1438,7 @@ def verify_ad200a_8192(
         od_tag = "1.3/1" if is_od13 else "1.1/1"
         static_res.append((pw_od == want_od, f"Unicorn 1/8192 {od_tag} 满放脉宽 H0={pw_od}us"))
     else:
-        static_res.append((pw_od == 5300, f"Unicorn 1/8192 关闭超频(1/1 原厂) H0={pw_od}us (期望 5300us)"))
+        static_res.append((pw_od == 5300, f"Unicorn 1/8192 关闭超频(1/1 原版) H0={pw_od}us (期望 5300us)"))
     return static_res
 
 
@@ -1482,7 +1484,7 @@ def _build_ad200v1_disp_8192(ad200_v1, fam) -> bytes:
     c += fam.t_subs_imm8(0, 1)                    # idx = 0..17
     adr_tbl = len(c); c += b"\x00\x00"
     c += fam.t_ldrb_reg(4, 1, 0)                  # r4 = bcd (bit7=1 -> 负号 '-')
-    # 3) 绘制: 若 bit7==1 则点亮原厂负号 _SEG_SET(r0=2, r1=0x0F)
+    # 3) 绘制: 若 bit7==1 则点亮原版负号 _SEG_SET(r0=2, r1=0x0F)
     draw_va = a + len(c)
     c += fam.t_cmp_imm(4, 0x80)
     blo_pos = len(c); c += b"\x00\x00"
@@ -1504,7 +1506,7 @@ def _build_ad200v1_disp_8192(ad200_v1, fam) -> bytes:
     c += fam.t_bl(a + len(c), ad200_v1._DIGIT_DRAW)
     c += fam.t_movs_imm(0, 1)
     c += fam.t_pop(1 << 4, pc=True)
-    # 4) 回退原厂分数显示 (1/1..1/128)
+    # 4) 回退原版分数显示 (1/1..1/128)
     oem_va = a + len(c)
     c += fam.t_movs_imm(1, 0x16)
     c += fam.t_movs_imm(0, 0)
@@ -1646,7 +1648,7 @@ def apply_ad200_v1_8192(base_dfu: bytes) -> tuple[bytes, list[dict]]:
             n_rf += 1
     assert n_rf == 2, n_rf
 
-    # 2) M_disp 渲染引擎扩展 (-0.3 .. -3.0 点亮原厂负号)
+    # 2) M_disp 渲染引擎扩展 (-0.3 .. -3.0 点亮原版负号)
     disp_blob = _build_ad200v1_disp_8192(ad200_v1, fam)
     disp_pad = disp_blob + fam.t_nop() * ((0x0800A7FA - ad200_v1._CAVE_DISP_VA - len(disp_blob)) // 2)
     _put(ad200_v1._CAVE_DISP_VA, disp_pad)

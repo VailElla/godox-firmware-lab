@@ -1,21 +1,21 @@
 # -*- coding: utf-8 -*-
-"""Godox AD600Pro V1.9 —— 独立 C.Fn「KEY」菜单项 + 1/1024 原厂标定解锁 + 独立 1.1/1 满放压榨 + V9.1.2/RX 标识 + 16 组。
+"""Godox AD600Pro V1.9 —— 独立 C.Fn「KEY」菜单项 + 1/1024 原版标定解锁 + 独立 1.1/1 满放压榨 + V9.1.2/RX 标识 + 16 组。
 
 固件格式
 --------
-* 原厂文件：``devices/ad600pro/firmware/AD600pro_V1.90.dfu``（68,409 B，ST DfuSe v1.1a 容器，
+* 原版文件：``devices/ad600pro/firmware/AD600pro_V1.90.dfu``（68,409 B，ST DfuSe v1.1a 容器，
   裸 Cortex-M0 payload 68,100 B，加载基址 ``0x08003000``）。
 * 输出保持标准 ST DfuSe v1.1a 格式并重算 USB DFU CRC32，可直接用官方 Godox G2 刷入。
 
-独立 C.Fn 菜单第 13 项 KEY（不劫持 LIGHT，原厂背光 100% 保留）
+独立 C.Fn 菜单第 13 项 KEY（不劫持 LIGHT，原版背光 100% 保留）
 -------------------------------------------------------------
-* 原厂 12 项 C.Fn（0..11）扩展为 13 项（0..12），第 4 项 **LIGHT**（背光 12sec/OFF/ON）
-  100% 原厂功能保留；
+* 原版 12 项 C.Fn（0..11）扩展为 13 项（0..12），第 4 项 **LIGHT**（背光 12sec/OFF/ON）
+  100% 原版功能保留；
 * 新增第 13 项（Page 3 Row 0）独立菜单 **KEY**（``OFF(0) / ON(1)``），运行态存于独立空闲 SRAM
   ``0x20001835``（紧邻 ``OD11_FLAG=0x20001834``，绝不触碰 ``0x200012A0`` ``hadc``），
   持久化存于 Flash 参数缓冲区未用字偏移 ``0x2000133C + 0x9C``；
 * ``KEY = ON`` (1) -> CC2500 同步字 = ``KEY ^ (ID & 0x7F)``（ID=0 时等于 KEY，支持 CH + ID 01..99 双隔离）；
-* ``KEY = OFF`` (0) -> 原厂公式 ``50024 // (ID + 1)``；
+* ``KEY = OFF`` (0) -> 原版公式 ``50024 // (ID + 1)``；
 * 改动 ``KEY`` 或 ``ID`` 均立即刷新 CC2500 SYNC1/SYNC0，恢复出厂设置时自动清零 ``KEY=OFF``
   并默认启用 16 组（``0..9 = 0x00..0x09, A..F = 0x0A..0x0F, ALL = 0x50``）。
 
@@ -27,7 +27,7 @@
 
 功率解锁与独立 1.1/1（不升压、不跳过 1/1、支持 RF 0xFE）
 --------------------------------------------------------
-* 全部 6 张原厂旧表指针始终重定向至原厂标定 101 档 ``t3/t5`` 表（Rev0/Rev1/Rev2 全覆盖）；
+* 全部 6 张原版旧表指针始终重定向至原版标定 101 档 ``t3/t5`` 表（Rev0/Rev1/Rev2 全覆盖）；
 * ``unlock_1024=True``（默认）：101 档 ``1/1024..1/1``（含全部 7 条引闪/HSS 路径、COLOR 电压保护、
   造型灯钳位、t.1 显示与 1/1024 点阵渲染）；
 * ``overdrive_11=True``（默认）：通过独立 ``OD11_FLAG (0x20001834)`` 实现严格
@@ -46,6 +46,7 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 import native_ttl_rx  # noqa: E402
+from families import hss_cm0  # noqa: E402
 from families import cm0_dfuse as fam  # noqa: E402
 
 DEVICE = {
@@ -60,19 +61,19 @@ DEVICE = {
     "out_name": "AD600pro_V9.1.2_key{key:04X}.dfu",
     "container_builtin": True,
     "dfuse_builtin": True,
-    "notes": "新增独立 C.Fn 第 13 项 KEY（OFF/ON/AR 三态：OFF=原厂 / ON=KEY^ID / AR=12B SPECK-64/128 抗重放，Flash 0x9C 独立持久化），100% 保留原厂 LIGHT 背光；"
+    "notes": "新增独立 C.Fn 第 13 项 KEY（OFF/ON/AR 三态：OFF=原版 / ON=KEY^ID / AR=12B SPECK-64/128 抗重放，Flash 0x9C 独立持久化），100% 保留原版 LIGHT 背光；"
              "KEY=ON/AR 时 CC2500 同步字=KEY^(ID&0x7F)（支持 Wireless ID OFF/01..99 双隔离），AR 模式额外启用 12B SPECK-64/128 滚动码 + 32-bit MAC + 硬件白化 + 8B 前导 + 密钥频偏 + 0x1A 盲闪封堵。"
              "机内版本显示 Ver 9.1.2，C.Fn 菜单 SLAVE 改为 RX，默认 16 组（0..9=0x00..0x09, A..F=0x0A..0x0F, ALL=0x50）；"
-             "默认解锁原厂 101 档 1/1024 + 独立 1.1/1（含 RF 0xFE 接收与全部 7 条引闪路径）及点阵主屏 [KEY] 胶囊。"
+             "默认解锁原版 101 档 1/1024 + 独立 1.1/1（含 RF 0xFE 接收与全部 7 条引闪路径）及点阵主屏 [KEY] 胶囊。"
              "ST DfuSe .dfu 原位重封 + CRC32 重算，可直接用官方 G2 刷写。",
     "usage": {
         "on": "进入 C.Fn 菜单翻至最后一项（第 13 项 KEY）：ON(1) 开启私有密钥，AR(2) 开启 12B SPECK 抗重放，OFF(0) 关闭",
-        "tip": "改动 KEY 或 ID 立即生效（AR 模式同步刷新白化/8B前导/密钥频偏）；原厂 LIGHT 背光 100% 保留；默认 16 组、1/1024 与独立 1.1/1",
+        "tip": "改动 KEY 或 ID 立即生效（AR 模式同步刷新白化/8B前导/密钥频偏）；原版 LIGHT 背光 100% 保留；默认 16 组、1/1024 与独立 1.1/1",
         "toggle": "C.Fn 菜单新增独立项 KEY（OFF / ON / AR 三态循环，改值即时生效）",
         "on_state": "ON: SYNC = KEY ^ (ID & 0x7F)；AR: 额外启用 12B SPECK-64/128 滚动码 + 32-bit MAC + 白化 + 8B 前导 + 密钥频偏；主屏顶部点亮反白 [KEY] 徽章",
-        "off_state": "恢复原厂公式 50024/(ID+1) 及 4B 原厂空口帧；主屏顶部 [KEY] 徽章熄灭",
+        "off_state": "恢复原版公式 50024/(ID+1) 及 4B 原版空口帧；主屏顶部 [KEY] 徽章熄灭",
         "indicator": "C.Fn 第 13 项 KEY=ON/AR（开启 ui_redesign 时主屏同步显示 [KEY] 反白胶囊徽章）",
-        "side_effect": "无（原厂 LIGHT / BEEP / DELAY / GROUP 等全部 C.Fn 项 100% 保留）",
+        "side_effect": "无（原版 LIGHT / BEEP / DELAY / GROUP 等全部 C.Fn 项 100% 保留）",
         "persistence": "是（独立保存于 Flash 参数区未用槽位 0x9C，恢复出厂自动清零）",
     },
     "options": [
@@ -80,8 +81,8 @@ DEVICE = {
             "id": "unlock_1024",
             "type": "bool",
             "default": True,
-            "label": "解锁原厂标定 1/1024 超低功率档",
-            "description": "使用 ROM 内置 101 档原厂 TTL/HSS 标定表扩展手动功率下限 1/256 -> 1/1024（全 3 硬件版本，含 COLOR 电压保护、RF 远程接收与 1/1024 点阵渲染）",
+            "label": "解锁原版标定 1/1024 超低功率档",
+            "description": "使用 ROM 内置 101 档原版 TTL/HSS 标定表扩展手动功率下限 1/256 -> 1/1024（全 3 硬件版本，含 COLOR 电压保护、RF 远程接收与 1/1024 点阵渲染）",
             "filename_tag": "1024",
         },
         {
@@ -191,27 +192,7 @@ def _effective_power_mode(norm_opts: dict) -> str | None:
     return None
 
 
-_AD600_ORIG_PAY_CACHE: bytes | None = None
-
-
-def _ad600_orig_bytes(va: int, length: int, *, allow_missing: bool = False, orig_dfu: bytes | None = None) -> bytes:
-    global _AD600_ORIG_PAY_CACHE
-    import dfuse
-    if orig_dfu is not None:
-        _AD600_ORIG_PAY_CACHE = dfuse.unpack_dfu(orig_dfu)["targets"][0]["elements"][0]["data"]
-    if _AD600_ORIG_PAY_CACHE is not None:
-        off = va - fam.BASE
-        return _AD600_ORIG_PAY_CACHE[off:off + length]
-    root = os.environ.get("GODOX_DATA_DIR") or os.path.dirname(_KEYPATCH_DIR)
-    fw_path = os.path.join(root, DEVICE["image"])
-    if not os.path.isfile(fw_path):
-        if allow_missing:
-            return b""
-        raise FileNotFoundError(f"缺少 AD600Pro 原厂固件: {fw_path}")
-    with open(fw_path, "rb") as f:
-        _AD600_ORIG_PAY_CACHE = dfuse.unpack_dfu(f.read())["targets"][0]["elements"][0]["data"]
-    off = va - fam.BASE
-    return _AD600_ORIG_PAY_CACHE[off:off + length]
+_ad600_orig_bytes = fam.OriginalDfu(DEVICE)
 
 
 # ---------------------------------------------------------------------------
@@ -224,7 +205,7 @@ def _build_core1_cave(max_mp: int, od_on: bool, ar_on: bool = True) -> tuple[byt
     code = bytearray()
     syms: dict[str, int] = {}
 
-    # 1) rst_va: 清零 OD11_FLAG (0x20001834) 与 KEY_FLAG (0x20001835)，然后跳原厂 Reset 0x080030D5
+    # 1) rst_va: 清零 OD11_FLAG (0x20001834) 与 KEY_FLAG (0x20001835)，然后跳原版 Reset 0x080030D5
     syms["rst"] = a + len(code)
     ldr_rst_flags = len(code)
     code += b"\x00\x00"                                  # ldr r0, =_OD11_FLAG_ADDR (4B aligned)
@@ -617,7 +598,7 @@ def _build_lcd_cave_helpers() -> tuple[bytes, int, int]:
     code += fam.t_cmp_imm(1, 1)
     beq_go11_off = len(code)
     code += b"\x00\x00"
-    code += fam.t_bx_lr()                                # r0 保持原值(10/9/8) -> 原厂 "1/1"
+    code += fam.t_bx_lr()                                # r0 保持原值(10/9/8) -> 原版 "1/1"
     go11_va = a + len(code)
     code[beq_go11_off:beq_go11_off + 2] = fam.t_bcond(a + beq_go11_off, go11_va, 0x0)
     code += fam.t_push((1 << 4) | (1 << 5) | (1 << 6) | (1 << 7), lr=True)
@@ -1228,12 +1209,14 @@ def _ad600pro_extra_patches(spec: fam.ModelSpec, norm_opts: dict) -> list[tuple[
             "ar_cave: 压缩 Error_Disp (E1/E3/E9 100%% 像素一致)，腾出 0x080069EC..0x08006BB0 (452 B) 抗重放 Cave 2",
         ))
 
+    if mode in ("1024", "512"):
+        out.extend(hss_cm0.studio_banks(DEVICE["id"]))
     if mode == "1024":
         off_words, mode_tag, p_lo = 0, "101档 1/1024", "78/75/71"
     elif mode == "512":
         off_words, mode_tag, p_lo = 10, "91档 1/512", "94/92/87"
     else:
-        off_words, mode_tag, p_lo = 20, "81档原厂下限", "111/111/107"
+        off_words, mode_tag, p_lo = 20, "81档原版下限", "111/111/107"
 
     max_mp = 0x64 if mode == "1024" else (0x5A if mode == "512" else 0x50)
     color_cut = 20 if mode == "1024" else (10 if mode == "512" else 0)
@@ -1268,7 +1251,7 @@ def _ad600pro_extra_patches(spec: fam.ModelSpec, norm_opts: dict) -> list[tuple[
     # 2a) vec[1] Reset -> 清零 OD11_FLAG 与 KEY_FLAG
     out.append((
         0x08003004, struct.pack("<I", 0x080030D5), struct.pack("<I", s1["rst"] | 1),
-        "core: vec[1] Reset -> 清零 OD11_FLAG(0x20001834) 与 KEY_FLAG(0x20001835) 后跳原厂 0x080030D5",
+        "core: vec[1] Reset -> 清零 OD11_FLAG(0x20001834) 与 KEY_FLAG(0x20001835) 后跳原版 0x080030D5",
     ))
 
     # 2b) C.Fn 导航 12 -> 13 项 (0..12) + 独立 KEY(12) 增减与即时同步刷新
@@ -1356,7 +1339,7 @@ def _ad600pro_extra_patches(spec: fam.ModelSpec, norm_opts: dict) -> list[tuple[
         "brand: C.Fn 顶栏版本号 Ver 1.9 -> Ver 9.1.2 (原位 60 B 表驱动)",
     ))
 
-    # 2f) C.Fn 左栏 SLAVE -> RX (0x080042C8..0x08004303, 60 B，2 次原厂 591C 调用 + NOP，无残余像素)
+    # 2f) C.Fn 左栏 SLAVE -> RX (0x080042C8..0x08004303, 60 B，2 次原版 591C 调用 + NOP，无残余像素)
     slave_orig = _ad600_orig_bytes(0x080042C8, 60)
     rx_code = bytearray()
     for x_pos, ch_idx in ((0x1E, 0x1B), (0x29, 0x21)):   # 'R'(0x1B), 'X'(0x21)
@@ -1527,7 +1510,7 @@ def _ad600pro_extra_patches(spec: fam.ModelSpec, norm_opts: dict) -> list[tuple[
     if ui_on:
         out.extend(_build_ui_redesign_patches())
 
-    # 7) 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收引擎（常驻）
+    # 7) 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收引擎（常驻）
     nttl_c1, nttl_c2 = native_ttl_rx.build_cm0_nttl_grpram_split(
         _NTTL_C1_VA, _NTTL_C2_VA, 0x2000012F, _NTTL_STATE_RAM, 0x20000150
     )
@@ -1581,7 +1564,7 @@ def _ad600pro_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: by
     #    Ver 9.1.2 / SLAVE->RX / Page 3 KEY 与滚动条渲染 / 16 组 / RF 0xFE 远程功率
     # -----------------------------------------------------------------------
     light_orig = patched_pay[0x08003938 - fam.BASE:0x0800393A - fam.BASE] == bytes.fromhex("0a79")
-    results.append((light_orig, "原厂 LIGHT 背光读者 @0x08003938 保持原字节 0a 79（100%% 保留背光功能）"))
+    results.append((light_orig, "原版 LIGHT 背光读者 @0x08003938 保持原字节 0a 79（100%% 保留背光功能）"))
 
     # 0a) Reset 向量双清零 OD11_FLAG + KEY_FLAG
     rst_vec = struct.unpack_from("<I", patched_pay, 4)[0]
@@ -1699,7 +1682,7 @@ def _ad600pro_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: by
         if struct.unpack("<I", u.mem_read(0x2000133C + 0x9C, 4))[0] != kf_val:
             ee_ok = False
     if ar_on:
-        # 压缩 Error_Disp 与原厂逐调用比对 (E1/E3/E9/E0)
+        # 压缩 Error_Disp 与原版逐调用比对 (E1/E3/E9/E0)
         err_ok = True
         for ec in (0xE1, 0xE3, 0xE9, 0xE0):
             outs = []
@@ -1717,7 +1700,7 @@ def _ad600pro_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: by
                 outs.append(cs)
             if outs[0] != outs[1]:
                 err_ok = False
-        results.append((err_ok, "压缩 Error_Disp (E1/E3/E9/E0) 与原厂逐像素调用 100%% 一致"))
+        results.append((err_ok, "压缩 Error_Disp (E1/E3/E9/E0) 与原版逐像素调用 100%% 一致"))
     u_fr = new_uc(patched_pay)
     u_fr.mem_write(_KEY_FLAG_ADDR, b"\x01")
     u_fr.emu_start(0x0800527C | 1, spec.uc_sentinel, 0, 1000)
@@ -1862,7 +1845,7 @@ def _ad600pro_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: by
     ))
 
     # -----------------------------------------------------------------------
-    # 1) 全 3 硬件版本表初始化 + 引闪脉宽校验（含原厂 1/1、独立 1.1/1 与 COLOR 保护）
+    # 1) 全 3 硬件版本表初始化 + 引闪脉宽校验（含原版 1/1、独立 1.1/1 与 COLOR 保护）
     # -----------------------------------------------------------------------
     if mode == "1024":
         off_w = 0
@@ -1908,7 +1891,7 @@ def _ad600pro_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: by
         t2_volt80 = struct.unpack_from("<H", patched_pay, (want_t2 - fam.BASE) + 80 * 4)[0]
         results.append((
             t2_volt80 == 330,
-            "Rev%d 满功率充电电压校验：t2[80].volt=%d (保持原厂不升压)" % (rev_id, t2_volt80),
+            "Rev%d 满功率充电电压校验：t2[80].volt=%d (保持原版不升压)" % (rev_id, t2_volt80),
         ))
 
         want_pulses = rev_pulses[rev_id]
@@ -1937,7 +1920,7 @@ def _ad600pro_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: by
                 lo_mp = max(want_pulses)
                 results.append((
                     True,
-                    "Rev%d COLOR=%d 原厂裸表脉宽通过 (1/1=%dus, 1/2=%dus, 最低mp=%d:%dus)"
+                    "Rev%d COLOR=%d 原版裸表脉宽通过 (1/1=%dus, 1/2=%dus, 最低mp=%d:%dus)"
                     % (rev_id, color_on, want_pulses[0], want_pulses[10], lo_mp, want_pulses[lo_mp]),
                 ))
 
@@ -1976,7 +1959,7 @@ def _ad600pro_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: by
     results.append((
         scaled == exp_cap,
         "电压缩放脉宽钳位 @0x0800C0E0：%dus（期望 %dus，%s）"
-        % (scaled, exp_cap, "1.1/1 解锁 9000us 安全上限" if od_on else "原厂 5500us 上限"),
+        % (scaled, exp_cap, "1.1/1 解锁 9000us 安全上限" if od_on else "原版 5500us 上限"),
     ))
 
     # 2b) 拨轮独立步进链路 1/2+0.9 <-> 1/1 <-> 1.1/1
@@ -2140,7 +2123,10 @@ def _ad600pro_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: by
             % (div_ok, pill_off_zero, pill_border_on and glyphs_inverted and fb_ar == fb_on),
         ))
 
-    # 6) 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) + 原厂 0xB9 回归 Unicorn 实证
+    if mode in ("1024", "512"):
+        results.append(hss_cm0.verify_studio(DEVICE["id"], patched_pay, fam.BASE))
+
+    # 6) 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) + 原版 0xB9 回归 Unicorn 实证
     def _rx_nttl(wire: int, key_b: int, val_b: int, *,
                  my_grp: int = 0x0A, init_ttl: int = 0x77, init_brand: int = 3):
         un = new_uc(patched_pay)
@@ -2196,20 +2182,20 @@ def _ad600pro_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: by
     return results
 
 
-def _build_ar_spec(*, allow_missing: bool = False, orig_dfu: bytes | None = None) -> fam.Cc2500ArSpec:
+def _build_ar_spec(*, allow_missing: bool = False) -> fam.Cc2500ArSpec:
     return fam.Cc2500ArSpec(
         role="rx",
         ar_ram=0x20001840,
         cc_init_va=0x0800DED6,
-        orig_cc_init=_ad600_orig_bytes(0x0800DED6, 376, allow_missing=allow_missing, orig_dfu=orig_dfu),
+        orig_cc_init=_ad600_orig_bytes(0x0800DED6, 376, allow_missing=allow_missing),
         set_ch_va=0x0800CA88,
-        orig_set_ch=_ad600_orig_bytes(0x0800CA88, 60, allow_missing=allow_missing, orig_dfu=orig_dfu),
+        orig_set_ch=_ad600_orig_bytes(0x0800CA88, 60, allow_missing=allow_missing),
         freq_tbl_va=0x08013922,
         spi_wr_va=0x0800E1E8,
         spi_rd_va=0x0800E1A4,
-        orig_write_reg=_ad600_orig_bytes(0x0800E10E, 12, allow_missing=allow_missing, orig_dfu=orig_dfu),
+        orig_write_reg=_ad600_orig_bytes(0x0800E10E, 12, allow_missing=allow_missing),
         cave2_va=_ERR_CAVE2_VA,
-        orig_cave2=_ad600_orig_bytes(_ERR_CAVE2_VA, _ERR_DISP_END - _ERR_CAVE2_VA, allow_missing=allow_missing, orig_dfu=orig_dfu),
+        orig_cave2=_ad600_orig_bytes(_ERR_CAVE2_VA, _ERR_DISP_END - _ERR_CAVE2_VA, allow_missing=allow_missing),
         rx_fifo_va=0x0800E07C,
         arm_1a_va=0x0800C29E,
         arm_1a_mode="r4_r3_mov1",
@@ -2260,16 +2246,17 @@ SPEC = fam.ModelSpec(
 )
 
 
-def _ensure_ar_spec(orig_dfu: bytes | None = None) -> None:
+def _ensure_ar_spec() -> None:
     global AR_SPEC, SPEC
     if not AR_SPEC.orig_cc_init:
         from dataclasses import replace
-        AR_SPEC = _build_ar_spec(allow_missing=False, orig_dfu=orig_dfu)
+        AR_SPEC = _build_ar_spec(allow_missing=False)
         SPEC = replace(SPEC, ar_spec=AR_SPEC)
 
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    _ensure_ar_spec(orig_dfu=data)
+    _ad600_orig_bytes.load(data)
+    _ensure_ar_spec()
     return fam.apply_model(SPEC, data, key, options=options)
 
 
