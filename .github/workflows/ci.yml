@@ -31,6 +31,9 @@ jobs:
           python -m compileall -q openflash_update.py openflash_server
           node --check studio/static/openflash-update.js
 
+      - name: Update center manual release retention
+        run: python openflash_server/test_github_sync.py -v
+
       - name: Device registry
         run: python keypatch/keypatch.py list
 
@@ -67,12 +70,12 @@ jobs:
         run: python flasher/tests/test_flasher.py -v
 
       - name: Studio API tests
-        # 原厂固件不在仓库里，涉及固件/生成的用例会自动 skip；
+        # 原版固件不在仓库里，涉及固件/生成的用例会自动 skip；
         # 这里覆盖设备注册、密钥校验、静态资源、路径穿越防护等逻辑。
         run: python studio/tests/test_api.py -v
 
       - name: Studio simulator API tests (firmware-free subset)
-        # 完整 test_sim_api.py 需要原厂固件做 Unicorn 整机仿真（CI 不随附原厂固件）；
+        # 完整 test_sim_api.py 需要原版固件做 Unicorn 整机仿真（CI 不随附原版固件）；
         # 这里先跑不依赖固件样本的模拟器核心用例，完整 16 项请在本地放入镜像后执行。
         run: python studio/tests/test_sim_api.py -v SimRadioModeTest SimLazyInitTest
 
@@ -88,4 +91,4 @@ jobs:
           python studio/server.py --port 18780 &
           sleep 2
           curl -fsS http://127.0.0.1:18780/api/health
-          curl -fsS http://127.0.0.1:18780/ | grep -q "神牛密钥工坊"
+          curl -fsS http://127.0.0.1:18780/ | grep -q "密钥工坊"
