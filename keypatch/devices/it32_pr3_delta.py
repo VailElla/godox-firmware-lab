@@ -2212,7 +2212,7 @@ def apply_pr3_baseline(stock_image: bytes) -> bytes:
     """Rebuild the published standalone iT32 from the original Godox G3 container."""
     import container
     if hashlib.sha256(stock_image).hexdigest() != STOCK_FILE_SHA256:
-        raise ValueError("输入不是原厂 iT32 V1.18 镜像，拒绝应用 T.hiery 基线")
+        raise ValueError("输入不是原版 iT32 V1.18 镜像，拒绝应用 T.hiery 基线")
     buf = bytearray(stock_image[:PR3_PAYLOAD_SIZE])
     raw = zlib.decompress(base64.b64decode(_DELTA_ZLIB_B64))
     pos = 0

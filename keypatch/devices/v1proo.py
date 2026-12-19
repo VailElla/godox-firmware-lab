@@ -2,7 +2,7 @@
 """Godox V1Pro-O V1.1（Olympus / Panasonic 卡口）—— 私有密钥、光控屏蔽、16 分组与全模式 1/1024..1.1/1 补丁模块。
 
 基于 `families.cm0_speedlite` 通用 Cortex-M0 点阵屏机顶闪光灯引擎：
-- 完整保留 C.Fn #8 原厂 `LIGHT`（12sec / OFF / ON）全部背光控制，绝不占用；
+- 完整保留 C.Fn #8 原版 `LIGHT`（12sec / OFF / ON）全部背光控制，绝不占用；
 - 独立新增 C.Fn 项 #10 `KEY`（第 3 页第 3 行，RAM `0x200007EE`，0=OFF / 1=ON / 2=ON+AR 抗重放）；
 - 独立新增 C.Fn 项 #11 `NO-OPT`（第 3 页第 4 行，RAM `0x200007EF`，0=OFF / 1=ON 屏蔽 S1/S2 光控）；
 - C.Fn 顶栏版本号标识更新为 `Ver 9.1.2`；

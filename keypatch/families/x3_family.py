@@ -6,19 +6,19 @@
 功能语义（CH+ID 双区分密钥模式 + 独立 KEY 设置页 + 全 16 组常亮灯管理 + v9.1.2 标识）：
 1. **CH + ID 双区分同步字（`SYNC = KEY ^ eff_id`）**：
    - 取当前有效 ID：`eff_id = 0`（当 `RAM[id_off_flag_ram] != 0` 即 ID=OFF 时）否则 `RAM[id_ram] & 0x7F`；
-   - KEY ON 双发：第 1 帧写 `SYNC = KEY ^ eff_id`，第 2 帧写原厂 `50024 // (eff_id + 1)`；
+   - KEY ON 双发：第 1 帧写 `SYNC = KEY ^ eff_id`，第 2 帧写原版 `50024 // (eff_id + 1)`；
    - 触屏点击 `KEY ON` 或物理长按开启发出 `[D5 00]` 提示短帧时，同样写 `SYNC = KEY ^ eff_id` 后恢复普通同步字；
-   - 官方 CH、ID、`sync_fn(id)` 及「引闪距离 / Trigger Dist (0-30m / 1-100m)」100% 原厂保留，不占用任何原有设置项。
+   - 官方 CH、ID、`sync_fn(id)` 及「引闪距离 / Trigger Dist (0-30m / 1-100m)」100% 原版保留，不占用任何原有设置项。
 2. **独立新增触摸屏「KEY模式 / KEY Mode」设置入口与页面（`touch_ui=True`，默认）**：
-   - 彻底归还「引闪距离 / Trigger Dist」原厂菜单、选项文本、回调函数与 CC2500 PA 功率分支；
+   - 彻底归还「引闪距离 / Trigger Dist」原版菜单、选项文本、回调函数与 CC2500 PA 功率分支；
    - 在原生设置网格末尾独立追加全新设置格 **「KEY模式 / KEY Mode」**（与「LED灯」并列独立，互不占用），
      点击进入独立 KEY 开关页（`KEY ON` / `KEY OFF` + `<` 返回），状态持久化于原生 Flash `0x080F7800`
      设置影子区空闲字节 `save_shadow_ram + 0x89`，启动时自动校验（未写态 `0xFF` 归一为 `0`），掉电永久记忆。
 3. **机内 AMOLED「常亮灯灯具管理（LED Lamp Management）」（`led_mgr=True`，默认）**：
-   - 在原生设置菜单新增独立格 **「LED灯 / LED Lamp」** 入口（Page 14），采用原厂 `lv_obj` / `lbl_create` 生命周期零崩溃构建；
+   - 在原生设置菜单新增独立格 **「LED灯 / LED Lamp」** 入口（Page 14），采用原版 `lv_obj` / `lbl_create` 生命周期零崩溃构建；
    - 完整支持全部 16 组 + ALL（`ALL=0x50`、`A..F=0x0A..0x0F`、`0..9=0x00..0x09`）、开关、手动亮度 DIM（`0..100%`）、
      色温 CCT（`2800K..6500K`）与 HYBRID 闪光同步；
-   - 开启 KEY 模式时，常亮灯管理发出的所有 `send_short(0x89/0x88)` 与 `send_property` 帧自动双发（`KEY ^ eff_id` + 原厂同步字）。
+   - 开启 KEY 模式时，常亮灯管理发出的所有 `send_short(0x89/0x88)` 与 `send_property` 帧自动双发（`KEY ^ eff_id` + 原版同步字）。
 4. **固件版本标识 `v9.1.2`**：设备信息页版本表原位更新为 `v9.1.2`（8B 槽零移位，全字库覆盖）。
 5. **物理长按拨轮 / M / C（PA9, mask 0x200）≈1.5s 同步兼容**，关闭 `touch_ui` 可回退纯物理长按 RAM 模式，关闭 `led_mgr` 可停用常亮灯菜单。
 """
@@ -58,7 +58,7 @@ PWR_RF_OD11 = 0xFE
 PWR_MIN_1024 = 0x64
 MINPWR_ROLLER_OPTS = "1/128\n1/256\n1/512\n1/1024\n3.0\n2.0\n1.0\n0.0"
 
-# 原厂「引闪距离 / Trigger Dist」原始字符串（严守 100% 原厂不覆盖）
+# 原版「引闪距离 / Trigger Dist」原始字符串（严守 100% 原版不覆盖）
 UI_STR_EN_ORIG = b"Trigger Dist\x00\x00\x00\x00"                 # 16B 槽
 UI_STR_CN_ORIG = "引闪距离".encode("utf-8").ljust(16, b"\x00")   # 16B 槽 (12B + 4 NUL)
 UI_STR_OPT_ON_ORIG = b"0-30m\x00\x00\x00"                        # 8B 槽
@@ -146,7 +146,7 @@ class X3Spec:
     ram_dist: int = RAM_DIST
     btn_cnt16_ram: int = 0x20001096
     btn_streak_ram: int = 0x20001098
-    # 原厂引闪距离地址（仅用于还原性校验，补丁不修改）+ Flash 持久化地址
+    # 原版引闪距离地址（仅用于还原性校验，补丁不修改）+ Flash 持久化地址
     dist_cb: int = 0
     dist_cb_entry: bytes = bytes.fromhex("10b5017a")
     lv_get_idx: int = 0
@@ -218,9 +218,9 @@ class X3Spec:
     # ---- 电池电量数字显示（主屏顶栏纯数字，无 % 号）----
     # 只在设置了 batt_ratio_hook 的机型启用；其余机型保持 0 = 完全不参与补丁。
     batt_ratio_hook: int = 0            # 电池任务中 permille 已算出的挂载点（替换 4B）
-    batt_ratio_hook_orig: bytes = b""   # 该处原厂字节（须为 ldr r1,[pc,#imm] + ldrb 两条 16-bit）
+    batt_ratio_hook_orig: bytes = b""   # 该处原版字节（须为 ldr r1,[pc,#imm] + ldrb 两条 16-bit）
     batt_ratio_resume: int = 0          # 钩子重放两条原指令后的续跑地址
-    batt_gate_ram: int = 0              # 原厂被替换指令所读的门控字节地址（0x20000068）
+    batt_gate_ram: int = 0              # 原版被替换指令所读的门控字节地址（0x20000068）
     batt_permille_ram: int = 0          # permille(ch0*1000/ch1) 落盘槽
     batt_lbl_ram: int = 0               # 顶栏电量 label 句柄槽
     batt_last_ram: int = 0              # 上次显示的整数百分比（去抖）
@@ -235,17 +235,17 @@ class X3Spec:
     # ---- 设备信息页「电池电量」行（Battery: NN%）----
     # 只在设置了 devinfo_build_hook 的机型启用；其余机型保持 0 = 完全不参与补丁。
     devinfo_build_hook: int = 0          # 页面构建收尾挂载点（替换 4B）
-    devinfo_build_hook_orig: bytes = b""  # 该处原厂 4B（add sp,#imm / mov r0,r4）
-    devinfo_build_resume: int = 0        # 构建函数续跑地址（原厂 pop.w 处）
+    devinfo_build_hook_orig: bytes = b""  # 该处原版 4B（add sp,#imm / mov r0,r4）
+    devinfo_build_resume: int = 0        # 构建函数续跑地址（原版 pop.w 处）
     devinfo_frame_hook: int = 0          # page 13 每帧分派汇合点（替换 4B）
-    devinfo_frame_hook_orig: bytes = b""  # 该处原厂 4B（ldrb r0,[r6,#7] + cmp r0,#0）
+    devinfo_frame_hook_orig: bytes = b""  # 该处原版 4B（ldrb r0,[r6,#7] + cmp r0,#0）
     devinfo_frame_resume: int = 0        # 每帧段续跑地址（r0!=0 分支）
-    devinfo_frame_zero_target: int = 0   # 每帧段 r0==0 时的分支目标（复刻原厂条件跳）
+    devinfo_frame_zero_target: int = 0   # 每帧段 r0==0 时的分支目标（复刻原版条件跳）
     devinfo_permille_hook: int = 0       # 独立 permille 落盘钩（顶栏未启用时可选，替换 4B）
-    devinfo_permille_hook_orig: bytes = b""  # 该处原厂 4B；为 0 则复用 batt 的落盘槽
-    devinfo_permille_resume: int = 0     # 该钩重放原厂两条指令后的续跑地址
+    devinfo_permille_hook_orig: bytes = b""  # 该处原版 4B；为 0 则复用 batt 的落盘槽
+    devinfo_permille_resume: int = 0     # 该钩重放原版两条指令后的续跑地址
     devinfo_page_ram: int = 0            # ★ 屏幕级对象槽（被 lv_obj_clean 清理），**不作 parent**
-    # ★★ parent 的**权威来源是原厂页面构建函数里保存入参的那个寄存器**。
+    # ★★ parent 的**权威来源是原版页面构建函数里保存入参的那个寄存器**。
     #   各机型寄存器分配不同，绝不能跨机型套用：
     #     x3s（0x08006FD8）: 0x08006FDC `mov r7,r0` → **r7**（全函数 18 处 `mov r0,r7`）
     #     x3c（0x08006FD4）: 0x08006FD8 `mov r6,r0` → **r6**（对应位置寄存器换了）
@@ -316,19 +316,19 @@ class X3Spec:
     calc_all_headroom: int = 0
     calc_all_headroom_orig: bytes = bytes.fromhex("2de9f04f")
     # ---- 顶栏图标区间收紧重排（消除 KEY 徽章与 ic138 的 12px 重叠）----
-    # batt 位置**冻结**在原厂 x=299，永不参与重排；只有 5 个图标在
+    # batt 位置**冻结**在原版 x=299，永不参与重排；只有 5 个图标在
     # 窗口 [KEY_R, BATT_L) = [150, 299) 内右端锚定、**等 ink 间隙**布排。
     # 详见 docs/PLAN-TOPBAR-REFLOW.md。
     topbar_reflow: bool = False
     # 度量真源（单一来源）：(name, slot_off, orig_x, box_w, ofs_x)
     # slot_off 是 [topbar_handle_tab + off] 处的句柄槽，顺序**不是**从左到右。
     topbar_icon_geom: tuple = ()
-    topbar_batt_x: int = 0           # 冻结锚点（原厂 299）
+    topbar_batt_x: int = 0           # 冻结锚点（原版 299）
     topbar_batt_box_w: int = 0
     topbar_key_x: int = 0
     topbar_key_w: int = 0
     # 相邻图标 **ink 边缘**的等间距，含 (ic267, batt) 这一对。
-    # ★★ 单档设计（2026-12-13 定稿）：原厂固件里「5 图标全显」物理不可达
+    # ★★ 单档设计（2026-12-13 定稿）：原版固件里「5 图标全显」物理不可达
     #   （ic138 可见要求 [0x2000005A]==0，ic172 可见要求 !=0，二者互斥，最多 4 个），
     #   所以「满载才收紧」的两档前提不成立；紧档 g=5 是死路径，且方向与需求相反。
     #   经确认改为**单一档位 8px**：任一可达组合下 ic138 左缘 >= 176，距 KEY 右缘 150
@@ -344,7 +344,7 @@ class X3Spec:
     # ★★ 上两个字段只在 create 期有意义；运行期 ic204 由 0x20000058/0x33/0xB2 重算，
     #   因此顶栏重排不再读它们，改为直接读对象 flags（[obj+0x24] bit0 = HIDDEN）。
     #   字段保留只为兼容既有 spec 与考古脚本，不参与重排判定。
-    # 原厂 pop.w {r0..r12, lr}（topbar_create 末尾被替换的那 4B）
+    # 原版 pop.w {r0..r12, lr}（topbar_create 末尾被替换的那 4B）
     topbar_create_pop_orig: bytes = bytes.fromhex("bde8ff5f")
     # 基址与空闲 Flash 注入区
     base: int = 0x08004800
@@ -511,7 +511,7 @@ def make_device_dict(spec: X3Spec) -> dict:
             "id": "touch_ui",
             "label": "独立触摸屏 KEY Mode 设置页与掉电记忆",
             "description": (
-                "默认启用：100% 保留原厂「引闪距离 / Trigger Dist (0-30m / 1-100m)」及原厂发射功率切换，"
+                "默认启用：100% 保留原版「引闪距离 / Trigger Dist (0-30m / 1-100m)」及原版发射功率切换，"
                 "在设置网格末尾独立新增全新设置格「KEY模式 / KEY Mode」（独立 KEY ON / KEY OFF 开关页），"
                 "状态写入原生 Flash 设置表独立空闲字节掉电永久记忆，并与长按拨轮 ≈1.5s 实时同步；"
                 "关闭该选项则回退纯物理长按 RAM 模式，不新增 KEY 设置格"
@@ -527,7 +527,7 @@ def make_device_dict(spec: X3Spec) -> dict:
                 "默认启用：在设置菜单独立新增「LED灯 / LED Lamp」页（Page 14），"
                 "支持全部 16 组与 ALL 组（ALL / A-F / 0-9 -> 0x50 / 0x0A-0x0F / 0x00-0x09）、"
                 "常亮灯开关、亮度 DIM(0-100%)、色温 CCT(2800K-6500K) 及「闪灯:开/关 (Flash:ON/OFF)」HYBRID 闪光联动；"
-                "同时启用主屏顶部状态栏金色 KEY 徽章与 1/1024~1/1~1.1/1 全功率调节；KEY 开启时全部以 KEY^eff_id + 原厂同步字双发"
+                "同时启用主屏顶部状态栏金色 KEY 徽章与 1/1024~1/1~1.1/1 全功率调节；KEY 开启时全部以 KEY^eff_id + 原版同步字双发"
             ),
             "type": "bool",
             "default": True,
@@ -552,7 +552,7 @@ def make_device_dict(spec: X3Spec) -> dict:
             "id": "usb_trigger",
             "label": "Type-C 手机悬浮引闪支持 (USB HID 亚毫秒触发)",
             "description": (
-                "默认启用：Hook 原厂 OTGFS1 USB HID EP1 OUT（VID=0x0483 PID=0x572B），"
+                "默认启用：Hook 原版 OTGFS1 USB HID EP1 OUT（VID=0x0483 PID=0x572B），"
                 "在 0x080F5000 注入 160 B 轻量级分发器，支持 Android 悬浮窗 App 通过 Type-C OTG 线亚毫秒级引闪、调功率与开关造型灯；"
                 "非自定义魔术头包 100% 透传，完全保留官方 G3 固件升级"
             ),
@@ -567,7 +567,7 @@ def make_device_dict(spec: X3Spec) -> dict:
                 "默认启用：设置网格末尾新增「预设 / Preset」页（Page 16），并挂到主屏下拉快捷栏，"
                 "支持 P1..P8 共 8 槽位保存/读取/删除；双 2KB 扇区 A/B 掉电原子保护 + CRC16，"
                 "读取时自动保留亮度/语言/KEY/抗重放状态并直返主屏生效。"
-                "关闭则不注入预设页、快捷栏与对应扇区逻辑，设置菜单与原厂一致，仅保留其它已启用增强功能。"
+                "关闭则不注入预设页、快捷栏与对应扇区逻辑，设置菜单与原版一致，仅保留其它已启用增强功能。"
             ),
             "type": "bool",
             "default": True,
@@ -580,9 +580,9 @@ def make_device_dict(spec: X3Spec) -> dict:
             "label": "设备信息页电池电量行 (Battery: NN%)",
             "description": (
                 "默认启用：在原生「设置 -> 设备信息」页（Page 13）的 Model / Firmware 两行下方 "
-                "y=144 处新增一行电量，复用原厂 permille 链换算百分比，每帧刷新 + 整数去抖（仅百分比变化才重绘）；"
-                "不新增采样、不改电压门限、不改电池图标，原厂电量显示（图标 + 分档）100% 完好保留；"
-                "关闭该选项则注入区 0x080F5A00 保持全 0xFF、三个挂载点全部还原原厂字节，"
+                "y=144 处新增一行电量，复用原版 permille 链换算百分比，每帧刷新 + 整数去抖（仅百分比变化才重绘）；"
+                "不新增采样、不改电压门限、不改电池图标，原版电量显示（图标 + 分档）100% 完好保留；"
+                "关闭该选项则注入区 0x080F5A00 保持全 0xFF、三个挂载点全部还原原版字节，"
                 "产物与该功能从未存在时逐字节一致"
             ),
             "type": "bool",
@@ -594,9 +594,9 @@ def make_device_dict(spec: X3Spec) -> dict:
         opts.append(dict(ext_8192.OVERDRIVE_LEVEL_OPTION))
     if spec.device_id in ("x3s", "x3n", "x3f", "x3o", "x3l"):
         mount_lbl = {
-            "x3s": "索尼卡口",
-            "x3n": "尼康卡口",
-            "x3f": "富士卡口",
+            "x3s": "Sony卡口",
+            "x3n": "Nikon卡口",
+            "x3f": "Fujifilm卡口",
             "x3o": "M4/3 卡口",
             "x3l": "徕卡卡口",
         }[spec.device_id]
@@ -627,7 +627,7 @@ def make_device_dict(spec: X3Spec) -> dict:
         "notes": (
             "CH+ID 双区分密钥（SYNC = KEY ^ eff_id）+ 独立新增 KEY 设置页（内置「抗重放」开关）+ 物理长按双模 + "
             "主屏金色 KEY 徽章 + 全 16 组常亮灯管理/HYBRID 闪光模式 + 8 槽位 A/B 原子预设保存/读取 + 1/1024~1/1~1.1/1 全功率扩展 + 版本 v9.1.2："
-            "100% 保留原厂「引闪距离 / Trigger Dist」功能不占用，"
+            "100% 保留原版「引闪距离 / Trigger Dist」功能不占用，"
             "触摸「设置 -> KEY模式 (KEY Mode) -> KEY ON / KEY OFF / 抗重放」或长按拨轮/M/C (PA9) ≈1.5s 实时联动；"
             "开启「抗重放」后切换 12 字节 SPECK-64/128 滚动码 + 32-bit MAC + CC2500 白化 + 密钥频偏 + 严格单发；"
             "设置页独立新增「LED灯 / LED Lamp」支持 ALL / A-F / 0-9 全部 16 组控制与 HYBRID 闪光联动；"
@@ -639,10 +639,10 @@ def make_device_dict(spec: X3Spec) -> dict:
             "tip": "不占 CH/ID 与「引闪距离」；KEY 选框内置独立「抗重放:关/开」开关；支持 1/1024~1/1~1.1/1 功率；独立「LED灯 (全16组)」「KEY模式」与「预设 (P1-P8)」；版本 v9.1.2",
             "toggle": "设置 -> KEY模式 (KEY Mode) -> 点击 KEY ON / KEY OFF / 抗重放，或长按拨轮/M/C 约 1.5s（触屏、主屏徽章与物理按键 100% 同步）",
             "preset": "主屏下拉快捷栏点击「预设 / Preset」或进入「设置 -> 预设 (Page 16)」：支持 P1..P8 共 8 槽位保存/读取/删除，A/B 双扇区掉电保护，读取自动保留亮度/语言/KEY/抗重放并直返主屏生效",
-            "on_state": "主屏状态栏显示金色 KEY 徽章；普通 KEY 模式双发（KEY^eff_id + 原厂）；开启「抗重放」后严格单发 12B SPECK-64/128 滚动码加密白化频偏帧",
-            "off_state": "静默关闭，主屏 KEY 徽章隐藏，立即恢复当前 ID 原厂同步字 50024/(eff_id+1)（原厂单发）",
+            "on_state": "主屏状态栏显示金色 KEY 徽章；普通 KEY 模式双发（KEY^eff_id + 原版）；开启「抗重放」后严格单发 12B SPECK-64/128 滚动码加密白化频偏帧",
+            "off_state": "静默关闭，主屏 KEY 徽章隐藏，立即恢复当前 ID 原版同步字 50024/(eff_id+1)（原版单发）",
             "indicator": "主屏状态栏顶部显示金色「KEY」徽章；设置末尾独立新增「LED灯」「KEY模式」与「预设」；设备信息显示 v9.1.2",
-            "side_effect": "独立电源键与「引闪距离 / Trigger Dist」100% 保持原厂行为，零占用任何原有菜单项",
+            "side_effect": "独立电源键与「引闪距离 / Trigger Dist」100% 保持原版行为，零占用任何原有菜单项",
             "persistence": "是（KEY/抗重放/Epoch 保存于 0x080F7800 原生设置区；8 槽位预设保存于独立双扇区 0x080F6000/0x080F6800 A/B 掉电原子持久）",
         },
         "options": opts,
@@ -1202,7 +1202,7 @@ def build_ar_injection(spec: X3Spec, key: int, tx_id: int = 0) -> tuple[bytes, d
     a.sub_sp(32)                        # [0..11]=frame12, [12]=p4, [16..23]=xy, [24]=f24_orig, [28]=x1
     a.str_sp(0, 12)                     # save payload4_word
 
-    # 发送门控校验（与原厂 send_short/send_prop 一致）
+    # 发送门控校验（与原版 send_short/send_prop 一致）
     _emit_addr(a, 0, spec.tx_gate_ram)
     a.ldrb(0, 0)
     a.cmp_imm(0, 0)
@@ -1294,7 +1294,7 @@ def build_ar_injection(spec: X3Spec, key: int, tx_id: int = 0) -> tuple[bytes, d
     a.eors(0, 1)
     a.str_sp(0, 8)                      # frame12[8..11] = tag_word
 
-    # 查原厂频点表 freq_table[ch - 1] 并叠加密钥频偏 derive_cc2500_freq_delta(key)
+    # 查原版频点表 freq_table[ch - 1] 并叠加密钥频偏 derive_cc2500_freq_delta(key)
     a.subs_imm(5, 5, 1)
     _emit_addr(a, 6, spec.freq_table_addr)
     a.ldrb_reg(0, 6, 5)                 # f2
@@ -1338,7 +1338,7 @@ def build_ar_injection(spec: X3Spec, key: int, tx_id: int = 0) -> tuple[bytes, d
     a.movs(0, 0x33); a.bl(spec.write_cmd)                  # SCAL
     a.movw(0, 700); a.bl(spec.delay)
 
-    # 硬件发射 12B 载荷（严格单发，零原厂帧泄漏；延时 1200us 覆盖 640us 空口时长）
+    # 硬件发射 12B 载荷（严格单发，零原版帧泄漏；延时 1200us 覆盖 640us 空口时长）
     _emit_addr(a, 7, spec.gpio_tx_led_reg)
     a.ldr(0, 7, 0); a.movw(1, 0x1000); a.orrs(0, 1); a.str(0, 7, 0)
     a.bl(spec.cc2500_tx_prep)
@@ -1352,7 +1352,7 @@ def build_ar_injection(spec: X3Spec, key: int, tx_id: int = 0) -> tuple[bytes, d
     a.bl(spec.cc2500_rx_restore)
     a.ldr(0, 7, 0); a.movw(1, 0x1000); a.bics(0, 1); a.str(0, 7, 0)
 
-    # 发射完毕在临界区内立刻恢复原厂 CC2500 寄存器（WHITE_DATA=0 / PKTLEN=4 / 原厂频点 / 原厂 SYNC / SCAL），
+    # 发射完毕在临界区内立刻恢复原版 CC2500 寄存器（WHITE_DATA=0 / PKTLEN=4 / 原版频点 / 原版 SYNC / SCAL），
     # 随后释放 PRIMASK 再等待 700us 校准完成，降低最坏情况热靴快门中断延迟 700us
     a.movs(0, 0x08); a.movs(1, 0x00); a.bl(spec.write_reg)
     a.movs(0, 0x06); a.movs(1, 4); a.bl(spec.write_reg)
@@ -1374,7 +1374,7 @@ def build_ar_injection(spec: X3Spec, key: int, tx_id: int = 0) -> tuple[bytes, d
     a.add_sp(32)
     a.pop(0xF8, pc=True)
 
-    # 2) LVGL v8 只读扩展字库 font_ar_cn（含「抗」「放」「重」，fallback -> 原厂 font_cn）
+    # 2) LVGL v8 只读扩展字库 font_ar_cn（含「抗」「放」「重」，fallback -> 原版 font_cn）
     glyphs = decode_ar_cn_glyphs()
     r_start = glyphs[0][0]
     r_end = glyphs[-1][0]
@@ -1582,7 +1582,7 @@ def build_core_injection(spec: X3Spec, key: int,
 
     if spec.has_hotshoe_fix:
         # 4) 相机热靴预装 1B 0xD5 钩子 (spec.hotshoe_prearm, 原 4B: 10 b5 01 21 = push {r4,lr}; movs r1,#1)
-        #    KEY=OFF：100% 走原厂极速 1B 0xD5 预装；
+        #    KEY=OFF：100% 走原版极速 1B 0xD5 预装；
         #    KEY=ON / KEY=AR（含 ID=99 兼容）：清零 prearm_flag_ram 并直接返回，
         #    禁止将 CC2500 PKTLEN 改写为 1 或往 TXFIFO 写入明文 0xD5！
         a.label("inj_prearm")
@@ -1596,8 +1596,8 @@ def build_core_injection(spec: X3Spec, key: int,
         a.b_w(spec.hotshoe_prearm + 4)
 
         # 5) 相机热靴 EXTI 快门发射分支守卫 (spec.hotshoe_prearm_chk, 原 4B: ldrb r2/r0,[r6]; cbz -> fallback_19)
-        #    KEY=OFF：按原厂 [r6] 判定（预装走 1B 0xD5，未预装走 send_short(0x19)）；
-        #    KEY=ON / KEY=AR：强制走原厂 send_short(0x19)（经 inj_short 走 KEY^eff_id 双发或 12B SPECK 抗重放单发）！
+        #    KEY=OFF：按原版 [r6] 判定（预装走 1B 0xD5，未预装走 send_short(0x19)）；
+        #    KEY=ON / KEY=AR：强制走原版 send_short(0x19)（经 inj_short 走 KEY^eff_id 双发或 12B SPECK 抗重放单发）！
         #    若恰好在切 KEY 瞬间残留 [r6]!=0，先复位 CC2500 MCSM0=8/SIDLE/SFTX/PKTLEN=4 并清 [r6]=0，保证零卡死。
         a.label("inj_hs_chk")
         a.push(0x03, lr=False)        # 保护 r0(=1) 与 r1(=0x20000110)，保持 8B 栈对齐
@@ -2299,7 +2299,7 @@ def _load_x3_brand_ttl():
 
 
 def _detect_canon_ttl_info(spec: X3Spec, patched: bytes) -> tuple[bool, int, int]:
-    """若镜像包含 X3-C Canon 或 X3-S/N/F/O/L 原厂 TTL 补丁，返回 (True, build_page_va, font_va)，否则 (False, 0, 0)。"""
+    """若镜像包含 X3-C Canon 或 X3-S/N/F/O/L 原版 TTL 补丁，返回 (True, build_page_va, font_va)，否则 (False, 0, 0)。"""
     did = getattr(spec, "device_id", "")
     if did == "x3c":
         mod = _load_x3c_canon_ttl()
@@ -2349,7 +2349,7 @@ def build_led_injection(spec: X3Spec, touch_ui: bool = True, led_mgr: bool = Tru
         next_pg += 1
     max_page_id = next_pg - 1
 
-    # 1) page_switch(win, page) hook：分发 LED 页 / KEY 页 / 预设页 / TTL协议页，其余交回原厂 tbb
+    # 1) page_switch(win, page) hook：分发 LED 页 / KEY 页 / 预设页 / TTL协议页，其余交回原版 tbb
     a.label("hook_pageswitch")
     if led_mgr:
         a.cmp_imm(1, led_page_id)
@@ -2466,7 +2466,7 @@ def build_led_injection(spec: X3Spec, touch_ui: bool = True, led_mgr: bool = Tru
     a.mov(0, 5); a.movs(1, 2); a.movs(2, 0); a.movs(3, 0x73)
     a.bl(spec.lbl_create_fn)
 
-    # 挂载原厂 set_menu_cb
+    # 挂载原版 set_menu_cb
     a.mov(0, 5)
     _emit_addr(a, 1, spec.set_menu_cb | 1)
     a.movs(2, 0); a.movs(3, 0)
@@ -3142,9 +3142,9 @@ def normalize_x3_options(dev_meta: dict, options: dict | None) -> dict:
 def detect_power_range_from_image(spec: X3Spec, patched: bytes) -> tuple[str, str]:
     """从补丁镜像 ext_inj_base 自动识别 (min_power, overdrive_level)。
 
-    注意：`stock`(原厂 1/512) 与 `512`(收窄 1/512 上限) 的 n_stops 同为 3，
+    注意：`stock`(原版 1/512) 与 `512`(收窄 1/512 上限) 的 n_stops 同为 3，
     滚轮选项表逐字节相同，**无法靠表内容区分**，必须再看 boot_clamp 立即数：
-    原厂 0x3B 保持不动 = `stock`；被收窄成 0x1E = `512`。
+    原版 0x3B 保持不动 = `stock`；被收窄成 0x1E = `512`。
     """
     if not spec.has_ext_ui:
         return "1024", "1.1"
@@ -3160,7 +3160,7 @@ def detect_power_range_from_image(spec: X3Spec, patched: bytes) -> tuple[str, st
             min_pwr = key_str
             break
     # "stock" 与 "512" 的滚轮表逐字节相同（都是 3 档 1/128~1/512），必须靠
-    # boot_clamp 立即数消歧：原厂不动时为 0x3B（=stock），收窄到 1/512 时为 0x1E。
+    # boot_clamp 立即数消歧：原版不动时为 0x3B（=stock），收窄到 1/512 时为 0x1E。
     if min_pwr == "512":
         bc_off = _off(spec, spec.boot_clamp_fn) if spec.boot_clamp_fn else -1
         bc_val = None
@@ -3180,7 +3180,7 @@ def detect_power_range_from_image(spec: X3Spec, patched: bytes) -> tuple[str, st
 
 
 def _restore_boot_clamp_minpwr(buf: bytearray, spec: X3Spec) -> None:
-    """将 boot_clamp_fn 中的 MinPower 范围比较立即数还原为原厂 0x3B。"""
+    """将 boot_clamp_fn 中的 MinPower 范围比较立即数还原为原版 0x3B。"""
     if not spec.has_ext_ui or not spec.boot_clamp_fn:
         return
     bc_off = _off(spec, spec.boot_clamp_fn)
@@ -3190,7 +3190,7 @@ def _restore_boot_clamp_minpwr(buf: bytearray, spec: X3Spec) -> None:
 
 
 def _patch_boot_clamp_minpwr(buf: bytearray, spec: X3Spec, bc_imm: int) -> tuple[int, int] | None:
-    """修改 boot_clamp_fn 的 MinPower 上限立即数（原厂 0x3B），返回 (addr, offset) 或 None。"""
+    """修改 boot_clamp_fn 的 MinPower 上限立即数（原版 0x3B），返回 (addr, offset) 或 None。"""
     if not spec.has_ext_ui or not spec.boot_clamp_fn or bc_imm == 0x3B:
         return None
     bc_off = _off(spec, spec.boot_clamp_fn)
@@ -3206,9 +3206,9 @@ def _patch_boot_clamp_minpwr(buf: bytearray, spec: X3Spec, bc_imm: int) -> tuple
 # ===========================================================================
 def emit_hook_calc_all_headroom(a: _Asm, spec: X3Spec, overdrive_en: bool) -> None:
     """无符号版 calc_all_headroom(out_down_ptr=r0, out_up_ptr=r1)：
-    根除原厂 `sxtb(MinPower - pwr)` 与 `ldrsb(grp.power)` 在 1.1/1(0xFE) 或 1/4096..1/8192(>=0x80)
+    根除原版 `sxtb(MinPower - pwr)` 与 `ldrsb(grp.power)` 在 1.1/1(0xFE) 或 1/4096..1/8192(>=0x80)
     下产生负余量 (-2 / -126)，导致 ALL 组滑块向 `-` 滑动功率增加、向 `+` 滑动功率减少的反向跳变缺陷。
-    输出余量严格钳位在 0..127，确保原厂滑块回调 `ldrb + sxtb` 永不符号翻转。
+    输出余量严格钳位在 0..127，确保原版滑块回调 `ldrb + sxtb` 永不符号翻转。
     """
     a.label("hook_calc_all_headroom")
     a.push(0xF0, lr=True)                         # push {r4..r7, lr} (20B)
@@ -3354,9 +3354,9 @@ def build_ext_ui_injection(
     a = _Asm(spec.ext_inj_base)
 
     # ---- 1) 主屏顶部状态栏 KEY 徽章：挂在 home_topbar_create 末尾 pop.w {r0..r12,lr} 之前 ----
-    # 注意：原厂在函数入口执行 push.w {r0..r12,lr}; mov r11, r0，末尾 pop.w {r0..r12,lr}; b.w topbar_update。
+    # 注意：原版在函数入口执行 push.w {r0..r12,lr}; mov r11, r0，末尾 pop.w {r0..r12,lr}; b.w topbar_update。
     # 钩子必须挂在 pop.w 处（topbar_hook_bw - 4），从 r11(fp) 读取父容器而非 r0（避免被弹栈残值污染导致
-    # lv_obj_is_valid 恒为 0），创建完徽章后执行原厂 pop.w {r0..r12,lr} 再尾调 topbar_update。
+    # lv_obj_is_valid 恒为 0），创建完徽章后执行原版 pop.w {r0..r12,lr} 再尾调 topbar_update。
     a.label("hook_topbar_create")
     a.sub_sp(16)                                  # 局部变量/栈参空间（保持 8B 对齐；r0..r12,lr 均在原帧栈上保存）
     # 顶栏重建 -> 重排快照必须失效，否则「两图标都隐藏」时快照恰好等于 0 会跳过重排。
@@ -3408,12 +3408,12 @@ def build_ext_ui_injection(
     a.add_sp(16)
     if batt_create:
         # 直接 bl，不做 push/pop 包装：
-        # 1) 紧随其后的原厂 pop.w {r0..r12, lr} 会恢复所有被调用者寄存器（含 lr），
+        # 1) 紧随其后的原版 pop.w {r0..r12, lr} 会恢复所有被调用者寄存器（含 lr），
         #    因此这里不需要保存任何寄存器；
         # 2) ARMv7-M 的 POP 位 8 表示 PC（不存在 pop {r6, lr}），用 push/pop 包装
         #    一旦写成 pop {.., pc} 就会直接返回调用者并跳过 pop.w 与 b.w，栈帧错乱。
         a.bl(batt_create)
-    a.emit(bytes.fromhex("bde8ff5f"))             # 原厂 pop.w {r0..r12, lr}
+    a.emit(bytes.fromhex("bde8ff5f"))             # 原版 pop.w {r0..r12, lr}
     a.b_w(spec.topbar_update)
 
     a.label("hook_topbar_update")
@@ -3441,10 +3441,10 @@ def build_ext_ui_injection(
     a.bl(spec.lv_obj_add_flag)
     a.label("htu_pop")
     if batt_update:
-        # 同上：无需包装，原厂 pop.w {r0..r8, pc} 负责最终返回
+        # 同上：无需包装，原版 pop.w {r0..r8, pc} 负责最终返回
         a.bl(batt_update)
     if spec.has_topbar_reflow:
-        # 顶栏图标收紧重排：必须在原厂 pop.w 之前调用（pop {r0..r8,pc} 会恢复
+        # 顶栏图标收紧重排：必须在原版 pop.w 之前调用（pop {r0..r8,pc} 会恢复
         # 我们占用的 r0..r7，因此本段不需要自行 push/pop）。
         a.bl("hook_reflow")
     a.emit(spec.topbar_update_pop_orig)           # pop.w {r0..r8, pc}
@@ -3639,7 +3639,7 @@ def build_ext_ui_injection(
     a.subs_reg(0, 3, 4); a.bl("hlp_idx03_to_pwr"); a.pop(0x10, pc=True)
 
     # ---- 5) format_power(power, lbl_slash, lbl_main, lbl_frac) ----
-    # 实机防溢出缩放：原厂 LH59 字库下 "1024"(133.5px) / "1.1/1"(130.6px) 远超原厂 "512"(100.1px)；
+    # 实机防溢出缩放：原版 LH59 字库下 "1024"(133.5px) / "1.1/1"(130.6px) 远超原版 "512"(100.1px)；
     # 在 1/1024 与 1.1/1(10.1) 时动态切至 BIG45 ("1024"=100.0px, "1.1/1"=100.0px <= 100.1px)，其余档位恢复 LH59。
     use_dyn_font = bool(spec.lv_obj_set_style_text_font and spec.font_pwr59_addr and spec.font_big45_addr)
     a.label("hook_format_power")
@@ -3705,7 +3705,7 @@ def build_ext_ui_injection(
         a.ldr_sp(0, 8)                            # r0 = lbl_main
         a.cmp_imm(0, 0); a.beq("fp_orig_slash")
         _emit_addr(a, 1, spec.font_pwr59_addr); a.movs(2, 0)
-        a.bl(spec.lv_obj_set_style_text_font)     # 1/1..1/512 恢复原厂大字 LH59
+        a.bl(spec.lv_obj_set_style_text_font)     # 1/1..1/512 恢复原版大字 LH59
     a.label("fp_orig_slash")
     a.ldr_sp(0, 4)                                # r0 = lbl_slash
     a.cmp_imm(0, 0); a.beq("fp_orig_go")
@@ -3923,7 +3923,7 @@ def build_ext_ui_injection(
 
     if spec.calc_all_headroom:
         emit_hook_calc_all_headroom(a, spec, overdrive_en)
-    # ---- 顶栏图标收紧重排（batt 冻结在原厂 299，只动其余 5 个图标）----
+    # ---- 顶栏图标收紧重排（batt 冻结在原版 299，只动其余 5 个图标）----
     if spec.has_topbar_reflow:
         _emit_topbar_reflow(a, spec)
 
@@ -3972,7 +3972,7 @@ def build_ext_ui_injection(
 def build_batt_num_injection(spec: X3Spec) -> tuple[bytes, dict]:
     """生成主屏顶栏「电池电量纯数字」显示（不含 % 号）注入代码（spec.batt_inj_base 起）。
 
-    数据链（全部复用原厂已有逻辑，本补丁只做「读取 + 渲染」）：
+    数据链（全部复用原版已有逻辑，本补丁只做「读取 + 渲染」）：
         电池任务 `0x08005D68` 每 4 次调用采样一次 ADC；
         ch0 = 8 槽冒泡排序后第 4..7 位之和（压降/内阻通道），
         ch1 = 同批次第 0..3 位之和（实测通道），
@@ -3981,7 +3981,7 @@ def build_batt_num_injection(spec: X3Spec) -> tuple[bytes, dict]:
     三个挂载点
     ----------
     1) **比值落盘** `batt_ratio_hook`：`permille` 刚算完、尚未被阶梯逻辑覆盖时
-       把 `r0` 存入 `batt_permille_ram`，随后**原样重放**被替换的两条原厂 16-bit
+       把 `r0` 存入 `batt_permille_ram`，随后**原样重放**被替换的两条原版 16-bit
        指令再续跑。选点必须满足「`ldr r1,[pc,#imm]` + `ldrb r2,[r1]`」且合计 4 字节。
     2) **顶栏 label 创建**：挂在 `topbar_create` 尾部 `pop.w {r0..r12,lr}` 处，
        与 KEY 徽章**共用**该挂载点（徽章自身的钩子已被 `has_ext_ui` 占用时，
@@ -3996,7 +3996,7 @@ def build_batt_num_injection(spec: X3Spec) -> tuple[bytes, dict]:
         `0x08025426` 内 `r1!=0` 时走 `0x0802DA2C` = `lv_obj_align(obj, align, x, y)`，
         因此第 2 参是 **LV_ALIGN_***（顶栏 8 个元素全部传 7 = `LV_ALIGN_LEFT_MID`），
         第 3 参是 **x 偏移**，第 4 参是 **y 偏移**。
-        原厂 8 个元素实测 x 偏移 = 43/78/138/172/204/239/267/299，y 偏移恒 0。
+        原版 8 个元素实测 x 偏移 = 43/78/138/172/204/239/267/299，y 偏移恒 0。
         电池图标 ink 区间为 299..329，容器宽 368，可用区间仅 329..368。
         25px 字体（0x0804BAC0）下 '100' 的 ink 宽 37.75px，故 x 偏移必须 <= 328
         才能保证三位数完全落在容器内；`batt_x_ofs` 默认 328（ink 330..367.75）。
@@ -4016,14 +4016,14 @@ def build_batt_num_injection(spec: X3Spec) -> tuple[bytes, dict]:
     span_pm = max(1, int(spec.batt_txt_hi) - int(spec.batt_txt_lo))
     font_draw = spec.batt_font_addr or spec.font_16_addr
 
-    # ---- 1) 比值落盘：permille 在 r0；落盘后原样重放原厂两条指令并续跑 ----
+    # ---- 1) 比值落盘：permille 在 r0；落盘后原样重放原版两条指令并续跑 ----
     a.label("hook_batt_ratio")
     _emit_addr(a, 2, spec.batt_permille_ram)
     a.str(0, 2, 0)
     # 不能原样重放 `ldr r1,[pc,#0x10c]`：PC 相对寻址在注入区会落到错误地址，
-    # 必须改成绝对地址装载同一目标（原厂 0x08005E94 的 pool 指向 0x20000068）。
+    # 必须改成绝对地址装载同一目标（原版 0x08005E94 的 pool 指向 0x20000068）。
     _emit_addr(a, 1, spec.batt_gate_ram)
-    a.ldrb(2, 1, 0)                               # r2 = 门控字节（原厂等价语义）
+    a.ldrb(2, 1, 0)                               # r2 = 门控字节（原版等价语义）
     a.b_w(spec.batt_ratio_resume)
 
     # ---- 2) 顶栏 label 创建 ----
@@ -4042,7 +4042,7 @@ def build_batt_num_injection(spec: X3Spec) -> tuple[bytes, dict]:
     _emit_addr(a, 0, font_draw)
     a.str_sp(0, 0)                                # 字库
     # 注意：lbl_create 内部是 snprintf(buf, 50, text)，其**可变参数取自 r3**；
-    # 而 r3 在本函数里是 y 偏移。原厂所有顶栏文案都是字面量（无 %d），故此处不能依赖
+    # 而 r3 在本函数里是 y 偏移。原版所有顶栏文案都是字面量（无 %d），故此处不能依赖
     # "%d"（否则恒渲染 0）。先放占位符，真实数值由刷新钩子用 lv_label_set_text 写入。
     a.addr_label(0, "s_batt_init")
     a.str_sp(0, 8)                                # 占位文案
@@ -4155,7 +4155,7 @@ def _batt_num_patched_regions(
     regions: list[tuple[int, bytes, bytes, str]] = [
         (spec.batt_ratio_hook, spec.batt_ratio_hook_orig,
          _mk_bw_blk(spec.batt_ratio_hook, blo["hook_batt_ratio"]),
-         "batt_ratio(0x%08X): B.W -> permille 落盘后重放原厂取指并续跑" % spec.batt_ratio_hook),
+         "batt_ratio(0x%08X): B.W -> permille 落盘后重放原版取指并续跑" % spec.batt_ratio_hook),
         (spec.batt_inj_base, b"\xff" * len(batt_code), batt_code,
          "空闲闪存 0x%08X 主屏顶栏电量纯数字注入（%d B）" % (spec.batt_inj_base, len(batt_code))),
     ]
@@ -4183,27 +4183,27 @@ def build_devinfo_batt_injection(spec: X3Spec) -> tuple[bytes, dict]:
 
     显示形态
     --------
-    设备信息页原厂两行信息（`Model: X3 S` @y=64、`Firmware: v1.25` @y=104）之后，
+    设备信息页原版两行信息（`Model: X3 S` @y=64、`Firmware: v1.25` @y=104）之后，
     在 y=`devinfo_y_ofs` 处新增一行 `Battery: NN%`，字库与同页信息行一致
     （`devinfo_font_addr` = font_en 29px；实测 "Battery: 100%" ink 仅 172.81px，
     容器宽 368、x=20 起排布余量充足）。y=104..364 之间整段空白，无元素冲突。
 
     数据来源
     --------
-    复用原厂 permille 链（`permille = ch0*1000/ch1`），不新增采样。落盘钩归属：
+    复用原版 permille 链（`permille = ch0*1000/ch1`），不新增采样。落盘钩归属：
     `batt_ratio_hook` 与 `devinfo_permille_hook` 通常指向**同一个 4B 地址**，
     同一地址不能挂两条 B.W（否则 apply() 第二条会报「原始字节不匹配」）。
     因此：顶栏电量启用 → 由它独占、本模块直接读 `batt_permille_ram`；
     顶栏关闭 → 本模块自己落盘到 `devinfo_permille_ram`。
     换算与本仓顶栏一致：`pct = clamp((permille - lo)*100/(hi - lo), 0, 100)`。
 
-    两个挂载点（都用「6B 段：重放原厂指令 + B.W」，注入段尾部 B.W 回 resume）
+    两个挂载点（都用「6B 段：重放原版指令 + B.W」，注入段尾部 B.W 回 resume）
     -------------------------------------------------------------------------
     1) **建标** `devinfo_build_hook`（`0x08007348` = `add sp,#0x10` + `mov r0,r4`）：
-       页面构建函数 `0x08006FD8` 的收尾。★★★ parent **必须取寄存器 `r7`**（原厂全函数
+       页面构建函数 `0x08006FD8` 的收尾。★★★ parent **必须取寄存器 `r7`**（原版全函数
        18 处 `mov r0,r7` 同源）；`devinfo_page_ram`（`0x2000050C`）是被 `lv_obj_clean`
        清理的屏幕级对象，**不可用**（2026-12-13「升级按钮消失」真因）。
-       它之后紧接原厂 `pop.w {r4,r5,r6,r7,r8,lr}`，所以注入段必须保护 r4..r7（r8 本次未用）。
+       它之后紧接原版 `pop.w {r4,r5,r6,r7,r8,lr}`，所以注入段必须保护 r4..r7（r8 本次未用）。
     2) **每帧刷新** `devinfo_frame_hook`（`0x0801526C` = `ldrb r0,[r6,#7]`）：
        page 13 每帧段**唯一出口**（22 处分支汇入 0x0801526C），其后 `ldrb r0,[r6]`
        等指令仍要用 r0/r5/r6，故注入段须保护 r4..r7。
@@ -4211,9 +4211,9 @@ def build_devinfo_batt_injection(spec: X3Spec) -> tuple[bytes, dict]:
     为什么尾部必须 `B.W resume` 而不是 `pop {..,pc}`
     ------------------------------------------------
     注入段是 `B.W` 跳进来的，`lr` 存的是挂载点之后的位置。`pop {..,pc}` 会直接
-    返回到那里、**跳过原厂剩余逻辑**（`pop {..,pc}` 语义是「返回调用者」，不是
-    「恢复寄存器后继续」）。正确做法：恢复寄存器 → `B.W resume`，让原厂自己收尾。
-    被替换的原厂指令已在挂载点的 6B 块里原样重放过。
+    返回到那里、**跳过原版剩余逻辑**（`pop {..,pc}` 语义是「返回调用者」，不是
+    「恢复寄存器后继续」）。正确做法：恢复寄存器 → `B.W resume`，让原版自己收尾。
+    被替换的原版指令已在挂载点的 6B 块里原样重放过。
 
     去抖
     ----
@@ -4235,26 +4235,26 @@ def build_devinfo_batt_injection(spec: X3Spec) -> tuple[bytes, dict]:
         _emit_addr(a, 2, pm_ram)
         a.str(0, 2, 0)                                # r0 = permille
         _emit_addr(a, 1, spec.batt_gate_ram)
-        a.ldrb(2, 1, 0)                               # 重放原厂门控取指（等价语义）
+        a.ldrb(2, 1, 0)                               # 重放原版门控取指（等价语义）
         a.b_w(spec.devinfo_permille_resume)
 
     # ---- 1) 页面构建收尾：新增「Battery: NN%」label ----
     a.label("hook_devinfo_build")
-    # 只压 r4..r7（16B），**不压 lr**：本段出口是 `b_w(resume)`，原厂
+    # 只压 r4..r7（16B），**不压 lr**：本段出口是 `b_w(resume)`，原版
     # `pop.w {r4,r5,r6,r7,r8,lr}` 会自己从栈里恢复 lr；若在此压 lr，
-    # 重用 pop(0xF0) 弹 16B 会残留 4B，SP 整体上移 4B 让原厂 pop.w 读到错位数据。
+    # 重用 pop(0xF0) 弹 16B 会残留 4B，SP 整体上移 4B 让原版 pop.w 读到错位数据。
     # 段内 `bl` 覆盖 lr 无妨（返回值走 B.W，不靠 lr 返回）。
     a.push(0xF0)
     # **必须 16B 而不是 8B**：lbl_create 的三个栈参位于 sp+0/4/8，若只开 8B 帧，
     # `str_sp(0, 8)` 就落在 `push {r4..r7}` 保存的 r4 槽上 —— 覆盖后 `pop` 恢复出
-    # fmt 指针，紧接着重放的原厂 `mov r0,r4` 会把 fmt 地址当容器传给
+    # fmt 指针，紧接着重放的原版 `mov r0,r4` 会把 fmt 地址当容器传给
     # `lv_obj_set_bg_opa`（实机必崩）。16B 帧让 sp+0..sp+8 全部落在本段自有空间，
     # 且 push16+sub16 维持 SP 8 字节对齐（`bl` 调用要求）。
     a.sub_sp(16)
     # ★★★ parent 必须取 **r7**，不能读 [devinfo_page_ram]（2026-12-13 修复
     #     「设备信息页升级按钮完全消失」的真因）。
     #
-    #     原厂设备信息页构建函数 0x08006FD8：
+    #     原版设备信息页构建函数 0x08006FD8：
     #       0x08006FDC  mov r7,r0        ; r7 = 入参 = 页面根容器
     #       0x08006FDE..0x08007347       ; 全函数 18 处 `mov r0,r7` 都用 r7 作父容器
     #                                   ; （Model / Firmware / 各分隔线 / 升级按钮 0x080071B8
@@ -4268,8 +4268,8 @@ def build_devinfo_batt_injection(spec: X3Spec) -> tuple[bytes, dict]:
     #       0x08014B78  bl 0x08006F10     ; 再重建页面（tbb idx13 -> 0x08006FD8）
     #     即该槽存的是**被 clear 的屏幕级对象**，不是本次构建的页面根容器。
     #     把电量 label 挂到它下面 = 与页面容器同级/错层，导致对象树层级错乱，
-    #     原厂升级按钮（挂在 r7 下）被挤出可见区域 —— 表现为「三行都在、底部按钮空白」。
-    #     => 直接用原厂保存入参的那个寄存器（`devinfo_parent_reg`），与原厂全部 parent
+    #     原版升级按钮（挂在 r7 下）被挤出可见区域 —— 表现为「三行都在、底部按钮空白」。
+    #     => 直接用原版保存入参的那个寄存器（`devinfo_parent_reg`），与原版全部 parent
     #        同源，零层级风险。**该寄存器随机型不同（x3s=r7 / x3c=r6），不可跨机型套用**：
     #          x3s 0x08006FDC `mov r7,r0`
     #          x3c 0x08006FD8 `mov r6,r0`（对应位置寄存器分配不同）
@@ -4304,26 +4304,26 @@ def build_devinfo_batt_injection(spec: X3Spec) -> tuple[bytes, dict]:
     a.label("hdb_ret")
     a.add_sp(16)
     a.pop(0xF0)
-    # 原厂被替换的两条指令在此重放（apply() 要求补丁等长，挂载点只能放 4B B.W）
+    # 原版被替换的两条指令在此重放（apply() 要求补丁等长，挂载点只能放 4B B.W）
     a.add_sp(0x10)                                    # add sp,#0x10
     a.mov(0, 4)                                       # mov r0,r4
-    a.b_w(spec.devinfo_build_resume)                  # 交还原厂 pop.w 收尾
+    a.b_w(spec.devinfo_build_resume)                  # 交还原版 pop.w 收尾
 
     # ---- 2) 每帧刷新：permille -> pct（仅整数变化才重绘）----
     a.label("hook_devinfo_frame")
     a.push(0xF0)                                      # 16B，与 pop(0xF0) 对称（同「不压 lr」理由）
     a.sub_sp(8)                                       # -> 24B，8B 对齐
-    # ★★★ 必须保存原厂 r6（2026-12-13 修复「升级按钮消失」）：
-    #   原厂每帧段 0x08015260/0x0801526A/0x0801526C 三处都用 `r6` 作为**本函数固定的
+    # ★★★ 必须保存原版 r6（2026-12-13 修复「升级按钮消失」）：
+    #   原版每帧段 0x08015260/0x0801526A/0x0801526C 三处都用 `r6` 作为**本函数固定的
     #   对象/状态基址**（`ldrb r1,[r6,#0xf]` / `strb r4,[r6,#7]` / `ldrb r0,[r6,#7]`），
     #   r6 在函数开场设定后全程不变。而本段内部用 `_emit_addr(a, 6, ...)` 把 r6 改成了
     #   我们自己的 RAM 槽（devinfo_lbl_ram），**出口重放 `ldrb r0,[r6,#7]` 时读到的是
-    #   我们槽 +7 的垃圾字节** → 分流走错 branch → 整个 page 13 每帧逻辑（含原厂
+    #   我们槽 +7 的垃圾字节** → 分流走错 branch → 整个 page 13 每帧逻辑（含原版
     #   `lv_obj_add_flag(升级按钮,HIDDEN)` / `clear_flag` 的显隐判决）全部失效，
     #   表现为「设备信息页里的升级按钮完全不见了」。
     #   保存/恢复时序：push 之后立刻 sp+4 存原 r6（此时 sp+4 落在 sub_sp(8) 的空档内），
     #   出口在 pop 之前取回。不占额外栈空间，也不动 r4/r5/r7 的既有用法。
-    a.str_sp(6, 4)                                    # 保存原厂 r6
+    a.str_sp(6, 4)                                    # 保存原版 r6
     _emit_addr(a, 6, spec.devinfo_lbl_ram)
     a.ldr(0, 6, 0)
     a.cmp_imm(0, 0)
@@ -4372,10 +4372,10 @@ def build_devinfo_batt_injection(spec: X3Spec) -> tuple[bytes, dict]:
     a.mov(1, 4)
     a.bl(spec.lv_label_set_text)
     a.label("hdf_done")
-    a.ldr_sp(6, 4)                                    # 恢复原厂 r6（必须在 pop 之前）
+    a.ldr_sp(6, 4)                                    # 恢复原版 r6（必须在 pop 之前）
     a.add_sp(8)
     a.pop(0xF0)
-    # 原厂被替换的两条指令 `ldrb r0,[r6,#7]` / `cmp r0,#0` 在此重放，
+    # 原版被替换的两条指令 `ldrb r0,[r6,#7]` / `cmp r0,#0` 在此重放，
     # 并复刻其后的条件分流：为零跳到 page13 出口的另一目标，否则继续 0x08015274。
     a.ldrb(0, 6, 7)                                   # ldrb r0,[r6,#7]
     a.cmp_imm(0, 0)                                   # cmp r0,#0
@@ -4424,7 +4424,7 @@ def _devinfo_batt_patched_regions(spec: X3Spec) -> list[tuple[int, bytes, bytes,
         regions.append((
             spec.devinfo_permille_hook, spec.devinfo_permille_hook_orig,
             _mk_bw_blk(spec.devinfo_permille_hook, lo["hook_devinfo_permille"]),
-            "devinfo_permille(0x%08X): B.W -> permille 落盘后重放原厂取指并续跑"
+            "devinfo_permille(0x%08X): B.W -> permille 落盘后重放原版取指并续跑"
             % spec.devinfo_permille_hook,
         ))
     return regions
@@ -4437,7 +4437,7 @@ def topbar_reflow_geom(spec: X3Spec) -> dict:
 
     ★★ 为什么废止两档（2026-12-13，反汇编实证）：
       原设计「满载 5 个才收紧 g=5、否则宽松 g=8」，前提是「5 图标全显」可达。
-      但原厂 `topbar_update` 的可见条件是互斥的：
+      但原版 `topbar_update` 的可见条件是互斥的：
         ic138(+0xc) 可见 <=> [0x2000005A]==0 且 [0x20000064]!=0 且 [0x20000027]==0
         ic172(+0x10) 可见 <=> [0x2000005A]!=0        （create 期决定，update 不重写该槽）
       => ic138 与 ic172 不可能同时可见，稳态最多 4 个图标。
@@ -4448,8 +4448,8 @@ def topbar_reflow_geom(spec: X3Spec) -> dict:
       运行期该字节被 0x08025DC4 写成 0 -> ic138 转为显示，而 update 从不隐藏 ic172
       （tab+0x10 全程无写入）-> ic138 与 ic172 同时可见。
       5 个图标 + g=8 需要 299-113-5*8 = 146 < KEY 右缘+呼吸位 153，越界 7px。
-      => 运行期检测到 5 个均可见时**回退原厂、不做任何重排**（见 `_emit_topbar_reflow`），
-         最坏即保留原厂 13px 重叠，不会比现状更差。
+      => 运行期检测到 5 个均可见时**回退原版、不做任何重排**（见 `_emit_topbar_reflow`），
+         最坏即保留原版 13px 重叠，不会比现状更差。
          数学上「只要重排就安全」的前提是 `count_vis <= 4`。
 
     递推（从右往左，状态量是 **ink 左缘**，不是 x）：
@@ -4467,7 +4467,7 @@ def topbar_reflow_geom(spec: X3Spec) -> dict:
 
     ★ 锚点是常数：batt 冻结、g 单档，故 `ink_left(ic267)` 唯一确定，
       运行期算法退化成「常数 + N 次条件减法」。
-    ★ ic267 在运行期也可能被隐藏（原厂 update 会 clear_flag）；因此不能把它当作
+    ★ ic267 在运行期也可能被隐藏（原版 update 会 clear_flag）；因此不能把它当作
       必然可见的右锚点。运行期对 ic267 / ic239 / ic138 同样按可见性掩码条件步进，
       隐藏时从 batt 起点继续向左补位；本函数枚举所有 ≤4 图标子集做构建期校验。
 
@@ -4477,7 +4477,7 @@ def topbar_reflow_geom(spec: X3Spec) -> dict:
         x_ic267           `ic267` 的 x（= anchor - ofs(ic267)，供断言/诊断）
         steps             [(slot_off, name, box_w, ofs_x, delta)]，delta = gap + box_w(自身)；
                           最右 ic267 的 delta 为 None（直接用 anchor）
-        max_vis_safe      允许重排的最大可见图标数（=4）；==5 时必须回退原厂
+        max_vis_safe      允许重排的最大可见图标数（=4）；==5 时必须回退原版
     """
     geom = list(spec.topbar_icon_geom)
     if len(geom) != 5:
@@ -4504,7 +4504,7 @@ def topbar_reflow_geom(spec: X3Spec) -> dict:
 
     # ---- 构建期断言：枚举全部 32 种可见性掩码（真实可达性由运行期 count 守卫兜底）----
     # 本层只保证「任一子集在单档 g 下都不越界」，不预设哪些组合可达 ——
-    # 可达性由原厂 RAM 语义决定，写在 `topbar_visibility_model()` 里并另做断言。
+    # 可达性由原版 RAM 语义决定，写在 `topbar_visibility_model()` 里并另做断言。
     def ink_of(mask: int) -> dict:
         ink = {}
         r = spec.topbar_batt_x
@@ -4517,7 +4517,7 @@ def topbar_reflow_geom(spec: X3Spec) -> dict:
     for mask in range(1, 32):
         ink = ink_of(mask)
         nvis = bin(mask).count("1")
-        if nvis > 4:                    # ★ 5 图标属瞬时矛盾态：运行期回退原厂，不在此校验
+        if nvis > 4:                    # ★ 5 图标属瞬时矛盾态：运行期回退原版，不在此校验
             continue
         # G1：最左可见图标不与 KEY 重叠
         left_i = min(ink)
@@ -4571,7 +4571,7 @@ def topbar_reflow_geom(spec: X3Spec) -> dict:
             % (spec.topbar_batt_x, _batt_right))
 
     # ---- G6：5 图标 + 单档 g 必然越界 => 必须由运行期 count 守卫拦下 ----
-    # 这条断言把「回退原厂」从"实现细节"提升为"被校验的契约"：
+    # 这条断言把「回退原版」从"实现细节"提升为"被校验的契约"：
     #   若将来有人把 gap 调小到能容纳 5 图标，这里会 FAIL，提醒同步删除回退逻辑。
     five_ink = ink_of(0b11111)
     five_left = five_ink[0]
@@ -4579,7 +4579,7 @@ def topbar_reflow_geom(spec: X3Spec) -> dict:
     if five_left >= need5:
         raise ValueError(
             "g=%d 竟能容纳 5 个图标（ic138.ink_left=%d >= %d）："
-            "与「5 图标回退原厂」的运行期契约矛盾，请同步移除回退逻辑"
+            "与「5 图标回退原版」的运行期契约矛盾，请同步移除回退逻辑"
             % (gap, five_left, need5))
 
     return {
@@ -4603,7 +4603,7 @@ def _emit_topbar_reflow(a: _Asm, spec: X3Spec) -> None:
             if obj == 0:            continue          ; 句柄失效 -> 视为不可见
             if [obj + 0x24] & 1:    continue          ; bit0 = LV_OBJ_FLAG_HIDDEN -> 隐藏
             snap |= maskbit(k); count += 1
-        if count == 5:          return                ; ★ 瞬时 5 图标态：回退原厂不重排
+        if count == 5:          return                ; ★ 瞬时 5 图标态：回退原版不重排
         if snap == [reflow_ram]: return                ; 脏检测
         [reflow_ram] = snap
         ink = BATT_X                                   ; 299，递推起点
@@ -4615,7 +4615,7 @@ def _emit_topbar_reflow(a: _Asm, spec: X3Spec) -> None:
 
     ★★ 为什么直接读对象 flags，而不是读 RAM 影子字节（2026-12-13 修复）：
       旧实现读 create 期的 `[0x200003DC+0xB]` / `[0x2000005A]` 两个字节，问题有三：
-        1) 只覆盖 ic204/ic172 两个图标，而原厂 `topbar_update` 对 ic138/ic239/ic267
+        1) 只覆盖 ic204/ic172 两个图标，而原版 `topbar_update` 对 ic138/ic239/ic267
            也有 add_flag/clear_flag 分支（真值分别在 [0x2000005A]+[0x20000064]+[0x20000027]、
            [0x200003DF]、[0x20000484]）=> 那三个图标隐藏时会留下 26~43px 空洞；
         2) ic204 在 update 期由 [0x20000058]/[0x20000033]/[0x200000B2] **重算**，
@@ -4625,12 +4625,12 @@ def _emit_topbar_reflow(a: _Asm, spec: X3Spec) -> None:
       （`[obj+0x24]` 是 lv_obj 的 flags 字段，由 add_flag 的 `orrs r0,r4; str [r5,#0x24]`
         与 clear_flag 的 `bics r0,r4; str [r5,#0x24]` 双重证实，r4=1 即 HIDDEN 位。）
 
-    ★★ 为什么 `count == 5` 要回退原厂：
-      原厂 ic138 可见要求 [0x2000005A]==0、ic172 可见要求 !=0，二者稳态互斥；
+    ★★ 为什么 `count == 5` 要回退原版：
+      原版 ic138 可见要求 [0x2000005A]==0、ic172 可见要求 !=0，二者稳态互斥；
       但存在真实可达的瞬时态：create 期 5A==1（ic172 显示），运行期 5A 被 0x08025DC4
       写成 0（ic138 转为显示），而 update **从不重写 tab+0x10**（ic172 停在显示）。
       此时 5 个图标同时可见，5*8=40 > 窗口余量 36，ic138 会越界到 146 < 153。
-      该帧直接返回原厂位置（最坏 = 保留原厂 13px 重叠），绝不制造更差的结果。
+      该帧直接返回原版位置（最坏 = 保留原版 13px 重叠），绝不制造更差的结果。
       几何层 G6 断言反向校验：若 gap 调到能容纳 5 图标，构建期会报错要求移除本回退。
 
     ★ 单档后每个图标合并为**一条** `subs r5,#(box_w+g)`（最大 23+8=31、27+8=35，均 < 256），
@@ -4709,7 +4709,7 @@ def _emit_topbar_reflow(a: _Asm, spec: X3Spec) -> None:
         a.adds_imm(7, 7, 1)                      # count += 1
         a.label("rf_v_skip_" + tag)
 
-    # ---- 2) 5 图标瞬时态 -> 回退原厂不重排 ----
+    # ---- 2) 5 图标瞬时态 -> 回退原版不重排 ----
     a.cmp_imm(7, 5)
     a.beq("rf_done")
 
@@ -4729,7 +4729,7 @@ def _emit_topbar_reflow(a: _Asm, spec: X3Spec) -> None:
         a.movs(5, base_ink)
     else:
         a.movw(5, base_ink)
-    # ic267 / ic239 也由原厂 update 控制显隐：隐藏时不得保留空洞，必须从 batt 起补位。
+    # ic267 / ic239 也由原版 update 控制显隐：隐藏时不得保留空洞，必须从 batt 起补位。
     a.movs(0, bit["ic267"])
     a.ands(0, 4)
     a.beq("rf_sk267")
@@ -4887,7 +4887,7 @@ def _ui_patched_regions(spec: X3Spec, key: int,
                         anti_replay: bool = False,
                         ar_font_addr: int = 0,
                         ar_send_addr: int = 0) -> list[tuple[int, bytes, bytes, str]]:
-    """返回独立 KEY 设置页（含抗重放开关）+ 启动影子字节校验补丁点清单（100% 不碰原厂引闪距离/PA 分支）。"""
+    """返回独立 KEY 设置页（含抗重放开关）+ 启动影子字节校验补丁点清单（100% 不碰原版引闪距离/PA 分支）。"""
     if not spec.has_touch_ui:
         return []
     ui_code, ui_layout = build_ui_injection(
@@ -4912,7 +4912,7 @@ def _version_patched_regions(spec: X3Spec) -> list[tuple[int, bytes, bytes, str]
     after = VERSION_BRAND_SLOT * n_slots
     return [
         (spec.version_table_addr, spec.version_table_orig, after,
-         "设备信息页版本表 0x%08X（%d×8B 槽）：原厂版本 -> 'v9.1.2' 零移位"
+         "设备信息页版本表 0x%08X（%d×8B 槽）：原版版本 -> 'v9.1.2' 零移位"
          % (spec.version_table_addr, n_slots)),
     ]
 
@@ -4992,7 +4992,7 @@ def _usb_trigger_patched_regions(spec: X3Spec) -> list[tuple[int, bytes, bytes, 
     return [
         (usb_spec.hook_out, x3_usb_trigger.ORIG_HOOK_OUT_BYTES,
          x3_usb_trigger.encode_bw(usb_spec.hook_out, labels["inj_usb_out"]) + b"\x00\xbf",
-         "USB HID EP1 OUT 拦截 0x%08X: B.W -> inj_usb_out (保留原厂 G3 IAP 透传)" % usb_spec.hook_out),
+         "USB HID EP1 OUT 拦截 0x%08X: B.W -> inj_usb_out (保留原版 G3 IAP 透传)" % usb_spec.hook_out),
         (usb_spec.main_bl, x3_usb_trigger.encode_bl(usb_spec.main_bl, usb_spec.orig_main_fn),
          x3_usb_trigger.encode_bl(usb_spec.main_bl, labels["inj_usb_poll"]),
          "主循环 USB 引闪派发 0x%08X: BL -> inj_usb_poll" % usb_spec.main_bl),
@@ -5078,7 +5078,7 @@ def _patched_regions(spec: X3Spec, key: int,
     if spec.has_batt_num:
         regions.extend(_batt_num_patched_regions(spec, ext_chained=bool(spec.has_ext_ui)))
     # 设备信息页电量行：受 devinfo_batt 开关控制。关闭时不写任何补丁点，
-    # 注入区保持原厂全 0xFF、三个挂载点保持原厂字节 -> 产物与该功能从未存在时逐字节一致。
+    # 注入区保持原版全 0xFF、三个挂载点保持原版字节 -> 产物与该功能从未存在时逐字节一致。
     if spec.has_devinfo_batt and devinfo_batt:
         regions.extend(_devinfo_batt_patched_regions(spec))
     if spec.has_version_brand:
@@ -5093,7 +5093,7 @@ def _patched_regions(spec: X3Spec, key: int,
 # ===========================================================================
 def apply(spec: X3Spec, data: bytes, key: int,
           options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """对 X3 系列原厂镜像执行原位补丁（输出长度不变）。"""
+    """对 X3 系列原版镜像执行原位补丁（输出长度不变）。"""
     key = common.validate_key(key)
     norm = normalize_x3_options(make_device_dict(spec), options)
     touch_ui = bool(norm.get("touch_ui", True))
@@ -5119,12 +5119,12 @@ def apply(spec: X3Spec, data: bytes, key: int,
         raise ValueError("%s 固件 sha256 不匹配：实际 %s，期望 %s"
                          % (spec.model, got_sha, spec.sha256))
 
-    # 额外静态健全性校验：原厂长按阈值指令必须存在，确保固件布局一致
+    # 额外静态健全性校验：原版长按阈值指令必须存在，确保固件布局一致
     for addr, want in ((spec.keyscan_long1_cmp, spec.keyscan_long1_orig),
                        (spec.keyscan_long2_cmp, spec.keyscan_long2_orig)):
         o = _off(spec, addr)
         if bytes(data[o:o + len(want)]) != want:
-            raise ValueError("0x%08X 原厂长按比较指令不符（固件版本不对）" % addr)
+            raise ValueError("0x%08X 原版长按比较指令不符（固件版本不对）" % addr)
 
     buf = bytearray(data)
     log: list[dict] = []
@@ -5388,12 +5388,12 @@ def measure_lv_ink_px(data: bytes, font_addr: int, text: str, base: int = 0x0800
 
 
 def verify_ui_strings_fonts(spec: X3Spec, patched: bytes) -> tuple[bool, str]:
-    """校验原厂 Trigger Dist 字符串 100% 完好，且独立 KEY 页与版本字符串在对应 LVGL 字库 100% 覆盖（零豆腐块）。"""
+    """校验原版 Trigger Dist 字符串 100% 完好，且独立 KEY 页与版本字符串在对应 LVGL 字库 100% 覆盖（零豆腐块）。"""
     checks = [
-        (spec.str_en_addr, UI_STR_EN_ORIG, "原厂EN引闪距离"),
-        (spec.str_cn_addr, UI_STR_CN_ORIG, "原厂CN引闪距离"),
-        (spec.str_on_addr, UI_STR_OPT_ON_ORIG, "原厂0-30m"),
-        (spec.str_off_addr, UI_STR_OPT_OFF_ORIG, "原厂1-100m"),
+        (spec.str_en_addr, UI_STR_EN_ORIG, "原版EN引闪距离"),
+        (spec.str_cn_addr, UI_STR_CN_ORIG, "原版CN引闪距离"),
+        (spec.str_on_addr, UI_STR_OPT_ON_ORIG, "原版0-30m"),
+        (spec.str_off_addr, UI_STR_OPT_OFF_ORIG, "原版1-100m"),
     ]
     for addr, want, tag in checks:
         if not addr:
@@ -5419,7 +5419,7 @@ def verify_ui_strings_fonts(spec: X3Spec, patched: bytes) -> tuple[bool, str]:
             missing = [ch for ch in text if ord(ch) not in chars]
             if missing:
                 return False, "%s 缺少字符 %r (文本 %r)" % (label, missing, text)
-    return True, "原厂引闪距离字符串 100%% 完好，独立 KEY/v9.1.2 字库全覆盖（EN=%d / CN=%d / BIG45=%d，零缺字）" % (
+    return True, "原版引闪距离字符串 100%% 完好，独立 KEY/v9.1.2 字库全覆盖（EN=%d / CN=%d / BIG45=%d，零缺字）" % (
         len(en_chars), len(cn_chars), len(big_chars))
 
 
@@ -5498,7 +5498,7 @@ def _uc_core_run(spec: X3Spec, image: bytes, entry: int, args: tuple, ident: int
 
 
 def _uc_sync_fn_check(spec: X3Spec, image: bytes) -> tuple[bool, str]:
-    """执行原厂 set_sync(id) 确认未被改动且公式为 50024//(id+1)。"""
+    """执行原版 set_sync(id) 确认未被改动且公式为 50024//(id+1)。"""
     from unicorn import (Uc, UcError, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS,
                          UC_HOOK_CODE)
     from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_LR,
@@ -5535,8 +5535,8 @@ def _uc_sync_fn_check(spec: X3Spec, image: bytes) -> tuple[bool, str]:
         got = ((regs.get(4, -1) << 8) | regs.get(5, -1)) if (4 in regs and 5 in regs) else -1
         want = common.ID_NUMERATOR // (ident + 1)
         if got != want:
-            return False, "set_sync(ID=%d) 实际 0x%04X != 原厂 0x%04X" % (ident, got, want)
-    return True, "原厂 set_sync(0x%08X) 保持完好：ID=0/5/37/99 均等于 50024//(ID+1)" % spec.sync_fn
+            return False, "set_sync(ID=%d) 实际 0x%04X != 原版 0x%04X" % (ident, got, want)
+    return True, "原版 set_sync(0x%08X) 保持完好：ID=0/5/37/99 均等于 50024//(ID+1)" % spec.sync_fn
 
 
 def _uc_pa_power_check(spec: X3Spec, image: bytes, mode: int) -> dict:
@@ -5719,7 +5719,7 @@ def verify_touch_ui_suite(spec: X3Spec, orig: bytes, patched: bytes, key: int,
                           led_mgr: bool = True,
                           anti_replay: bool = False,
                           tx_id: int = 0) -> list[tuple[bool, str]]:
-    """独立 KEY 模式设置页 + 原厂引闪距离 100% 保留 + 掉电启动校验 Unicorn 验证套件（供全系 6 卡口共用）。"""
+    """独立 KEY 模式设置页 + 原版引闪距离 100% 保留 + 掉电启动校验 Unicorn 验证套件（供全系 6 卡口共用）。"""
     results: list[tuple[bool, str]] = []
     if not spec.has_touch_ui:
         return results
@@ -5751,7 +5751,7 @@ def verify_touch_ui_suite(spec: X3Spec, orig: bytes, patched: bytes, key: int,
                     "独立 KEY 设置页注入区 0x%08X（%d/%d B）一致且余量全 0xFF"
                     % (spec.ui_inj_base, len(ui_code), spec.ui_inj_size)))
 
-    # 1) 验证原厂「引闪距离 / Trigger Dist」100% 完好（dist_cb、PA 衰减指令与中英文字符串全未占用）
+    # 1) 验证原版「引闪距离 / Trigger Dist」100% 完好（dist_cb、PA 衰减指令与中英文字符串全未占用）
     dc_o = _off(spec, spec.dist_cb)
     pa_o = _off(spec, spec.dist_pa_patch)
     orig_dist_intact = (
@@ -5767,7 +5767,7 @@ def verify_touch_ui_suite(spec: X3Spec, orig: bytes, patched: bytes, key: int,
         and pat_pa1["wregs"] == [(0x3E, spec.dist_pa_orig[0])]
     )
     results.append((pa_orig_ok,
-                    "原厂引闪距离(Trigger Dist) 100%% 完好：dist_cb/字符串未改动，PA(0x3E) 保持 mode0=0xFF / mode1=0x%02X"
+                    "原版引闪距离(Trigger Dist) 100%% 完好：dist_cb/字符串未改动，PA(0x3E) 保持 mode0=0xFF / mode1=0x%02X"
                     % spec.dist_pa_orig[0]))
     results.append(verify_ui_strings_fonts(spec, patched))
 
@@ -6103,7 +6103,7 @@ def verify_led_suite(spec: X3Spec, patched: bytes, key: int,
                     % (" + Tile 14('KEY模式'/'KEY Mode')" if use_ui else "",
                        " + Tile('TTL协议'/'TTL Proto')" if has_cttl else "")))
 
-    # 2) 验证点击 Tile 13 -> page=14（及 Tile 14 -> page=15）、原厂 tbb 完好、Page 14 全部 14 卡片+左白条就绪
+    # 2) 验证点击 Tile 13 -> page=14（及 Tile 14 -> page=15）、原版 tbb 完好、Page 14 全部 14 卡片+左白条就绪
     uc, st = _uc_led_env(spec, patched, key_on=0, ident=5, flag_ram=flag_ram, lang=0)
     ev_ptr = 0x20045000
     uc.mem_write(ev_ptr, struct.pack("<IIII", 0, 0x20050100, 4, 0))
@@ -6176,7 +6176,7 @@ def verify_led_suite(spec: X3Spec, patched: bytes, key: int,
         and uc.mem_read(spec.led_state_ram, 7) == b"\x00\x00\x32\x38\x01\x00\x32"
     )
     results.append((page_ok,
-                    "Unicorn Page 14 构建：14 控件(含全16组切换/闪灯切换)/左白条就绪, 初始 GRP ALL / DIM 50%% / CCT 5600K / 闪灯:关, 原厂 tbb 完好"))
+                    "Unicorn Page 14 构建：14 控件(含全16组切换/闪灯切换)/左白条就绪, 初始 GRP ALL / DIM 50%% / CCT 5600K / 闪灯:关, 原版 tbb 完好"))
 
     # 3) 全 17 组（ALL + A..F + 0..9）切换标签 & 协议组号(0x50, 0x0A..0x0F, 0x00..0x09) 逐一实测
     def click(btn_ptr: int) -> list[tuple]:
@@ -6420,7 +6420,7 @@ def verify_topbar_reflow_suite(spec: X3Spec, patched: bytes,
     # 位定义：bit0=ic138 bit1=ic172 bit2=ic204 bit3=ic239 bit4=ic267（按 geom 顺序）
     BIT = {e[0]: 1 << i for i, e in enumerate(geom)}
     FULL = 0b11111
-    # 四种**稳态可达**组合（原厂 ic138 与 ic172 互斥，见 topbar_reflow_geom 文档）
+    # 四种**稳态可达**组合（原版 ic138 与 ic172 互斥，见 topbar_reflow_geom 文档）
     #   mask 位序 bit0..bit4 = ic138/ic172/ic204/ic239/ic267
     STEADY = {"隐 ic172": 0b11101, "隐 ic204": 0b11011,
               "隐两者": 0b11001, "仅 ic138": 0b01001,
@@ -6502,7 +6502,7 @@ def verify_topbar_reflow_suite(spec: X3Spec, patched: bytes,
     five_ink = inkmap(FULL)
     ok4 = five_ink[0] < need
     results.append((ok4, "5 图标 + g=%d 必然越界（ic138.ink_left=%d < %d）："
-                         "运行期「5 图标回退原厂」的前提成立"
+                         "运行期「5 图标回退原版」的前提成立"
                     % (gap, five_ink[0], need)))
 
     # ---- 5) batt / CH / 30 / KEY 零改动（源码级：注入段不得引用 batt 槽）----
@@ -6674,7 +6674,7 @@ def _verify_reflow_unicorn(spec: X3Spec, patched: bytes,
     def set_vis(uc, names_hidden, force_dirty: bool = True, hide_batt=False):
         """按**对象 flags** 设定可见性（独立于 spec 配置字段）。
 
-        ★ 这是本轮修复的关键：原厂真实的可见性状态就存在对象 flags 里，
+        ★ 这是本轮修复的关键：原版真实的可见性状态就存在对象 flags 里，
           测试若去写 spec 的 hide68/hideB 字段，等于和被测代码共用同一真值源。
         """
         for name, h in HANDLES.items():
@@ -6715,12 +6715,12 @@ def _verify_reflow_unicorn(spec: X3Spec, patched: bytes,
     results.append((okB, "Unicorn 极限补位（ic172+ic204 隐）：ic138=211，仅 3 图标参与"
                          "（实测 %s）" % (b if err is None else err)))
 
-    # ---- C) ★ 5 图标全显 -> 必须回退原厂，一次 align 都不发 ----
+    # ---- C) ★ 5 图标全显 -> 必须回退原版，一次 align 都不发 ----
     set_vis(uc, set())                            # 5 个全可见（含 ic172）
     err = run(uc)
     c = got(uc)
     okC = (err is None and len(st["aligns"]) == 0)
-    results.append((okC, "Unicorn 5 图标回退：5 个均可见时**零次 align**（回退原厂，"
+    results.append((okC, "Unicorn 5 图标回退：5 个均可见时**零次 align**（回退原版，"
                          "不制造越界）（实测 align %d 次%s）"
                     % (len(st["aligns"]), "" if err is None else " err=%s" % err)))
 
@@ -6945,7 +6945,7 @@ def verify_ext_ui_suite(spec: X3Spec, orig: bytes, patched: bytes, key: int,
         return uc.reg_read(UC_ARM_REG_R0)
 
     # 3) 主屏顶部 KEY 徽章创建 + 动态显隐 + 句柄失效防呆
-    # 回归要点：给 r0 灌无效残值 0xDEADBEEF、仅通过 r11(fp) 传入父容器，并在栈上放置原厂 pop.w {r0..r12,lr} 帧
+    # 回归要点：给 r0 灌无效残值 0xDEADBEEF、仅通过 r11(fp) 传入父容器，并在栈上放置原版 pop.w {r0..r12,lr} 帧
     uc, st = mk_uc()
     uc.mem_write(ram, b"\x01")
     topbar_obj = 0x20055000
@@ -7424,7 +7424,7 @@ def verify_batt_num_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list[tup
         uc.reg_write(UC_ARM_REG_CPSR, 0x01000000)
         return uc, st
 
-    # 2) 比值落盘钩子：r0(permille) 写槽 + 重放门控取指 + 续跑回原厂地址
+    # 2) 比值落盘钩子：r0(permille) 写槽 + 重放门控取指 + 续跑回原版地址
     ratio_ok = True
     detail = []
     for pm, gate in ((750, 0), (615, 0), (1000, 1)):
@@ -7541,9 +7541,9 @@ def verify_devinfo_batt_disabled(spec: X3Spec, orig: bytes, patched: bytes) -> l
     设计意图（对应「关闭要真验证而非跳过」）：关闭后产物必须与该功能从未存在时
     逐字节一致。因此这里不比「功能是否正确」，而比「是否**一点痕迹都没留下**」：
 
-      1. 注入区 0x080F5A00..+size 必须全 0xFF（原厂擦除态，未被写码）；
+      1. 注入区 0x080F5A00..+size 必须全 0xFF（原版擦除态，未被写码）；
       2. **三个挂载点**（建标 0x08007348 / 每帧 0x0801526C / permille 0x08005E94）
-         必须逐字节等于原厂字节（未被改成 B.W）；
+         必须逐字节等于原版字节（未被改成 B.W）；
       3. 全镜像差异字节数必须**严格小于**启用态的差异字节数（少掉的正是本功能
          的注入段 + 3 个挂载点），证明关闭真的减少了改动而非另辟路径。
 
@@ -7554,18 +7554,18 @@ def verify_devinfo_batt_disabled(spec: X3Spec, orig: bytes, patched: bytes) -> l
     if not spec.has_devinfo_batt:
         return results
 
-    # 1) 注入区必须保持原厂擦除态（全 0xFF）
+    # 1) 注入区必须保持原版擦除态（全 0xFF）
     eo = _off(spec, spec.devinfo_inj_base)
     blob = bytes(patched[eo:eo + spec.devinfo_inj_size])
     inj_ok = blob == b"\xff" * spec.devinfo_inj_size
     bad = [i for i, b in enumerate(blob) if b != 0xFF]
     results.append((inj_ok,
-                    "设备信息页电量【已关闭】注入区 0x%08X..+%d 必须保持原厂全 0xFF（%s）"
+                    "设备信息页电量【已关闭】注入区 0x%08X..+%d 必须保持原版全 0xFF（%s）"
                     % (spec.devinfo_inj_base, spec.devinfo_inj_size,
                        "全 0xFF，未被写入" if inj_ok
                        else "发现 %d 个非 0xFF 字节，首个偏移 +0x%X" % (len(bad), bad[0]))))
 
-    # 2) 三个挂载点必须逐字节等于原厂 —— 枚举全部候选，不依赖 has_* 派生属性，
+    # 2) 三个挂载点必须逐字节等于原版 —— 枚举全部候选，不依赖 has_* 派生属性，
     #    避免「派生属性把钩算没了所以自动跳过」这种假通过。
     mounts = [
         (spec.devinfo_build_hook, spec.devinfo_build_hook_orig, "建标"),
@@ -7583,10 +7583,10 @@ def verify_devinfo_batt_disabled(spec: X3Spec, orig: bytes, patched: bytes) -> l
         same = (got == orig_bytes)
         hook_ok = hook_ok and same
         detail.append("%s 0x%08X%s" % (name, addr,
-                                       "" if same else "=(%s)≠原厂(%s)"
+                                       "" if same else "=(%s)≠原版(%s)"
                                        % (got.hex(" "), orig_bytes.hex(" "))))
     results.append((hook_ok,
-                    "设备信息页电量【已关闭】三个挂载点必须全部还原原厂字节：%s"
+                    "设备信息页电量【已关闭】三个挂载点必须全部还原原版字节：%s"
                     % ("、".join(detail) if detail else "无可比对的挂载点")))
 
     # 3) 开关隔离性（集合关系断言）：打开/关闭该选项，**只能**让本功能的补丁点消失，
@@ -7600,7 +7600,7 @@ def verify_devinfo_batt_disabled(spec: X3Spec, orig: bytes, patched: bytes) -> l
     #    gap 会多出或 fill 会非空，立即 FAIL。
     #
     #    注意：不能拿「注入段长度 314 B」当字节差。注入段里有 1 个字节本身即 0xFF，
-    #    与原厂相同、不构成差异，实测覆盖是 313 B（+ 挂载点 12 B = 325 B）。早期按
+    #    与原版相同、不构成差异，实测覆盖是 313 B（+ 挂载点 12 B = 325 B）。早期按
     #    「len(code)」写等式会假 FAIL —— 这正是本条断言被重写的原因。
     try:
         enabled, _lo = build_devinfo_batt_injection(spec)
@@ -7640,7 +7640,7 @@ def verify_devinfo_batt_disabled(spec: X3Spec, orig: bytes, patched: bytes) -> l
 
     results.append((True,
                     "设备信息页电量【已关闭】：产物与该功能从未存在时逐字节一致，"
-                    "原厂电量显示与设备信息页布局 100%% 保持原样"))
+                    "原版电量显示与设备信息页布局 100%% 保持原样"))
     return results
 
 
@@ -7722,11 +7722,11 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
                     "设备信息页电量字库 0x%08X 码点覆盖：'Battery: ' + 数字 + '%%' + '-' 齐全"
                     "（缺 %s，共 %d 字符）" % (font, miss or "无", len(chars))))
 
-    # 2b) 字库/语言匹配（信息性检查，不 FAIL）：原厂设备信息页构建函数 0x08006FD8 在
+    # 2b) 字库/语言匹配（信息性检查，不 FAIL）：原版设备信息页构建函数 0x08006FD8 在
     #     0x08006FE6 读语言字节 [0x200004C4+3]（r8 来自 pool 0x08007360=0x200004C4）：
     #       ldrb r0,[r8,#3]; cmp r0,#0; beq -> 0x08006FF4 分支 用 r6=font_cn(0x08067AF8,33px)
     #       cmp r0,#1; beq -> 0x08007016 分支 用 r4=font_en(0x0804EC30,29px)
-    #     即 **==0 用 font_cn、==1 用 font_en**（注意与直觉相反，已按原厂反汇编确认：
+    #     即 **==0 用 font_cn、==1 用 font_en**（注意与直觉相反，已按原版反汇编确认：
     #     0x08007360=0x200004C4 / 0x08007364=0x08067AF8 / 0x08007368=0x0804EC30）。
     #     语言字节是 RAM 运行时值、不在镜像中，故此处不静态读取，只把判定表与当前选型显性化。
     legal = {spec.font_en_addr: "font_en"}
@@ -7736,7 +7736,7 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
     used_name = legal.get(font, "0x%08X(非法字库!)" % font)
     matches_cn = (font == spec.font_cn_addr)
     results.append((True,   # 信息性：方案未定，不 FAIL，但把差异显性化
-                    "设备信息页电量字库/语言匹配（信息性）：原厂 0x08006FE6 按 [0x%08X+3] 选字库"
+                    "设备信息页电量字库/语言匹配（信息性）：原版 0x08006FE6 按 [0x%08X+3] 选字库"
                     "（==0->font_cn 0x%08X / ==1->font_en 0x%08X）；当前注入固定用 %s(0x%08X)，"
                     "仅匹配「语言=1(en)」分支、不匹配「=0(cn)」分支；所选字库合法=%s"
                     % (spec.ui_busy_ram, spec.font_cn_addr, spec.font_en_addr,
@@ -7754,13 +7754,13 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
                         "'Battery: 100%%' ink %.1f..%.2f（宽 %.2f）在容器 368 内"
                         % (x0, font, l, r, ink[1] - ink[0])))
 
-    # 3b) 纵向几何守卫：新增行必须落在原厂「Firmware: v1.25」行(y=104, 行高 29 -> 底 133)
+    # 3b) 纵向几何守卫：新增行必须落在原版「Firmware: v1.25」行(y=104, 行高 29 -> 底 133)
     #     之下、升级按钮(y=364) 之上，且整行 line_height 不越界、不与升级按钮相交。
     #     实测行高从字库 lv_font_t.line_height 读取（font_en=29, font_cn=33），不写死。
     line_h = struct.unpack_from("<i", patched, _off(spec, font) + 0x08)[0]
     y0 = int(spec.devinfo_y_ofs)
-    y_top_min = 104 + 29            # 原厂 Firmware 行 104..133
-    y_bot_max = 364                 # 原厂升级按钮 y
+    y_top_min = 104 + 29            # 原版 Firmware 行 104..133
+    y_bot_max = 364                 # 原版升级按钮 y
     vert_ok = (y_top_min <= y0) and (y0 + line_h <= y_bot_max) and (line_h > 0)
     results.append((vert_ok,
                     "设备信息页电量纵向几何守卫：y_ofs=%d + 行高 %d（字体 0x%08X line_height）= %d..%d，"
@@ -7816,7 +7816,7 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
         return uc, st
 
     # 3c) permille 落盘钩端到端：从 devinfo_permille_hook 入口跑，r0=750、门控字节=1，
-    #     断言命中 resume 且 pm_ram 落盘==750、重放后 r2==门控值（证明原厂两条指令被正确重放）。
+    #     断言命中 resume 且 pm_ram 落盘==750、重放后 r2==门控值（证明原版两条指令被正确重放）。
     #     仅 own_pm（本模块独占该钩）时才有此钩；顶栏启用时归属顶栏模块，跳过但显性说明。
     if own_pm:
         try:
@@ -7852,11 +7852,11 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
                         "设备信息页电量 permille 落盘钩：既无顶栏电量(has_batt_num=False) 又未配置 "
                         "devinfo_permille_hook -> 电量数据无任何来源，注入段将永远读不到 permille"))
 
-    # 4) 建标：parent = **r7**（原厂页面根容器）/ align=1 / x=20 / y=144 / font_en / 占位 'Battery: --'
+    # 4) 建标：parent = **r7**（原版页面根容器）/ align=1 / x=20 / y=144 / font_en / 占位 'Battery: --'
     #    ★★ 2026-12-13 修复：parent 来源从 `[devinfo_page_ram]` 改为寄存器 `r7`。
-    #       原厂 0x08006FDC `mov r7,r0` 把入参存进 r7，全函数 18 处 `mov r0,r7` 都用它作
+    #       原版 0x08006FDC `mov r7,r0` 把入参存进 r7，全函数 18 处 `mov r0,r7` 都用它作
     #       父容器；而 `devinfo_page_ram`（0x2000050C）是被 0x08014B6E `lv_obj_clean`
-    #       清理的屏幕级对象，不是本次构建的页面容器。挂错层级会让原厂升级按钮被挤出
+    #       清理的屏幕级对象，不是本次构建的页面容器。挂错层级会让原版升级按钮被挤出
     #       可见区域（「三行都在、底部按钮空白」）。
     #       因此本断言预置 **r7** 而非内存槽，并显式断言 `devinfo_page_ram` 的值**被忽略**
     #       （即使把该槽写成垃圾值，建标仍须成功且 parent 恰为 r7）——这正是旧断言
@@ -7887,7 +7887,7 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
         and bytes(uc.mem_read(spec.devinfo_last_ram, 1))[0] == 0xFF
     )
     results.append((create_ok,
-                    "Unicorn 设备信息页电量建标：parent=%s=0x%08X（原厂页面根容器，"
+                    "Unicorn 设备信息页电量建标：parent=%s=0x%08X（原版页面根容器，"
                     "内存槽 0x%08X 内放诱饵 0x%08X 必须被忽略）/align=1(x=%d,y=%d)/"
                     "字体 0x%08X/占位符 'Battery: --'/去抖哨兵 0xFF/重放后回到 0x%08X"
                     % (_PRN, _PARENT, spec.devinfo_page_ram, _BAIT4, int(spec.devinfo_x_ofs),
@@ -7964,7 +7964,7 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
         results.append((False, "设备信息页电量建标负控执行失败：%s: %s"
                               % (type(_e).__name__, _e)))
 
-    # 5) 容器为空时（未进页面）不建标、零副作用、仍安全回到原厂
+    # 5) 容器为空时（未进页面）不建标、零副作用、仍安全回到原版
     #    真·零副作用：预置 lbl 句柄槽与去抖哨兵为哨兵值，跑完断言二者「未被改写」。
     uc, st = mk_uc()
     uc.mem_write(spec.devinfo_page_ram, struct.pack("<I", 0))
@@ -7979,14 +7979,14 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
     results.append((guard_ok,
                     "Unicorn 设备信息页电量建标守卫：根容器为 0 时跳过建标、零副作用"
                     "（句柄槽 0x%08X 保持 0xDEADBEEF、去抖哨兵保持 0x5A），"
-                    "仍回到原厂 0x%08X" % (spec.devinfo_lbl_ram, spec.devinfo_build_resume)))
+                    "仍回到原版 0x%08X" % (spec.devinfo_lbl_ram, spec.devinfo_build_resume)))
 
     # 5b) 每帧段 **r6 现场保护** 守卫（2026-12-13「升级按钮消失」回归哨）
-    #     原厂每帧段把 `r6` 当**本函数固定的对象/状态基址**（开场设定后全程不变）：
+    #     原版每帧段把 `r6` 当**本函数固定的对象/状态基址**（开场设定后全程不变）：
     #       0x08015260 ldrb r1,[r6,#0xf] / 0x0801526A strb r4,[r6,#7] / 0x0801526C ldrb r0,[r6,#7]
     #     注入段内部用 movw/movt 把 r6 改成自己的 RAM 槽（devinfo_lbl_ram）。若出口不把
     #     原值取回就重放 `ldrb r0,[r6,#7]`，读到的是**我们槽 +7 的垃圾字节** → page 13
-    #     每帧分流走错 branch → 原厂 `lv_obj_add_flag(升级按钮,HIDDEN)` / `clear_flag`
+    #     每帧分流走错 branch → 原版 `lv_obj_add_flag(升级按钮,HIDDEN)` / `clear_flag`
     #     的显隐判决整块失效 → 设备信息页里的升级按钮彻底不显示。
     #     这条断言只看**段内 4 个 token 的相对顺序**（不依赖仿真上下文）：
     #       SAVE(01 96) < RESTORE(01 9e) < POP(f0 bc) < REPLAY-LDRB(f0 79)
@@ -8049,7 +8049,7 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
     cases = [(lo_pm - 10, 0), (lo_pm, 0), (lo_pm + 1, 0),
              ((lo_pm + hi_pm) // 2, int((((lo_pm + hi_pm) // 2) - lo_pm) * 100 / span)),
              (hi_pm, 100), (hi_pm + 50, 100), (1023, 100)]
-    # 用「r6+7 脏标记」模拟原厂每帧分流：非 0 -> resume，0 -> zero_target
+    # 用「r6+7 脏标记」模拟原版每帧分流：非 0 -> resume，0 -> zero_target
     conv_ok = True
     seen = []
     for dirty in (0, 1):
@@ -8058,9 +8058,9 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
         uc.mem_write(spec.devinfo_last_ram, b"\xff")
         uc.mem_write(UC_STACK, struct.pack("<4I", 0, 0, 0, UC_SENTINEL | 1))
         uc.reg_write(UC_ARM_REG_SP, UC_STACK)
-        # r6 指向每帧状态块；**+7** 才是原厂 `ldrb r0,[r6,#7]` 读的字节。
+        # r6 指向每帧状态块；**+7** 才是原版 `ldrb r0,[r6,#7]` 读的字节。
         # 早期版本误写在 +0，导致 dirty=1 的用例实际仍走 zero 分支，
-        # stop_at 永不命中、仿真越过原厂 pop.w 取到未建立的栈（pc=0）。
+        # stop_at 永不命中、仿真越过原版 pop.w 取到未建立的栈（pc=0）。
         blk = bytearray(16)
         blk[7] = dirty
         uc.mem_write(0x20054000, bytes(blk))
@@ -8078,14 +8078,14 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
                 conv_ok = conv_ok and ok and txt == ("Battery: %d%%" % want) and last == want
                 seen.append("%d%%->%s" % (pm, txt))
             else:
-                # 脏标记=0 只影响「本段出口走原厂 zero 分支还是 resume 分支」，
+                # 脏标记=0 只影响「本段出口走原版 zero 分支还是 resume 分支」，
                 # 注入段自身的换算/刷新逻辑与脏标记无关，仍会重绘；
                 # 故此处同样断言文案与去抖槽，杜绝「只验命中、不验内容」的空转。
                 conv_ok = conv_ok and ok and txt == ("Battery: %d%%" % want) and last == want
                 seen.append("%d%%(%s)->%s" % (pm, "zero" if ok else "MISS", txt))
     results.append((conv_ok,
                     "Unicorn 设备信息页电量换算 permille->pct：0..100 两端夹取、"
-                    "文本为 'Battery: NN%%'、去抖槽同步；且每帧段按原厂 r6+7 脏标记分流"
+                    "文本为 'Battery: NN%%'、去抖槽同步；且每帧段按原版 r6+7 脏标记分流"
                     "（=0 回 0x%08X / !=0 回 0x%08X）（%s）"
                     % (spec.devinfo_frame_zero_target, spec.devinfo_frame_resume,
                        " ".join(seen[:7]))))
@@ -8095,7 +8095,7 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
     uc.mem_write(UC_STACK, struct.pack("<4I", 0, 0, 0, UC_SENTINEL | 1))
     uc.reg_write(UC_ARM_REG_SP, UC_STACK)
     blk = bytearray(16)
-    blk[7] = 1                                        # 原厂 r6+7 脏标记非 0 -> resume
+    blk[7] = 1                                        # 原版 r6+7 脏标记非 0 -> resume
     uc.mem_write(0x20054000, bytes(blk))
     uc.reg_write(UC_ARM_REG_R6, 0x20054000)
     uc.mem_write(_di_pm_ram(), struct.pack("<I", 750))
@@ -8121,9 +8121,9 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
                     "Unicorn 设备信息页电量去抖：首帧刷新 '%s'、同值零重复刷新；"
                     "句柄失效安全清零不崩溃" % (first_txt or "-")))
 
-    # 8) 原厂电量分档链「透明旁路」(最高优先级)：permille 钩把 0x08005E94 入口改成 B.W 跳到注入段，
-    #    经原厂分档逻辑 0x08005E98..0x08005F2C 推进档位（strb r6,[r5,#0xc] / 门限表 ldrh / cmp / 满3档封顶）。
-    #    钩子的唯一职责是「旁路取 r0 落盘」——必须对原厂状态零副作用。做法：
+    # 8) 原版电量分档链「透明旁路」(最高优先级)：permille 钩把 0x08005E94 入口改成 B.W 跳到注入段，
+    #    经原版分档逻辑 0x08005E98..0x08005F2C 推进档位（strb r6,[r5,#0xc] / 门限表 ldrh / cmp / 满3档封顶）。
+    #    钩子的唯一职责是「旁路取 r0 落盘」——必须对原版状态零副作用。做法：
     #    对若干 (r0, 初始档位) 输入，分别在 **orig 与 patched** 上从 deinfo_permille_hook 跑到
     #    deinfo_permille_resume，断言两边都命中、且 r0..r7+sp 与 16B 状态块 [r5+0..15] 逐字段相等。
     #    这同时覆盖「permille 钩零覆盖」盲区，且比「落盘值==输入」更强 —— 能抓重放指令错/寄存器污染。
@@ -8141,7 +8141,7 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
             _uc.mem_map(UC_PERIPH, UC_PERIPH_SIZE)
             _uc.mem_write(spec.base, img)
             _uc.mem_write(UC_SENTINEL, bytes.fromhex("fee7"))
-            _uc.mem_write(spec.batt_gate_ram, b"\x01")     # 原厂 0x08005E9A cbz 门控=1 走非零支
+            _uc.mem_write(spec.batt_gate_ram, b"\x01")     # 原版 0x08005E9A cbz 门控=1 走非零支
             _uc.mem_write(_BLK, bytes([level, 0, 0, 0]) + b"\x00" * 28)
             _sp = UC_STACK - 0x200
             _uc.mem_write(_sp, struct.pack("<4I", 0, 0, 0, UC_SENTINEL | 1))
@@ -8172,24 +8172,24 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
                                             ("regdiff=%s" % _diff) if _diff else ""
                                             if _bo == _bp else "blk=%s!=%s" % (_bo.hex(), _bp.hex())))
             results.append((_trans_ok,
-                            "原厂电量分档链透明性：%d 组输入（r0=300/700/900/1100/5000，初始档 0/1/2/3/3）"
-                            "下 orig 与 patched 的 r0-r7+sp 及 16B 状态块完全一致（原厂电量显示未被破坏）%s"
+                            "原版电量分档链透明性：%d 组输入（r0=300/700/900/1100/5000，初始档 0/1/2/3/3）"
+                            "下 orig 与 patched 的 r0-r7+sp 及 16B 状态块完全一致（原版电量显示未被破坏）%s"
                             % (len(_cases),
                                ("；异常：" + " / ".join(_trans_detail)) if _trans_detail else "")))
         except Exception as _e:  # noqa: BLE001
-            results.append((False, "原厂电量分档链透明性执行失败：%s: %s"
+            results.append((False, "原版电量分档链透明性执行失败：%s: %s"
                                   % (type(_e).__name__, _e)))
 
     # 8b) **端到端「升级按钮未被挤出」行为级守卫**（2026-12-13「升级按钮完全消失」回归哨）。
     #
     #     背景：注入段把电量 label 挂错父容器时，**所有单元级断言仍会全绿** —— 因为它们只看
-    #     「建标参数对不对」，不看「原厂页面构建流程有没有被改变」。真机表现是：三行
+    #     「建标参数对不对」，不看「原版页面构建流程有没有被改变」。真机表现是：三行
     #     Model/Firmware/Battery 都在，但底部升级按钮空白。
     #
-    #     本条把整个原厂页面构建函数 0x08006FD8 完整跑一遍（orig vs patched），断言：
-    #       (a) 两边都跑到 0x0800734C，且**栈平衡完全一致**（不能破坏原厂栈帧）；
+    #     本条把整个原版页面构建函数 0x08006FD8 完整跑一遍（orig vs patched），断言：
+    #       (a) 两边都跑到 0x0800734C，且**栈平衡完全一致**（不能破坏原版栈帧）；
     #       (b) 剔除注入段新增的调用后，patched 的 BL 序列**完整包含** orig 的 17 个 BL 调用
-    #           —— 原厂建页面流程一个都没漏；
+    #           —— 原版建页面流程一个都没漏；
     #       (c) 升级按钮的**显隐判决**（add_flag/clear_flag 的 obj+flag 实参）两边逐字段相等；
     #       (d) patched 里 Battery label 的 parent **必须等于入参真容器**（r0），
     #           且**不等于** devinfo_page_ram 里放的诱饵值 —— 直接锁死「parent 来源」。
@@ -8295,7 +8295,7 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
             _B = _run_page(patched, "patched", _PAGE, _upg)
             # (a) 到达点 + 栈平衡
             _a_ok = (_A["reached"] and _B["reached"] and _A["sp"] == _B["sp"])
-            # (b) 原厂 BL 序列被 patched 完整包含（子序列匹配）
+            # (b) 原版 BL 序列被 patched 完整包含（子序列匹配）
             _j = 0
             for _t in _B["seq"]:
                 if _j < len(_A["seq"]) and _t == _A["seq"][_j]:
@@ -8322,7 +8322,7 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
                 _e2e_detail.append("err orig=%s patched=%s" % (_A["err"], _B["err"]))
         results.append((_e2e_ok,
                         "端到端「升级按钮未被挤出」行为级守卫（跑完整页面构建 0x%08X）："
-                        "orig/patched 均到达 0x%08X、栈平衡一致、原厂 %d 个 BL 调用全保留、"
+                        "orig/patched 均到达 0x%08X、栈平衡一致、原版 %d 个 BL 调用全保留、"
                         "升级按钮显隐判决逐字段一致（upg=1 show / upg=0 hide）、"
                         "Battery label parent==入参真容器 0x%08X 且 != 诱饵槽 0x%08X%s"
                         % (_FN_S, _FN_E, len(_A["seq"]), _PAGE, _BAIT,
@@ -8333,11 +8333,11 @@ def verify_devinfo_batt_suite(spec: X3Spec, orig: bytes, patched: bytes) -> list
 
     # 9) 顶栏电量停用状态说明（信息性，不 FAIL）：当前 batt_ratio_hook=0 -> has_batt_num=False，
     #    顶栏数字注入段与顶栏 6 条断言整块退出，本套件仅覆盖「设备信息页」这一行。
-    #    原厂电量分档链的完好性由上面 #8「透明旁路」断言保证。
+    #    原版电量分档链的完好性由上面 #8「透明旁路」断言保证。
     if not spec.has_batt_num:
         results.append((True,
                         "顶栏电量已停用（batt_ratio_hook=0, has_batt_num=False）：本套件只覆盖设备信息页 "
-                        "'Battery: NN%%' 行；顶栏数字显示不在本期范围内；原厂电量分档链 "
+                        "'Battery: NN%%' 行；顶栏数字显示不在本期范围内；原版电量分档链 "
                         "0x08005E98..0x08005F2C 由「透明旁路」断言(%s) 保证完好"
                         % ("已通过" if results and results[-1][0] else "见上一条")))
     return results
@@ -8441,7 +8441,7 @@ def verify_ar_suite(spec: X3Spec, patched: bytes, key: int,
     except Exception:  # noqa: BLE001
         return results
 
-    # 2) 用原厂 ROM 真实 LVGL lv_font_get_glyph_dsc + lv_font_get_bitmap_fmt_txt 实跑 font_ar_cn（抗重放:关/开 零豆腐块）
+    # 2) 用原版 ROM 真实 LVGL lv_font_get_glyph_dsc + lv_font_get_bitmap_fmt_txt 实跑 font_ar_cn（抗重放:关/开 零豆腐块）
     uc_f = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
     uc_f.mem_map(UC_FLASH_ALIGN, UC_FLASH_SIZE)
     uc_f.mem_map(UC_RAM, UC_RAM_SIZE)
@@ -8579,7 +8579,7 @@ def verify_ar_suite(spec: X3Spec, patched: bytes, key: int,
             "Unicorn KEY 选框内置「抗重放」开关交互：中英文('抗重放:关/开' / 'Anti-Replay: OFF/ON') 高亮翻转与写 Flash 全正确",
         ))
 
-    # 4) 实跑三层抗重放发射（send_short & send_property）：严格单发 12B + WHITE_DATA=1 + PKTLEN=12 + 密钥频偏 + SPECK 验签解密 + 原厂状态恢复
+    # 4) 实跑三层抗重放发射（send_short & send_property）：严格单发 12B + WHITE_DATA=1 + PKTLEN=12 + 密钥频偏 + SPECK 验签解密 + 原版状态恢复
     def _run_ar_tx(entry: int, args: tuple, *, ch: int, ident: int, id_off: int,
                    epoch: int, seq: int) -> dict:
         uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
@@ -8692,7 +8692,7 @@ def verify_ar_suite(spec: X3Spec, patched: bytes, key: int,
             break
     results.append((
         tx_ok,
-        "Unicorn 抗重放 12B SPECK-64/128 发射闭环：严格单发(0原厂帧泄漏) + WHITE_DATA/PKTLEN=12/频偏 + unpack_secure_frame 验签解密 + 64闪Epoch推进 + 原厂寄存器完整恢复",
+        "Unicorn 抗重放 12B SPECK-64/128 发射闭环：严格单发(0原版帧泄漏) + WHITE_DATA/PKTLEN=12/频偏 + unpack_secure_frame 验签解密 + 64闪Epoch推进 + 原版寄存器完整恢复",
     ))
     return results
 
@@ -8799,7 +8799,7 @@ def verify_hotshoe_shutter_suite(spec: X3Spec, patched: bytes, key: int,
         rec["primask_after"] = uc.reg_read(UC_ARM_REG_PRIMASK) & 1
         return rec
 
-    # 1) KEY=OFF：原厂 1B 0xD5 预装与极速热靴快门触发 100% 保留
+    # 1) KEY=OFF：原版 1B 0xD5 预装与极速热靴快门触发 100% 保留
     r_pa_off = _run_hs(spec.hotshoe_prearm, key_on=0, ident=5, prearm_val=0x28)
     pa_off_ok = (
         r_pa_off["err"] is None
@@ -8819,11 +8819,11 @@ def verify_hotshoe_shutter_suite(spec: X3Spec, patched: bytes, key: int,
     )
     results.append((
         pa_off_ok and hs_off_ok,
-        "Unicorn 相机热靴快门(KEY=OFF)：100%% 保留原厂极速 1B 0xD5 预装(0x%02X)与硬件脚触发(tx_prep=%d, PKTLEN恢复=4)"
+        "Unicorn 相机热靴快门(KEY=OFF)：100%% 保留原版极速 1B 0xD5 预装(0x%02X)与硬件脚触发(tx_prep=%d, PKTLEN恢复=4)"
         % (r_pa_off["prearm_after"], r_hs_off["tx_prep"]),
     ))
 
-    # 2) KEY=ON（含残留预装自愈 + ID=99 兼容）：禁 1B 0xD5 旁路，强制走 send_short(0x19) KEY^eff_id + 原厂双发
+    # 2) KEY=ON（含残留预装自愈 + ID=99 兼容）：禁 1B 0xD5 旁路，强制走 send_short(0x19) KEY^eff_id + 原版双发
     p5 = common.private_sync(key, 5)
     s5 = common.public_sync(5)
     want_dual_19 = [
@@ -8864,7 +8864,7 @@ def verify_hotshoe_shutter_suite(spec: X3Spec, patched: bytes, key: int,
     )
     results.append((
         pa_on_ok and hs_on_ok and hs_res_ok and hs_99_ok,
-        "Unicorn 相机热靴快门(KEY=ON & ID=99)：拦截 1B 0xD5 预装并双发 [D5 19](KEY^ID + 原厂) + 残留预装自愈 + PRIMASK 保护",
+        "Unicorn 相机热靴快门(KEY=ON & ID=99)：拦截 1B 0xD5 预装并双发 [D5 19](KEY^ID + 原版) + 残留预装自愈 + PRIMASK 保护",
     ))
 
     # 3) KEY=AR：禁 1B 0xD5 预装，热靴快门严格单发 12B SPECK-64/128 [D5 19 00 00] + PRIMASK ISR 保护
@@ -8935,7 +8935,7 @@ def verify(spec: X3Spec, patched: bytes, key: int,
     results: list[tuple[bool, str]] = []
 
     results.append((len(patched) == spec.image_size,
-                    "输出长度 %d 与原厂 %d 一致" % (len(patched), spec.image_size)))
+                    "输出长度 %d 与原版 %d 一致" % (len(patched), spec.image_size)))
     if len(patched) != spec.image_size:
         return results
 
@@ -8979,7 +8979,7 @@ def verify(spec: X3Spec, patched: bytes, key: int,
                     "按键注入区 0x%08X（%d/%d B）内容一致且余量全 0xFF"
                     % (spec.btn_inj_base, len(btn_code), spec.btn_inj_size)))
 
-    # 3) 还原原厂镜像并校验 sha256 与精确差异集合
+    # 3) 还原原版镜像并校验 sha256 与精确差异集合
     orig = _unpatch(spec, patched, key, touch_ui=touch_ui, led_mgr=led_mgr,
                     anti_replay=anti_replay, tx_id=tx_id, usb_trigger=usb_trigger,
                     overdrive_en=overdrive_en, min_stops=min(4, n_stops), preset=has_pr,
@@ -8991,7 +8991,7 @@ def verify(spec: X3Spec, patched: bytes, key: int,
         _restore_boot_clamp_minpwr(orig_buf, spec)
         orig = bytes(orig_buf)
     results.append((common.sha256_hex(orig) == spec.sha256,
-                    "还原原厂镜像 sha256 精确匹配（补丁区域外 0 改动）"))
+                    "还原原版镜像 sha256 精确匹配（补丁区域外 0 改动）"))
     # 预设页开关必须与镜像实际内容一致：调用方要求「关」但镜像里还残留预设页注入，
     # 或要求「开」却没注入，都说明 apply 与 verify 对 preset 的理解已经漂移。
     # 机型本身没有预设引擎时，实际恒为不注入，这里先按同一规则归一，避免假失败。
@@ -9009,11 +9009,11 @@ def verify(spec: X3Spec, patched: bytes, key: int,
                         "差异字节 %d 个 = 预期 %d 个（仅预期补丁位点与注入区，touch_ui=%s, led_mgr=%s, anti_replay=%s, tx_id=%d, usb_trigger=%s, devinfo_batt=%s, min=1/%s, max=%s）"
                         % (len(diffs), len(expected), touch_ui, led_mgr, anti_replay, tx_id, usb_trigger, opt_devinfo_batt, min_power, overdrive_lv)))
 
-    # 4) 原厂其它键长按阈值未被修改
+    # 4) 原版其它键长按阈值未被修改
     l1 = bytes(patched[_off(spec, spec.keyscan_long1_cmp):_off(spec, spec.keyscan_long1_cmp) + 2])
     l2 = bytes(patched[_off(spec, spec.keyscan_long2_cmp):_off(spec, spec.keyscan_long2_cmp) + 2])
     results.append((l1 == spec.keyscan_long1_orig and l2 == spec.keyscan_long2_orig,
-                    "原厂其它键长按阈值保持原样（0x%08X=%s, 0x%08X=%s）"
+                    "原版其它键长按阈值保持原样（0x%08X=%s, 0x%08X=%s）"
                     % (spec.keyscan_long1_cmp, l1.hex(" "), spec.keyscan_long2_cmp, l2.hex(" "))))
 
     # 5) Unicorn 真实机器码执行验证（缺失时优雅降级）
@@ -9028,23 +9028,23 @@ def verify(spec: X3Spec, patched: bytes, key: int,
     sync5 = common.public_sync(5)
     s5_hi, s5_lo = (sync5 >> 8) & 0xFF, sync5 & 0xFF
 
-    # 5a) 原厂 set_sync 自证 + 保持完好
+    # 5a) 原版 set_sync 自证 + 保持完好
     results.append(_uc_sync_fn_check(spec, patched))
 
-    # 5b) 原厂 send_short 自证（单发 1 次）
+    # 5b) 原版 send_short 自证（单发 1 次）
     r = _uc_core_run(spec, orig, spec.send_short, (0x09,), ident=5, id_off=0, key_on=0, flag_ram=flag_ram)
     results.append((r["error"] is None and r["calls"] == [("send_short", b"\xd5\x09", None)],
-                    "原厂 send_short 自证：单发一次（%s）"
+                    "原版 send_short 自证：单发一次（%s）"
                     % (_fmt_calls(r["calls"]) if not r["error"] else r["error"])))
 
-    # 5c) KEY_ON=0 -> send_short / send_property 均为原厂单发
+    # 5c) KEY_ON=0 -> send_short / send_property 均为原版单发
     r = _uc_core_run(spec, patched, spec.send_short, (0x09,), ident=5, id_off=0, key_on=0, flag_ram=flag_ram)
     results.append((r["error"] is None and r["calls"] == [("send_short", b"\xd5\x09", None)],
-                    "KEY 关：send_short(0x09) 原厂单发（%s）"
+                    "KEY 关：send_short(0x09) 原版单发（%s）"
                     % (_fmt_calls(r["calls"]) if not r["error"] else r["error"])))
     r = _uc_core_run(spec, patched, spec.send_prop, (0x50, 0xD1, 0x40), ident=5, id_off=0, key_on=0, flag_ram=flag_ram)
     results.append((r["error"] is None and r["calls"] == [("send_prop", b"\xa9\x50\xd1\x40", None)],
-                    "KEY 关：send_property 原厂单发（%s）"
+                    "KEY 关：send_property 原版单发（%s）"
                     % (_fmt_calls(r["calls"]) if not r["error"] else r["error"])))
 
     # 5d) KEY_ON=1 + 全部白名单短命令 -> 双发（KEY^5 + ID=5 普通同步字）
@@ -9094,7 +9094,7 @@ def verify(spec: X3Spec, patched: bytes, key: int,
         r = _uc_core_run(spec, patched, spec.send_short, (cmd,), ident=5, id_off=0, key_on=1, flag_ram=flag_ram)
         if r["error"] is not None or r["calls"] != [("send_short", bytes([0xD5, cmd]), None)]:
             non_wl_ok = False
-    results.append((non_wl_ok, "KEY 开：白名单外 send_short(0x11/0x40/0x80) 保持原厂单发"))
+    results.append((non_wl_ok, "KEY 开：白名单外 send_short(0x11/0x40/0x80) 保持原版单发"))
 
     # 5f) KEY_ON=1 -> send_property 双发
     r = _uc_core_run(spec, patched, spec.send_prop, (0x50, 0xD1, 0x40), ident=5, id_off=0, key_on=1, flag_ram=flag_ram)
@@ -9173,7 +9173,7 @@ def verify(spec: X3Spec, patched: bytes, key: int,
                 and uc.mem_read(spec.save_flag_ram, 1)[0] == 0)
     results.append((ok_short, "短按（<5 次扫描松开）不改变 KEY_ON 且不误发提示音"))
 
-    # 5k) touch_ui=True 时运行独立 KEY 设置页 + 原厂引闪距离保留 + 启动校验专项验证
+    # 5k) touch_ui=True 时运行独立 KEY 设置页 + 原版引闪距离保留 + 启动校验专项验证
     if touch_ui:
         results.extend(verify_touch_ui_suite(
             spec, orig, patched, key, led_mgr=led_mgr,
@@ -9218,7 +9218,7 @@ def verify(spec: X3Spec, patched: bytes, key: int,
         pr_pg_id = LED_PAGE_ID + int(led_mgr) + int(touch_ui)
         results.extend(x3_preset.verify_preset_suite(spec, patched, preset_page_id=pr_pg_id))
 
-    # 5n-4) 五大品牌原厂级 TTL 协议（Sony/Nikon/Fuji/OM/Leica）双 MCU Unicorn 验证
+    # 5n-4) 五大品牌原版级 TTL 协议（Sony/Nikon/Fuji/OM/Leica）双 MCU Unicorn 验证
     if has_cttl and spec.device_id != "x3c":
         x3_bttl = _load_x3_brand_ttl()
         ttl_pg_id = LED_PAGE_ID + int(led_mgr) + int(touch_ui) + int(has_pr)
@@ -9229,7 +9229,7 @@ def verify(spec: X3Spec, patched: bytes, key: int,
 
     # 5n-5) 设备信息页电池电量行（建标 / permille->pct / 去抖 / 每帧分流）
     #   受 devinfo_batt 开关控制：启用跑 19 条功能断言；关闭则**不跳过**，改跑
-    #   「关闭态洁净性」断言（注入区全 0xFF + 三个挂载点逐字节等于原厂字节），
+    #   「关闭态洁净性」断言（注入区全 0xFF + 三个挂载点逐字节等于原版字节），
     #   证明关闭是真的干净，而不是「没跑」。
     if spec.has_devinfo_batt:
         if opt_devinfo_batt:

@@ -3,19 +3,19 @@
 
 固件格式
 --------
-* 原厂文件：``devices/xprof/firmware/XproF V1.3.dfu``（49,433 B，ST DfuSe v1.1a 容器，
+* 原版文件：``devices/xprof/firmware/XproF V1.3.dfu``（49,433 B，ST DfuSe v1.1a 容器，
   裸 Cortex-M0 payload 49,124 B，加载基址 ``0x08003000``）。
 * 输出保持 ST DfuSe v1.1a 容器格式与总长度并重算 USB DFU CRC32，可直接用官方 Godox G2 刷入。
 
 核心功能
 --------
-* 100% 恢复原厂 C.Fn LIGHT 背光功能（移除旧版读者屏蔽）。
-* 新增独立 C.Fn KEY 菜单项（第 12 项（Page 2 末行，EEPROM[0x60] 持久化，原厂 C.Fn LIGHT 背光 100% 保留））：
-  ``OFF`` (0) 原厂 50024/(ID+1)；``ON`` (1) 私有同步字 KEY^(ID&0x7F)；
+* 100% 恢复原版 C.Fn LIGHT 背光功能（移除旧版读者屏蔽）。
+* 新增独立 C.Fn KEY 菜单项（第 12 项（Page 2 末行，EEPROM[0x60] 持久化，原版 C.Fn LIGHT 背光 100% 保留））：
+  ``OFF`` (0) 原版 50024/(ID+1)；``ON`` (1) 私有同步字 KEY^(ID&0x7F)；
   ``AR`` (2) CC2500 SPECK-64/128 三层抗重放（白化 + 8B 前导 + 密钥频偏 + 12B 滚动码 MAC）。
 * 机内版本显示改写为 ``Ver 9.1.2``。
 * 解锁全范围功率步进、点阵渲染与 2.4G 0xA9 发射：``1/1024 (0x64) <-> 1/512 (0x5A) <-> ... <-> 1/1 (0x00) <-> 1.1/1 (0xFE)``（绝不跳过 1/1）。
-* 原厂 16 组 (A..F, 0..9, ALL) 与 Wireless ID (OFF, 01..99) 全量保留。
+* 原版 16 组 (A..F, 0..9, ALL) 与 Wireless ID (OFF, 01..99) 全量保留。
 """
 from __future__ import annotations
 
@@ -43,20 +43,20 @@ DEVICE = {
     "dfuse_builtin": True,
     "options": fam.XPRO_OPTIONS,
     "notes": (
-        "独立新增 C.Fn KEY 菜单项 (settings[11]=0x20000DC3 / EEPROM[0x60])：OFF(0) 原厂 50024/(ID+1)，ON(1) 私有密钥 KEY^(ID&0x7F)，"
+        "独立新增 C.Fn KEY 菜单项 (settings[11]=0x20000DC3 / EEPROM[0x60])：OFF(0) 原版 50024/(ID+1)，ON(1) 私有密钥 KEY^(ID&0x7F)，"
         "AR(2) CC2500 SPECK-64/128 抗重放（白化 + 8B 前导 + 密钥频偏 + 12B 滚动码 + 1000us 发送守护）。"
-        "原厂 C.Fn LIGHT 背光 100% 保留；机内版本号 Ver 9.1.2；"
+        "原版 C.Fn LIGHT 背光 100% 保留；机内版本号 Ver 9.1.2；"
         "解锁 1/1024 (0x64) 至 1.1/1 (0xFE) 全范围单组/ALL/Multi 步进、点阵显示与 2.4G 0xA9 发射（绝不跳过 1/1）；"
-        "完整保留原厂 16 组 (A..F, 0..9) 与 Wireless ID (OFF, 01..99)。"
+        "完整保留原版 16 组 (A..F, 0..9) 与 Wireless ID (OFF, 01..99)。"
     ),
     "usage": {
-        "on": "进入 C.Fn 翻至末尾独立 KEY 项：选 ON 开启私有密钥模式，选 AR 开启 SPECK-64/128 抗重放模式，选 OFF 恢复原厂",
-        "tip": "改值即时刷新 SYNC 与 CC2500 物理层并自动保存至 EEPROM；原厂 C.Fn LIGHT 背光、16 组与 ID 01..99 全部完好",
-        "toggle": "C.Fn -> KEY：OFF (原厂) / ON (私有密钥) / AR (抗重放)",
+        "on": "进入 C.Fn 翻至末尾独立 KEY 项：选 ON 开启私有密钥模式，选 AR 开启 SPECK-64/128 抗重放模式，选 OFF 恢复原版",
+        "tip": "改值即时刷新 SYNC 与 CC2500 物理层并自动保存至 EEPROM；原版 C.Fn LIGHT 背光、16 组与 ID 01..99 全部完好",
+        "toggle": "C.Fn -> KEY：OFF (原版) / ON (私有密钥) / AR (抗重放)",
         "on_state": "ON: SYNC = KEY ^ (ID & 0x7F)；AR: 启用 12B SPECK-64/128 滚动码加密 + 白化 + 8B 前导 + 密钥频偏",
-        "off_state": "恢复原厂 50024/(ID+1) 标准协议，兼容未改固件设备",
+        "off_state": "恢复原版 50024/(ID+1) 标准协议，兼容未改固件设备",
         "indicator": "C.Fn 顶栏显示 Ver 9.1.2；C.Fn 末尾显示独立 KEY 项 (OFF/ON/AR)",
-        "side_effect": "无（原厂 LIGHT 背光及全部菜单项均完整保留）",
+        "side_effect": "无（原版 LIGHT 背光及全部菜单项均完整保留）",
         "persistence": "是（自动持久化至独立 EEPROM 槽位，C.Fn RESET 与恢复出厂同步清零）",
     },
 }

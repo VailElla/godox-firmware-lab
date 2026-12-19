@@ -3,26 +3,26 @@
 
 硬件与固件信息
 --------------
-* 原厂文件：``devices/ad600bm_g3/firmware/AD600BM_V1.3.bin``（53,100 B，STM32F0 Cortex-M0，
+* 原版文件：``devices/ad600bm_g3/firmware/AD600BM_V1.3.bin``（53,100 B，STM32F0 Cortex-M0，
   基址 ``0x08003000``，sha256 ``f7c3927c439a1723...``）。
 * 输出保持原位同长度（53,100 B），可直接通过 Godox G3（或 OpenFlash Studio 内置 G3 刷机台）刷入。
 
-核心功能（零占用原厂 C.Fn 项）
+核心功能（零占用原版 C.Fn 项）
 ------------------------------
 1. **独立 C.Fn 第 12 项 `KEY`（索引 `11`，RAM `0x20000783 = settings[11]`）**：
-   * 原厂 C.Fn 菜单共 11 项（`0..10`，Page 3 仅含 Row 0 `ID` 与 Row 1 `RESET`，Row 2 留空）；
-   * 完整保留原厂全部 11 项 C.Fn 功能（含 `BEEP`、`LIGHT`、`DELAY`、`SLAVE`、`LCD`、`ID`、`RESET`）；
+   * 原版 C.Fn 菜单共 11 项（`0..10`，Page 3 仅含 Row 0 `ID` 与 Row 1 `RESET`，Row 2 留空）；
+   * 完整保留原版全部 11 项 C.Fn 功能（含 `BEEP`、`LIGHT`、`DELAY`、`SLAVE`、`LCD`、`ID`、`RESET`）；
    * 在 Page 3 Row 2 新增独立 **KEY** 项，支持 `OFF (0)` / `ON (1)` / `AR (2, 抗重放)` 三态循环
      （关闭 `anti_replay` 时为 `OFF / ON` 二态），切值即时刷新 CC2500 同步字与抗重放物理层；
-   * 独立持久化写入原厂 Flash 参数记录未用字节 `[+0x29]`（原位改造 `Flash_Pack @ 0x08004716`
-     与 `Flash_Unpack @ 0x0800DF26`），开机由原厂 `0..11` 校验环自动合法性检查，
+   * 独立持久化写入原版 Flash 参数记录未用字节 `[+0x29]`（原位改造 `Flash_Pack @ 0x08004716`
+     与 `Flash_Unpack @ 0x0800DF26`），开机由原版 `0..11` 校验环自动合法性检查，
      C.Fn `RESET` 恢复出厂时自动清零 `KEY = OFF`。
 2. **三层纵深抗重放（默认开启，C.Fn `KEY = AR` 激活）**：
    * 基于 `families.cm0_flash` 通用抗重放引擎：12B SPECK-64/128 滚动码 + 32-bit MAC +
      W=4096 滑动窗 + 4 机位独立计数槽 + KeeLoq 双帧重同步 + CC2500 硬件白化 + 8B 前导 +
      密钥频偏 + 封堵 `0x1A` / `PKTLEN=1` 盲闪通道。
 3. **固件版本号标识 `V9.1.2`**：
-   * C.Fn 顶栏原厂 `Ver 1.3` 原位更新为 `V9.1.2`。
+   * C.Fn 顶栏原版 `Ver 1.3` 原位更新为 `V9.1.2`。
 """
 from __future__ import annotations
 
@@ -52,19 +52,19 @@ DEVICE = {
     "notes": (
         "AD600BM G3 主板（STM32F0 Cortex-M0，V1.3 -> V9.1.2）："
         "C.Fn 菜单扩容 11->12 项，Page 3 第 3 行新增独立 KEY 三态开关（RAM 0x20000783，Flash [+0x29] 掉电持久化："
-        "OFF=原厂 50024/(ID+1) / ON=私有 KEY^(ID&0x7F) / AR=12B SPECK-64/128 抗重放），"
-        "100% 保留原厂 LIGHT 背光、无线 ID (01..99) 及全部 11 项原厂 C.Fn；"
+        "OFF=原版 50024/(ID+1) / ON=私有 KEY^(ID&0x7F) / AR=12B SPECK-64/128 抗重放），"
+        "100% 保留原版 LIGHT 背光、无线 ID (01..99) 及全部 11 项原版 C.Fn；"
         "默认开启三层纵深抗重放（滚动码 + 32-bit MAC + 硬件白化 + 8B 前导 + 密钥频偏 + 封堵 0x1A/PKTLEN=1 盲闪）；"
         "C.Fn 顶栏版本更新为 V9.1.2，恢复出厂自动清零 KEY。"
     ),
     "usage": {
         "on": "进入 C.Fn 菜单翻至第 4 页第 3 行（RESET 下方）独立 KEY 项：设为 ON（私有密钥）或 AR（三层抗重放）",
-        "tip": "设为 OFF 即无缝切回原厂 50024/(ID+1) 通信；原厂 CH/ID (01..99)、LIGHT 背光与全部 11 项 C.Fn 100% 完好",
+        "tip": "设为 OFF 即无缝切回原版 50024/(ID+1) 通信；原版 CH/ID (01..99)、LIGHT 背光与全部 11 项 C.Fn 100% 完好",
         "toggle": "按 MENU 进入 C.Fn 翻至第 4 页 KEY，旋钮切换 OFF / ON / AR（即时刷新同步字与抗重放物理层）",
         "on_state": "ON：CC2500 同步字切换为 KEY ^ (ID & 0x7F)；AR：同步启用 12B SPECK-64/128 滚动码 + 32-bit MAC + 白化 + 8B 前导 + 密钥频偏并封堵盲闪",
-        "off_state": "恢复原厂公式 50024/(ID+1) 及 4B 原厂空口帧，完全兼容原厂引闪器",
+        "off_state": "恢复原版公式 50024/(ID+1) 及 4B 原版空口帧，完全兼容原版引闪器",
         "indicator": "C.Fn 第 4 页独立 KEY 项显示 OFF / ON / AR，顶栏版本显示 V9.1.2",
-        "side_effect": "无（原厂 11 项 C.Fn 功能 100% 保留）",
+        "side_effect": "无（原版 11 项 C.Fn 功能 100% 保留）",
         "persistence": "是（独立保存于 Flash 参数记录字节 +0x29，开机自动校验，RESET 恢复出厂自动清零）",
     },
     "options": [
@@ -134,7 +134,7 @@ def _build_ver_patch() -> bytes:
     a.emit(cm0_flash.t_movs_imm(2, 0x1F))
     a.emit(cm0_flash.t_movs_imm(0, 7))
     a.bl(_DRAW_CHAR_FN)
-    # 必须保留原厂 r7 = 0x22（后续各页第 3 字符列复用 r7）+ '9' @ x=0x1F
+    # 必须保留原版 r7 = 0x22（后续各页第 3 字符列复用 r7）+ '9' @ x=0x1F
     a.emit(cm0_flash.t_movs_imm(7, 0x22))
     a.emit(cm0_flash.t_movs_imm(2, 9))
     a.emit(cm0_flash.t_movs_imm(1, 0x1F))
@@ -259,7 +259,7 @@ def _build_cfn_key_blobs(ar_on: bool) -> dict[str, bytes | int]:
     # 5) _DELAY_CAVE1 (0x0800D7BC, 48 B): cfn_p3_key_hook (替换 0x08004392 bl 0x080052E4)
     ah = cm0_flash.Asm(_DELAY_CAVE1)
     ah.emit(cm0_flash.t_push(1 << 4, lr=True))           # 保存 r4 = 0x20000778 到 [sp, #0]
-    ah.bl(_DRAW_CHAR_FN)                                 # 完成原厂 RESET 末字母 'T'
+    ah.bl(_DRAW_CHAR_FN)                                 # 完成原版 RESET 末字母 'T'
     ah.ldr_pc(4, "lit_klbl")
     ah.bl(_VEC_DRAW_LP)                                  # Page 3 始终绘制左侧 Row 2 'KEY'
     ah.ldr_pc(0, "lit_idx")

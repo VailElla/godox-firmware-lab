@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """Godox P2400 V2.7 —— 私有密钥 + 独立 C.Fn KEY 项 + V9.1.2 + 1/1024 + 1.1/1 + RF 0xFE 补丁模块。
 
-功能清单（零文件增容，保持原厂 86,340 B）
+功能清单（零文件增容，保持原版 86,340 B）
 -----------------------------------------
 1. 私有密钥（`KEY ^ (ID & 0x7F)`，向后兼容）与独立 C.Fn 第 21 项 `KEY`：
-   * 100% 还原原厂第 9 项（索引 8 `Inter` / 造型灯回电灭灯，移除原 `0x0800E99C` 屏蔽与改标）。
+   * 100% 还原原版第 9 项（索引 8 `Inter` / 造型灯回电灭灯，移除原 `0x0800E99C` 屏蔽与改标）。
    * 扩容 C.Fn 菜单 `20 -> 21` 项（索引 `0..20`），在第 3 页第 5 行新增独立 `KEY` 项（中/英界面均绘制白色 `KEY`
-     标签，右侧面板复用原厂原生 `OFF/ON` 与 `关/开` 绘制函数 `0x0800F308`，完整支持导航灰点/编辑橙箭/滚动条）。
+     标签，右侧面板复用原版原生 `OFF/ON` 与 `关/开` 绘制函数 `0x0800F308`，完整支持导航灰点/编辑橙箭/滚动条）。
    * 开关存放于零碰撞闲置 RAM `0x20001A58`（严避开紧邻 `settings` 的 `0x20001840` ADC DMA 缓冲），
      经双格式 Flash（主 44B 环形记录字节 `0x14` + 兼容旧格式字节 `0x13`）含校验和持久化，恢复出厂清零。
    * `0x0801121C..0x08011253`（56 B）：原位改写 `SYNC_FN`（`*(0x20001A58)==1 -> KEY^ID`，`0 -> 50024/(ID+1)`）。
@@ -48,18 +48,18 @@ DEVICE = {
     "sha256": "fab545092583fc6bcd3ac5f5cb7436c9baf94b5a84d4654073477d89d387f4b3",
     "out_name": "P2400_GODOX_V2.7_key{key:04X}.bin",
     "container_name": "P2400_GODOX_V2.7_key{key:04X}_container.bin",
-    "notes": "C.Fn 菜单扩容至 21 项（第 3 页第 5 行新增独立 KEY 3 态开关，RAM 0x20001A58：OFF / ON / AR 抗重放），原厂 Inter（造型灯回电灭灯）100% 保留；"
-             "ON -> 私有 SYNC=KEY^ID，AR(抗重放) -> 12B SPECK-64/128 滚动码+白化+频偏+封堵盲闪，OFF -> 原厂 50024/(ID+1)；"
+    "notes": "C.Fn 菜单扩容至 21 项（第 3 页第 5 行新增独立 KEY 3 态开关，RAM 0x20001A58：OFF / ON / AR 抗重放），原版 Inter（造型灯回电灭灯）100% 保留；"
+             "ON -> 私有 SYNC=KEY^ID，AR(抗重放) -> 12B SPECK-64/128 滚动码+白化+频偏+封堵盲闪，OFF -> 原版 50024/(ID+1)；"
              "版本号升级显示为 V9.1.2；完整支持 16 组（A..F, 0..9, ALL=0x50）；"
              "默认解锁双路 M 模式及 2.4G RF 接收 1/1024（2.3 Ws，F.NO 0.0）与 1.1/1 满放压榨（支持 RF 0xFE，不改高压、不跳 1/1）及主屏金色 [KEY] 徽章",
     "usage": {
         "on": "C.Fn 菜单第 3 页独立 KEY 项设为 ON（开启）或 AR（抗重放模式）",
-        "tip": "设为 OFF 即切回原厂 ID 通信，官方 CH/ID、Inter 造型灯功能与全 16 组完整保留；开启密钥/抗重放后主屏顶部亮起金色 [KEY] 徽章；版本号显示 V9.1.2；默认已解锁本机及 RF 接收 1/1024 与 1.1/1（含 RF 0xFE）",
+        "tip": "设为 OFF 即切回原版 ID 通信，官方 CH/ID、Inter 造型灯功能与全 16 组完整保留；开启密钥/抗重放后主屏顶部亮起金色 [KEY] 徽章；版本号显示 V9.1.2；默认已解锁本机及 RF 接收 1/1024 与 1.1/1（含 RF 0xFE）",
         "toggle": "按 MENU 进入 C.Fn 翻至第 3 页末尾独立 KEY 项，按 SET 进入编辑并旋钮切换 OFF / ON / AR（抗重放）（即时生效）",
         "on_state": "ON 态：CC2500 同步字切换为私有 KEY^ID 并点亮主屏金色 [KEY] 徽章；AR 态（抗重放）：同步启用 12B SPECK-64/128 滚动码+32 位 MAC+硬件白化+密钥频偏并拦截盲闪",
-        "off_state": "CC2500 同步字与物理层回到原厂 50024/(ID+1) 4B 模式，主屏 [KEY] 徽章熄灭，完全兼容原厂引闪器",
+        "off_state": "CC2500 同步字与物理层回到原版 50024/(ID+1) 4B 模式，主屏 [KEY] 徽章熄灭，完全兼容原版引闪器",
         "indicator": "主屏顶部金色 [KEY] 徽章实时指示 + C.Fn 第 3 页独立 KEY 项显示 OFF/ON/AR（中文 关/开/AR）+ 顶部版本 V9.1.2",
-        "side_effect": "无（原厂 Inter 等全部 20 项 C.Fn 功能 100% 保持原样）",
+        "side_effect": "无（原版 Inter 等全部 20 项 C.Fn 功能 100% 保持原样）",
         "persistence": "是（双格式 Flash 参数记录含校验和掉电自动保存 0/1/2 状态，恢复出厂同步清零）",
     },
     "options": [
@@ -75,7 +75,7 @@ DEVICE = {
         {
             "id": "unlock_512",
             "label": "兼容旧版 1/512 档位（关闭 1/1024 时保持原生 1/512）",
-            "description": "向后兼容选项：P2400 原生已达 1/512，关闭 1/1024 时维持原厂 1/512 上下限",
+            "description": "向后兼容选项：P2400 原生已达 1/512，关闭 1/1024 时维持原版 1/512 上下限",
             "type": "bool",
             "default": False,
             "filename_tag": {True: "512", False: ""},
@@ -149,7 +149,7 @@ def _orig_slice(orig: bytes, addr: int, n: int) -> bytes:
 
 
 def _verify_item8_restored(patched: bytes, orig_data: bytes | None) -> list[tuple[bool, str]]:
-    """Unicorn 实测原厂 C.Fn 项 8 (Inter) 100% 还原：settings[8]=1 时镜像 0x2000022C 真实写 1。"""
+    """Unicorn 实测原版 C.Fn 项 8 (Inter) 100% 还原：settings[8]=1 时镜像 0x2000022C 真实写 1。"""
     mu_p = cm0_flash.run_uc_call(
         patched,
         0x0800E99A,
@@ -173,7 +173,7 @@ def _verify_item8_restored(patched: bytes, orig_data: bytes | None) -> list[tupl
             stop_addr=0x0800E9A2,
         )
         ok = ok and (mu_o.mem_read(0x2000022C, 1)[0] == 1)
-    return [(ok, f"Unicorn 原厂 Inter(项 8) 100% 还原 0x0800E99C：settings[8]=1->镜像={mirror_p}, 0->镜像={mirror_p0}")]
+    return [(ok, f"Unicorn 原版 Inter(项 8) 100% 还原 0x0800E99C：settings[8]=1->镜像={mirror_p}, 0->镜像={mirror_p0}")]
 
 
 _AR_5X7_ROWS: tuple[tuple[int, ...], ...] = (
@@ -319,7 +319,7 @@ def _build_always_on_patches(orig: bytes, *, anti_replay: bool = True) -> tuple[
     ca.emit(cm0_flash.t_ldrb_reg(2, 4, 0)); ca.emit(cm0_flash.t_ldrb_imm(3, 5, 4)); ca.emit(cm0_flash.t_bx_lr())
     ca.label("db_k2")
     ca.ldr_pc(2, "lit_kf"); ca.emit(cm0_flash.t_ldrb_imm(2, 2, 0)); ca.emit(cm0_flash.t_ldrb_imm(3, 5, 4)); ca.emit(cm0_flash.t_bx_lr())
-    # db_pre_sw: 0x0800DBA4 拦截 item==20 -> 调原厂干净 OFF/ON (0x0800F308) 并直接返回 0x0800DB68
+    # db_pre_sw: 0x0800DBA4 拦截 item==20 -> 调原版干净 OFF/ON (0x0800F308) 并直接返回 0x0800DB68
     ca.label("db_pre_sw")
     ca.emit(cm0_flash.t_cmp_imm(0, 0x14)); ca.branch("beq", "db_key")
     ca.emit(cm0_flash.t_ldrb_reg(1, 4, 0)); ca.emit(cm0_flash.t_strb_imm(1, 5, 4))
@@ -492,7 +492,7 @@ def _build_always_on_patches(orig: bytes, *, anti_replay: bool = True) -> tuple[
     add_p(0x0800FC3C, cm0_flash.t_bl(0x0800FC3C, cb.labels["legacy_load_key"]), "兼容 Flash 载入：从 buf[0x13] 恢复独立 KEY")
     add_p(0x08005DD0, cm0_flash.t_bl(0x08005DD0, cc.labels["factory_reset_key"]), "恢复出厂：清零独立 KEY 与双路 OD11")
 
-    # 7. 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 纯手动双通道安全消费引擎
+    # 7. 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 纯手动双通道安全消费引擎
     nttl_c1, nttl_c2 = native_ttl_rx.build_cm0_nttl_p2400_split(_NTTL_C1_VA, _NTTL_C2_VA, _NTTL_STATE_RAM)
     patches.append((
         0x08010184, bytes.fromhex("04d0854202d0069a9542"),
@@ -1065,7 +1065,7 @@ def _build_power_patches(
 
 
 def _build_ui_patches(orig: bytes) -> list[tuple[int, bytes, bytes, str]]:
-    """构造 320x240 点阵主屏顶部金色 [KEY] 徽章（实时读取独立开关 0x20001A58，不动原厂 Inter）。"""
+    """构造 320x240 点阵主屏顶部金色 [KEY] 徽章（实时读取独立开关 0x20001A58，不动原版 Inter）。"""
     patches: list[tuple[int, bytes, bytes, str]] = []
 
     def add_p(addr: int, new_b: bytes, desc: str) -> None:
@@ -1193,7 +1193,7 @@ def _verify_options(patched: bytes, orig_data: bytes | None, options: dict) -> l
     ok_ver = (got_ver == want_ver)
     results.append((ok_ver, f"Unicorn 版本号 V9.1.2 渲染：5 字形精确坐标={got_ver}"))
 
-    # 0b. 验证常驻 C.Fn 21 项导航、原厂 Inter 不改标、第 3 页 KEY 渲染、原生 OFF/ON、灰点/橙箭/滚动条、ADC 0x20001840 零污染
+    # 0b. 验证常驻 C.Fn 21 项导航、原版 Inter 不改标、第 3 页 KEY 渲染、原生 OFF/ON、灰点/橙箭/滚动条、ADC 0x20001840 零污染
     stubs_cfn = {0x08010C90: lambda u: None, 0x08011AB8: lambda u: None}
     nav_ram = {0x200001E8: b"\x01", 0x200001E9: b"\x00", 0x200001EA: b"\x13", 0x20001840: b"\xA5"}
     mu_n1 = cm0_flash.run_uc_call(patched, 0x0800C910, ram_init=nav_ram, stubs=stubs_cfn)
@@ -1489,7 +1489,7 @@ def _verify_options(patched: bytes, orig_data: bytes | None, options: dict) -> l
         ok_ui = (len(pill_on) == 1 and kpx_on == 42 and len(pill_ar) == 1 and kpx_ar == 42 and len(pill_off) == 1 and kpx_off == 0)
         results.append((ok_ui, f"Unicorn 点阵主屏 [KEY] 徽章（独立 0x20001A58）：ON={kpx_on}px / AR={kpx_ar}px / OFF={kpx_off}px"))
 
-    # 6. 多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5) 纯手动双通道安全消费 + 原厂 0xBC/0xC0 回归 Unicorn 实证
+    # 6. 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 纯手动双通道安全消费 + 原版 0xBC/0xC0 回归 Unicorn 实证
     def _rx_nttl_p2400(wire: int, key_b: int, val_b: int):
         mu = cm0_flash.run_uc_call(
             patched, 0x08010170,
@@ -1501,7 +1501,7 @@ def _verify_options(patched: bytes, orig_data: bytes | None, options: dict) -> l
                 0x2000180C + 0x0A: b"\x22",    # ChB M 功率哨兵
                 0x20000464 + 0x0F: b"\x33",    # ChA M 功率哨兵
                 0x20000264 + 3: b"\x00",       # 未知键错误标志必须保持 0
-                0x200001EE: b"\x05",           # 原厂 brand 哨兵
+                0x200001EE: b"\x05",           # 原版 brand 哨兵
                 _NTTL_STATE_RAM: bytes(4),
             },
         )
@@ -1533,14 +1533,14 @@ def _verify_options(patched: bytes, orig_data: bytes | None, options: dict) -> l
             for eff in native_ttl_rx.TEST_EFF_B0S
         )
     )
-    # 回归测试：原厂 0xC0 品牌键 & 0xBC 手动功率键 100% 正常，且 0xB9 仍走原厂未知键路径
+    # 回归测试：原版 0xC0 品牌键 & 0xBC 手动功率键 100% 正常，且 0xB9 仍走原版未知键路径
     r_c0 = _rx_nttl_p2400(0x0A, native_ttl_rx.KEY_STOCK_BRAND, 2)
     r_b9 = _rx_nttl_p2400(0x0A, native_ttl_rx.KEY_STOCK_TTL, 0xA0)
     nttl_reg_ok = (r_c0 == (0, 0x22, 0x33, 2, bytes(4)) and r_b9[0] == 1 and r_b9[4] == bytes(4))
     results.append((
         nttl_hdr_ok and nttl_tel_ok and nttl_e5_ok and nttl_reg_ok,
-        f"多品牌 Native TTL RX (0xE0..0xE5 纯手动双通道安全消费 + 原厂回归) Unicorn 实证: "
-        f"6品牌0xE0={nttl_hdr_ok}, 遥测0xE1..0xE4={nttl_tel_ok}, 0xE5掩码/拒收/ChA&ChB记录且零误置错={nttl_e5_ok}, 原厂0xC0/0xB9回归={nttl_reg_ok}",
+        f"多品牌 Native TTL RX (0xE0..0xE5 纯手动双通道安全消费 + 原版回归) Unicorn 实证: "
+        f"6品牌0xE0={nttl_hdr_ok}, 遥测0xE1..0xE4={nttl_tel_ok}, 0xE5掩码/拒收/ChA&ChB记录且零误置错={nttl_e5_ok}, 原版0xC0/0xB9回归={nttl_reg_ok}",
     ))
 
     return results

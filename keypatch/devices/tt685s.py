@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """Godox TT685S V2.1（Godox G1 `.fri` / ATxmega AVR）—— 私有密钥、抗重放与全功能扩展补丁模块。
 
-100% 保留原厂 C.Fn `LIGHT` 不劫持；扩展 C.Fn 菜单新增独立 `KEY` 项（SRAM `0x3607`，`OFF`/`ON`/`AR` 抗重放三态，
+100% 保留原版 C.Fn `LIGHT` 不劫持；扩展 C.Fn 菜单新增独立 `KEY` 项（SRAM `0x3607`，`OFF`/`ON`/`AR` 抗重放三态，
 EEPROM Page 1 持久化） + 独立 C.Fn OPT 光控跳过开关，集成三层纵深抗重放（AVR SPECK-64/128 12B 滚动码 + 32-bit MAC + 4096 窗口 + KeeLoq
 双帧重同步 + CC2500 白化/8B前导/密钥频偏/PKTLEN=12 锁）、全发火路径 1/1024..1/1..1.1/1、16 组扩展、Ver 9.1.2 与 TX/RX。
-输入与输出均为原厂 Godox G1 `.fri` 容器格式（`container_builtin=True`，原位同长度，自动重算 Intel HEX 校验和与头部 MD5）。
+输入与输出均为原版 Godox G1 `.fri` 容器格式（`container_builtin=True`，原位同长度，自动重算 Intel HEX 校验和与头部 MD5）。
 """
 from __future__ import annotations
 

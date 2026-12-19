@@ -2,16 +2,16 @@
 """X3 五大卡口（Sony / Nikon / Fuji / OM / Leica 适配）双 MCU 精准线性 TTL 协议引擎。
 
 架构与 `keypatch/x3c_canon_ttl.py`（Canon E-TTL II）完全同源并共用 2.4G RF Native TTL v1 (`0xE0..0xE5`) 线协议：
-- `0xE0` 高 4 位携带品牌原厂协议 ID：
+- `0xE0` 高 4 位携带品牌原版协议 ID：
   `0x20` = Sony ADI/P-TTL (`x3s`)，`0x30` = Nikon i-TTL (`x3n`)，
   `0x40` = Fujifilm TTL (`x3f`)，`0x50` = OM/Olympus 4/3 TTL (`x3o`)，`0x60` = Leica SF TTL (`x3l`)；
-- `0xE5` 统一输出经过 32-bit 有符号饱和运算、彻底消除各品牌原厂爆闪/回绕/阶跃/高感归零缺陷的
+- `0xE5` 统一输出经过 32-bit 有符号饱和运算、彻底消除各品牌原版爆闪/回绕/阶跃/高感归零缺陷的
   8 units/EV 标定能量（`0xC0`=1/1, `0xA0`=1/16, `0x80`=1/256, `0x58`=1/8192），全系灯具无需改码即原生跨品牌互通！
 - 热靴 STM32F0 子 MCU 采用经全镜像零外部引用审计与 Unicorn-M0 实证的「SPI/Delay 去重双洞」94 B 通用桩
   （`cave1 = spi0+2`, `cave2 = dly0+4`），零 `__scatterload` 风险、镜像总长严格不变、100% 字节级可逆还原；
 - 主控 AT32F435 注入位于全系 100% 原生全 0xFF 代码洞 `0x080ED000..0x080EDFFF` (4 KiB) 与字库洞
   `0x080F0780..0x080F0FFF` (2,176 B)，易失 UI/遥测状态位于零冲突高区 SRAM `0x2005FC00..0x2005FC7F`，
-  持久化开关位于 `save_shadow_ram + 0x6F`（原厂 0 引用），机内 Page 17 AMOLED「TTL协议」实时切换并异步热推 `0xA0`。
+  持久化开关位于 `save_shadow_ram + 0x6F`（原版 0 引用），机内 Page 17 AMOLED「TTL协议」实时切换并异步热推 `0xA0`。
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ HS_MCU_BASE = 0x08002000
 
 BTTL_HDR_MAGIC_PREFIX = b"BT\x01"   # 第 4 字节为 proto_nibble<<4 (0x20..0x60)
 
-# 7 个 4bpp 抗锯齿中文点阵池（准/协/原/性/标/精/议，24px adv=26 oy=-2 1:1 对齐原厂 font_cn）
+# 7 个 4bpp 抗锯齿中文点阵池（准/协/原/性/标/精/议，24px adv=26 oy=-2 1:1 对齐原版 font_cn）
 _BTTL_GLYPH_POOL_ZLIB_B64 = (
     "eNqVld+LG1UUx89MJpPJr3YeqoZgmzwpVGrmD6hsQB9UCjPSBxEWzKMvkiCFPLQw86S1ggmCSrrK5KEi"
     "BGl2KxRlwRR1BbGQReyDWWJ2K4JtYTNNNrvJ5Mf13HtnkqW/wPsw82Hu95w55557z/3ljWTiKWE2ATbO"
@@ -337,7 +337,7 @@ def build_hs_brand_stub(device_id: str) -> tuple[bytes, bytes]:
     emit(struct.pack("<H", 0x2801))   # cmp r0, #1
     fix.append(("beq", len(buf), "tx")); emit(b"\x00\x00")
 
-    # mode == 0：精确恢复 hook_va 原 4B 语义并返回原厂 0xB6
+    # mode == 0：精确恢复 hook_va 原 4B 语义并返回原版 0xB6
     op, delta, extra = hs["mode0_restore"]
     emit(struct.pack("<H", 0x4608))   # mov r0, r1
     if op == "ptr_add_imm_and_r1":
@@ -481,7 +481,7 @@ def build_brand_font_blob(spec) -> bytes:
 
 
 # ===========================================================================
-# 3) 主控 AT32F435 (Cortex-M4F) 多品牌原厂 TTL 引擎 + TCM + Page 17 AMOLED UI
+# 3) 主控 AT32F435 (Cortex-M4F) 多品牌原版 TTL 引擎 + TCM + Page 17 AMOLED UI
 # ===========================================================================
 def _emit_brand_eff_calc(a, brand: str) -> None:
     """在 `brand_rx_ba` 组循环内部，基于当前品牌精确公式计算 32-bit 有符号 `r0 = eff_b0`（未钳位）。
@@ -623,7 +623,7 @@ def _emit_brand_eff_calc(a, brand: str) -> None:
 
 
 def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
-    """构建主控 MCU 多品牌原厂 TTL 引擎 + 线性 TCM + Page 17 AMOLED UI（0x080ED000 起 <= 4 KiB）。"""
+    """构建主控 MCU 多品牌原版 TTL 引擎 + 线性 TCM + Page 17 AMOLED UI（0x080ED000 起 <= 4 KiB）。"""
     from families import x3_family
     _Asm = x3_family._Asm
     _emit_addr = x3_family._emit_addr
@@ -684,7 +684,7 @@ def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
     a.b_w(mc["spi_hdr_unk"])
 
     # -------------------------------------------------------------------------
-    # 3) SPI1 RX 分发钩子：拦截 0xBA 与 Native 模式下的 0xB1/0xB2 预闪，Stock 回原厂 TBB
+    # 3) SPI1 RX 分发钩子：拦截 0xBA 与 Native 模式下的 0xB1/0xB2 预闪，Stock 回原版 TBB
     # -------------------------------------------------------------------------
     a.label("hook_spi_rx_dispatch")
     a.cmp_imm(2, 0x0A); a.beq_far("brand_rx_ba")     # 0xBA
@@ -694,7 +694,7 @@ def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
     _emit_addr(a, 4, proto_ram)
     a.ldrb(4, 4, 0)
     a.cmp_imm(4, 1); a.beq("brand_rx_pre")
-    a.movs(4, 0)                                     # 严格还原 r4 = 0 再回原厂 TBB
+    a.movs(4, 0)                                     # 严格还原 r4 = 0 再回原版 TBB
     a.label("disp_stock")
     a.cmp_imm(2, 0x1A); a.bhs("disp_oob")
     a.b_w(mc["spi_tbb_resume"])
@@ -711,7 +711,7 @@ def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
     _ldrb_w_hi(a, 4, 11, 1)               # r4 = raw fp[1]
     a.lsrs_imm(5, 4, 7)                   # r5 = is_hss_pre (0/1)
     a.movs(0, 0x7F); a.ands(4, 0)         # r4 = grp (0x50 或 0x0A..0x0E)
-    # 若 0xB2 预闪（Sony/Fuji/OM/Leica 非 HSS 预闪），按原厂先置 0xB3=0
+    # 若 0xB2 预闪（Sony/Fuji/OM/Leica 非 HSS 预闪），按原版先置 0xB3=0
     a.cmp_imm(3, 2); a.bne("pre_scan_init")
     a.movs(0, 0x50); a.movs(1, 0xB3); a.movs(2, 0); a.bl("hlp_tx_delay")
 
@@ -805,7 +805,7 @@ def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
         _ldrb_w_hi(a, 3, 11, 2)           # fp[2] = is_hss
         a.cmp_imm(3, 0); a.bne("ba_is_hss")
     elif brand == "fuji":
-        # 富士 X/GFX 卡口 FP-HSS 兼容：除 sync==0x1A 外，sync==0x08 且 fp[4](fp_flag)==1 且 fp[5](fp_sub)==1 也激活 HSS
+        # Fujifilm X/GFX 卡口 FP-HSS 兼容：除 sync==0x1A 外，sync==0x08 且 fp[4](fp_flag)==1 且 fp[5](fp_sub)==1 也激活 HSS
         a.cmp_imm(2, 0x08); a.bne("fj_no_fp08")
         _ldrb_w_hi(a, 3, 11, 4); a.cmp_imm(3, 1); a.bne("fj_no_fp08")
         _ldrb_w_hi(a, 3, 11, 5); a.cmp_imm(3, 1); a.beq("ba_is_hss")
@@ -814,9 +814,9 @@ def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
         _ldrb_w_hi(a, 3, 11, 3)           # fp[3] = pkt2_raw (bit7 = is_hss)
         a.lsrs_imm(3, 3, 7); a.cmp_imm(3, 0); a.bne("ba_is_hss")
     elif brand == "sony":
-        # 索尼 MI 热靴与 X3 Pro-S 同源：sync==0x08 的 HSS 回退分支
+        # Sony MI 热靴与 X3 Pro-S 同源：sync==0x08 的 HSS 回退分支
         #   hss_aux(fp[17])==1 且 (aux_70(fp[19])==1 || (aux_70==0 && mi_rx9(fp[20])!=0x3C))
-        # 原厂 F0 0x080046C8..0x080046EA 实证；缺此分支时 M 档 + HSS 会被当普通同步，
+        # 原版 F0 0x080046C8..0x080046EA 实证；缺此分支时 M 档 + HSS 会被当普通同步，
         # 不置 HSS 标志也不发预装帧（issue #32）。
         a.cmp_imm(2, 0x08); a.bne("sony_chk_1a")
         _ldrb_w_hi(a, 3, 11, 17); a.cmp_imm(3, 1); a.bne("sony_chk_1a")
@@ -855,7 +855,7 @@ def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
         a.movs(0, 0x08); a.orrs(4, 0)     # bit3 = cam_fec_applied
     elif brand == "om":
         _ldrb_w_hi(a, 7, 11, 2)           # fp[2] = hss_param
-        _ldrb_w_hi(a, 3, 11, 1)           # fp[1] = sync ((sync & 0x0F) != 0x0A -> 松下/奥巴机身代算 FEC)
+        _ldrb_w_hi(a, 3, 11, 1)           # fp[1] = sync ((sync & 0x0F) != 0x0A -> Panasonic/奥巴机身代算 FEC)
         a.movs(0, 0x0F); a.ands(3, 0)
         a.cmp_imm(3, 0x0A); a.beq("ba_hdr_ok")
         a.movs(0, 0x08); a.orrs(4, 0)     # bit3 = cam_fec_applied
@@ -903,7 +903,7 @@ def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
         a.str_sp(7, 8)                    # 0xE2 遥测传品牌辅助参数 (cam_fec/proto_gen/hss_param/cam_id)
     a.str_sp(1, 4)
 
-    # 品牌原厂公式 -> r0 (32-bit signed)
+    # 品牌原版公式 -> r0 (32-bit signed)
     _emit_brand_eff_calc(a, brand)
     _cmp_neg_branch(a, 0, "ba_cl_lo")
     a.cmp_imm(0, 0xFF); a.bls("ba_cl_ok")
@@ -957,7 +957,7 @@ def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
     a.b_w(mc["spi_done_exit"])
 
     # -------------------------------------------------------------------------
-    # 6) hook_brand_tcm：Native 模式 8->10 u/EV 精确线性 TCM (1/1..1/8192)，Stock 回原厂
+    # 6) hook_brand_tcm：Native 模式 8->10 u/EV 精确线性 TCM (1/1..1/8192)，Stock 回原版
     # -------------------------------------------------------------------------
     a.label("hook_brand_tcm")
     _emit_addr(a, 1, proto_ram); a.ldrb(1, 1, 0)
@@ -1275,7 +1275,7 @@ def brand_ttl_patched_regions(spec) -> list[tuple[int, bytes, bytes, str]]:
 
     return [
         (BTTL_INJ_BASE, b"\xff" * len(main_code), main_code,
-         "主控 %s 原厂 TTL 引擎 + 线性 TCM + Page 17 AMOLED UI (%d/%d B)"
+         "主控 %s 原版 TTL 引擎 + 线性 TCM + Page 17 AMOLED UI (%d/%d B)"
          % (bcfg["brand"].upper(), len(main_code), BTTL_INJ_SIZE)),
         (BTTL_FONT_BASE, b"\xff" * len(font_blob), font_blob,
          "主控 0x080F0780 7字4bpp抗锯齿中文字库 font_bttl_cn (%d/%d B)"
@@ -1289,7 +1289,7 @@ def brand_ttl_patched_regions(spec) -> list[tuple[int, bytes, bytes, str]]:
         (mc["spi_hdr_hook"], bytes.fromhex("c42859d1"), _bw(mc["spi_hdr_hook"], mlo["hook_spi_rx_hdr"]),
          "SPI1 RX 帧头识别: B.W -> 扩展 0xBA(%dB, csum=0xBB)" % (len(hs_offs) + 2)),
         (mc["spi_disp_hook"], bytes.fromhex("1a2a28d2"), _bw(mc["spi_disp_hook"], mlo["hook_spi_rx_dispatch"]),
-         "SPI1 RX 分发: B.W -> %s Native 0xBA/预闪 0xE0..0xE5（神牛模式回原厂）" % bcfg["brand"].upper()),
+         "SPI1 RX 分发: B.W -> %s Native 0xBA/预闪 0xE0..0xE5（Godox模式回原版）" % bcfg["brand"].upper()),
         (mc["tcm_hook"], bytes.fromhex("2de9f04f"), _bw(mc["tcm_hook"], mlo["hook_brand_tcm"]),
          "TCM: B.W -> 8->10 units/EV 线性无损 TCM (1/1..1/8192)"),
         # 热靴 MCU 去重双洞补丁（零 __scatterload 风险，100% 字节级可逆）
@@ -1382,17 +1382,17 @@ def verify_brand_ttl_suite(spec, patched: bytes, ttl_page_id: int = 17) -> list[
         retry = mu.reg_read(UC_ARM_REG_R7) if hs["retry_kind"] == "reg_r7" else struct.unpack_from("<I", mu.mem_read(0x2000180C, 4))[0]
         return mu.reg_read(UC_ARM_REG_PC), retry, tx
 
-    # 构造各品牌真实物理测光用例（直接命中并验证各品牌原厂爆闪/高感/断层/回绕缺陷的根治！）
+    # 构造各品牌真实物理测光用例（直接命中并验证各品牌原版爆闪/高感/断层/回绕缺陷的根治！）
     if brand == "sony":
         # Case 1 (Normal): rawA=0x28(->0xAA)+fec=-6(+1EV->+8)=>0xB2, rawB=0x13(->0x80)+fec=0=>0x80, cam_fec=0
         case1 = [0x0A, 0, 0, 1, 6, 0, 0xFA, 0x00, 0, 0, 0x12, 0x28, 0x13, 0, 0, 0x13, 0, 0, 0, 0]
         want1 = {0x0A: 0xB2, 0x0B: 0x80, 0x0E: 0x68}
-        # Case 2 (HSS 爆闪修复用例!): rawA=0x0A + fec=+18(-3EV -> -24) 原厂下溢爆闪返 0x1E，Native 必须安全饱和至 0x6C+27-24=0x6F; rawB=0x00+fec=+18->0x54; rawE=0x00+fec=+18(且极端负向) -> 用 rawA=0x01, fec=+18->0x57;测极端 0x3F 上溢饱和
+        # Case 2 (HSS 爆闪修复用例!): rawA=0x0A + fec=+18(-3EV -> -24) 原版下溢爆闪返 0x1E，Native 必须安全饱和至 0x6C+27-24=0x6F; rawB=0x00+fec=+18->0x54; rawE=0x00+fec=+18(且极端负向) -> 用 rawA=0x01, fec=+18->0x57;测极端 0x3F 上溢饱和
         case2 = [0x1A, 0, 0, 1, 6, 0, 0x12, 0xEE, 0, 0, 0x00, 0x0A, 0x3F, 0, 0, 0x22, 1, 0, 0, 0]
         want2 = {0x0A: 0x6F, 0x0B: 0xFF, 0x0E: 0xC7}
         want_hdr2 = proto_hi | 0x01
     elif brand == "nikon":
-        # Case 1 (Normal): ISO=0x68 (>0x60 高感 Z9 原厂归零!), cam_fec=0, rawA=0xE0, rawB=0xC8, rawC=0xB0, fecA=0, fecB=-6(+1EV), fecE=+6(-1EV, D/E TTL解锁!)
+        # Case 1 (Normal): ISO=0x68 (>0x60 高感 Z9 原版归零!), cam_fec=0, rawA=0xE0, rawB=0xC8, rawC=0xB0, fecA=0, fecB=-6(+1EV), fecE=+6(-1EV, D/E TTL解锁!)
         # E12_A = 0xE0 + 2*(0x90-0x68) = 0xE0+0x50 = 0x130; e5_A = 0x80 + round(2*(0x130-0x11A)/3) = 0x80+15 = 0x8F
         # E12_B = 0xC8 + 2*(0x90-0x68+6) = 0xC8+0x5C = 0x124; e5_B = 0x80 + round(2*(0x124-0x11A)/3) = 0x80+7 = 0x87
         # E12_E(mirrors rawA) = 0xE0 + 2*(0x90-0x68-6) = 0x124; e5_E = 0x87
@@ -1403,7 +1403,7 @@ def verify_brand_ttl_suite(spec, patched: bytes, ttl_page_id: int = 17) -> list[
         want2 = {0x0A: 0x9D, 0x0B: 0x3B, 0x0E: 0xB5}
         want_hdr2 = proto_hi | 0x01
     elif brand == "fuji":
-        # Case 1 (gen1 连续无 0x1D->0x1E 跳变!): rawA=0x1D -> 0x6C+round(4*4/3)=0x71; rawB=0x1E -> 0x6C+round(5*4/3)=0x73 (平滑 +2 而非原厂 0->8 断层!); rawE=0x31 -> 0x6C+round(24*4/3)=0x8C
+        # Case 1 (gen1 连续无 0x1D->0x1E 跳变!): rawA=0x1D -> 0x6C+round(4*4/3)=0x71; rawB=0x1E -> 0x6C+round(5*4/3)=0x73 (平滑 +2 而非原版 0->8 断层!); rawE=0x31 -> 0x6C+round(24*4/3)=0x8C
         case1 = [0x0A, 1, 0, 0, 0, 0, 0, 1, 6, 0, 0, 0, 0, 0, 0, 0x1D, 0x1E, 0, 0, 0x31]
         want1 = {0x0A: 0x71, 0x0B: 0x73, 0x0E: 0x8C}
         # Case 2 (gen0 8u/EV HSS): rawA=0x40+fec=-6(+8) -> 0x6C+0x36+8=0xAA; rawB=0x02+fec=+18(-24) -> 0x6C-8-24=0x4C; rawE=0xF0 -> 0xFF 饱和
@@ -1551,7 +1551,7 @@ def verify_brand_ttl_suite(spec, patched: bytes, ttl_page_id: int = 17) -> list[
     e5_2 = {g: v for (g, k, v) in rec["send_prop"] if k == 0xE5}
     e0_2 = [v for (g, k, v) in rec["send_prop"] if k == 0xE0]
     ok_c2 = (e5_2 == want2 and e0_2 == [want_hdr2] and rec["prearm"] == 1)
-    # 3b-ext) 富士 / 松下·奥巴卡口兼容协议扩展实证：sync=0x08 机身代算 FEC 防重补 + 富士 FP-HSS (fp_flag=1,fp_sub=1) + 0x2A 后帘同步
+    # 3b-ext) Fujifilm / Panasonic·奥巴卡口兼容协议扩展实证：sync=0x08 机身代算 FEC 防重补 + Fujifilm FP-HSS (fp_flag=1,fp_sub=1) + 0x2A 后帘同步
     ok_ext = True
     ext_msg = ""
     if brand == "fuji":
@@ -1578,7 +1578,7 @@ def verify_brand_ttl_suite(spec, patched: bytes, ttl_page_id: int = 17) -> list[
                   and e0_2n == [proto_hi | 0x04] and e1_2n == [0x2D])
         ext_msg = " Fuji(FP08+防重补+后帘)=%s" % ok_ext
     elif brand == "om":
-        # Case 3a: 松下/奥巴 sync=0x08 机身代算 FEC 模式 (rawA=0x20, fecA=+18 -> 必须忽略 fec 返 0x76+0x20=0x96, hdr=0x58)
+        # Case 3a: Panasonic/奥巴 sync=0x08 机身代算 FEC 模式 (rawA=0x20, fecA=+18 -> 必须忽略 fec 返 0x76+0x20=0x96, hdr=0x58)
         case_om_08 = [0x08, 0x15, 0x20, 0, 0, 1, 6, 0, 0x12, 0, 0, 0, 0, 0x20, 0x20, 0, 0, 0x20]
         _, _, tx_08 = sim_hs(1, case_om_08, 0xBA)
         uc, rec = make_main_uc()
@@ -1587,7 +1587,7 @@ def verify_brand_ttl_suite(spec, patched: bytes, ttl_page_id: int = 17) -> list[
         feed_spi1(uc, bytes(tx_08[:-1]))
         e5_08 = {g: v for (g, k, v) in rec["send_prop"] if k == 0xE5}
         e0_08 = [v for (g, k, v) in rec["send_prop"] if k == 0xE0]
-        # Case 3b: 松下/奥巴 sync=0x2A 后帘同步 -> hdr=0x54, wire=0x2D
+        # Case 3b: Panasonic/奥巴 sync=0x2A 后帘同步 -> hdr=0x54, wire=0x2D
         case_om_2nd = [0x2A, 0x15, 0x20, 0, 0, 1, 6, 0, 0, 0, 0, 0, 0, 0x20, 0x20, 0, 0, 0x20]
         _, _, tx_2nd = sim_hs(1, case_om_2nd, 0xBA)
         uc, rec2 = make_main_uc()
@@ -1598,7 +1598,7 @@ def verify_brand_ttl_suite(spec, patched: bytes, ttl_page_id: int = 17) -> list[
         e1_2n = [v for (g, k, v) in rec2["send_prop"] if k == 0xE1]
         ok_ext = (e5_08.get(0x0A) == 0x96 and e0_08 == [proto_hi | 0x08]
                   and e0_2n == [proto_hi | 0x04] and e1_2n == [0x2D])
-        ext_msg = " 松下/OM(0x08防重补+后帘)=%s" % ok_ext
+        ext_msg = " Panasonic/OM(0x08防重补+后帘)=%s" % ok_ext
     elif brand == "sony":
         # Case 3a: sync=0x08 + hss_aux=1 + aux_70=1 -> 必须识别为 HSS（与 X3 Pro-S 同一回退条件）
         case_sony_08 = [0x08, 0, 0, 1, 6, 0, 0x12, 0xEE, 0, 0, 0x00, 0x0A, 0x3F, 0, 0, 0x22, 1, 0, 1, 0]

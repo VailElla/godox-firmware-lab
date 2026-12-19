@@ -27,7 +27,7 @@
 
 * 未修改 payload 时，`repack_fri(orig, unpack_fri(orig)["payload"]) == orig`
   逐字节完全一致；
-* 原位补丁 payload 后，输出 `.fri` 文件长度与原厂文件完全一致。
+* 原位补丁 payload 后，输出 `.fri` 文件长度与原版文件完全一致。
 
 自测::
 
@@ -213,7 +213,7 @@ def repack_fri(orig_fri: bytes, payload: bytes) -> bytes:
     """将修改后的平坦二进制 `payload` 按原始 `.fri` 的头与 IHEX 版式无损重打包。
 
     要求：
-    - `orig_fri` 为合法的原厂 `.fri` 字节流；
+    - `orig_fri` 为合法的原版 `.fri` 字节流；
     - `payload` 长度必须与 `unpack_fri(orig_fri)["payload"]` 完全一致；
     - 输出 `.fri` 长度与 `orig_fri` 完全一致，且 MD5 与每行 IHEX 校验和均已重算。
     """
@@ -224,7 +224,7 @@ def repack_fri(orig_fri: bytes, payload: bytes) -> bytes:
     new_payload = bytes(payload)
     if len(new_payload) != len(orig_payload):
         raise ValueError(
-            "repack_fri payload 长度必须与原厂一致（期望 %d，实际 %d）"
+            "repack_fri payload 长度必须与原版一致（期望 %d，实际 %d）"
             % (len(orig_payload), len(new_payload))
         )
 

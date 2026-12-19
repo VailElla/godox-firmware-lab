@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """Godox X3 全 6 款（C/S/N/F/O/L）8 槽位 A/B 原子预设保存/读取/删除引擎。
 
-架构设计（对齐 X3 Pro 8 槽预设体验，并修复 X3 Pro 误覆写语言/亮度与无 CRC 的原厂缺陷）：
+架构设计（对齐 X3 Pro 8 槽预设体验，并修复 X3 Pro 误覆写语言/亮度与无 CRC 的原版缺陷）：
 1. **独立零冲突 Flash 区**：
-   - 代码 + 7 字 4bpp 抗锯齿中文字库（预/保/存/读/删/除/空，fallback->原厂 font_cn）：
-     ``0x080F4000..0x080F4FFF``（4 KB，全 6 款原厂 100% 全 0xFF 空白，零冲突）；
+   - 代码 + 7 字 4bpp 抗锯齿中文字库（预/保/存/读/删/除/空，fallback->原版 font_cn）：
+     ``0x080F4000..0x080F4FFF``（4 KB，全 6 款原版 100% 全 0xFF 空白，零冲突）；
    - 运行时预设存储区：双 2 KB 独立扇区 ``0x080F6000`` (Sector A) & ``0x080F6800`` (Sector B)，
      A/B 乒乓原子写入（Footer 魔数 ``PRS3`` + 单调 ``gen`` + ``hdr_crc16`` + 末字节提交 ``0x5A``），
-     任意写入瞬间断电自动回退至完好的上一代扇区，绝不触碰 ``0x080F7000`` IAP 标志与 ``0x080F7800`` 原厂设置区；
+     任意写入瞬间断电自动回退至完好的上一代扇区，绝不触碰 ``0x080F7000`` IAP 标志与 ``0x080F7800`` 原版设置区；
    - 搬运缓冲使用 128 B 栈缓冲（RAM），彻底规避 AT32 Bank 2 同 Bank 读-写总线冲突。
 2. **保存内容（96 B 分组 + 20 B 拍摄场景参数，严格隔离系统/加密参数）**：
    - 16 组 × 6 B ``grp_ram``（Mode / M 功率[完整支持 1/1024..1/8192 & 1.1/1..1.3/1] / TTL FEC / 显示开关掩码 / 造型灯 / PROP）；
@@ -15,7 +15,7 @@
    - 严禁覆写屏幕亮度、系统语言、锁屏、自动休眠、蜂鸣器、拨轮方向、``KEY_ON``、``AR_ON`` 与 ``AR_EPOCH``。
 3. **双触屏入口（设置网格 + 下拉快捷栏一键直达）**：
    - 设置网格追加独立格 ``PRE / 预设 (Preset)``（Page 16）；
-   - 下拉快捷栏 ``qp_build`` 上方卡片改组为对称 2×2 大圆钮网格（原厂锁屏按钮宽度由 ``264`` 收缩为 ``108`` 居中左移，右下角腾出与原厂 3 钮完全等大的 ``108×108`` 圆形快捷按钮 ``预设 / Preset``），零重叠且触控高度由 ``42px`` 扩至 ``108px``，按 ``<`` 或加载后直返主屏/频闪屏；
+   - 下拉快捷栏 ``qp_build`` 上方卡片改组为对称 2×2 大圆钮网格（原版锁屏按钮宽度由 ``264`` 收缩为 ``108`` 居中左移，右下角腾出与原版 3 钮完全等大的 ``108×108`` 圆形快捷按钮 ``预设 / Preset``），零重叠且触控高度由 ``42px`` 扩至 ``108px``，按 ``<`` 或加载后直返主屏/频闪屏；
    - 加载完成后自动调用 ``save_wrap()`` 持久化当前状态，主循环 ``rf_diff_sync`` 自动重配 CC2500 并广播差异分组。
 """
 from __future__ import annotations
@@ -52,7 +52,7 @@ PRESET_STR_SAVE_EN = "Save"
 PRESET_STR_DEL_CN = "删除"
 PRESET_STR_DEL_EN = "Del"
 
-# 7 个缺失的 4bpp 抗锯齿中文点阵（保/删/存/空/读/除/预，按码点升序，adv=26 oy=-2 对齐原厂 font_cn）
+# 7 个缺失的 4bpp 抗锯齿中文点阵（保/删/存/空/读/除/预，按码点升序，adv=26 oy=-2 对齐原版 font_cn）
 _PRESET_CN_GLYPHS_ZLIB_B64 = (
     "eNqVlH9oW1UUx8/Lr9eXt3TPYVsXrYl/CsPkz7k/TEGQ9Z+miGBRMBlzMiaSNxADE5OMxe7OTlM3Jqsg"
     "L3MwpFqS6kQYLp2dDv9oyTb/EelIVqWibmmSNVleYnM9976XV/8R5qG9/fTc877v3HPOfbfC3sEBW/d3"
@@ -438,14 +438,14 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.cmp_imm(1, 99); a.bls("pld_id_ok"); a.movs(1, 0); a.strb_imm(1, 0, 0)
     a.label("pld_id_ok")
 
-    a.bl(spec.save_wrap)                  # 立即将恢复后的场景持久化至原厂 0x080F7800 环形区
+    a.bl(spec.save_wrap)                  # 立即将恢复后的场景持久化至原版 0x080F7800 环形区
     a.movs(0, 1); a.pop(0xF8, pc=True)
 
     a.label("pld_fail")
     a.movs(0, 0); a.pop(0xF8, pc=True)
 
     # -------------------------------------------------------------------------
-    # 6) hlp_exit_to_main()：与原厂 set_exit_cb 完全一致，退出设置并重建主屏/频闪屏
+    # 6) hlp_exit_to_main()：与原版 set_exit_cb 完全一致，退出设置并重建主屏/频闪屏
     # -------------------------------------------------------------------------
     a.label("hlp_exit_to_main")
     a.push(0x10, lr=True)                 # push {r4, lr}
@@ -768,7 +768,7 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
 
     # -------------------------------------------------------------------------
     # 10) qp_preset_pill_hook（挂钩 qp_tail_bl）：先补执行原 lv_obj_set_bg_color，
-    #     再在 r9 (368×448 下拉容器) 上方卡片 2×2 右下角追加与原厂 3 钮完全对称的
+    #     再在 r9 (368×448 下拉容器) 上方卡片 2×2 右下角追加与原版 3 钮完全对称的
     #     108×108 正圆大按钮 (208, 184, 108, 108, radius=108)，与缩窄后的锁屏圆钮
     #     (52, 184, 108, 108) 保持 48px 水平间距、与第一行保持 24px 垂直间距，0 重叠
     # -------------------------------------------------------------------------
@@ -777,12 +777,12 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.sub_sp(16)                          # [0..11]=args, [12]=pill
     a.bl(spec.lv_obj_set_bg_color)        # 补执行原底部白条着色调用
 
-    a.movs(0, 108); a.str_sp(0, 0)        # w = 108（与原厂 3 个大圆钮等宽）
+    a.movs(0, 108); a.str_sp(0, 0)        # w = 108（与原版 3 个大圆钮等宽）
     a.str_sp(0, 4)                        # h = 108（触控高度由 42px 扩大至 108px）
     a.mov(0, 9); a.movs(1, 1); a.movs(2, 208); a.movs(3, 184)
     a.bl(spec.obj_card_fn); a.str_sp(0, 12)
     a.movs(1, 108); a.movs(2, 0); a.bl(spec.lv_obj_set_radius)
-    a.movs(0, 17); a.bl("hlp_pr_pal"); a.str_sp(0, 8)  # #272727 (与原厂 3 大圆钮同色)
+    a.movs(0, 17); a.bl("hlp_pr_pal"); a.str_sp(0, 8)  # #272727 (与原版 3 大圆钮同色)
     a.movs(0, 18); a.bl("hlp_pr_pal"); a.mov(2, 0)     # #44444C (精致 1px 细环)
     a.ldr_sp(0, 12); a.ldr_sp(1, 8); a.movs(3, 1); a.bl("hlp_pr_style")
 
@@ -819,7 +819,7 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
 
     # -------------------------------------------------------------------------
     # 11b) hook_preset_enc（挂钩 set_enc_group_rebuild 的 cmp r4,#0xE; bhs exit）：
-    #      1) 修复原厂 Case 0 越界缺陷：退出 Page 14..17 回设置网格时将 last_page 钳位至 13；
+    #      1) 修复原版 Case 0 越界缺陷：退出 Page 14..17 回设置网格时将 last_page 钳位至 13；
     #      2) 为全部 4 个自定义页（LED=14 / KEY=15 / 预设=16 / TTL=17）建立完整滚轮焦点组！
     # -------------------------------------------------------------------------
     a.label("hook_preset_enc")
@@ -878,7 +878,7 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.cmp_imm(0, 0); a.beq("pe_exit")
     a.bl(cfg["lv_group_focus_obj"])
     a.label("pe_exit")
-    a.emit(bytes.fromhex("bde8f081"))     # pop.w {r4, r5, r6, r7, r8, pc}（与原厂出口完全一致）
+    a.emit(bytes.fromhex("bde8f081"))     # pop.w {r4, r5, r6, r7, r8, pc}（与原版出口完全一致）
 
     # hlp_enc_add_list(r0=offs_tbl, r1=count; r6=grp, r7=state_ram)
     a.label("hlp_enc_add_list")
@@ -1078,7 +1078,7 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16) -> list[
     cfg = _X3_PRESET_MODELS[spec.device_id]
     _code, lo = build_preset_injection(spec, preset_page_id=preset_page_id)
 
-    # 1) 校验 7 字 4bpp 中文字库 + fallback 原厂 font_cn 完整覆盖全部预设中文字符
+    # 1) 校验 7 字 4bpp 中文字库 + fallback 原版 font_cn 完整覆盖全部预设中文字符
     pr_chars = x3_family.parse_lv_font_chars(patched, lo["font_preset_cn"], spec.base)
     cn_chars = x3_family.parse_lv_font_chars(patched, spec.font_cn_addr, spec.base)
     all_cn = pr_chars | cn_chars
@@ -1086,7 +1086,7 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16) -> list[
     miss = [c for c in need_cn if ord(c) not in all_cn]
     results.append((
         len(miss) == 0,
-        "X3 预设 4bpp 中文字库覆盖校验（7 新增字形 + fallback 原厂 font_cn，缺失=%r，占用=%d/%d B）"
+        "X3 预设 4bpp 中文字库覆盖校验（7 新增字形 + fallback 原版 font_cn，缺失=%r，占用=%d/%d B）"
         % (miss, lo["size"], PRESET_INJ_SIZE),
     ))
 
@@ -1097,7 +1097,7 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16) -> list[
     uc.mem_map(x3_family.UC_PERIPH, x3_family.UC_PERIPH_SIZE)
     uc.mem_write(spec.base, patched)
     uc.mem_write(PRESET_SECTOR_A, b"\xFF" * 0x1000)
-    # 哨兵保护 0x080F7000 IAP 扇区与 0x080F7800 原厂配置扇区
+    # 哨兵保护 0x080F7000 IAP 扇区与 0x080F7800 原版配置扇区
     iap_canary = b"\xC3\x3C" * 0x800
     uc.mem_write(0x080F7000, iap_canary)
 

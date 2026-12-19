@@ -13,7 +13,7 @@ P2400、TT350P 等）：
        WriteReg(5, sync & 0xFF);
        return;
    仅改写 CC2500 数字匹配同步字，不触发 SCAL 重校准与延时；官方 CH 与 ID
-   功能 100% 保持原厂语义，密钥模式下仍可通过 CH + ID 精准隔离（ID=0 时等于 KEY）。
+   功能 100% 保持原版语义，密钥模式下仍可通过 CH + ID 精准隔离（ID=0 时等于 KEY）。
 2. 即时生效 + 读者/静默清零屏蔽：通过 `extra_patches` 打补丁确保切开关即时
    刷新 SYNC1/0，并屏蔽被复用 C.Fn 项的全部功能读者与静默清零。
 3. 可选扩展（如 `unlock_512`）：通过 `unlock_512_builder` / `unlock_512_verifier`
@@ -430,7 +430,7 @@ class AntiReplaySpec:
     rx_1a_sets_r6_zero: bool = False
     p2400_ch20_freq: bool = False
     mx_gpio_compact: MxGpioCompactSpec | None = None
-    init_regs_47: bytes = b""  # 空串默认使用 _CC2500_INIT_REGS_47；TT350P 传入原厂 47B (0x1E=0x87,0x1F=0x6B)
+    init_regs_47: bytes = b""  # 空串默认使用 _CC2500_INIT_REGS_47；TT350P 传入原版 47B (0x1E=0x87,0x1F=0x6B)
     # 可选主控发射端 12B SPECK 封包（如 TT350P Master TX）
     write_fifo_fn: int = 0
     tx_send4_bl_addr: int = 0
@@ -757,7 +757,7 @@ def build_antireplay_patches(
     c1.emit(t_ldrb_imm(2, 2, 0))
     c1.emit(t_cmp_imm(2, 2))
     c1.branch("beq", "ar_rx_do")
-    c1.branch("b", ar.read_fifo_fn)                    # 非抗重放态 2B 尾跳原厂 ReadFIFO!
+    c1.branch("b", ar.read_fifo_fn)                    # 非抗重放态 2B 尾跳原版 ReadFIFO!
     c1.label("ar_rx_do")
     c1.emit(t_push(0xF1, lr=True))                     # push {r0(=buf4), r4..r7, lr}
     c1.emit(t_sub_sp(20))                              # [0..11]=frame12, [12..19]=xy, [20]=saved r0(buf4)
@@ -1413,7 +1413,7 @@ def _collect_all_patches(
         f"用私有同步字 KEY(0x{key:04X})^ID（2=抗重放即时切 12B+白化+频偏），否则回退 50024/(ID+1)"
         if ar_sync_tail is not None
         else f"原位 56 字节改写 SYNC_FN：*(0x{spec.key_flag_addr:08X})=={spec.key_on_value} "
-             f"用私有同步字 KEY(0x{key:04X})^ID，否则用原厂 50024/(ID+1)"
+             f"用私有同步字 KEY(0x{key:04X})^ID，否则用原版 50024/(ID+1)"
     )
     patches: list[tuple[int, bytes, bytes, str]] = [
         (spec.sync_fn, spec.orig_sync_fn, build_sync_function(spec, key, ar_sync_tail=ar_sync_tail), sync_desc)
@@ -1439,12 +1439,12 @@ def apply(
 
     if len(data) != spec.image_size:
         raise ValueError(
-            f"原厂固件长度应为 {spec.image_size} 字节，实际 {len(data)}（固件版本不对？）"
+            f"原版固件长度应为 {spec.image_size} 字节，实际 {len(data)}（固件版本不对？）"
         )
     got_sha = hashlib.sha256(data).hexdigest()
     if got_sha != spec.device["sha256"]:
         raise ValueError(
-            f"原厂固件 sha256 不匹配，拒绝打补丁\n  期望 {spec.device['sha256']}\n  实际 {got_sha}"
+            f"原版固件 sha256 不匹配，拒绝打补丁\n  期望 {spec.device['sha256']}\n  实际 {got_sha}"
         )
 
     patches = _collect_all_patches(spec, data, key, opts)
@@ -1633,7 +1633,7 @@ def verify(
     if not ok_len:
         return results
 
-    # 尝试读取原厂镜像（供 diff 校验与原厂对照测试）
+    # 尝试读取原版镜像（供 diff 校验与原版对照测试）
     orig_data: bytes | None = None
     orig_path = resolve_image(spec)
     if os.path.isfile(orig_path):
@@ -1661,7 +1661,7 @@ def verify(
         if all_static_ok else f"静态补丁不匹配：{', '.join(static_bad)}",
     ))
 
-    # 3. 边界 & 原厂 50024 字面量检查
+    # 3. 边界 & 原版 50024 字面量检查
     lit_orig = struct.unpack_from("<I", patched, spec.sync_fn + 0x34 - spec.base)[0]
     lit_key = struct.unpack_from("<I", patched, spec.sync_fn + 0x2C - spec.base)[0]
     lit_flag = struct.unpack_from("<I", patched, spec.sync_fn + 0x30 - spec.base)[0]
@@ -1671,7 +1671,7 @@ def verify(
         f"SYNC_FN 字面量池：KEY=0x{lit_key:04X}, FLAG=0x{lit_flag:08X}, ORIG={lit_orig}",
     ))
 
-    # 4. 零意外改动检查（与原厂镜像逐字节 diff）
+    # 4. 零意外改动检查（与原版镜像逐字节 diff）
     if orig_data is not None:
         actual_diff = {i for i in range(len(orig_data)) if orig_data[i] != patched[i]}
         ok_diff = actual_diff == allowed_offsets
@@ -1679,7 +1679,7 @@ def verify(
         missing = sorted(allowed_offsets - actual_diff)
         results.append((
             ok_diff,
-            f"原厂逐字节 diff 边界严格吻合（改动 {len(actual_diff)} B，0 处越界/误改）"
+            f"原版逐字节 diff 边界严格吻合（改动 {len(actual_diff)} B，0 处越界/误改）"
             if ok_diff else f"diff 不一致：多余={extra[:8]}, 缺失={missing[:8]}",
         ))
 
@@ -1690,7 +1690,7 @@ def verify(
         results.append((True, "[SKIP] unicorn 未安装，跳过机器码执行验证（仅完成静态校验）"))
         return results
 
-    # 5a. 原厂 SYNC_FN 自证（对照验证）
+    # 5a. 原版 SYNC_FN 自证（对照验证）
     if orig_data is not None:
         orig_ok = True
         orig_err = ""
@@ -1703,8 +1703,8 @@ def verify(
                 break
         results.append((
             orig_ok,
-            "Unicorn 原厂 SYNC_FN 对照自证（WriteReg 4/5 = 50024/(id+1) + SCAL 0x33 + 20/1000µs）"
-            if orig_ok else f"原厂 SYNC_FN 自证失败：{orig_err}",
+            "Unicorn 原版 SYNC_FN 对照自证（WriteReg 4/5 = 50024/(id+1) + SCAL 0x33 + 20/1000µs）"
+            if orig_ok else f"原版 SYNC_FN 自证失败：{orig_err}",
         ))
 
     # 5b. 补丁后 SYNC_FN：KEY-ON（写入 KEY ^ (ID & 0x7F)，ID=0 时等于 KEY，不同 ID 互异）
@@ -1731,7 +1731,7 @@ def verify(
         if on_ok else f"SYNC_FN KEY-ON 失败：{on_err}",
     ))
 
-    # 5c. 补丁后 SYNC_FN：KEY-OFF（原厂关闭态 + 非法值 9 均回退原厂 50024/(id+1)）
+    # 5c. 补丁后 SYNC_FN：KEY-OFF（原版关闭态 + 非法值 9 均回退原版 50024/(id+1)）
     off_ok = True
     off_err = ""
     for flag_v in (*spec.key_off_values, 9):
@@ -1746,7 +1746,7 @@ def verify(
             break
     results.append((
         off_ok,
-        f"Unicorn SYNC_FN KEY-OFF (flag∈{list(spec.key_off_values)+[9]})：完整保留原厂 50024/(ID+1)"
+        f"Unicorn SYNC_FN KEY-OFF (flag∈{list(spec.key_off_values)+[9]})：完整保留原版 50024/(ID+1)"
         if off_ok else f"SYNC_FN KEY-OFF 失败：{off_err}",
     ))
 
@@ -1769,7 +1769,7 @@ def verify(
         if ok_inc else f"C.Fn INC 即时生效失败：after={after_inc}, rw={rw_inc}",
     ))
 
-    # dec: ON -> (ON-1)，立即回退原厂 ID=37 的同步字
+    # dec: ON -> (ON-1)，立即回退原版 ID=37 的同步字
     want_id37 = ID_NUMERATOR // 38
     after_dec, rw_dec = _run_cfn_handler(
         spec, patched, h.dec_entry, sw, {sw: spec.key_on_value, id_idx: 37}
@@ -1780,7 +1780,7 @@ def verify(
     )
     results.append((
         ok_dec,
-        f"Unicorn C.Fn DEC 关开关 {spec.key_on_value}→{spec.key_on_value-1} 即时恢复原厂 ID=37 (0x{want_id37:04X})"
+        f"Unicorn C.Fn DEC 关开关 {spec.key_on_value}→{spec.key_on_value-1} 即时恢复原版 ID=37 (0x{want_id37:04X})"
         if ok_dec else f"C.Fn DEC 即时生效失败：after={after_dec}, rw={rw_dec}",
     ))
 
@@ -1799,7 +1799,7 @@ def verify(
         if ok_id else f"官方 ID 项异常：after={after_id}, rw={rw_id}",
     ))
 
-    # 原厂对照：原厂镜像修改被复用开关项不会调用 SYNC_FN
+    # 原版对照：原版镜像修改被复用开关项不会调用 SYNC_FN
     if orig_data is not None:
         _, rw_orig_sw = _run_cfn_handler(
             spec, orig_data, h.inc_entry, sw, {sw: spec.key_on_value - 1, id_idx: 37}
@@ -1807,8 +1807,8 @@ def verify(
         ok_ctrl = len(rw_orig_sw) == 0
         results.append((
             ok_ctrl,
-            "Unicorn 原厂对照：原厂修改复用项不会刷新同步字（补丁 gate 生效）"
-            if ok_ctrl else f"原厂对照异常：rw={rw_orig_sw}",
+            "Unicorn 原版对照：原版修改复用项不会刷新同步字（补丁 gate 生效）"
+            if ok_ctrl else f"原版对照异常：rw={rw_orig_sw}",
         ))
 
     # 5e. 机型专属读者屏蔽 / 静默清零验证
@@ -1949,7 +1949,7 @@ def verify_antireplay(
         if ok_init else f"CC2500_Init 异常: len(rw)={len(rw_init)}, cw={cw_init}, dl={dl_init}, zero={ar_zero}, magic={ar_magic:#x}, warm={ok_warm}",
     ))
 
-    # 3) PHY 切换（KEY=2 启用白化/12B/频偏 + KEY=2->0 恢复原厂）
+    # 3) PHY 切换（KEY=2 启用白化/12B/频偏 + KEY=2->0 恢复原版）
     ch_test = 6   # Godox CH7 (0-indexed 6)
     id_test = 37
     f_off = ar.freq_tbl_addr - spec.base
@@ -1982,7 +1982,7 @@ def verify_antireplay(
         and mu_ar.mem_read(ar.state_addr + 3, 1)[0] == 1
     )
 
-    # 切回 KEY=0（ar_phy_active==1 -> 自动恢复原厂 FREQ / PKTCTRL0=0 / PKTLEN=4）
+    # 切回 KEY=0（ar_phy_active==1 -> 自动恢复原版 FREQ / PKTCTRL0=0 / PKTLEN=4）
     rw_exit: list[tuple[int, int]] = []
     cw_exit: list[int] = []
     mu_exit = run_uc_call(
@@ -2011,7 +2011,7 @@ def verify_antireplay(
     res.append((
         ok_enter and ok_exit,
         f"Unicorn 抗重放 PHY 切换：KEY=2 启用 PKTCTRL0=0x40+PKTLEN=12+频偏({antireplay.derive_cc2500_freq_delta(key):+d})+SCAL，"
-        f"切回 KEY=0 自动还原原厂 4B/0x00/原频点"
+        f"切回 KEY=0 自动还原原版 4B/0x00/原频点"
         if (ok_enter and ok_exit) else f"PHY 切换异常: enter={ok_enter}({rm_ar}), exit={ok_exit}({rm_ex})",
     ))
 
@@ -2058,7 +2058,7 @@ def verify_antireplay(
     ok_blind = (rw_p2 == [(6, 12)] and rw_p1 == [(6, 1)] and ok_1a)
     res.append((
         ok_blind,
-        f"Unicorn 抗重放防盲闪封堵：KEY=2 锁定 PKTLEN=12 ({len(ar.pktlen_write_sites)} 处) 且拦截 0x1A 盲闪，KEY=1 保留原厂"
+        f"Unicorn 抗重放防盲闪封堵：KEY=2 锁定 PKTLEN=12 ({len(ar.pktlen_write_sites)} 处) 且拦截 0x1A 盲闪，KEY=1 保留原版"
         if ok_blind else f"防盲闪封堵失败: p2={rw_p2}, p1={rw_p1}, ok_1a={ok_1a}",
     ))
 
@@ -2115,7 +2115,7 @@ def verify_antireplay(
     # 5.7 独立 4 机位 TX_ID=1 (ctr=5) 与 TX_ID=0 (8001) 互不干扰
     f_tx1 = antireplay.pack_secure_frame(key, p_pwr, 5, tx_id=1, channel=ch_test + 1, rf_id=id_test)
     out8, st8, _ = _rx_step(f_tx1)
-    # 5.8 KEY=1 非抗重放态直通原厂 4B ReadFIFO
+    # 5.8 KEY=1 非抗重放态直通原版 4B ReadFIFO
     out_byp, _, n_byp = _rx_step(p_fire + b"\x00" * 8, flag_v=1)
     # 5.9 24-bit 顶格防永锁拦截 (ctr >= 0xFFFF00 即使 MAC 合法也拒收并触发 ATK，绝不锁死计数器)
     f_top = antireplay.pack_secure_frame(key, p_fire, antireplay.MAX_SAFE_CTR, tx_id=0, channel=ch_test + 1, rf_id=id_test)
@@ -2148,7 +2148,7 @@ def verify_antireplay(
     id_idx = spec.cfn_id_idx
     after_12, rw_12 = _run_cfn_handler(spec, patched, h.inc_entry, sw, {sw: 1, id_idx: id_test})
     rm_12 = dict(rw_12)
-    # DEC 2->1 需要 ar_phy_active==1 才能验证恢复原厂 PHY
+    # DEC 2->1 需要 ar_phy_active==1 才能验证恢复原版 PHY
     orig_init_ram = h.init_ram
     ram_dec21: dict[int, bytes] = {
         h.ui_base + h.off_open: b"\x01",

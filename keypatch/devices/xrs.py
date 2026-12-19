@@ -2,9 +2,9 @@
 """Godox XRS（Sony 接收器）V1.04 —— 私有密钥（CC2500 16 位硬件同步字）补丁模块。
 
 基于共用引擎 ``keypatch/families/trigger_cm0_m4.py``（profile='cm4_xr'）：
-* 原厂文件：``devices/xrs/firmware/XRS_V1.04.bin``（54,335 B，sha256 ``e941eec0106db5a3…``，基址 ``0x08005000``）。
-* 开关机制：菜单中将 STBY（自动休眠）设为 OFF 开启私有密钥；设为 60 / 30 / 90 恢复原厂公式。
-* 兼容性：官方 CH 与 ID 100% 保持原厂功能。
+* 原版文件：``devices/xrs/firmware/XRS_V1.04.bin``（54,335 B，sha256 ``e941eec0106db5a3…``，基址 ``0x08005000``）。
+* 开关机制：菜单中将 STBY（自动休眠）设为 OFF 开启私有密钥；设为 60 / 30 / 90 恢复原版公式。
+* 兼容性：官方 CH 与 ID 100% 保持原版功能。
 """
 from __future__ import annotations
 
@@ -29,8 +29,8 @@ SPEC = _fam.TriggerSpec(
     image_size=54335,
     out_name='XRS_V1.04_key{key:04X}.bin',
     profile='cm4_xr',
-    notes='菜单项数由 5 项扩展为 6 项（新增独立项 KEY，存入 menu[6] = RAM 0x200001CA，支持 OFF / ON / AR(抗重放) 三态，随原厂 16 字节参数区自动读写 Flash 并支持出厂重置，原 STBY/自动休眠 100% 恢复原厂功能零劫持）；内置原生 2-bpp LVGL 字符 K 字体，轮播与子菜单完整显示 KEY 与 OFF/ON/AR 三胶囊，按 +/- 即时刷新 CC2500 同步字与射频物理层；AR(抗重放) 档开启 12B SPECK-64/128 滚动码 + 32-bit MAC + W=4096 滑动窗 + 4 机位独立计数 + KeeLoq 双帧重同步 + ATK 重放告警 + 硬件白化 + 8B 前导 + 密钥频偏；版本号改为 V9.1.2；接收组别扩展至全 16 组（A..F=0x0A..0x0F、0..9=0x00..0x09、ALL=0x50）；Sony 功率映射支持 1.1/1(0xFE) 与 1/512..1/1024(0x5A..0x64)。输出重算 MD5 保持等长 G3 V2.0 容器。',
-    usage={'on': '进入菜单翻到新增的独立 KEY 项，按 SET 进入后设为 ON 开启私有密钥，或设为 AR 开启 12B SPECK 抗重放；设为 OFF 恢复原厂公式', 'tip': '原 STBY 自动休眠、CH、ID(OFF/01..99) 100% 保留原厂功能；KEY 项支持 OFF / ON / AR 三态且按 +/- 立即刷新同步字与射频参数并断电记忆；AR 档同时支持 4 机位 TX_ID 0..3 并发；GR 支持全 16 组（A..F, 0..9）。', 'toggle': '菜单独立 KEY 项切换 OFF / ON / AR(抗重放)（按 +/- 即时生效）', 'on_state': 'ON 档：CC2500 同步字切换为 KEY ^ (ID & 0x7F)；AR 档：同步字 + 12B SPECK-64/128 滚动码/MAC + 白化 + 8B 前导 + 密钥频偏', 'off_state': '恢复原厂公式 50024/(ID+1) 及原厂 4B 帧/频点，正常兼容原厂引闪器', 'indicator': '菜单新增独立 KEY 项（OFF / ON / AR 三胶囊高亮框），Info 界面显示版本 V9.1.2', 'side_effect': '无（不劫持任何原厂菜单项，STBY/BEEP/语言/复位 100% 原厂功能）', 'persistence': '是（存入原厂 16 字节 menu[6] 参数区自动存 Flash，恢复出厂同步清零）'},
+    notes='菜单项数由 5 项扩展为 6 项（新增独立项 KEY，存入 menu[6] = RAM 0x200001CA，支持 OFF / ON / AR(抗重放) 三态，随原版 16 字节参数区自动读写 Flash 并支持出厂重置，原 STBY/自动休眠 100% 恢复原版功能零劫持）；内置原生 2-bpp LVGL 字符 K 字体，轮播与子菜单完整显示 KEY 与 OFF/ON/AR 三胶囊，按 +/- 即时刷新 CC2500 同步字与射频物理层；AR(抗重放) 档开启 12B SPECK-64/128 滚动码 + 32-bit MAC + W=4096 滑动窗 + 4 机位独立计数 + KeeLoq 双帧重同步 + ATK 重放告警 + 硬件白化 + 8B 前导 + 密钥频偏；版本号改为 V9.1.2；接收组别扩展至全 16 组（A..F=0x0A..0x0F、0..9=0x00..0x09、ALL=0x50）；Sony 功率映射支持 1.1/1(0xFE) 与 1/512..1/1024(0x5A..0x64)。输出重算 MD5 保持等长 G3 V2.0 容器。',
+    usage={'on': '进入菜单翻到新增的独立 KEY 项，按 SET 进入后设为 ON 开启私有密钥，或设为 AR 开启 12B SPECK 抗重放；设为 OFF 恢复原版公式', 'tip': '原 STBY 自动休眠、CH、ID(OFF/01..99) 100% 保留原版功能；KEY 项支持 OFF / ON / AR 三态且按 +/- 立即刷新同步字与射频参数并断电记忆；AR 档同时支持 4 机位 TX_ID 0..3 并发；GR 支持全 16 组（A..F, 0..9）。', 'toggle': '菜单独立 KEY 项切换 OFF / ON / AR(抗重放)（按 +/- 即时生效）', 'on_state': 'ON 档：CC2500 同步字切换为 KEY ^ (ID & 0x7F)；AR 档：同步字 + 12B SPECK-64/128 滚动码/MAC + 白化 + 8B 前导 + 密钥频偏', 'off_state': '恢复原版公式 50024/(ID+1) 及原版 4B 帧/频点，正常兼容原版引闪器', 'indicator': '菜单新增独立 KEY 项（OFF / ON / AR 三胶囊高亮框），Info 界面显示版本 V9.1.2', 'side_effect': '无（不劫持任何原版菜单项，STBY/BEEP/语言/复位 100% 原版功能）', 'persistence': '是（存入原版 16 字节 menu[6] 参数区自动存 Flash，恢复出厂同步清零）'},
     container_builtin=True,
     payload_size=54296,
     payload_sha256='983578c8a2b13cd3aa6e5bf7c29f9c746068675645f94b7b2fc79c3f8e21be04',

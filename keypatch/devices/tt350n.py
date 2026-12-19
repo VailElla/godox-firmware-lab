@@ -3,19 +3,19 @@
 
 固件格式
 --------
-* 原厂文件：``devices/tt350n/firmware/TT350N V1.4.dfu``（44,497 B，ST DfuSe v1.1a 容器，
+* 原版文件：``devices/tt350n/firmware/TT350N V1.4.dfu``（44,497 B，ST DfuSe v1.1a 容器，
   裸 Cortex-M0 payload 44,188 B，加载基址 ``0x08003000``）。
 * 输出保持 ST DfuSe v1.1a 容器格式与总长度并重算 USB DFU CRC32，可直接用官方 Godox G2 刷入。
 
-新增独立 C.Fn 菜单项（不劫持原厂 BL 背光）
+新增独立 C.Fn 菜单项（不劫持原版 BL 背光）
 ----------------------------------------
-* 原厂 ``C.Fn BL``（背光）100% 恢复原厂功能；
-* 新增 ``C.Fn Cd``（``settings[4] = RAM 0x2000042C``，随原厂 EEPROM 自动保存）：
-  - ``OF``（0）：恢复原厂同步字 ``50024 // (ID + 1)``；
+* 原版 ``C.Fn BL``（背光）100% 恢复原版功能；
+* 新增 ``C.Fn Cd``（``settings[4] = RAM 0x2000042C``，随原版 EEPROM 自动保存）：
+  - ``OF``（0）：恢复原版同步字 ``50024 // (ID + 1)``；
   - ``On``（1）：私有同步字 ``KEY ^ (ID & 0x7F)``（支持 CH + ID 01..99 隔离）；
   - ``Ar``（2）：抗重放模式（12B SPECK-64/128 滚动码 + 32-bit MAC + CC2500 白化 + 8B 前导 + 密钥频偏）。
-* 新增 ``C.Fn oP``（``settings[5] = RAM 0x2000042D``，随原厂 EEPROM 自动保存）：
-  - ``OF``（0）：保留原厂光控 S1/S2；
+* 新增 ``C.Fn oP``（``settings[5] = RAM 0x2000042D``，随原版 EEPROM 自动保存）：
+  - ``OF``（0）：保留原版光控 S1/S2；
   - ``On``（1）：屏蔽并清零光控 S1/S2，模式切换仅在机顶 / 2.4G TX / 2.4G RX 间循环。
 * 固件版本号显示更新为 ``U - 9.1``；无线从属扩展至 16 组（``A..F, 0..9``）；全模式支持 ``1/1024 .. 1/1 .. 1.1``（双向 ``0xFE``）。
 """
@@ -44,19 +44,19 @@ DEVICE = {
     "container_builtin": True,
     "dfuse_builtin": True,
     "notes": (
-        "独立新增 C.Fn Cd 密钥/抗重放开关 (settings[4]=0x2000042C: OF=原厂 / On=KEY^ID / Ar=12B SPECK-64/128 抗重放) "
-        "与 C.Fn oP 光控屏蔽开关 (settings[5]=0x2000042D)，100% 恢复原厂 BL 背光；"
+        "独立新增 C.Fn Cd 密钥/抗重放开关 (settings[4]=0x2000042C: OF=原版 / On=KEY^ID / Ar=12B SPECK-64/128 抗重放) "
+        "与 C.Fn oP 光控屏蔽开关 (settings[5]=0x2000042D)，100% 恢复原版 BL 背光；"
         "版本号显示 U - 9.1；无线从属扩展至 16 组 (A..F, 0..9)；机顶 M / 2.4G 从属 RX / 主控 TX / 光引闪全模式支持 "
         "1/1024..1/1..1.1 (0xFE 双向对齐，零升压)；ST DfuSe .dfu 原位重封 + CRC32 重算。"
     ),
     "usage": {
-        "on": "C.Fn Cd -> On(1) 开启私有密钥，Ar(2) 开启 12B SPECK 抗重放；切回 OF(0) 恢复原厂",
-        "tip": "C.Fn BL 背光保持 100% 原厂功能；C.Fn oP -> On 可一键隐藏/关闭光控 S1/S2；改值即时生效并自动保存至 EEPROM",
+        "on": "C.Fn Cd -> On(1) 开启私有密钥，Ar(2) 开启 12B SPECK 抗重放；切回 OF(0) 恢复原版",
+        "tip": "C.Fn BL 背光保持 100% 原版功能；C.Fn oP -> On 可一键隐藏/关闭光控 S1/S2；改值即时生效并自动保存至 EEPROM",
         "toggle": "C.Fn Cd (OF / On / Ar) 切换密钥与抗重放；C.Fn oP (OF / On) 切换光控屏蔽",
         "on_state": "On: SYNC = KEY ^ (ID & 0x7F)；Ar: 额外启用 12B SPECK-64/128 滚动码 + 32-bit MAC + 硬件白化 + 8B 前导 + 密钥频偏",
-        "off_state": "恢复原厂公式 50024/(ID+1) 及 4B 原厂空口帧",
+        "off_state": "恢复原版公式 50024/(ID+1) 及 4B 原版空口帧",
         "indicator": "C.Fn Cd=On/Ar（开启 ui_redesign 时主屏点亮空闲 C.Fn 图标）；开机/菜单版本显示 U - 9.1",
-        "side_effect": "无（原厂 BL 背光、ID 01..99、TTL/HSS 全部完整保留）",
+        "side_effect": "无（原版 BL 背光、ID 01..99、TTL/HSS 全部完整保留）",
         "persistence": "是（独立扩展 EEPROM 槽自动保存 Cd / oP / 16 组）",
     },
     "options": fam.TT350_OPTIONS,

@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """Godox X1T-N V25（Godox G1 `.fri` / ATxmega AVR）—— 私有密钥、抗重放与全功能增强补丁模块。
 
-100% 保留原厂 C.Fn BEEP（零劫持），C.Fn 项数由 12 项扩展至 14 项：
+100% 保留原版 C.Fn BEEP（零劫持），C.Fn 项数由 12 项扩展至 14 项：
 新增独立 `C.Fn-12`（KEY：`--`/`On`/`Ar` 抗重放三态，EEPROM Page 1[0]，即时刷新 SYNC 与 CC2500 物理层）
 与 `C.Fn-13`（GR 16 组偏移 `-A..-F, -0..-9`，EEPROM Page 1[1]）；
 集成三层纵深抗重放 TX 引擎（AVR SPECK-64/128 12B 滚动码加密打包 + 32-bit MAC + 4 机位 tx_id + CC2500 白化/8B前导/密钥频偏/PKTLEN=12 锁/SFTX +600µs PA保护）、
 版本显示 `9.1` 与 1/1024..1/1..1.1/1(0xFE) 全功率解锁。
-输入与输出均为原厂 Godox G1 `.fri` 容器格式（`container_builtin=True`，原位同长度，自动重算 Intel HEX 行校验和与头部 MD5）。
+输入与输出均为原版 Godox G1 `.fri` 容器格式（`container_builtin=True`，原位同长度，自动重算 Intel HEX 行校验和与头部 MD5）。
 """
 from __future__ import annotations
 
