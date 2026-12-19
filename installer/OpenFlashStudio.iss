@@ -1,7 +1,7 @@
 ; OpenFlash Studio — Inno Setup 安装脚本（按用户安装，无需管理员权限）
 ; 构建：ISCC.exe installer\OpenFlashStudio.iss
 #define MyAppName "OpenFlash Studio"
-#define MyAppVersion "9.1.2-r6"
+#define MyAppVersion "9.1.2-r7"
 #define MyAppPublisher "ZERO STUDIO"
 #define MyAppExeName "OpenFlashStudio.exe"
 #define MyAppId "{{B7D6E4A2-2E8C-4C1B-9A4F-3E1D5C7B9A10}"
@@ -20,7 +20,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
-OutputBaseFilename=OpenFlashStudio-Setup-9.1.2-r6
+OutputBaseFilename=OpenFlashStudio-Setup-9.1.2-r7
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -30,8 +30,8 @@ RestartApplications=no
 UsePreviousAppDir=yes
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
-VersionInfoVersion=9.1.2.6
-VersionInfoProductVersion=9.1.2.6
+VersionInfoVersion=9.1.2.7
+VersionInfoProductVersion=9.1.2.7
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Installer
 

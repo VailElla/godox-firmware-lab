@@ -4779,6 +4779,14 @@
     var devList = $('fl-dev-list');
     if (devList) {
       devList.addEventListener('click', function (ev) {
+        var dact = ev.target.closest && ev.target.closest('[data-fl-driver-action]');
+        if (dact) {
+          ev.stopPropagation();
+          var act = dact.getAttribute('data-fl-driver-action');
+          if (act === 'install') installG1Driver();
+          else if (act === 'zadig') openZadigDriver();
+          return;
+        }
         var qf = ev.target.closest && ev.target.closest('[data-fl-quick-flash]');
         if (qf) {
           ev.stopPropagation();
@@ -4899,6 +4907,7 @@
       var devs = (res && res.devices) || [];
       state.flasher.devices = devs;
       state.flasher.scanWarnings = res.scan_warnings || [];
+      state.flasher.driver = res.driver || state.flasher.driver || null;
 
       // 设备拔出后自动解除本次插入的防复刷/跳过锁定
       var presentHw = {};
@@ -4935,6 +4944,85 @@
     });
   }
 
+  function renderFlasherDriverPanel() {
+    var d = state.flasher.driver;
+    if (!d || !d.ok) return '';
+    var pkg = d.package || {};
+    var g1 = d.g1_devices || [];
+    var other = d.pending_other || [];
+    if (!pkg.available && !g1.length) return '';
+    var busy = !!state.flasher.driverBusy;
+    var cls = d.needs_driver ? ' is-warn' : (pkg.installed ? ' is-ok' : '');
+    var title = d.needs_driver ? 'G1 驱动未就绪（需安装）' : (pkg.installed ? 'G1 驱动已就绪' : 'G1 驱动未安装');
+    var desc = '';
+    if (d.needs_driver) {
+      var pend = g1.filter(function (x) { return x.needs_driver; }).map(function (x) {
+        return x.pid_hex + '（' + (x.description || 'G1') + '，当前 ' + (x.driver_service || '无驱动') + '）';
+      }).join('；');
+      desc = '检测到 G1 设备：' + esc(pend) + '。V860II 等 G1 升级模式必须使用 libusb-win32 / WinUSB 驱动，Windows 默认驱动无法直连。';
+    } else if (pkg.installed) {
+      desc = '内置 libusb-win32 驱动包（2FED / V860II 全系等）已安装。将 V860II 置于 G1 升级模式并连接，点击「立即扫描」即可自动识别。';
+    } else {
+      desc = 'V860II 等 G1 (.fri) 设备需要 libusb-win32 驱动；可一键预装（会弹出 UAC 管理员授权，无需先连接设备）。';
+    }
+    var html = '<div class="fl-driver-panel' + cls + '">' +
+      '<div class="fl-driver-head">' +
+        '<span class="fl-driver-ico">' + ico(d.needs_driver ? 'alert' : 'shieldCheck', 16) + '</span>' +
+        '<div class="fl-driver-copy"><b>' + title + '</b><span>' + desc + '</span></div>' +
+      '</div>';
+    if (other.length) {
+      html += '<div class="fl-driver-note">' + ico('info', 13) + ' 除 2FED 外，还检测到需驱动的 G1 型号：' + esc(other.join('、')) + '。一键包仅覆盖 2FED；其它型号请点「打开 Zadig」，在列表中选择对应设备并安装 WinUSB 驱动。</div>';
+    }
+    html += '<div class="fl-driver-actions">';
+    if (d.can_install) {
+      html += '<button type="button" class="btn btn-primary btn-sm" data-fl-driver-action="install"' + (busy ? ' disabled' : '') + '>' +
+        ico('download', 13) + '<span>' + (busy ? '正在安装（请在 UAC 中允许）…' : (pkg.installed ? '重新安装 G1 驱动' : '一键安装 G1 驱动')) + '</span></button>';
+    }
+    if (d.zadig_available) {
+      html += '<button type="button" class="btn btn-ghost btn-sm" data-fl-driver-action="zadig"' + (busy ? ' disabled' : '') + '>' +
+        ico('usb', 13) + '<span>打开 Zadig（其它 G1 型号 / 手动 WinUSB）</span></button>';
+    }
+    html += '</div>';
+    if (g1.length && !d.needs_driver) {
+      html += '<div class="fl-driver-note">' + g1.map(function (x) {
+        return esc(x.pid_hex + ' · ' + (x.description || 'G1') + ' · ' + (x.backend || 'ready'));
+      }).join('；') + '</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function installG1Driver() {
+    if (state.flasher.driverBusy) return;
+    state.flasher.driverBusy = true;
+    renderFlasherDevices();
+    toast('info', '正在安装 G1 驱动', '即将弹出 UAC 管理员授权，请点击「是」。安装完成后会自动重新扫描设备。');
+    apiPost('/api/flasher/drivers/install', {}).then(function (res) {
+      state.flasher.driverBusy = false;
+      if (res && res.driver) state.flasher.driver = res.driver;
+      if (res && res.ok) {
+        toast('success', 'G1 驱动安装完成', res.installed ? '驱动已就绪，正在重新扫描设备…' : '安装器已执行；请重新插拔 V860II 后扫描。');
+      } else {
+        toast('error', 'G1 驱动安装失败', (res && res.error) || '请重试，或使用内置 Zadig 手动安装 WinUSB');
+      }
+      renderFlasherDevices();
+      flasherScanDevices(false, null, true);
+    }).catch(function (err) {
+      state.flasher.driverBusy = false;
+      toast('error', 'G1 驱动安装失败', (err && err.message) || '');
+      renderFlasherDevices();
+    });
+  }
+
+  function openZadigDriver() {
+    toast('info', '正在打开 Zadig', '请选择 03EB:2FEA 设备 → 驱动类型 WinUSB → 点击 Install Driver；完成后回到这里点「立即扫描」。');
+    apiPost('/api/flasher/drivers/zadig', {}).then(function (res) {
+      if (!res || !res.ok) toast('error', '无法打开 Zadig', (res && res.error) || '');
+    }).catch(function (err) {
+      toast('error', '无法打开 Zadig', (err && err.message) || '');
+    });
+  }
+
   function renderFlasherDevices() {
     var listEl = $('fl-dev-list');
     var countEl = $('fl-dev-count');
@@ -4942,11 +5030,12 @@
     if (countEl) countEl.textContent = devs.length + ' 台';
     if (!listEl) return;
 
+    var driverHtml = renderFlasherDriverPanel();
     var warnings = (state.flasher.scanWarnings || []).map(function (msg) {
       return '<div class="fl-dev-drv is-warn">' + esc(msg) + '</div>';
     }).join('');
     if (!devs.length) {
-      listEl.innerHTML = warnings +
+      listEl.innerHTML = driverHtml + warnings +
         '<div class="syn-empty">' +
           '<strong>等待 USB 接入</strong>' +
           '<span>请确认设备处于升级模式，用数据线连接固件升级口。未开始刷写时可翻转 USB-C 插头或换 USB-A 转 C 数据线。</span>' +
@@ -4958,7 +5047,7 @@
     var running = flasherIsJobActive();
     var flashedMap = state.flasher.flashedHwKeys || {};
 
-    listEl.innerHTML = warnings + devs.map(function (d) {
+    listEl.innerHTML = driverHtml + warnings + devs.map(function (d) {
       var sel = d.id === state.flasher.selectedDeviceId;
       var protoCls = d.protocol === 'G2' ? 'is-g2' : d.protocol === 'G3' ? 'is-g3' : '';
       var protoLabel = d.protocol === 'G3' ? (d.g3_v2 ? 'G3 V2.0' : 'G3 Legacy') : d.protocol;

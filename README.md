@@ -1,6 +1,6 @@
 <div align="center">
 
-# Godox Firmware Lab · 固件研究工坊（V9.1.2-r6）
+# Godox Firmware Lab · 固件研究工坊（V9.1.2-r7）
 
 **全系 125 款神牛闪光灯 / 引闪器开源固件研究、增强与 G1-G3 统一刷机工坊（非官方个人研究项目）：**
 **📱 X3 / X2T / XProII 共 22 款引闪器全线支持 Type-C OTG 直连手机引闪专业闪光灯 · 主力引闪器全能力大满贯（`1/8192–1.3/1` + 机内多槽位预设 + `A–F & 0–9` 16 分组）· 全系 98 发射端 / 83 接收端精准线性 TTL 协议引擎（Direct EV TTL · `0xE0..0xE5`）· All-Shoot 群拍与全卡口主控单组调节 · 防扫频爆闪 · 三层防重放爆闪 · X3 Pro 统控智云 / 神牛 / 斯丹德 / 爱图仕 Amaran / 影器 INKEE 五品牌常亮灯并开启闪光模式 · G1/G2/G3 三代合一免导出自动识别直刷 · Windows 安装版 / 自动更新 / 固件内容包 / 更新中心！**
@@ -9,7 +9,7 @@
 原位补丁、独立菜单零占用原厂功能、容器打包与 Unicorn 2.1.4 离线验证全部在本地完成，原厂固件不改动、支持一键恢复原厂。
 
 [![License](https://img.shields.io/github/license/shengmojiaogexing/godox-firmware-lab?color=blue&cacheSeconds=300)](LICENSE)
-[![Version](https://img.shields.io/badge/version-V9.1.2--r6-orange)](#核心功能与优势)
+[![Version](https://img.shields.io/badge/version-V9.1.2--r7-orange)](#核心功能与优势)
 [![Devices](https://img.shields.io/badge/devices-125%20supported-success)](#-设备支持矩阵全系-125-款完美支持)
 [![Anti-Replay](https://img.shields.io/badge/anti--replay-SPECK--64%2F128%20%2B%20PHY-blueviolet)](#工作原理与三层抗重放架构)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](#快速开始与使用动线)
@@ -132,7 +132,7 @@
 1. **漫展 / 活动现场极易串闪误触**：任何一台同信道同 ID 的原厂引闪器都能触发你的灯；
 2. **极易被廉价 SDR 录制重放**：即便改了静态私有同步字，攻击者只需用 50 元左右的 ESP32-S3（`esp-sdr`）或 HackRF 录制你按一次快门的原始 RF 波形，就能无限次重放闪光。
 
-本项目（**V9.1.2-r6**）在**不改动任何硬件**的前提下，通过纯软件原位固件补丁，为全系 **125 款设备** 同时提供**两级安全防护**与**全套拍摄互操作增强**：
+本项目（**V9.1.2-r7**）在**不改动任何硬件**的前提下，通过纯软件原位固件补丁，为全系 **125 款设备** 同时提供**两级安全防护**与**全套拍摄互操作增强**：
 
 ```text
 KEY = OFF  →  50024 / (ID + 1)                           # 随时一键切回原厂，与未刷机设备无缝混用
@@ -152,6 +152,8 @@ KEY = AR   →  KEY ^ ID + 12B SPECK-64/128 滚动码 + MAC    # 三层纵深抗
 | 🎯 **精准线性 TTL（Direct EV TTL）** | 覆盖 98 个发射端与 83 个接收端（60 款灯兼收发），32-bit 饱和防下溢/上溢 + `0xE0..0xE5` 线性协议（`8 units/EV`）；机顶灯主控/接收端同时支持修复版 `0xB9` | 根治负 FEC `+3 EV` 爆闪、高 ISO 归零与 HSS 越界等测光缺陷；已改机灯用线性帧、未改机灯切回「标准原版协议」或机顶灯 `0xB9` 兼容取电，支持 `1/1–1/8192` 线性 TCM |
 | 🎬 **All-Shoot 群拍 + 全卡口主控单组调节** | **98 个主控**支持机内单拍（ONE）/ 群拍（ALL）切换；X3 Pro / V100 / iT30Pro 共 **16 款**支持主控单组调节（默认关闭），新增 **53 个**机内菜单入口 | 两位摄影师共用一套灯时可各自保留 A–F/0–9 组参数，切回本机重新下发；入口、分组范围与复测见 [`docs/SHOOT.md`](docs/SHOOT.md) |
 | 🔄 **安装版 / 自动更新 / 更新中心** | Windows Inno Setup 按用户安装（无需管理员）；EXE / APK 启动自动检查更新公告、下载并验签固件内容包（免重打 EXE/APK）；Core 更新可下载安装并重启 | 服务器 `studio.zero-ai.cloud/openflash` 提供管理员/更新者后台、公告、内容包与 Core 发布、回滚、审计及 GitHub main 自动同步；详见 [`docs/UPDATE_CENTER.md`](docs/UPDATE_CENTER.md) |
+| 📖 **使用说明自动更新** | EXE 顶栏新增「使用说明」入口（`/readme`）：打开即自动从更新中心拉取 GitHub `main` 最新 `README.md` 并渲染，带目录、来源 commit/更新时间、刷新与离线内置回退 | 文档更新无需重装 EXE；README 中的相对图片/链接自动改写为 GitHub 地址；详见 [`docs/UPDATE_CENTER.md`](docs/UPDATE_CENTER.md) |
+| 🔌 **G1 驱动一键安装（V860II 兼容）** | 刷机台新增 G1 驱动面板：V860II 等 `03EB:2FED` 设备可一键安装随包 libusb-win32 驱动（UAC，可离线预装）；2FEA 等其它 G1 型号内置 Zadig 兜底；扫描支持 libusb0 符号链接/WinUSB 接口兜底 | 解决 V860II G1 刷机需手动用 Zadig/官方工具装驱动、驱动不识别的问题；驱动来源与许可见 [`flasher/drivers/README.md`](flasher/drivers/README.md) |
 | 🧩 **独立 KEY 菜单 · 零占用原厂** | 全系扩展独立新增菜单槽位（`KEY: OFF / ON / AR`） | 告别“劫持背光/蜂鸣/蒙版/引闪距离”，**110 / 125 款原厂功能 100% 零占用**，其余 15 款硬件限制透明标注（见 [`docs/设备清单.md`](docs/设备清单.md)） |
 | 🛡️ **三层纵深抗重放（AR）** | `SPECK-64/128` 12B 滚动码 + 32-bit MAC + 封堵 `0x1A` 盲闪 + `WHITE_DATA=1` + 密钥频偏 + `W=4096` / KeeLoq 双帧重同步 + 4 机位 `TX_ID (0..3)` + `ATK` 告警 | 不仅防陌生人误触，更抵御 SDR 录制重放；`640–768µs` 空口帧长直接突破 ESP32-S3 片上 `403.2µs` IQ 缓冲硬上限 |
 | 🎛️ **16 分组全系互通** | 全系支持 `A–F` + `0–9` 共 16 分组 | 统一对齐 AD200 Pro II 线协议（`0..9=0x00..0x09`、`A..F=0x0A..0x0F`、`ALL=0x50`），多灯复杂布光彻底打通 |
@@ -350,7 +352,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 
 ### 2. 一键启动神牛密钥工坊 / G1-G3 统一刷机台
 
-- **Windows 一键启动（推荐）**：直接双击根目录的 **`启动神牛密钥工坊.bat`**（或双击打包好的独立单文件 `dist/OpenFlashStudio.exe`，免环境直达 G1-G3 免导出刷机台）。
+- **Windows 一键启动（推荐）**：下载安装 `OpenFlashStudio-Setup-9.1.2-r7.exe` 后从开始菜单/桌面启动（推荐）；也可双击根目录的 **`启动神牛密钥工坊.bat`** 或构建产物直达 G1-G3 免导出刷机台。
 - **自行打包独立桌面版（Windows `.exe` / macOS `.app` & `.dmg`）**：
   ```bash
   python3 scripts/build_flasher_exe.py
@@ -386,13 +388,16 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
   - iT30Pro 六卡口：`--opt tx_gr_scroll=true`（`it30proc / it30pron / it30pros / it30prof / it30proo / it30prol`）。
 - **HSS 快门与低功率**：X3 Pro / AD200 Pro II 的 Direct EV + HSS 使用完整 `D5 19` 快门并保留 B3 同步标志；B6 仅在协议要求时预装快速触发；M HSS 沿用所选功率范围。低功率扩展属于实验档，未经实灯测光标定，相邻档位在硬件下限附近可能无差别或不稳定。
 
-### 5. 安装版、自动更新与更新中心（r6）
+### 5. 安装版、自动更新、更新中心与 G1 驱动（r7）
 
-- **Windows 安装版**：下载 `OpenFlashStudio-Setup-9.1.2-r6.exe`（官网下载区 / GitHub Releases），按用户安装到 `%LOCALAPPDATA%\Programs\OpenFlashStudio`，无需管理员权限，自带开始菜单/桌面快捷方式与卸载入口；默认数据与内容包在 `%LOCALAPPDATA%\OpenFlashStudio`。对外仅分发安装版（便携构建仅留作开发/应急）。
+- **Windows 安装版**：下载 `OpenFlashStudio-Setup-9.1.2-r7.exe`（官网下载区 / GitHub Releases），按用户安装到 `%LOCALAPPDATA%\Programs\OpenFlashStudio`，无需管理员权限，自带开始菜单/桌面快捷方式与卸载入口；默认数据与内容包在 `%LOCALAPPDATA%\OpenFlashStudio`。对外仅分发安装版（便携构建仅留作开发/应急）。
 - **自动更新**：启动 Studio 后右下角「更新」会自动检查 `https://studio.zero-ai.cloud/openflash`：自动下载并验证固件内容包（下次启动生效，可一键重启）、弹出未读更新公告、提示 Core 新版本（下载安装版并静默升级、自动重启）；Android v4.4.0 同样在启动时检查公告与内容包，并引导下载 APK 覆盖安装。
 - **更新中心**：`https://studio.zero-ai.cloud/openflash/admin`（中控台侧栏「OpenFlash 更新中心」；误输入 `https://zero-ai.cloud/openflash/admin` 也会自动跳转到这里）。管理员 = 中控台 `ADMIN_USER`（管理更新者账号、Core 发布/回滚、全部发布权限）；更新者账号由管理员创建，可直接发布公告与固件内容包、触发同步。
 - **固件内容包**：`keypatch/` 运行模块（设备规格/补丁家族/规则）以 RSA-2048 签名发布，客户端验签 + SHA-256 + 文件清单校验后原子安装；日常固件规则更新 **无需重打 EXE/APK**。Core/UI/Kotlin 改动仍需发新 Core，由客户端自更新。
 - **GitHub 自动同步**：服务器每 10 分钟拉取 `main`，通过 GitHub Actions 全绿 + 本地 `compileall`/设备注册表校验后自动生成签名内容包、发布并生成公告；支持后台手动同步与版本回滚。完整部署、接口、签名格式与风险边界见 [`docs/UPDATE_CENTER.md`](docs/UPDATE_CENTER.md)。
+- **使用说明页（自动拉取 README）**：Studio 顶栏「使用说明」打开 `/readme` 页面；页面自动请求更新中心 `/openflash/api/v1/readme`（服务器取自动同步仓库的 `main` README），支持刷新、目录、来源 commit/更新时间、相对图片/链接改写；断网或更新中心不可用时回退到内置/安装目录 README。
+- **G1 驱动一键安装（V860II 等）**：进入「G1-G3 刷机」后，设备卡上方会显示 G1 驱动状态。`03EB:2FED`（V860II 全系 `.fri` 等 24 款）可点「一键安装 G1 驱动」：应用复制随包 libusb-win32 驱动包并弹出 UAC，以管理员权限运行 libwdi installer helper；安装后可离线预装、插线自动绑定。`03EB:2FEA`（16 款其它 G1）点「打开 Zadig」，按提示为设备安装 WinUSB 即可。扫描层在服务名未识别时还会尝试 libusb0 符号链接与 WinUSB 接口兜底。
+- **r7 启动/重启修复**：修复「立即重启」或 Core 更新后新实例继承 PyInstaller `_MEI` 临时目录环境、旧实例清理后导致 `base_library.zip` 缺失的启动异常；新实例启动前清理 `_PYI_*`/`_MEI*` 并设置 `PYINSTALLER_RESET_ENVIRONMENT=1`，静默升级 cmd 脚本同样处理。**仍在使用 r6 的机器请手动安装一次 r7 安装包**（数据、内容包与设置保留），之后重启/自更新即可正常工作。
 
 ---
 
@@ -757,6 +762,15 @@ V860II-N (G3) / AD600BM (G3) 保持原厂 M 档功率序列，**不另加 1/1024
 ---
 
 ## 更新日志（Changelog · v1.0.0 -> v9.1.2-r6）
+
+### v9.1.2-r7（2026-12-20 · 重启启动异常修复 / README 自动拉取页 / G1 驱动一键安装与 V860II 兼容）
+
+- **重启/自更新启动异常修复**：修复应用内「立即重启」或 Core 更新自动重启时，新实例继承 PyInstaller onefile 的 `_PYI_*` / `_MEI` 环境变量、复用旧实例临时目录；旧实例退出清理后新实例因缺少 `base_library.zip` 报「启动异常」并残留 `Failed to remove temporary directory`。启动新实例前清理环境并设置 `PYINSTALLER_RESET_ENVIRONMENT=1`；静默升级 cmd 脚本先清环境再安装/重启；无头模式保留 `--no-open`。**r6 用户请手动安装一次 r7 安装包（数据/内容保留）**，之后重启与自更新正常。
+- **README 自动拉取页**：更新中心新增 `GET /openflash/api/v1/readme`（取同步仓库 `main` 的 README，回退 GitHub raw）；EXE 新增 `/readme` 页面与顶栏「使用说明」入口，自动拉取并渲染 Markdown（marked，MIT），带目录、来源/commit/更新时间、刷新、相对图片/链接改写为 GitHub 地址与离线内置回退。
+- **G1 驱动一键安装（V860II 等）**：随包内置 libusb-win32 驱动包（`DUF GODOX`，`03EB:2FED`，覆盖 V860II 全系 `.fri` 等 24 款）及 libwdi installer helper；刷机台新增驱动面板，一键安装（UAC，可离线预装）；`03EB:2FEA` 等其它 G1 型号内置 Zadig 2.9 手动 WinUSB 兜底；驱动来源与许可见 [`flasher/drivers/README.md`](flasher/drivers/README.md)。
+- **G1 刷机兼容加固**：Windows 扫描在驱动服务名未识别时，额外尝试 libusb0 符号链接（`\\.\libusb0-*`）与 WinUSB 接口直连兜底；驱动状态面板同时展示 PID/当前驱动/建议；修复 V860II G1 刷机前需手动装驱动或驱动已装但识别不到的问题。
+- **构建与发布**：Windows 安装版 `OpenFlashStudio-Setup-9.1.2-r7.exe`（大小与 SHA-256 以 Release / `OpenFlashStudio-SHA256SUMS.txt` 为准；内含内置驱动包）；Android 保持 `v4.4.0`（versionCode 19，`32,026,660 B`，SHA-256 `420565B1FBFCED4A85981A1A025178E5BC34FE94DC368B381569E949ABA84AE3`）；便携版继续不对外分发。
+- **验证**：r7 安装版静默安装/启动/卸载、`/api/health` = `9.1.2-r7`、连续两次 `/api/update/restart` 正常、无新增启动错误日志；`/readme` 页面与 `/api/readme` 自动拉取更新中心 README 正常；`/api/flasher/drivers` 在冻结 EXE 中识别内置驱动包/已安装驱动/Zadig；G1 本地自更新（检查→下载→cmd 静默安装→新实例重启）链路通过；`flasher` 45 项单测与前端 JS 语法检查通过；APK 未改动（沿用 v4.4.0 构建）。
 
 ### v9.1.2-r6（2026-12-20 · 更新中心 / Content Pack / 安装版与客户端自更新）
 

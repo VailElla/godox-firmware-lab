@@ -12,6 +12,8 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -82,6 +84,56 @@ def health() -> dict[str, Any]:
     return {"ok": True, "service": "openflash-update", "time": store.now_iso(),
             "content": (store.current_content() or {}).get("version", ""),
             "core": {p: (store.core_manifest_for(p) or {}).get("version", "") for p in store.CORE_PLATFORMS}}
+
+
+_README_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+
+
+def _readme_payload(force: bool = False) -> dict[str, Any]:
+    """最新 README.md：优先取服务器同步仓库的 main，其次回退 GitHub raw。"""
+    now = time.time()
+    if not force and _README_CACHE["data"] is not None and now - _README_CACHE["ts"] < 300:
+        return _README_CACHE["data"]
+    markdown = ""
+    source = ""
+    commit = ""
+    repo_dir = store.DATA_ROOT / "sync" / "repo"
+    readme_path = repo_dir / "README.md"
+    if readme_path.is_file():
+        try:
+            markdown = readme_path.read_text(encoding="utf-8")
+            source = "sync-repo"
+            try:
+                r = subprocess.run(["git", "-C", str(repo_dir), "rev-parse", "--short=12", "HEAD"],
+                                   capture_output=True, text=True, timeout=10)
+                if r.returncode == 0:
+                    commit = r.stdout.strip()
+            except Exception:
+                pass
+        except Exception:
+            markdown = ""
+    if not markdown:
+        try:
+            url = f"https://raw.githubusercontent.com/{store.REPO}/{store.BRANCH}/README.md"
+            req = urllib.request.Request(url, headers={"User-Agent": "OpenFlashUpdateCenter/1.0"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                markdown = resp.read().decode("utf-8", "replace")
+            source = "github-raw"
+        except Exception as exc:
+            data = {"ok": False, "error": f"README 读取失败: {exc}", "fetched_at": store.now_iso()}
+            _README_CACHE.update({"ts": now, "data": data})
+            return data
+    data = {
+        "ok": True, "filename": "README.md", "source": source, "commit": commit,
+        "fetched_at": store.now_iso(), "size": len(markdown.encode("utf-8")), "markdown": markdown,
+    }
+    _README_CACHE.update({"ts": now, "data": data})
+    return data
+
+
+@app.get("/openflash/api/v1/readme")
+def readme(force: int = 0) -> dict[str, Any]:
+    return _readme_payload(bool(force))
 
 
 @app.get("/openflash/api/v1/manifest")

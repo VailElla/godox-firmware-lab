@@ -1,0 +1,304 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>使用说明 · OpenFlash Studio</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<style>
+:root{
+  --bg:#080c11;--panel:#0f161e;--panel2:#0b1118;--line:rgba(255,255,255,.08);
+  --ink:#e8eef5;--ink2:#aab3c0;--ink3:#7f8899;--teal:#6fa8a5;--teal2:#84c5c1;--gold:#c4c698;
+  --r:14px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;min-height:100vh;color:var(--ink);background:
+  radial-gradient(1100px 520px at 88% -8%,rgba(111,168,165,.14),transparent 60%),
+  radial-gradient(760px 420px at -5% 18%,rgba(196,198,152,.06),transparent 60%),
+  var(--bg);
+  font:14px/1.75 ui-sans-serif,system-ui,"Segoe UI","Microsoft YaHei",sans-serif;}
+a{color:var(--teal2);text-decoration:none}
+a:hover{text-decoration:underline}
+.topbar{position:sticky;top:0;z-index:20;background:rgba(8,12,17,.86);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.topbar-inner{max-width:1360px;margin:0 auto;padding:12px 22px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.back{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--ink2);font-size:12px;font-weight:700}
+.back:hover{color:var(--teal2);border-color:rgba(111,168,165,.45);text-decoration:none}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.logo{width:34px;height:34px;border-radius:11px;border:1px solid rgba(111,168,165,.45);background:linear-gradient(135deg,#17232d,#0c1218);display:grid;place-items:center;color:var(--teal2);font-weight:900;font-size:13px;letter-spacing:.02em}
+.brand h1{margin:0;font-size:15px;letter-spacing:.02em;white-space:nowrap}
+.brand p{margin:0;font-size:11px;color:var(--ink3);white-space:nowrap}
+.spacer{flex:1}
+.badges{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.badge{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--ink3);font-size:11px;white-space:nowrap}
+.badge.ok{color:#9be6d0;border-color:rgba(52,211,153,.32);background:rgba(52,211,153,.08)}
+.badge.warn{color:#f5d28a;border-color:rgba(251,191,36,.35);background:rgba(251,191,36,.07)}
+.badge.err{color:#fca5a5;border-color:rgba(248,113,113,.35);background:rgba(248,113,113,.07)}
+.dot{width:6px;height:6px;border-radius:99px;background:currentColor;box-shadow:0 0 8px currentColor}
+.btn{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 13px;border-radius:10px;border:1px solid rgba(111,168,165,.4);background:rgba(111,168,165,.14);color:var(--teal2);font:700 12px/1 inherit;cursor:pointer}
+.btn:hover{background:rgba(111,168,165,.24);text-decoration:none}
+.btn.ghost{border-color:var(--line);background:transparent;color:var(--ink2)}
+.btn:disabled{opacity:.5;cursor:default}
+.layout{max-width:1360px;margin:0 auto;padding:22px 22px 64px;display:grid;grid-template-columns:248px minmax(0,1fr);gap:22px;align-items:start}
+.toc{position:sticky;top:76px;max-height:calc(100vh - 100px);overflow:auto;padding:14px 12px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,rgba(17,25,35,.94),rgba(11,17,24,.94))}
+.toc-title{font-size:10px;font-weight:800;letter-spacing:.18em;color:var(--ink3);text-transform:uppercase;padding:2px 8px 9px}
+.toc-empty{font-size:12px;color:var(--ink3);padding:4px 8px}
+.toc a{display:block;padding:5px 9px;border-radius:8px;color:var(--ink2);font-size:12px;line-height:1.5}
+.toc a:hover{background:rgba(111,168,165,.1);color:var(--teal2);text-decoration:none}
+.toc a.lvl3{padding-left:20px;font-size:11px;color:var(--ink3)}
+.toc a.on{background:rgba(111,168,165,.14);color:var(--teal2)}
+.article{border:1px solid var(--line);border-radius:18px;background:linear-gradient(180deg,rgba(16,24,33,.96),rgba(10,16,22,.96));padding:28px clamp(18px,3vw,44px) 40px;box-shadow:0 18px 60px rgba(0,0,0,.3);min-width:0}
+.article-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:18px}
+.article-head h2{margin:0;font-size:19px;letter-spacing:.01em}
+.article-head p{margin:4px 0 0;font-size:12px;color:var(--ink3)}
+.loading,.errorbox{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;min-height:320px;color:var(--ink3);text-align:center}
+.spinner{width:28px;height:28px;border-radius:50%;border:2px solid rgba(111,168,165,.25);border-top-color:var(--teal2);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.errorbox strong{color:#fca5a5;font-size:14px}
+.errorbox code{font-size:11px;color:var(--ink3);max-width:640px;word-break:break-all}
+.md{font-size:14px;line-height:1.8;color:#dbe3ec;overflow-wrap:break-word}
+.md h1,.md h2,.md h3,.md h4{color:#fff;line-height:1.35;scroll-margin-top:84px}
+.md h1{font-size:26px;margin:6px 0 16px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.md h2{font-size:20px;margin:32px 0 12px;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,.07)}
+.md h3{font-size:16px;margin:24px 0 10px;color:var(--teal2)}
+.md h4{font-size:14px;margin:18px 0 8px;color:var(--gold)}
+.md p{margin:10px 0}
+.md ul,.md ol{padding-left:22px;margin:8px 0}
+.md li{margin:4px 0}
+.md strong{color:#fff}
+.md code{font-family:ui-monospace,SFMono-Regular,Consolas,"Courier New",monospace;font-size:12.5px;background:rgba(111,168,165,.1);border:1px solid rgba(111,168,165,.16);border-radius:6px;padding:1px 5px;color:#bfe9e4}
+.md pre{background:#070c11;border:1px solid var(--line);border-radius:12px;padding:14px 16px;overflow:auto;font-size:12px;line-height:1.65}
+.md pre code{background:transparent;border:0;padding:0;color:#c8d6e2;font-size:inherit}
+.md blockquote{margin:14px 0;padding:10px 14px;border-left:3px solid var(--teal);border-radius:0 10px 10px 0;background:rgba(111,168,165,.07);color:var(--ink2)}
+.md blockquote p{margin:6px 0}
+.md table{border-collapse:collapse;width:100%;margin:12px 0;font-size:12px;display:block;overflow:auto}
+.md th,.md td{border:1px solid rgba(255,255,255,.09);padding:8px 10px;text-align:left;vertical-align:top}
+.md th{background:rgba(111,168,165,.1);color:#fff;white-space:nowrap}
+.md tr:nth-child(even) td{background:rgba(255,255,255,.018)}
+.md img{max-width:100%;height:auto;border-radius:12px;border:1px solid var(--line);margin:8px 0;background:#0a1017}
+.md hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.md details{border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.025);padding:10px 14px;margin:10px 0}
+.md summary{cursor:pointer;color:var(--ink);font-weight:700}
+.md details[open]{padding-bottom:14px}
+.md a{font-weight:600}
+.foot{margin-top:28px;padding-top:14px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--ink3)}
+@media (max-width:980px){
+  .layout{grid-template-columns:1fr;padding:14px}
+  .toc{position:static;max-height:220px;order:2}
+  .article{order:1;padding:20px 16px 28px}
+  .brand p{display:none}
+}
+@media (max-width:640px){
+  .topbar-inner{padding:10px 12px}
+  .badges .hide-sm{display:none}
+  .article-head h2{font-size:17px}
+  .md h1{font-size:22px}
+  .md h2{font-size:18px}
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="back" href="/">← 返回 Studio</a>
+    <div class="brand">
+      <div class="logo">OF</div>
+      <div>
+        <h1>使用说明 · README</h1>
+        <p>OpenFlash Studio 文档中心 · 自动拉取最新 main</p>
+      </div>
+    </div>
+    <div class="spacer"></div>
+    <div class="badges">
+      <span class="badge" id="badge-source"><span class="dot"></span><span>加载中…</span></span>
+      <span class="badge hide-sm" id="badge-commit" style="display:none"></span>
+      <span class="badge hide-sm" id="badge-time" style="display:none"></span>
+      <button type="button" class="btn" id="btn-refresh">刷新</button>
+      <a class="btn ghost" href="https://github.com/shengmojiaogexing/godox-firmware-lab/blob/main/README.md" target="_blank" rel="noopener">GitHub 原文件 ↗</a>
+    </div>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="toc" aria-label="目录">
+    <div class="toc-title">目录</div>
+    <div id="toc-list"><div class="toc-empty">加载目录…</div></div>
+  </aside>
+  <main class="article">
+    <div class="article-head">
+      <div>
+        <h2>OpenFlash Studio 使用说明</h2>
+        <p id="subtitle">正在从更新中心自动拉取 README.md…</p>
+      </div>
+    </div>
+    <div id="content"><div class="loading"><div class="spinner"></div><span>正在加载最新 README.md…</span></div></div>
+    <div class="foot">
+      <span>README 由更新中心自动从 GitHub main 拉取并展示；无需重装 EXE。</span>
+      <span id="foot-meta">OpenFlash Studio</span>
+    </div>
+  </main>
+</div>
+<script src="/static/markdown/marked.min.js"></script>
+<script>
+(function () {
+  'use strict';
+  var REPO = 'shengmojiaogexing/godox-firmware-lab';
+  var RAW = 'https://raw.githubusercontent.com/' + REPO + '/main/';
+  var BLOB = 'https://github.com/' + REPO + '/blob/main/';
+  var contentEl = document.getElementById('content');
+  var tocEl = document.getElementById('toc-list');
+  var srcEl = document.getElementById('badge-source');
+  var commitEl = document.getElementById('badge-commit');
+  var timeEl = document.getElementById('badge-time');
+  var subEl = document.getElementById('subtitle');
+  var footEl = document.getElementById('foot-meta');
+  var btn = document.getElementById('btn-refresh');
+  var loading = false;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+  function fmtTime(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    var p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function setBadge(el, text, cls) {
+    if (!el) return;
+    el.className = 'badge ' + (cls || '');
+    el.innerHTML = '<span class="dot"></span><span>' + esc(text) + '</span>';
+  }
+  function setLoadingUI() {
+    contentEl.innerHTML = '<div class="loading"><div class="spinner"></div><span>正在加载最新 README.md…</span></div>';
+    tocEl.innerHTML = '<div class="toc-empty">加载目录…</div>';
+    srcEl.className = 'badge';
+    srcEl.innerHTML = '<span class="dot"></span><span>加载中…</span>';
+  }
+  function showError(msg) {
+    contentEl.innerHTML = '<div class="errorbox"><strong>README 加载失败</strong><code>' + esc(msg || '未知错误') + '</code>' +
+      '<button type="button" class="btn" id="btn-retry">重试</button></div>';
+    var r = document.getElementById('btn-retry');
+    if (r) r.onclick = function () { load(true); };
+    setBadge(srcEl, '加载失败', 'err');
+    subEl.textContent = '无法从更新中心或内置 README 获取内容。';
+  }
+  function sanitize(html) {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    doc.querySelectorAll('script,style,iframe,object,embed,form,link,meta,base,svg foreignObject').forEach(function (n) { n.remove(); });
+    doc.querySelectorAll('*').forEach(function (el) {
+      Array.prototype.slice.call(el.attributes).forEach(function (a) {
+        var n = a.name.toLowerCase();
+        var v = String(a.value || '').trim().toLowerCase();
+        if (n.indexOf('on') === 0 || n === 'srcdoc') el.removeAttribute(a.name);
+        else if ((n === 'href' || n === 'src') && v.indexOf('javascript:') === 0) el.removeAttribute(a.name);
+      });
+    });
+    return doc.body.innerHTML;
+  }
+  function rewrite(container) {
+    Array.prototype.forEach.call(container.querySelectorAll('img[src]'), function (img) {
+      var s = img.getAttribute('src') || '';
+      if (!/^(https?:|data:|\/)/i.test(s)) {
+        img.setAttribute('src', RAW + s.replace(/^\.\//, '').replace(/^\//, ''));
+      }
+      img.setAttribute('loading', 'lazy');
+      img.setAttribute('referrerpolicy', 'no-referrer');
+    });
+    Array.prototype.forEach.call(container.querySelectorAll('a[href]'), function (a) {
+      var h = a.getAttribute('href') || '';
+      if (h.indexOf('#') === 0 || /^(mailto:|https?:)/i.test(h)) {
+        if (/^https?:/i.test(h)) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); }
+        return;
+      }
+      if (h) {
+        a.setAttribute('href', BLOB + h.replace(/^\.\//, '').replace(/^\//, ''));
+        a.setAttribute('target', '_blank');
+        a.setAttribute('rel', 'noopener');
+      }
+    });
+    Array.prototype.forEach.call(container.querySelectorAll('table'), function (t) {
+      var wrap = document.createElement('div');
+      wrap.style.overflowX = 'auto';
+      t.parentNode.insertBefore(wrap, t);
+      wrap.appendChild(t);
+    });
+  }
+  function buildToc(container) {
+    var heads = container.querySelectorAll('h2, h3');
+    if (!heads.length) {
+      tocEl.innerHTML = '<div class="toc-empty">该文档没有二级/三级标题</div>';
+      return;
+    }
+    var used = {};
+    var html = '';
+    Array.prototype.forEach.call(heads, function (h, idx) {
+      var text = (h.textContent || '').trim();
+      if (!text) return;
+      var base = 'sec-' + (idx + 1);
+      var id = base;
+      while (used[id]) { id = base + '-' + (++used[base]); }
+      used[id] = true;
+      h.id = id;
+      var lvl = h.tagName.toLowerCase() === 'h3' ? 'lvl3' : 'lvl2';
+      html += '<a href="#' + id + '" class="' + lvl + '" data-target="' + id + '">' + esc(text) + '</a>';
+    });
+    tocEl.innerHTML = html || '<div class="toc-empty">目录为空</div>';
+    Array.prototype.forEach.call(tocEl.querySelectorAll('a'), function (a) {
+      a.addEventListener('click', function () {
+        Array.prototype.forEach.call(tocEl.querySelectorAll('a'), function (x) { x.classList.remove('on'); });
+        a.classList.add('on');
+      });
+    });
+  }
+  function render(payload) {
+    if (typeof window.marked === 'undefined' || !window.marked || typeof window.marked.parse !== 'function') {
+      throw new Error('Markdown 渲染器未加载（/static/markdown/marked.min.js）');
+    }
+    var md = String(payload.markdown || '');
+    var rawHtml = window.marked.parse(md, {gfm: true, breaks: false, headerIds: false, mangle: false});
+    var tmp = document.createElement('div');
+    tmp.innerHTML = sanitize(rawHtml);
+    rewrite(tmp);
+    contentEl.innerHTML = '';
+    contentEl.appendChild(tmp);
+    contentEl.className = '';
+    buildToc(tmp);
+    var isFallback = payload.source === 'bundled' || payload.fallback;
+    setBadge(srcEl, isFallback ? '离线内置 README' : '已自动拉取最新 main', isFallback ? 'warn' : 'ok');
+    var commit = payload.commit || '';
+    if (commit) { commitEl.style.display = ''; setBadge(commitEl, 'main@' + commit.slice(0, 10), ''); }
+    else commitEl.style.display = 'none';
+    var t = fmtTime(payload.fetched_at);
+    if (t) { timeEl.style.display = ''; setBadge(timeEl, '更新 ' + t, ''); }
+    else timeEl.style.display = 'none';
+    subEl.textContent = isFallback
+      ? '自动拉取暂不可用，当前展示内置 README（可稍后点刷新重试）。'
+      : '已从更新中心自动拉取最新 README.md，刷新页面即可获取仓库 main 的最新文档。' + (payload.error ? '（' + payload.error + '）' : '');
+    footEl.textContent = 'OpenFlash Studio · README ' + (payload.size ? Math.round(payload.size / 1024) + ' KB' : '') + (t ? ' · ' + t : '');
+    document.title = '使用说明 · OpenFlash Studio';
+  }
+  function load(force) {
+    if (loading) return;
+    loading = true;
+    btn.disabled = true;
+    if (force) setLoadingUI();
+    fetch('/api/readme' + (force ? '?force=1' : ''), {credentials: 'same-origin', cache: 'no-store'})
+      .then(function (r) { return r.json().then(function (d) { if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status)); return d; }); })
+      .then(function (d) { render(d); })
+      .catch(function (e) { showError(e && e.message ? e.message : String(e)); })
+      .then(function () { loading = false; btn.disabled = false; });
+  }
+  btn.onclick = function () { load(true); };
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'r' && (e.ctrlKey || e.metaKey) && !e.shiftKey) { e.preventDefault(); load(true); }
+  });
+  load(false);
+  setInterval(function () { if (!document.hidden && !loading) load(false); }, 300000);
+})();
+</script>
+</body>
+</html>

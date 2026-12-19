@@ -180,6 +180,9 @@ def main(argv: list[str] | None = None) -> int:
         else:
             i += 1
 
+    if not open_ui:
+        os.environ["OPENFLASH_HEADLESS"] = "1"
+
     import server as studio_server  # noqa: E402
 
     builds_dir = os.path.join(data_dir, "builds")

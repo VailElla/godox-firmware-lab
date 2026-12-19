@@ -1594,6 +1594,34 @@ def _scan_windows_devices(*, probe_g3: bool = True, force_probe: bool = False) -
                             driver_status = "ready"
                             driver_msg = "原厂 G1 libusb0 驱动就绪"
 
+                # C2. 兜底：服务名未识别时，仍尝试符号链接 / WinUSB 接口直连
+                if backend == "none" and proto == "G1":
+                    sym_p = _find_libusb0_symbolic_path(vid, pid)
+                    if sym_p:
+                        dev_path = sym_p
+                        backend = "libusb0"
+                        driver_status = "ready"
+                        driver_msg = "G1 libusb0 驱动就绪（符号链接兜底）"
+                if backend == "none":
+                    for p, _s, _d in _enum_interface_paths(GUID_DEVINTERFACE_USB_DEVICE):
+                        if _parse_vid_pid(p) == vp and p.lower() not in seen_paths:
+                            tx = None
+                            try:
+                                tx = WinUsbControlTransport(p)
+                                tx.close()
+                                dev_path = p
+                                backend = "winusb"
+                                driver_status = "ready"
+                                driver_msg = "WinUSB 驱动就绪（接口兜底）"
+                                break
+                            except Exception:
+                                if tx is not None:
+                                    try:
+                                        tx.close()
+                                    except Exception:
+                                        pass
+                                continue
+
                 # D. 若缺少受支持驱动，给出精准中文提示
                 if backend == "none":
                     if proto == "G1":

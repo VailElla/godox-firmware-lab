@@ -23,6 +23,7 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.request
 import webbrowser
 import zipfile
 from datetime import datetime
@@ -959,6 +960,72 @@ def api_health() -> dict:
 
 
 # --------------------------------------------------------------------------- #
+# README 页面数据（自动拉取更新中心；失败回退内置 README）
+# --------------------------------------------------------------------------- #
+_README_CACHE = {"ts": 0.0, "data": None}
+
+
+def _read_bundled_readme() -> str:
+    candidates: list[str] = []
+    base = getattr(sys, "_MEIPASS", "") or ""
+    if base:
+        candidates.append(os.path.join(base, "README.md"))
+    if _FROZEN:
+        candidates.append(os.path.join(os.path.dirname(sys.executable), "README.md"))
+    candidates.extend([
+        os.path.join(REPO, "README.md"),
+        os.path.join(os.path.dirname(HERE), "README.md"),
+    ])
+    for path in candidates:
+        try:
+            if path and os.path.isfile(path):
+                with open(path, "r", encoding="utf-8") as fh:
+                    return fh.read()
+        except OSError:
+            continue
+    return ""
+
+
+def api_readme(force: bool = False) -> dict:
+    now = time.time()
+    if not force and _README_CACHE["data"] is not None and now - _README_CACHE["ts"] < 300:
+        return _README_CACHE["data"]
+    err = ""
+    data: dict = {}
+    base = getattr(ofs_updater, "UPDATE_BASE", "") if ofs_updater is not None else ""
+    if base:
+        try:
+            url = base.rstrip("/") + "/api/v1/readme" + ("?force=1" if force else "")
+            req = urllib.request.Request(url, headers={"User-Agent": "OpenFlashStudio/%s" % VERSION})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            if payload.get("ok") and payload.get("markdown"):
+                data = {
+                    "ok": True, "source": "update-center", "upstream_source": payload.get("source", ""),
+                    "commit": payload.get("commit", ""), "fetched_at": payload.get("fetched_at", ""),
+                    "size": payload.get("size", len(payload["markdown"].encode("utf-8"))),
+                    "markdown": payload["markdown"], "fallback": False,
+                }
+            else:
+                err = payload.get("error", "更新中心未返回 README")
+        except Exception as exc:  # noqa: BLE001
+            err = str(exc)
+    if not data:
+        md = _read_bundled_readme()
+        if md:
+            data = {
+                "ok": True, "source": "bundled", "upstream_source": "", "commit": "",
+                "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "size": len(md.encode("utf-8")), "markdown": md, "fallback": True, "error": err,
+            }
+        else:
+            data = {"ok": False, "error": err or "无法获取 README", "fallback": True}
+    data["core_version"] = VERSION
+    _README_CACHE.update({"ts": now, "data": data})
+    return data
+
+
+# --------------------------------------------------------------------------- #
 # 自动更新 / 更新公告（OpenFlash Update Center）
 # --------------------------------------------------------------------------- #
 _UPDATE_CACHE = {"ts": 0.0, "data": None}
@@ -995,6 +1062,20 @@ def api_update_install_content() -> dict:
     return {"ok": True, "updated": bool(out.get("changed")), **out}
 
 
+def _clean_spawn_env() -> dict:
+    """清理从当前 PyInstaller onefile 进程继承的临时目录环境，避免新实例复用旧 _MEI。"""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("_PYI") and not k.startswith("_MEI")}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
+def _restart_args() -> list[str]:
+    args = ["--port", "0"]
+    if os.environ.get("OPENFLASH_HEADLESS") == "1":
+        args.append("--no-open")
+    return args
+
+
 def _detached_flags() -> int:
     if sys.platform == "win32":
         return getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
@@ -1012,8 +1093,8 @@ def _relaunch_after(delay: float = 3.0, args: list[str] | None = None) -> None:
     def _go() -> None:
         time.sleep(delay)
         try:
-            cmd = [sys.executable] + list(args or ["--port", "0"])
-            subprocess.Popen(cmd, close_fds=True, creationflags=_detached_flags())
+            cmd = [sys.executable] + list(args or _restart_args())
+            subprocess.Popen(cmd, close_fds=True, creationflags=_detached_flags(), env=_clean_spawn_env())
         except Exception:
             pass
         os._exit(0)
@@ -1040,15 +1121,21 @@ def api_update_install_core() -> dict:
         os.makedirs(upd_dir, exist_ok=True)
         cmd_path = os.path.join(upd_dir, "apply-core-%d.cmd" % os.getpid())
         CRLF = chr(13) + chr(10)
+        relaunch_args = _restart_args()
         lines = [
             "@echo off",
             "timeout /t 2 /nobreak >nul",
+            'set "PYINSTALLER_RESET_ENVIRONMENT=1"',
+            'set "_PYI_APPLICATION_HOME_DIR="',
+            'set "_PYI_ARCHIVE_FILE="',
+            'set "_PYI_PARENT_PROCESS_LEVEL="',
+            'set "_MEIPASS2="',
             '"%s" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS' % path,
-            'start "" "%s"' % sys.executable,
+            'start "" "%s" %s' % (sys.executable, " ".join(relaunch_args)),
         ]
         with open(cmd_path, "w", encoding="ascii", errors="replace", newline="") as fh:
             fh.write(CRLF.join(lines) + CRLF)
-        subprocess.Popen(["cmd.exe", "/c", cmd_path], close_fds=True, creationflags=_detached_flags())
+        subprocess.Popen(["cmd.exe", "/c", cmd_path], close_fds=True, creationflags=_detached_flags(), env=_clean_spawn_env())
         _exit_after(1.5)
         return {"ok": True, "started": True, "version": out.get("version"), "path": path}
     return {"ok": True, "downloaded": True, "path": path, "restart": False}
@@ -1057,7 +1144,7 @@ def api_update_install_core() -> dict:
 def api_update_restart() -> dict:
     if not getattr(sys, "frozen", False):
         return {"ok": False, "error": "源码模式请手动重启服务；安装版支持一键重启。"}
-    _relaunch_after(0.5, ["--port", "0"])
+    _relaunch_after(0.5, _restart_args())
     return {"ok": True, "restarting": True}
 
 
@@ -1341,6 +1428,29 @@ class Handler(BaseHTTPRequestHandler):
         mgr = self.server.get_flasher_manager()  # type: ignore[attr-defined]
         builds_dir = self.server.builds_dir  # type: ignore[attr-defined]
 
+        if method == "GET" and path == "/api/flasher/drivers":
+            from flasher import g1_driver
+            self._send_json(g1_driver.driver_status())
+            return
+
+        if method == "POST" and path == "/api/flasher/drivers/install":
+            from flasher import g1_driver
+            tmp_dir = os.path.join(REPO, "openflash", "drivers", "g1_libusb")
+            result_path = os.path.join(REPO, "openflash", "drivers", "install-result.json")
+            res = g1_driver.install_driver(tmp_dir, result_path=result_path)
+            try:
+                res["driver"] = g1_driver.driver_status()
+            except Exception:  # noqa: BLE001
+                pass
+            self._send_json(res)
+            return
+
+        if method == "POST" and path == "/api/flasher/drivers/zadig":
+            from flasher import g1_driver
+            res = g1_driver.open_zadig(os.path.join(REPO, "openflash", "drivers", "zadig"))
+            self._send_json(res)
+            return
+
         def scan_for_flash():
             try:
                 return mgr.list_devices(probe_g3=True, force_probe=True, allow_cached=False)
@@ -1389,11 +1499,18 @@ class Handler(BaseHTTPRequestHandler):
                     repo_root=REPO,
                 )
                 enriched.append(dd)
+            driver_info = None
+            try:
+                from flasher import g1_driver
+                driver_info = g1_driver.driver_status(devices=devs)
+            except Exception:  # noqa: BLE001
+                driver_info = None
             self._send_json({
                 "ok": True,
                 "busy": busy,
                 "devices": enriched,
                 "scan_warnings": mgr.scan_warnings,
+                "driver": driver_info,
             })
             return
 
@@ -1838,6 +1955,9 @@ class Handler(BaseHTTPRequestHandler):
             self._dispatch_flasher("GET", path, query)
             return
 
+        if path in ("/readme", "/readme/"):
+            self._send_static("readme.html")
+            return
         if path in ("/", "/index.html"):
             self._send_static("index.html")
             return
@@ -1846,6 +1966,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/static/"):
             self._send_static(path[len("/static/"):])
+            return
+        if path == "/api/readme":
+            self._send_json(api_readme((query.get("force") or ["0"])[0] in ("1", "true", "True")))
             return
         if path == "/api/health":
             self._send_json(api_health())

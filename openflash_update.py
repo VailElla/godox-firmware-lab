@@ -30,7 +30,7 @@ UPDATE_BASE = os.environ.get("OPENFLASH_UPDATE_BASE", "https://studio.zero-ai.cl
 CHANNEL = os.environ.get("OPENFLASH_CHANNEL", "stable")
 PLATFORM_WINDOWS = "windows"
 PLATFORM_ANDROID = "android"
-CORE_VERSION_WINDOWS = "9.1.2-r6"
+CORE_VERSION_WINDOWS = "9.1.2-r7"
 CORE_VERSION_ANDROID = "4.4.0"
 
 # 与服务器 /opt/zero-studio/shared/openflash/signing/private.pem 对应的 RSA-2048 公钥
