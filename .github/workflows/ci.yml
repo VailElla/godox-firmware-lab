@@ -32,6 +32,9 @@ jobs:
       - name: Device registry
         run: python keypatch/keypatch.py list
 
+      - name: iT32 settings tiles and font records
+        run: python keypatch/verify_it32_ui.py -v
+
       - name: V100 RC9 manual power sliders
         run: python keypatch/verify_v100_slider.py -v
 
@@ -50,7 +53,7 @@ jobs:
         run: python flasher/tests/test_flasher.py -v
 
       - name: Studio API tests
-        # 原厂固件不在仓库里，涉及固件/生成的用例会自动 skip；
+        # 原版固件不在仓库里，涉及固件/生成的用例会自动 skip；
         # 这里覆盖设备注册、密钥校验、静态资源、路径穿越防护等逻辑。
         run: python studio/tests/test_api.py -v
 
@@ -71,4 +74,4 @@ jobs:
           python studio/server.py --port 18780 &
           sleep 2
           curl -fsS http://127.0.0.1:18780/api/health
-          curl -fsS http://127.0.0.1:18780/ | grep -q "神牛密钥工坊"
+          curl -fsS http://127.0.0.1:18780/ | grep -q "密钥工坊"

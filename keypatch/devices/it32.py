@@ -3,12 +3,12 @@
 
 复用设置菜单 **Trigger Dist（引闪距离）**：
 * ``0-30m``（值 ``1``）-> CC2500 同步字 = 私有 ``KEY``（Master 发射与 Receiver 接收双模式生效）；
-* ``1-80m``（值 ``0``，出厂默认）-> 原厂公式 ``50024 // (ID + 1)``。
+* ``1-80m``（值 ``0``，出厂默认）-> 原版公式 ``50024 // (ID + 1)``。
 
 不占用 CH 与 ID，双同步字函数（S1 无线同步 + S2 常规设置）均跳转至空闲 ``0xFF`` 代码洞
-``0x0809C300`` 保留全部原厂 SCAL/延时尾段；主循环 TX/RX 轮询 hook 实现切档
+``0x0809C300`` 保留全部原版 SCAL/延时尾段；主循环 TX/RX 轮询 hook 实现切档
 毫秒级即时生效；旁路 PA 衰减分支保持满功率射频输出。同步通过磁吸 pogo-pin（ID 字节 bit7）联动全部 7 份内嵌 X5 无线热靴子固件，主控与离机链路 100% 一致。
-原厂固件为 G3 V2.0 容器（内嵌名 ``iT32_V1.18.bin``），``apply()`` 自动拆封、重算 MD5
+原版固件为 G3 V2.0 容器（内嵌名 ``iT32_V1.18.bin``），``apply()`` 自动拆封、重算 MD5
 并等长封回（``container_builtin=True``）。
 
 共用引擎：``keypatch/families/cm4_proii.py``（Cortex-M4 真实基址 ``0x0800C000``）。
@@ -62,9 +62,9 @@ DEVICE = {
         "X5 联动与主控/从属浅睡节电、TTL 模式定向刷新、E6 补偿从灯数值与橙条同步、快慢拖动微调、USB 充电自动熄屏与防误关机、"
         "P1–P8 自定义预设储存功率/焦距/造型灯、群拍记忆、远控造型灯手势待机、下拉「联调」、五卡口群拍、循环拨轮、16 组逐组变焦、1/1024、低功率热靴保护与 Direct EV TTL 0xE0..0xE6）"
         "融合本工坊私有密钥 + 三层抗重放 + 7 份 X5 子固件同步字："
-        "Settings 轮播新增独立 KEY 磁贴（关 / 开 / 抗重放）与 隐藏光控 开关（100% 保留原厂 Trigger Dist 引闪距离，零占用）；"
-        "关(0) -> 原厂 50024/(ID+1)；开(1) -> SYNC=KEY^(ID&0x7F)；抗重放(2) -> 12B SPECK-64/128 滚动码 + 白化 + 24 位频偏 + 禁 0x1A 盲闪 + ATK 告警；"
-        "原厂 G3 V2.0 容器等长重算 MD5 封回；磁吸热靴 pogo-pin 同步 bit7 及全部 7 份 X5 子固件同步字。"
+        "Settings 轮播新增独立 KEY 磁贴（关 / 开 / 抗重放）与 隐藏光控 开关（100% 保留原版 Trigger Dist 引闪距离，零占用）；"
+        "关(0) -> 原版 50024/(ID+1)；开(1) -> SYNC=KEY^(ID&0x7F)；抗重放(2) -> 12B SPECK-64/128 滚动码 + 白化 + 24 位频偏 + 禁 0x1A 盲闪 + ATK 告警；"
+        "原版 G3 V2.0 容器等长重算 MD5 封回；磁吸热靴 pogo-pin 同步 bit7 及全部 7 份 X5 子固件同步字。"
     ),
     "options": _IT32_PR3_OPTIONS,
     "usage": {
@@ -72,9 +72,9 @@ DEVICE = {
         "tip": "由 T.hiery (@ggssghatsys-beep) 开发最新 X5 联动与 TTL 刷新版基线（it32-v1.18-x5-gr-test3：X5 联动、TTL 模式刷新、从灯数值与橙条同步、快慢拖动、主控/X5/从属节电、USB 充电熄屏保护、P1–P8 预设、造型灯手势待机、联调、16 组与 1/1024）；本工坊叠加独立 KEY/AR 三层抗重放、OPT 磁贴隐藏光控与 7 份 X5 子固件同步字",
         "toggle": "独立 KEY 磁贴或主屏状态栏胶囊循环 关 / 开 / 抗重放（毫秒级即时重配 CC2500，同时清除 ATK 告警）",
         "on_state": "开: SYNC=KEY^(ID&0x7F)；抗重放: TX/RX 全链路 12B SPECK-64/128 滚动码 + 白化 + 私钥频偏 + 禁 0x1A 盲闪",
-        "off_state": "恢复原厂 50024/(ID+1) 同步字与标准 4B 帧（完整保留 T.hiery 开发的全部节电/联调/群拍/预设/循环拨轮/逐组变焦/1/1024/16 组功能）",
+        "off_state": "恢复原版 50024/(ID+1) 同步字与标准 4B 帧（完整保留 T.hiery 开发的全部节电/联调/群拍/预设/循环拨轮/逐组变焦/1/1024/16 组功能）",
         "indicator": "主屏状态栏零豆腐块 金色 KEY / 青色 AR / 红色 ATK 告警徽标；版本显示 V9.1.2",
-        "side_effect": "无（原厂 Trigger Dist 引闪距离与 PA 功率控制 100% 原厂保留）",
+        "side_effect": "无（原版 Trigger Dist 引闪距离与 PA 功率控制 100% 原版保留）",
         "persistence": "是（KEY/OPT 独立持久化至 Flash EEPROM 0x4F 槽，与 T.hiery 八槽预设存储零冲突）",
     },
 }
@@ -119,7 +119,7 @@ SPEC = IT30ProSpec(
     poll_mode_off=0x17,
     rf_state_addr=0x20000828,
     # T.hiery it32-v1.18-x5-gr-test3 (ff7c4ed) 主 Flash 零引用纯 0xFF 空洞：
-    # 基础 KEY 洞置于 0x0808F5D8 (252 B)，中文回退字库 448 B 置于 0x080871CC (516 B)，
+    # 基础 KEY 洞置于 0x0808F5D8 (252 B)，中文回退字库 512 B 置于 0x080871CC (516 B)，
     # 扩展洞穴分 5 段置于 0x0807B950 / 0x0807E7C0 / 0x08091338 / 0x080952E8 / 0x0809B298，
     # 全程零触碰 X5 子固件槽 (0x080AC000..0x080ECFFF)
     cave_addr=0x0808F5D8,
@@ -180,7 +180,8 @@ SPEC = IT30ProSpec(
         lv_label_set_text_fmt_va=0x0804AC0A,
         lv_set_text_font_va=0x0804FF04,
         lv_set_text_color_va=0x0804FEEC,
-        lv_color_hex_va=0x08042B7A,
+        lv_color_hex_va=0x08042A7C,  # Same RGB565 converter as the adjacent native tiles.
+        large_glyphs=True,
         lv_obj_align_va=0x0804B8CA,
         lv_obj_add_flag_va=0x0804B792,
         lv_obj_add_event_cb_va=0x0804B6F0,
