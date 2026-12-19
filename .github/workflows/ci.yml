@@ -61,11 +61,17 @@ jobs:
       - name: Anti-replay core selftest
         run: python keypatch/antireplay.py
 
+      - name: XPro and X1T in-memory DFU inputs
+        run: python keypatch/verify_dfuse_input.py -v
+
       - name: G3 C.Fn and manual power regression
         run: python keypatch/verify_g3_cfn.py -v
 
       - name: Flasher & Studio security tests
         run: python flasher/tests/test_flasher.py -v
+
+      - name: Local Studio commands and private export checks
+        run: python studio/tests/test_ai_studio.py -v
 
       - name: Studio API tests
         # 原版固件不在仓库里，涉及固件/生成的用例会自动 skip；
