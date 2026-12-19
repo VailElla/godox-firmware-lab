@@ -35,7 +35,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 import os
 import struct
@@ -424,6 +424,8 @@ class ModelSpec:
     key_flag_addr_override: int | None = None
     # 可选 CC2500 SPECK-64/128 抗重放内核规格（KEY == 2 生效）
     ar_spec: Cc2500ArSpec | None = None
+    # Bound only to a single apply call. Never cache the payload on the shared device object.
+    original_payload: bytes | None = field(default=None, repr=False, compare=False)
 
     @property
     def key_flag_addr(self) -> int:
@@ -1556,7 +1558,9 @@ def apply_model(spec: ModelSpec, data: bytes, key: int,
                 % (spec.cfn_max_table_addr, spec.cfn_max_table.hex(" "), got_tbl.hex(" "))
             )
 
-    regions = collect_regions(spec, key, norm_opts)
+    # Mobile callers pass the checked DFU as bytes. Their stock_fw cache need
+    # not mirror the source tree, and could change between two file reads.
+    regions = collect_regions(replace(spec, original_payload=info["payload"]), key, norm_opts)
     log: list[dict] = []
     for va, before, after, desc in regions:
         if len(before) != len(after):
@@ -4339,12 +4343,18 @@ class XproSpec:
     xpros_fr_va: int = 0
 
 
-def _xpro_orig_bytes(spec: ModelSpec, va: int, length: int) -> bytes:
+def _original_payload(spec: ModelSpec) -> bytes:
+    if spec.original_payload is not None:
+        return spec.original_payload
+    # Offline validation of an already patched DFU still needs the stock reference.
     fw_path = common.resolve_repo_path(spec.device["image"], fallback_root=os.path.dirname(_KEYPATCH_DIR))
     with open(fw_path, "rb") as f:
-        pay = dfuse.unpack_dfu(f.read(), verify_crc=False)["payload"]
+        return dfuse.unpack_dfu(f.read(), verify_crc=False)["payload"]
+
+
+def _xpro_orig_bytes(spec: ModelSpec, va: int, length: int) -> bytes:
     off = va - BASE
-    return pay[off:off + length]
+    return _original_payload(spec)[off:off + length]
 
 
 def _xpro_decode_bl(insn4: bytes, va: int) -> int:
@@ -5946,13 +5956,6 @@ class X1tSpec:
     cfn_edit_flag_va: int
 
 
-def _x1t_orig_bytes(spec: ModelSpec) -> bytes:
-    dfu_path = common.resolve_repo_path(spec.device["image"], fallback_root=os.path.dirname(_KEYPATCH_DIR))
-    with open(dfu_path, "rb") as fh:
-        raw = fh.read()
-    return dfuse.unpack_dfu(raw, verify_crc=False)["payload"]
-
-
 def _x1t_slice(orig: bytes, va: int, n: int) -> bytes:
     off = va - BASE
     return orig[off:off + n]
@@ -6569,7 +6572,7 @@ def build_x1t_patches(
     spec: ModelSpec, xspec: X1tSpec, norm_opts: dict,
 ) -> list[tuple[int, bytes, bytes, str]]:
     """构建 X1T-F / X1T-O 全部功能补丁区域（零重叠、零叶函数 BL）。"""
-    orig = _x1t_orig_bytes(spec)
+    orig = _original_payload(spec)
     ar_on = bool(norm_opts.get("anti_replay", True))
     u1024 = bool(norm_opts.get("unlock_1024", True))
     od11 = bool(norm_opts.get("overdrive_11", True))
