@@ -658,27 +658,29 @@ def _build_lcd_cave_helpers() -> tuple[bytes, int, int]:
     tbl_1024_va = a + len(code)
     assert tbl_1024_va % 4 == 0
     code += bytes([
-        0, 0x01,       # '1' (13x20)
-        11, 0x0D,      # '/' (13x20)
-        14, 0x81,      # '1' (24x32)
-        30, 0x80,      # '0' (24x32)
-        52, 0x82,      # '2' (24x32)
-        74, 0x84,      # '4' (24x32)
+        # Signed x offsets relative to the native anchor (58). The
+        # display loop truncates to u8 after adding the anchor.
+        (-11) & 255, 0x01,
+        1, 0x0D,       # '/'
+        6, 0x81,       # '1'
+        23, 0x80,      # '0'
+        46, 0x82,      # '2'
+        69, 0x84,      # '4'
         0, 0x40,       # rem == 0 则结束
-        0x62, 0x0A,    # '+'
-        0x70, 0x00,    # '0'
-        0x7D, 0x0C,    # '.'
-        0x82, 0x3F,    # rem
+        95, 0x0A,      # '+'
+        110, 0x00,     # '0'
+        124, 0x0C,     # '.'
+        130, 0x3F,     # rem
         0xFF, 0xFF,
     ])
     tbl_11_va = a + len(code)
     assert tbl_11_va % 4 == 0
     code += bytes([
         0, 0x81,       # '1' (24x32)
-        16, 0x0C,      # '.' (13x20)
-        20, 0x81,      # '1' (24x32)
-        40, 0x0D,      # '/' (13x20)
-        48, 0x81,      # '1' (24x32)
+        18, 0x0C,      # '.' (13x20), separate from both '1' stems
+        22, 0x81,      # '1' (24x32)
+        42, 0x0D,      # '/' (13x20)
+        50, 0x81,      # '1' (24x32)
         0xFF, 0xFF,
     ])
     code[ldr_mp_off:ldr_mp_off + 2] = fam.t_ldr_lit(7, a + ldr_mp_off, mp_lit_va)
@@ -2068,7 +2070,9 @@ def _ad600pro_extra_verify(spec: fam.ModelSpec, patched_pay: bytes, orig_pay: by
             fb_11 = draw_lcd_fb(0, 1)
             lit_11 = box_bits(fb_11, 1, 5, 18, 120)
             tail_11 = box_bits(fb_11, 1, 5, 72, 96)
-            ok_disp0 = ok_disp0 and lit_11 > 600 and tail_11 > 80 and fb_11 != fb_1
+            point = box_bits(fb_11, 4, 5, 39, 42)
+            gaps = box_bits(fb_11, 1, 5, 37, 39) + box_bits(fb_11, 1, 5, 42, 46)
+            ok_disp0 = ok_disp0 and lit_11 > 600 and tail_11 > 80 and point > 0 and not gaps and fb_11 != fb_1
             msg_disp0 += " | 1.1/1 (OD=1): lit=%d, 分母'1'(72..95)=%d" % (lit_11, tail_11)
         results.append((ok_disp0, msg_disp0))
 

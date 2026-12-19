@@ -923,12 +923,16 @@ def _build_ad100_cave2_8192(ad100, ar_pick_pill_addr: int, ar_pick_fbs_addr: int
     c2.movs(7, 4); c2.bl(ad100.CAVE_MD2_BASE)
     c2.pop([4], pc=False)
     c2.lsls_i(4, 4, 16)
-    c2.movs(7, 44)
+    # Ten-pixel glyphs need a blank column between digits and a
+    # margin after the slash at x=43. The EV suffix starts at x=91.
+    c2.movs(7, 46)
     c2.label("d4_lp")
     c2.lsrs_i(2, 4, 28)
     c2.lsls_i(4, 4, 4)
     c2.mov(0, 5); c2.mov(1, 7); c2.bl(0x08004D74)
-    c2.adds_i8(7, 10); c2.cmp_imm(7, 84); c2.branch("blo", "d4_lp")
+    c2.adds_i8(7, 11)
+    c2.cmp_imm(7, 90)
+    c2.branch("blo", "d4_lp")
     c2.label("md_ret")
     c2.pop([4, 5, 6, 7], pc=False)
     c2.ldr_lbl(3, "lit_rem_ret")
@@ -1130,7 +1134,8 @@ def verify_ad100_8192(patched: bytes) -> list[tuple[bool, str]]:
         uc.reg_write(UC_ARM_REG_SP, 0x20001800); uc.reg_write(UC_ARM_REG_LR, SENT | 1)
         uc.reg_write(UC_ARM_REG_R0, 3); uc.reg_write(UC_ARM_REG_R1, 40)
         uc.emu_start(0x0800557C | 1, SENT, count=5000)
-        if [d[2] for d in draws if d[0] == "bg"] != want_bg:
+        positions = [55] if od else [46, 57, 68, 79]
+        if [(x, digit) for kind, x, digit in draws if kind == "bg"] != list(zip(positions, want_bg)):
             ok_d = False
     res.append((ok_d, "Unicorn 1/8192 OLED 4 位渲染: 1/8192, 1/4096, 1/2048, 1/1024, 1.1/1"))
     return res

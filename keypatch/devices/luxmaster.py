@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """Godox Lux Master V1.02 —— 私有密钥（CC2500 16 位硬件同步字）与增强功能补丁模块。
 
-独立设置按钮 **KEY（ON / OFF）**（设置子菜单第 3 页空闲区 (36, 124) 独立圆形按钮，绝不占用原厂 Auto Off）：
+独立设置按钮 **KEY（ON / OFF）**（设置子菜单第 3 页空闲区 (36, 124) 独立圆形按钮，绝不占用标准 Auto Off）：
 * ``KEY ON``（RAM ``0x20029620 = 1``）-> CC2500 同步字 = 私有 ``KEY ^ (ID & 0x7F)``；
-* ``KEY OFF``（RAM ``0x20029620 = 0``，出厂默认）-> 原厂 ``50024 // (ID + 1)``。
-原厂 **Auto Off（自动关机）** 100% 保留原始功能与行为；独立 KEY 状态通过 Flash 打包持久化并在恢复出厂设置时自动归零，点击即置 ``prev_id`` @ ``0x200000D7`` = 0xFF 触发即时生效。
+* ``KEY OFF``（RAM ``0x20029620 = 0``，出厂默认）-> 标准 ``50024 // (ID + 1)``。
+标准 **Auto Off（自动关机）** 100% 保留原始功能与行为；独立 KEY 状态通过 Flash 打包持久化并在恢复出厂设置时自动归零，点击即置 ``prev_id`` @ ``0x200000D7`` = 0xFF 触发即时生效。
 
 常开核心增强：
 * 本机版本号显示统一更新为 **``V9.1.2``**；
@@ -12,9 +12,9 @@
 * 2.4G 0xA9 接收引闪模式完整支持 ``1/1024(0x64)..1/1(0x00)`` 与 ``1.1/1(0xFE)`` 满放档并实时刷新屏幕。
 
 可选增强功能（默认全部开启，支持独立关闭）：
-* ``unlock_1024``：在代码洞构建 101 档单调 IGBT 脉宽表（最低安全下限 20us / 24us，1/256..1/1 逐字节原厂、电压零改动），同步修复 HSS 81 档表下溢保护，拓展编码器/滚轮/无线限幅与 M/Multi 渲染至 1/512 与 1/1024。
+* ``unlock_1024``：在代码洞构建 101 档单调 IGBT 脉宽表（最低安全下限 20us / 24us，1/256..1/1 沿用标准表、电压零改动），同步修复 HSS 81 档表下溢保护，拓展编码器/滚轮/无线限幅与 M/Multi 渲染至 1/512 与 1/1024。
 * ``overdrive_11``：途径 A 安全满放档 1.1/1（绝不升压，Path1 3500->5600us / Path2 4500->7200us，vcomp 上限 7200us），严格保留 1/2+0.9 <-> 1/1 <-> 1.1/1 不跳档，分数显示 " 1.1/"+"1"、小数显示 "11.0"，并支持 2.4G 接收 0xFE 触发。
-* ``ui_redesign``：在 240x240 圆屏右上安全区 (136, 20) 注入高对比翠绿 KEY 锁定徽章，KEY OFF 自动隐藏恢复原厂显示。
+* ``ui_redesign``：在 240x240 圆屏模式栏上方 (120, 11) 注入高对比翠绿 KEY 锁定徽章，KEY OFF 自动隐藏恢复标准显示。
 （注：Lux Master 硬件无内置 LED 造型灯，0x0800A0F0/0x0800A138 实为 LCD 背光休眠/唤醒，不提供 led_flash_mode 选项。）
 
 共用引擎：``keypatch/families/cm4_v100.py``（Cortex-M4 基址 ``0x08008000``）。
@@ -56,17 +56,17 @@ DEVICE = {
     "sha256": '79e6e1ceb482b26a8aba1b4ccce64890ad7d7ab22fee403455c8103795cd3130',
     "out_name": "Lux_Master_V1.02_key{key:04X}.bin",
     "container_name": "Lux_Master_V1.02_key{key:04X}_container.bin",
-    "notes": '设置子菜单第 3 页新增独立圆形 KEY(ON/OFF) 与抗重放 AR(ON/OFF) 双按钮(RAM 0x20029620 / 0x200296D0)，100% 保留原厂 Auto Off 自动关机功能：KEY ON -> SYNC=KEY^(ID&0x7F)；AR ON -> 12B SPECK-64/128 滚动码+32位MAC+CC2500白化/8B前导/密钥频偏/重放ATK告警；KEY OFF -> 原厂 50024/(ID+1)。含 Flash 持久化、版本号 V9.1.2、16 组(A..F, 0..9，字库 0x0804DA78 零豆腐块)、1/1024..1/1..1.1/1(含 2.4G 接收 0xFE 与 HSS 下溢保护)。',
+    "notes": '设置子菜单第 3 页新增独立圆形 KEY(ON/OFF) 与抗重放 AR(ON/OFF) 双按钮(RAM 0x20029620 / 0x200296D0)，100% 保留标准 Auto Off 自动关机功能：KEY ON -> SYNC=KEY^(ID&0x7F)；AR ON -> 12B SPECK-64/128 滚动码+32位MAC+CC2500白化/8B前导/密钥频偏/重放ATK告警；KEY OFF -> 标准 50024/(ID+1)。含 Flash 持久化、版本号 V9.1.2、16 组(A..F, 0..9，字库 0x0804DA78 零豆腐块)、1/1024..1/1..1.1/1(含 2.4G 接收 0xFE 与 HSS 下溢保护)。',
     "options": make_luxmaster_options(),
     "usage": {
         "on": '设置菜单第 3 页 -> 点击独立圆形 KEY 按钮开启密钥模式，点击右侧 AR 按钮开启抗重放（机内显示 AR，重放告警显示红底 ATK）',
-        "tip": '再次点击 KEY 或 AR 按钮即可随时切换并自动持久化；原厂 Auto Off 完全保留，不占用 CH 与 ID',
+        "tip": '点 KEY 或 AR 切换并保存。红色 KEY ATK 出现时，第一次点 KEY 只确认告警。',
         "toggle": '设置菜单第 3 页 -> 独立 KEY 按钮与 AR 抗重放按钮（ON/OFF 即时切换并自动保存）',
         "on_state": 'CC2500 同步字切换为私有 KEY^(ID&0x7F)，开启 AR 后升级 12B SPECK-64/128 滚动码+白化+密钥频偏+重放拦截，支持 16 组与 1/1024..1.1/1(含 0xFE)',
-        "off_state": '恢复原厂公式 50024/(ID+1) 与原厂 4B 协议，正常配合原厂引闪器',
-        "indicator": '设置第 3 页显示翠绿 KEY ON / 青底 AR ON，主屏右上显示翠绿 KEY / 青底 AR / 红底 ATK 告警徽章（版本显示 V9.1.2）',
-        "side_effect": '无（原厂 Auto Off、CH、ID、无线模式 100% 保持原厂功能）',
-        "persistence": '是（随原厂参数页自动持久化保存，恢复出厂设置自动复位为 KEY OFF 与 AR OFF）',
+        "off_state": '恢复标准公式 50024/(ID+1) 与标准 4B 协议，可与使用标准模式的引闪器配合',
+        "indicator": '设置第 3 页的 AR PAUSE 表示已关闭 KEY，保护偏好仍保留。主屏模式栏上方显示绿色 KEY、青色 AR 或红色 ATK 告警。',
+        "side_effect": '保留自动关机、频道、ID 和无线模式设置。',
+        "persistence": '是（随标准参数页自动持久化保存，恢复出厂设置自动复位为 KEY OFF 与 AR OFF）',
     },
 }
 
@@ -238,7 +238,7 @@ SPEC = FamilySpec(
 
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """对原厂 Lux Master V1.02 固件打私有密钥补丁（原位等长）。"""
+    """对标准 Lux Master V1.02 固件打私有密钥补丁（原位等长）。"""
     return apply_spec(SPEC, DEVICE, data, key, options=options)
 
 

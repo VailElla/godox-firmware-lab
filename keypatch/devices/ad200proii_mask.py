@@ -435,6 +435,8 @@ ORIG_SITES = {
     0x08010044: bytes.fromhex("b2f82202"),
     # fmt_power & 独立 Home KEY 徽标（绝不改动原版 Mask 图标 0x0803671C / 0x080371B2 / 0x08039FA4）
     0x08014904: bytes.fromhex("5a29"),
+    0x080149E0: bytes.fromhex("6ff00d000090c3101122"),
+    0x08014A08: bytes.fromhex("0323"),
     0x0801490E: bytes.fromhex("1af03ef9"),
     0x08019924: bytes.fromhex("15f033f9"),
     0x08014914: bytes.fromhex("23784ff00a0cc3f1"),
@@ -2605,6 +2607,12 @@ def _build_all_patches(key: int, opts: dict) -> tuple[list[tuple[int, bytes, str
             (0x08012B28, bytes([max_pwr, 0x28]), "Inc/CW 限幅"),
             (0x0800EBD2, bytes.fromhex("6428"), "旧式 1/3 档 RX 解码保留 100 基准"),
             (0x08014904, bytes([max_pwr, 0x29]), "fmt_power 最低档"),
+            # lv_obj_align_to(slash, denominator, OUT_LEFT_TOP, -2, 0).
+            # The native -14 px center offset assumes a 60 px denominator.
+            # Four digits use a 27 px face. Anchor to the top of either
+            # face and leave a visible gap before the separate EV label.
+            (0x080149E0, bytes.fromhex("002000906ff001031022"), "分数前缀随分母字号对齐"),
+            (0x08014A08, bytes.fromhex("0823"), "功率补偿标签间距 8 px"),
         ])
         patches.extend([
             # 拨轮上限寄存器也被 Multi 复用。跳到原版 strb r0，写回原版 90。
@@ -4034,7 +4042,7 @@ def _verify_8192(patched: bytes, check) -> None:
         rem = (-i) % 10
         width = _font_str_width(patched, FONT_DENOM_27W, den)
         left = 107 - width / 2 - 17 - _font_str_width(patched, FONT_NUM_27, "1")
-        right = 107 + width / 2 + 3 + _font_str_width(patched, FONT_NUM_27, f"0.{rem}")
+        right = 107 + width / 2 + 8 + _font_str_width(patched, FONT_NUM_27, f"0.{rem}")
         if not (f["num"] == "1" and f["slash"] == "/" and f["denom"] == den
                 and f["dec"] == (f"0.{rem}" if rem else "") and left >= 4 and right <= 236
                 and d["denom"] == f"-{(i - 100) // 10}.{i % 10}"
@@ -4369,12 +4377,12 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
         fmt_d = _query_fmt_power(patched, 0x64, 0, decimal=1)
         fmt_512 = _query_fmt_power(patched, 0x5A, 0, decimal=0)
         fmt_off = _query_fmt_power(patched, 0xFF, 0, decimal=0)
-        # 实测 240px 屏幕宽度边界（DENOM 居中 x=-13 => 中心 107; SLASH dx=-2 宽14px; NUM dx=-1; DEC dx=+3）
+        # 实测 240px 屏幕宽度边界（DENOM 居中 x=-13 => 中心 107; SLASH dx=-2 宽14px; NUM dx=-1; DEC dx=+8）
         w_den1024 = _font_str_width(patched, fmt_f["denom_font"], "1024")
         w_num1 = _font_str_width(patched, FONT_NUM_27, "1")
         w_dec09 = _font_str_width(patched, FONT_NUM_27, "0.9")
         x_left = 107.0 - w_den1024 / 2.0 - 2.0 - 14.0 - 1.0 - w_num1
-        x_right = 107.0 + w_den1024 / 2.0 + 3.0 + w_dec09
+        x_right = 107.0 + w_den1024 / 2.0 + 8.0 + w_dec09
         check(fmt_f["num"] == "1" and fmt_f["slash"] == "/" and fmt_f["denom"] == "1024" and fmt_f["dec"] == ""
               and fmt_f["denom_font"] == FONT_DENOM_27W and fmt_f9["denom_font"] == FONT_DENOM_27W
               and x_left >= 4.0 and x_right <= 236.0,
