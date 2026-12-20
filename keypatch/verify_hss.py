@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import struct
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 import x3_brand_ttl as brand
@@ -250,6 +251,11 @@ def _shoe(model, im, proto, hss, ttl):
                 0x4D: 0x30,
             },
         }[model]
+        if hashlib.sha256(hsdata).hexdigest() == hs.hs_sha256:
+            # A pristine hot shoe has not redirected the first SPI and
+            # delay routines. Stub the unmodified peripheral entries only.
+            assert proto == 0
+            hs = replace(hs, spi1_va=hs.spi0_va, dly1_va=hs.dly0_va)
         ok, tx = native._emu_hs_dual_cave_b6_full(
             hsdata, hs, proto, {0x20000000 + p: v for p, v in ram.items()}
         )
@@ -559,6 +565,53 @@ class ShutterToFlash(unittest.TestCase):
                             for hss in (0, 1):
                                 with self.subTest(proto=protocol, ttl=ttl, mode=mode, hss=hss):
                                     self.shoot(dev, data, profile, protocol, ttl, mode, hss)
+
+    def test_standard_to_stock_light(self):
+        """Compare complete group setup, main command and edge with the stock TX."""
+        light = _original("ad200proii_mask")
+        for model, (profile, _) in PRO.items():
+            original = _original(model)
+            patched = load(model).apply(original, 0x5261)[0]
+            for ttl in (0, 1):
+                for hs in (0, 1):
+                    with self.subTest(model=model, ttl=ttl, hss=hs):
+                        self.check_standard_pair(model, original, patched, light, profile, ttl, hs)
+
+    def check_standard_pair(self, model, original, patched, light, profile, ttl, hs):
+        def capture(image):
+            tx = _Transmitter(model, image, proto=0, ttl=ttl, mode=0)
+            _put(tx.u, tx.native.rx_hss_ram, hs)
+            _put(tx.u, tx.native.g_groups + 1, 60)  # M 1/64 in the common range
+            tx.call(GROUP_SEND[model])
+            shoe = _shoe(model, image, 0, hs, ttl)
+            tx.feed(shoe)
+            start = len(tx.fifo)
+            tx.fire()
+            return shoe, tx.fifo[:start], tx.fifo[start:]
+
+        reference = capture(original)
+        shoe, props, shots = capture(patched)
+        self.assertEqual((shoe, props, shots), reference)
+        self.assertTrue(shots)
+        self.assertEqual(shoe[0], 0xB6)
+        self.assertFalse(any(0xE0 <= p[2] <= 0xE5 for p in props))
+        rx = _Receiver(light, ttl=ttl, brand_id=profile, trace_hss=True)
+        for frame in props:
+            self.assertIsNone(rx.feed(frame))
+        if ttl:
+            value, = [p[3] for p in props if p[1:3] == bytes((10, 0xB9))]
+            self.assertEqual(_byte(rx.u, ad.RAM_TTL_PWR), value)
+        else:
+            self.assertIn(bytes((0xA9, 10, 0xBC, 60)), props)
+            self.assertEqual(_byte(rx.u, ad.RAM_M_POWER), 60)
+        if not hs:
+            # Stock firmware computes the normal pulse in its background task.
+            ad._call(rx.u, rx.end, 0x0800FD80)
+            self.assertGreater(int.from_bytes(rx.u.mem_read(0x2000004E, 2), "little"), 0)
+        self.assertEqual(rx.feed(shots[0]), "HSS" if hs else "REG")
+        if hs:
+            self.assertEqual(rx.enabled, [1, 0])
+            self.assertTrue(rx.compares)
 
     def test_extended_hss_power(self):
         light = ad.apply(_original("ad200proii_mask"), 0x5261, options={"unlock_8192": True})[0]

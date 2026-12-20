@@ -6,7 +6,7 @@
   `0x20` = Sony ADI/P-TTL (`x3s`)，`0x30` = Nikon i-TTL (`x3n`)，
   `0x40` = Fujifilm TTL (`x3f`)，`0x50` = OM/Olympus 4/3 TTL (`x3o`)，`0x60` = Leica SF TTL (`x3l`)；
 - `0xE5` 统一输出经过 32-bit 有符号饱和运算、彻底消除各品牌原版爆闪/回绕/阶跃/高感归零缺陷的
-  8 units/EV 标定能量（`0xC0`=1/1, `0xA0`=1/16, `0x80`=1/256, `0x58`=1/8192），全系灯具无需改码即原生跨品牌互通！
+  8 units/EV 标定能量（`0xC0`=1/1, `0xA0`=1/16, `0x80`=1/256, `0x58`=1/8192），仅适用于支持分组 E5 的接收端。
 - 热靴 STM32F0 子 MCU 采用经全镜像零外部引用审计与 Unicorn-M0 实证的「SPI/Delay 去重双洞」94 B 通用桩
   （`cave1 = spi0+2`, `cave2 = dly0+4`），零 `__scatterload` 风险、镜像总长严格不变、100% 字节级可逆还原；
 - 主控 AT32F435 注入位于全系 100% 原生全 0xFF 代码洞 `0x080ED000..0x080EDFFF` (4 KiB) 与字库洞
@@ -18,6 +18,8 @@ from __future__ import annotations
 import base64
 import struct
 import zlib
+
+from families import ttl_labels, x3_ttl_font
 
 MAIN_BASE = 0x08004800
 BTTL_INJ_BASE = 0x080ED000
@@ -113,7 +115,7 @@ _MAIN_X3L = {
 X3_BRAND_SPECS: dict[str, dict] = {
     "x3s": {
         "brand": "sony", "proto_hi": 0x20, "brand_id_ram_val": 3,
-        "ui_cn": "精准线性协议", "ui_en": "Direct EV TTL",
+        "ui_cn": ttl_labels.LINEAR_CN, "ui_en": ttl_labels.LINEAR_EN,
         "sub_en": "RF 0xE0-E5 Direct EV (S)",
         "cn_glyphs": "准协原性标精议",
         "main": _MAIN_X3SNF,
@@ -138,7 +140,7 @@ X3_BRAND_SPECS: dict[str, dict] = {
     },
     "x3n": {
         "brand": "nikon", "proto_hi": 0x30, "brand_id_ram_val": 2,
-        "ui_cn": "精准线性协议", "ui_en": "Direct EV TTL",
+        "ui_cn": ttl_labels.LINEAR_CN, "ui_en": ttl_labels.LINEAR_EN,
         "sub_en": "RF 0xE0-E5 Direct EV (N)",
         "cn_glyphs": "准协原性标精议",
         "main": _MAIN_X3SNF,
@@ -163,7 +165,7 @@ X3_BRAND_SPECS: dict[str, dict] = {
     },
     "x3f": {
         "brand": "fuji", "proto_hi": 0x40, "brand_id_ram_val": 4,
-        "ui_cn": "精准线性协议", "ui_en": "Direct EV TTL",
+        "ui_cn": ttl_labels.LINEAR_CN, "ui_en": ttl_labels.LINEAR_EN,
         "sub_en": "RF 0xE0-E5 Direct EV (F)",
         "cn_glyphs": "准协原性标精议",
         "main": _MAIN_X3SNF,
@@ -188,7 +190,7 @@ X3_BRAND_SPECS: dict[str, dict] = {
     },
     "x3o": {
         "brand": "om", "proto_hi": 0x50, "brand_id_ram_val": 5,
-        "ui_cn": "精准线性协议", "ui_en": "Direct EV TTL",
+        "ui_cn": ttl_labels.LINEAR_CN, "ui_en": ttl_labels.LINEAR_EN,
         "sub_en": "RF 0xE0-E5 Direct EV (O)",
         "cn_glyphs": "准协原性标精议",
         "main": _MAIN_X3O,
@@ -213,7 +215,7 @@ X3_BRAND_SPECS: dict[str, dict] = {
     },
     "x3l": {
         "brand": "leica", "proto_hi": 0x60, "brand_id_ram_val": 7,
-        "ui_cn": "精准线性协议", "ui_en": "Direct EV TTL",
+        "ui_cn": ttl_labels.LINEAR_CN, "ui_en": ttl_labels.LINEAR_EN,
         "sub_en": "RF 0xE0-E5 Direct EV (L)",
         "cn_glyphs": "准协原性标精议",
         "main": _MAIN_X3L,
@@ -428,53 +430,11 @@ def build_hs_brand_stub(device_id: str) -> tuple[bytes, bytes]:
 # ===========================================================================
 # 2) 主控 7 字 4bpp 中文字库（放置于 0x080F0780..0x080F0FFF，<= 2,176 B）
 # ===========================================================================
-def build_brand_font_blob(spec) -> bytes:
-    from families import x3_family
+def build_brand_font_blob(spec, title_font: int) -> bytes:
     bcfg = X3_BRAND_SPECS[spec.device_id]
     pool = _decode_glyph_pool()
     glyphs = [pool[ord(ch)] for ch in sorted(set(bcfg["cn_glyphs"]))]
-    r_start = glyphs[0][0]
-    r_end = glyphs[-1][0]
-    r_len = (r_end - r_start) + 1
-    deltas = [g[0] - r_start for g in glyphs]
-
-    a = x3_family._Asm(BTTL_FONT_BASE)
-    a.label("font_bttl_cn")
-    a.emit(struct.pack("<IIIII",
-                       spec.lv_font_get_dsc_fn,
-                       spec.lv_font_get_bmp_fn,
-                       33, 8, 0x0001FD00))
-    a.word_label("bt_font_dsc")
-    a.emit(struct.pack("<II", spec.font_cn_addr, 0))
-
-    a.label("bt_font_dsc")
-    a.word_label("bt_glyph_bmp")
-    a.word_label("bt_glyph_dsc")
-    a.word_label("bt_cmap")
-    a.emit(struct.pack("<IHHI", 0, 0x0010, 0x0801, 0))
-
-    a.label("bt_cmap")
-    a.emit(struct.pack("<IHH", r_start, r_len, 1))
-    a.word_label("bt_cmap_ulist")
-    a.emit(struct.pack("<IHBB", 0, len(glyphs), 3, 0))
-
-    a.label("bt_cmap_ulist")
-    for d in deltas:
-        a.emit(struct.pack("<H", d))
-    a.align(4)
-
-    a.label("bt_glyph_dsc")
-    a.emit(b"\x00" * 8)
-    bmp_blob = bytearray()
-    for _cp, adv, bw, bh, ox, oy, raw in glyphs:
-        bidx = len(bmp_blob)
-        w0 = ((adv * 16) << 20) | (bidx & 0xFFFFF)
-        a.emit(struct.pack("<IBBbb", w0, bw, bh, ox, oy))
-        bmp_blob.extend(raw)
-    a.label("bt_glyph_bmp")
-    a.emit(bytes(bmp_blob))
-    a.align(4)
-    blob = a.build()
+    blob = x3_ttl_font.build(spec, BTTL_FONT_BASE, glyphs, title_font)
     if len(blob) > BTTL_FONT_SIZE:
         raise ValueError("%s 品牌 TTL 字库 %d B 超出 %d B" % (spec.device_id, len(blob), BTTL_FONT_SIZE))
     return blob
@@ -1213,10 +1173,10 @@ def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
         0x2E, 0x2E, 0x34, 0x8E, 0x8E, 0x93,
     ]))
     a.cstr("s_bt_back", "<")
-    a.cstr("s_bt_cn", "TTL协议")
-    a.cstr("s_bt_en", "TTL Proto")
-    a.cstr("s_godox_cn", "标准原版协议")
-    a.cstr("s_godox_en", "Stock TTL")
+    a.cstr("s_bt_cn", ttl_labels.TX_CN)
+    a.cstr("s_bt_en", ttl_labels.TX_EN)
+    a.cstr("s_godox_cn", ttl_labels.STANDARD_CN)
+    a.cstr("s_godox_en", ttl_labels.STANDARD_EN)
     a.cstr("s_brand_cn", bcfg["ui_cn"])
     a.cstr("s_brand_en", bcfg["ui_en"])
     a.cstr("s_sub_godox", "RF 0xB9 Stock")
@@ -1232,6 +1192,7 @@ def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
         a.word_label(cn_lbl)
     a.align(4)
 
+    x3_ttl_font.tx_fallback(a, spec)
     code = a.build()
     if len(code) > BTTL_INJ_SIZE:
         raise ValueError("%s 主控 Native TTL 注入 %d B 超出 %d B" % (spec.device_id, len(code), BTTL_INJ_SIZE))
@@ -1247,6 +1208,7 @@ def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
         "hlp_refresh_bttl_ui": a.labels["hlp_refresh_bttl_ui"],
         "bttl_page_cb": a.labels["bttl_page_cb"],
         "font_bttl_cn": BTTL_FONT_BASE,
+        "ttl_title_font": a.labels["ttl_title_font"],
         "size": len(code),
     }
 
@@ -1264,7 +1226,7 @@ def brand_ttl_patched_regions(spec) -> list[tuple[int, bytes, bytes, str]]:
     hs = bcfg["hs"]
 
     main_code, mlo = build_main_brand_ttl_injection(spec)
-    font_blob = build_brand_font_blob(spec)
+    font_blob = build_brand_font_blob(spec, mlo["ttl_title_font"])
     hs_stub, hs_offs = build_hs_brand_stub(spec.device_id)
 
     def _bl(src: int, dst: int) -> bytes:
@@ -1337,7 +1299,7 @@ def verify_brand_ttl_suite(spec, patched: bytes, ttl_page_id: int = 17) -> list[
     results: list[tuple[bool, str]] = []
 
     main_code, mlo = build_main_brand_ttl_injection(spec)
-    font_blob = build_brand_font_blob(spec)
+    font_blob = build_brand_font_blob(spec, mlo["ttl_title_font"])
     hs_stub, hs_offs = build_hs_brand_stub(spec.device_id)
 
     # 1) 静态区域边界校验
@@ -1668,7 +1630,7 @@ def verify_brand_ttl_suite(spec, patched: bytes, ttl_page_id: int = 17) -> list[
     # 真实 LVGL 查字零豆腐块
     uc_f, _ = make_main_uc()
     dsc_buf = 0x20036000
-    all_cn = "TTL协议标准原版协议" + bcfg["ui_cn"]
+    all_cn = ttl_labels.TX_CN + ttl_labels.STANDARD_CN + bcfg["ui_cn"]
     miss = []
     for ch in sorted({c for c in all_cn if ord(c) > 127}):
         uc_f.mem_write(dsc_buf, b"\x00" * 32)

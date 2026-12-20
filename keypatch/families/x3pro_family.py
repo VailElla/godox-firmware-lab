@@ -3038,7 +3038,7 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
         a.mov(1, 5)
         a.bl(ex.sv_scroll_add)
         if eff_nttl_ui:
-            # 构造独立第 16 项 SetView_Item「TTL协议 / TTL Protocol」@ TTL_ITEM_RAM (0x20182400, x=10, y=1522)
+            # 构造独立第 16 项 SetView_Item「TTL 发射 / TTL TX」@ TTL_ITEM_RAM (0x20182400, x=10, y=1522)
             _emit_addr(5, _native_ttl.TTL_ITEM_RAM)
             a.mov(0, 5)
             a.bl(ex.sv_item_ctor)
@@ -3121,7 +3121,7 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
         a.add_w_imm12(0, 6, 0x1D8)
         a.bl(ex.inv_fn)
         if eff_nttl_ui:
-            # 配置独立第 16 项「TTL协议 / TTL Protocol」(icon=1 热靴图标, cid=18)
+            # 配置独立第 16 项「TTL 发射 / TTL TX」(icon=1 热靴图标, cid=18)
             _emit_addr(6, _native_ttl.TTL_ITEM_RAM)
             a.mov(0, 6)
             a.movs(1, 1)             # icon 1 (原生热靴图标)
@@ -5371,9 +5371,9 @@ def _check_tgfx_glyphs(spec: X3ProSpec, patched: bytes,
                 (43, nttl_spec.menu_cn, "独立第16项TTL协议中文标题"),
                 (42, nttl_spec.menu_en, "独立第16项TTL协议英文标题"),
                 (43, nttl_spec.stock_cn, "TTL协议标准原版中文"),
-                (43, nttl_spec.native_cn, "TTL协议原版中文"),
+                (43, nttl_spec.native_cn, "TTL 发射精准线性中文"),
                 (27, nttl_spec.stock_en, "TTL协议标准原版英文"),
-                (27, nttl_spec.native_en, "TTL协议原版英文"),
+                (27, nttl_spec.native_en, "TTL 发射精准线性英文"),
             ]
             added_pix[43] = added_pix.get(43, "") + nttl_spec.extra_cn_chars
         if ex is not None:

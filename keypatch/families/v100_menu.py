@@ -4,6 +4,7 @@ import base64
 import struct
 import zlib
 
+from . import ttl_labels
 from .lvgl_menu_font import build_menu_font
 
 DELETE = 33
@@ -38,7 +39,20 @@ TRANSITION = {
     "v480o": (0x0801C888, None, 0x080316A4, 0x0803AB00),
     "v1midn": (0x0801C40C, None, 0x080316E8, 0x0803AB44),
 }
-PROTOCOLS = ("标准TTL接收", "自动TTL接收", "标准TTL发送", "线性TTL发送")
+
+
+def _protocol_text():
+    # The menu indexes the two rows in Chinese first, then in English.
+    # A one-byte displacement skips '+' on each inactive option.
+    data = bytearray()
+    offsets = []
+    for english in (False, True):
+        for label in ttl_labels.buttons(english):
+            offsets.append(len(data))
+            data.extend(("+" + label + "\0").encode())
+    if len(data) > 256:
+        raise ValueError("V100 protocol captions exceed the byte offset table")
+    return bytes(data), bytes(offsets)
 
 
 def options(*, supports_gr=False):
@@ -82,7 +96,7 @@ def options(*, supports_gr=False):
 def usage(*, supports_gr=False):
     return {
         "on": "在设置中点「无线密钥」开启密钥模式。点「抗重放」启用保护，出现红色「告警」时，点无线密钥只确认告警。",
-        "toggle": "设置中有无线密钥、抗重放和关闭光控。"
+        "toggle": "设置中有无线密钥、抗重放和关闭光控。TTL 发射和 TTL 接收分别设置。搭配未修改的灯时请选择标准原版协议。"
         + (
             "启用主控 Gr 选组后，本机闪光和造型灯闪光也可在这里切换。"
             if supports_gr
@@ -172,10 +186,24 @@ def emit_protocol(a, spec):
     a.pop_w(0x4013)
     a.bw_abs(ext.lv_set_text)
 
+    # Center both lines inside the same button. Keep LVGL's original
+    # alignment of the label object and the entire button's touch area.
+    a.label("v100_protocol_label")
+    a.push([0, 1, 4], lr=True)
+    a.movs_i(1, 2)  # LV_TEXT_ALIGN_CENTER
+    a.movs_i(2, 0)
+    a.bl_abs(ext.lv_text_align)
+    a.pop_w(0x4013)
+    a.bw_abs(ext.lv_set_text)
+
     a.label("v100_protocol_error")
     localized(a, spec, 1, "Save failed", "保存失败", "v100_save")
     a.bw_abs(ext.lv_set_text)
     a.flush_pool()
+    a.align()
+    a.label("v100_protocol_text")
+    a.emit(_protocol_text()[0])
+    a.align()
 
 
 def emit_transition(a, spec):
@@ -225,16 +253,19 @@ def patches(spec, labels):
         return [transition]
     text, alloc, _, face = RC9[spec.device_id]
     ext = spec.ext_sl
-    old = "+TTL 接收 OEM\0+TTL 接收 Auto\0+Godox协议\0+精准线性协议\0\0\0".encode()
-    new = b"".join(("+" + item + "\0").encode() for item in PROTOCOLS)
-    assert len(new) == len(old) == 68
-    # The leading '+' is selected by the existing radio mode bit. Keep all
-    # English offsets, the native save function and the selection logic.
+    # The fixed RC9 string slot is too short for the same bilingual names
+    # as the other controllers. Repoint its label base and all eight offsets.
+    _, positions = _protocol_text()
+    pointer = text + (0x10C if spec.device_id == "v100f" else 0x110)
+    setter = pointer - 14
     offsets = text + (0x1A4 if spec.device_id in ("v100s", "v100c") else 0x1A0)
     patches = [
         transition,
-        (text, old, new, "V100 TTL 收发协议中文选项"),
-        (offsets, bytes((0, 16, 33, 46)), bytes((0, 17, 34, 51)), "V100 TTL 收发选项偏移"),
+        (setter, _t_bw(setter, ext.lv_set_text), _t_bw(setter, labels["v100_protocol_label"]),
+         "V100 TTL 双行选项居中"),
+        (pointer, struct.pack("<I", text), struct.pack("<I", labels["v100_protocol_text"]),
+         "V100 TTL 收发协议中英文选项"),
+        (offsets, bytes((0, 16, 33, 46, 68, 85, 98, 110)), positions, "V100 TTL 收发选项偏移"),
         (text - 0xC4, struct.pack("<I", face), struct.pack("<I", SMALL), "V100 TTL 收发选项字形"),
     ]
     for offset, original, replacement in (

@@ -11,7 +11,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 SOURCE = "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b"
-GLYPHS = " DELMT·中亮仅先光关准切动协单发射常开式性手拍接摄收标模灯点理管精线群自至触议请闪闭"
+GLYPHS = " DELMT·中亮仅先光关准切动协单原发射常开式性手拍接摄收标模灯点版理管精线群自至触议请闪闭"
 
 
 def icon(index):

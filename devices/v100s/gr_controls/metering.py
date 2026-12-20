@@ -69,6 +69,36 @@ def addressed(frames, cmd):
     return [(f[1] - 10, f[3]) for f in frames if f[2] == cmd and f[1] != 0x50]
 
 
+def verify_standard(image, stock):
+    """Compare A and broadcast packets with the pristine sender, before RC9."""
+    control, current = Board(stock), Board(image)
+    for board in (control, current):
+        setup(board)
+    # Selecting Auto on RX must not enable linear TX.
+    current.wr(DIRECT, 1)
+    for hs, fec, gain in product((0, 1), (0, -6, 6, 18), (5, 15, 32, 48, 72, 90)):
+        results = []
+        for q in (control, current):
+            configure(q, [TTL, OFF, OFF, OFF, OFF], [fec & 255, 0, 0, 0, 0], overlay=q is current)
+            packet(q)
+            sample = {
+                "v100s": [0xB2, 80, 37 | hs << 7], "v100c": [0xB1, 80],
+                "v100n": [0xB2, 1, 1], "v100f": [0xB1, 37], "v100o": [0xB1, 37, 1],
+            }[hw.device]
+            pre = receive(q, sample)
+            main = receive(q, [0xB6, hs, 12] + [gain] * 5)
+            assert not any(0xE0 <= f[2] <= 0xE5 for f in pre + main)
+            assert len(addressed(main, 0xB9)) == 1
+            # The stock UI also refreshes unselected manual groups.
+            results.append([f for f in pre + main if f[1] in (10, 80)])
+        expected, actual = results
+        if hw.device == "v100s" and hs and fec > 0 and gain <= fec * 10 // 6:
+            # The S low-end correction is retained even with B9 alone.
+            expected = [f[:3] + b"\x00" if f[1:3] == b"\x0a\xb9" else f for f in expected]
+        assert actual == expected, (hw.device, hs, fec, gain, expected, actual)
+    print(f"{hw.device}: 48 standard TTL shots checked against the stock transmitter")
+
+
 def verify_metering(image, baseline):
     if hw.device != "v100s":
         return verify_mount(image, baseline)

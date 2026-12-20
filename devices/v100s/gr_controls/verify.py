@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "keypatch"))
 from families import cm4_v100 as cm
 from families import v100s_gr
 from gestures import verify_modes, verify_tracking
-from metering import verify_metering
+from metering import verify_metering, verify_standard
 from settings import verify_languages, verify_switches
 
 from devices import load
@@ -446,6 +446,7 @@ def main():
     verify_switches(baseline, gr=False)
     verify_switches(image, gr=True, screens=args.screens)
     verify_languages(image, args.screens)
+    verify_standard(image, stock)
     verify_metering(image, baseline)
     verify_power_drag(image)
     verify_steps(image)

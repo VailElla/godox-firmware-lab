@@ -7425,8 +7425,10 @@ def _verify_speedlight_ext(
           "设置菜单中文标题和开关值字形齐全")
     from . import v100_menu
     if ext.is_v100:
+        from . import ttl_labels
+        protocol_glyphs = "".join(sorted({c for row in ttl_labels.buttons(False) for c in row if not c.isascii()}))
         required = [(v100_menu.MENU, "无线密钥已保护告警手动频闪跟随暂停"),
-                    (v100_menu.SMALL, "密钥防护告警灯手动频闪色温标准自动接收发送线性保存失败<")]
+                    (v100_menu.SMALL, "密钥防护告警灯手动频闪色温发送保存失败<" + protocol_glyphs)]
         if gr_menu:
             required.append((v100_menu.POWER, "关闭"))
         check(all(not _uc_check_font_glyphs(spec, payload, font, chars) for font, chars in required),

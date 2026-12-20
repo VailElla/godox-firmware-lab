@@ -51,10 +51,10 @@ void gr_menu_title(void) {
         if (f & FLASH_CCT) caption("常亮灯管理 · 闪光灯模式", "LED Lamp Mgr: Flash");
         else caption("常亮灯管理 · LED常亮灯", "LED Lamp Mgr: LED");
     } else if (id == TTL_TX) {
-        if (f & TX_STANDARD) caption("TTL 发射 · 标准协议", "TTL TX: Standard");
+        if (f & TX_STANDARD) caption("TTL 发射 · 标准原版协议", "TTL TX: Standard");
         else caption("TTL 发射 · 精准线性协议", "TTL TX: Linear");
     } else if (id == TTL_RX) {
-        if (f & RX_STANDARD) caption("TTL 接收 · 仅标准", "TTL RX: OEM Only");
+        if (f & RX_STANDARD) caption("TTL 接收 · 仅标准", "TTL RX: Standard only");
         else caption("TTL 接收 · 自动", "TTL RX: Auto");
     }
 }

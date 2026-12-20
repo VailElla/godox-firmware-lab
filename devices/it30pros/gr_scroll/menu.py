@@ -5,6 +5,7 @@ from pathlib import Path
 
 import settings
 from targets import hw
+from families import ttl_labels as ttl
 from controls import CCT, PLUS, VALUE, Controller, command
 from lvgl import FOCUS, MASK, TX_SCREEN, check
 
@@ -17,15 +18,15 @@ CN = (
     ("拍摄模式 · 单拍", "拍摄模式 · 群拍"),
     ("单触点 · 关", "单触点 · 开"),
     ("常亮灯管理 · LED常亮灯", "常亮灯管理 · 闪光灯模式"),
-    ("TTL 发射 · 精准线性协议", "TTL 发射 · 标准协议"),
-    ("TTL 接收 · 自动", "TTL 接收 · 仅标准"),
+    (f"{ttl.TX_CN} · {ttl.LINEAR_CN}", f"{ttl.TX_CN} · {ttl.STANDARD_CN}"),
+    (f"{ttl.RX_CN} · {ttl.AUTO_CN}", f"{ttl.RX_CN} · {ttl.STANDARD_ONLY_CN}"),
 )
 EN = (
     ("Shoot: One-Shoot", "Shoot: All-Shoot"),
     ("Legacy Hot Shoe: OFF", "Legacy Hot Shoe: ON"),
     ("LED Lamp Mgr: LED", "LED Lamp Mgr: Flash"),
-    ("TTL TX: Linear", "TTL TX: Standard"),
-    ("TTL RX: Auto", "TTL RX: OEM Only"),
+    (f"{ttl.TX_EN}: {ttl.LINEAR_EN}", f"{ttl.TX_EN}: {ttl.STANDARD_EN}"),
+    (f"{ttl.RX_EN}: {ttl.AUTO_EN}", f"{ttl.RX_EN}: {ttl.STANDARD_ONLY_EN}"),
 )
 
 

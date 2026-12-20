@@ -88,7 +88,7 @@ _SENDERS = (
 )
 
 
-def _arm(model, original):
+def _arm(model, original, *, stock=False):
     """Return (entry points, energy byte, optional profile byte, RAM setup)."""
     ram = 0x20000000
     device = load(model)
@@ -107,6 +107,21 @@ def _arm(model, original):
     if model in _MATRIX:
         sites = cm0_speedlite._discover_dotmatrix_sites(original)
         ext = cm0_speedlite._discover_extended_sites(original, device.SPEC, sites)
+        if stock:
+            # The original address filter reads its own group before
+            # selecting the meter slot. The 16-group overlay replaces it.
+            entry = ext["rx_a9"]
+            off = entry - device.DEVICE["base"]
+            insn = original[off + 6:off + 12]
+            if insn[1:4] != b"\x4b\x1b\x78" or insn[5] != 0x33 or insn[4] not in (9, 10):
+                raise AssertionError(f"{model} stock group filter changed")
+            literal = ((entry + 10) & ~3) + insn[0] * 4
+            group = struct.unpack_from("<I", original, literal - device.DEVICE["base"])[0]
+            slot = 10 - insn[4]
+            # Four single-meter builds store B9 without the group offset.
+            scalar = model in ("v1s", "v1pros", "v860iiif", "v860iiis")
+            value = ext["nttl_ttl_ram"] + (0 if scalar else slot)
+            return [entry], value, ext["nttl_brand_ram"], {group: slot, ext["nttl_cur_g"]: slot}
         return (
             [ext["rx_a9"]],
             ext["nttl_ttl_ram"],
@@ -129,19 +144,22 @@ def _arm(model, original):
     p = (cm4_v100.NATIVE_TTL_RX_SPECS | cm4_proii.IT_NTTL_SPECS)[model]
     init = {p["rx_s"]: 4, p["rx_s"] + 2: 10, p["cur_g"]: 1}
     energy = p.get("ttl_arr", p.get("ttl")) + 1
-    if model.startswith("v100"):
+    if not stock and model.startswith("v100"):
         init[0x1000FE88] = 3
     if model == "it32":
-        init[0x1000FA4C] = 1
-        energy = 0x1000FF49
+        # The 16-group build moves the original A slot into CCM RAM.
+        if stock:
+            energy = 0x20000B4C
+        else:
+            init[0x1000FA4C] = 1
     return [p["fn"]], energy, p["brand"], init
 
 
-def _thumb(model, original, image):
+def _thumb(model, original, image, *, stock=False):
     d = load(model).DEVICE
     if d["image"].lower().endswith(".dfu"):
         image = dfuse.unpack_dfu(image)["payload"]
-    entries, value, profile, memory = _arm(model, original)
+    entries, value, profile, memory = _arm(model, original, stock=stock)
     end, stack = 0x2003FF00, 0x2003FE00
     cpu = Uc(UC_ARCH_ARM, UC_MODE_MCLASS | UC_MODE_THUMB)
     for start, length in [(0x08000000, 0x200000), (0x20000000, 0x60000), (0x10000000, 0x10000)]:
@@ -168,7 +186,7 @@ def _thumb(model, original, image):
         yield receive
 
 
-def _avr(model, image):
+def _avr(model, image, *, stock=False):
     spec = load(model).SPEC
     profile, value = avr_direct.RX[model]
     layout = spec.get("flash_ext") or spec["x1r_ext"]
@@ -177,7 +195,15 @@ def _avr(model, image):
     cpu = g1_fri.AvrEmu(fri.unpack_fri(image)["payload"])
     if spec.get("power_spec"):
         cpu.load_data_section(spec["power_spec"]["df"])
-    cpu.sram[addr] = int(model == "ad600")
+    if stock and spec.get("flash_ext"):
+        # The native group A slot is zero on C speedlights and one on
+        # the remaining AVR lights. The overlay has its own group byte.
+        group = layout["gr_ram"] if "gr_ram" in layout else spec["power_spec"]["dial_up"]["gr_ram"]
+        slot = int(not model.endswith("c"))
+        cpu.sram[group] = slot
+        value += slot
+    else:
+        cpu.sram[addr] = int(model == "ad600")
     sp = cpu.sp
 
     def receive(g, k, v):
@@ -257,12 +283,11 @@ class AD200ProII(unittest.TestCase):
                                     options={"unlock_8192": True})[0]
         self.check_it30pros_pair(tx, light)
 
-    def check_it30pros_pair(self, tx, light):
-        ad = verify_hss.ad
+    def _camera(self, tx, *, stock=False):
         path = Path(__file__).resolve().parents[1] / "devices/it30pros/gr_scroll"
         sys.path.insert(0, str(path))
         try:
-            from shoot import Camera, FLAGS, STANDARD, VALUE, hw
+            from shoot import Camera, VALUE, hw
         finally:
             sys.path.pop(0)
 
@@ -275,19 +300,86 @@ class AD200ProII(unittest.TestCase):
 
         d = Digital(tx)
         d.u.hook_add(UC_HOOK_CODE, d.skip_io, begin=0x08027EC0, end=0x08027EC0)
-        d.select("A")
-        d.drain()
-        d.detail("A")
-        d.manual()
-        d.key(VALUE)  # OFF
-        d.key(VALUE)  # TTL
-        self.assertEqual(d.mode(), "TTL")
-        d.back()
-        d.drain()
+        if stock:
+            # The stock S profile stores A as the first visible meter
+            # record. The Gr extension binds it to a slot via the UI.
+            d.byte(hw.metered, 0x80)
+            d.byte(hw.active_mask, 2)
+            d.u.mem_write(hw.enabled + 1, bytes((1, 0, 0, 0)))
+            d.u.mem_write(hw.mode + 1, bytes((0, 2, 2, 2)))
+            d.u.mem_write(hw.fec + 1, bytes(4))
+        else:
+            d.select("A")
+            d.drain()
+            d.detail("A")
+            d.manual()
+            d.key(VALUE)  # OFF
+            d.key(VALUE)  # TTL
+            self.assertEqual(d.mode(), "TTL")
+            d.back()
+            d.drain()
         d.byte(hw.enabled, 0)
         d.byte(hw.mode, 2)  # no local flash
         d.byte(hw.other_setting, 1)  # TCM on
         d.byte(hw.thirds, 0)
+        return d
+
+    def test_it30pros_standard_to_stock(self):
+        original = verify_hss._original("it30pros")
+        light = verify_hss._original("ad200proii_mask")
+        tx = load("it30pros").apply(original, 0x5261, options={"tx_gr_scroll": True})[0]
+        self.check_it30pros_standard(original, tx, light)
+
+    def check_it30pros_standard(self, original, tx, light):
+        control = self._camera(original, stock=True)
+        d = self._camera(tx)
+        from menu import TX
+        from shoot import FLAGS, STANDARD, hw
+
+        d.switch(3)
+        d.goto(TX)
+        d.menu_press()
+        self.assertEqual(d.byte(FLAGS), STANDARD)
+        d.switch(1)
+        d.drain()
+        cameras = (control, _ShoeS(original)), (d, _ShoeS(tx))
+        for hs in (0, 1):
+            for raw in (5, 10, 20, 30, 35, 47):
+                for ev in (0, -3, -9, 3, 9):
+                    with self.subTest(hss=hs, raw=raw, thirds=ev):
+                        commands, outputs = [], []
+                        for camera, shoe in cameras:
+                            camera.byte(hw.shot, 0)
+                            camera.byte(hw.fec + 1, -2 * ev & 255)
+                            pre = camera.packet(shoe.packet(24, hs, 0, 0, pre=True)) + camera.edge()[0]
+                            main = camera.packet(shoe.packet(raw, hs, 0, 0))
+                            self.assertFalse(any(0xE0 <= p[2] <= 0xE5 for p in pre + main))
+                            frame, = camera.edge()[0]
+                            self.assertEqual(frame, b"\xd5\x19")
+                            # The unmodified UI refreshes other manual groups.
+                            commands.append([f for f in pre + main if f[1] in (10, 80)])
+                            value, = [p[3] for p in main if p[1:3] == b"\x0a\xb9"]
+                            rx = verify_hss._Receiver(light, ttl=1, trace_hss=True)
+                            for f in pre + main:
+                                self.assertIsNone(rx.feed(f))
+                            self.assertEqual(verify_hss._byte(rx.u, verify_hss.ad.RAM_TTL_PWR), value)
+                            if not hs:
+                                verify_hss.ad._call(rx.u, rx.end, 0x0800FD80)
+                            self.assertEqual(rx.feed(frame), "HSS" if hs else "REG")
+                            outputs.append((rx.periods, rx.compares, rx.enabled) if hs
+                                           else bytes(rx.u.mem_read(0x2000004E, 2)))
+                        expected, current = commands
+                        if hs and (raw, ev) in ((5, -3), (5, -9), (10, -9)):
+                            # Negative FEC below the S floor stays clamped.
+                            expected = [f[:3] + b"\0" if f[1:3] == b"\x0a\xb9" else f for f in expected]
+                        self.assertEqual(current, expected)
+                        self.assertEqual(outputs[0], outputs[1])
+
+    def check_it30pros_pair(self, tx, light):
+        d = self._camera(tx)
+        from shoot import FLAGS, STANDARD, VALUE, hw
+
+        ad = verify_hss.ad
         for direct in (False, True):
             d.byte(FLAGS, 0 if direct else STANDARD)
             for hs in (0, 1):
@@ -910,6 +1002,32 @@ class DirectEV(unittest.TestCase):
                 receive(10, 0xE5, 155)
                 receive(80, 0xC0, explicit)
                 self.assertEqual(receive(10, 0xB9, 73), (73, explicit))
+
+    def test_standard_group_receivers(self):
+        """Feed standard X3 Pro metering frames to unmodified A9 handlers."""
+        shots = []
+        for model in verify_hss.PRO:
+            source = verify_hss._original(model)
+            image = load(model).apply(source, 0x5261)[0]
+            for hs in (0, 1):
+                tx = verify_hss._Transmitter(model, image, proto=0, ttl=1, mode=0)
+                tx.feed(verify_hss._shoe(model, image, 0, hs, 1))
+                # B4 starts a board-specific firing sequence. The full ISR
+                # and timer checks live in verify_hss and AD200ProII.
+                props = [f[1:] for f in tx.fifo if f[2] in (0xC0, 0xB3, 0xB9)]
+                power, = [val for g, k, val in props if g == 10 and k == 0xB9]
+                shots.append((model, hs, props, power))
+        for model in sorted(_RECEIVERS):
+            with self.subTest(receiver=model):
+                source = verify_hss._original(model)
+                handlers = (_avr(model, source, stock=True) if model in avr_direct.RX else
+                            _thumb(model, source, source, stock=True))
+                for receive in handlers:
+                    for sender, hs, props, power in shots:
+                        for prop in props:
+                            result = receive(*prop)
+                        self.assertEqual(result[0], power, (sender, hs))
+                        self.assertEqual(receive(11, 0xB9, power ^ 255), result, (sender, hs))
 
     def test_cross_mount_energy(self):
         root = Path(__file__).resolve().parents[1]
