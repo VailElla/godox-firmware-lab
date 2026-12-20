@@ -42,15 +42,10 @@ NATIVE_TTL_OPTION = {
     "id": "native_ttl",
     "type": "bool",
     "default": True,
-    "label": "机顶原版热靴 TTL 缺陷修复 + Master 原生 0xE0..0xE5 双兼容发射",
+    "label": "精准线性协议与测光修正",
     "description": (
-        "根治全 6 品牌机顶热靴原版 TTL 缺陷（Sony/OM 负 FEC +3 EV 爆闪与 OM 双重 uxtb 回绕、"
-        "Canon 机身偏置表/cam_id==9 偏置与 pre_ref/FEC 32-bit 饱和防爆闪、Nikon ISO>0x60 归零与 HSS 回绕、"
-        "Fuji Gen1 暗部 +0.67 EV 跳变、Pentax 同步模式误丢 FEC），"
-        "并在主控 Master 模式发射修复后 0xB9 后追加原版级 0xE0(品牌头) + 0xE5(统一 8 u/EV 能量)，"
-        "同时兼容未改机原版从灯与原生 0xE0..0xE5 从灯。关闭则恢复原版机顶与 Master 发射行为。"
-        "本项是生成时总开关：机顶灯没有「TTL协议」热切换菜单，默认开启即常驻生效；"
-        "需要回退请关闭本项重新生成。"
+        "修正机顶 TTL 测光。主控保留标准 B9，并发送精准线性协议的 E5 指令。"
+        "此选项在生成固件时生效，关闭后使用标准原版协议。机内没有切换入口。"
     ),
     "filename_tag": {False: "stockttl"},
 }

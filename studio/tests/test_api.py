@@ -479,6 +479,81 @@ class StudioApiTest(unittest.TestCase):
     V100_GR = ("v100s", "v100c", "v100n", "v100f", "v100o")
     X3_PRO = ("x3pros", "x3pro", "x3pron", "x3prof", "x3proo")
 
+    def test_ttl_menu_coverage_and_build_options(self):
+        """The device card and its switches must describe the same build."""
+        def controls(options):
+            return [{k: v for k, v in o.items() if k not in ("label", "description", "desc")}
+                    for o in options]
+
+        tx = {"x3c", "x3s", "x3n", "x3f", "x3o", "x3l", *self.X3_PRO, *self.IT_GR, *self.V100_GR}
+        rx = {*self.IT_GR, *self.V100_GR}
+        self.assertTrue(tx.issubset(self.devices))
+        for model, row in self.devices.items():
+            with self.subTest(model=model):
+                features = {f["name"]: f["effect"] for f in row["feature_summary"]["added_features"]}
+                self.assertEqual("TTL 发射" in features, model in tx)
+                self.assertEqual("TTL 接收" in features, model in rx)
+                if model in tx:
+                    for label in ("标准原版协议", "精准线性协议", "KEY OFF", "关闭抗重放"):
+                        self.assertIn(label, features["TTL 发射"])
+                if model in rx:
+                    for label in ("自动", "仅标准"):
+                        self.assertIn(label, features["TTL 接收"])
+                if model in self.X3_PRO:
+                    self.assertIn("触摸屏入口", features["TTL 发射"])
+                if model in self.IT_GR:
+                    for title in ("TTL 发射", "TTL 接收"):
+                        self.assertIn("主控 Gr 滑动选组", features[title])
+                if model in self.V100_GR:
+                    self.assertIn("无需开启 Gr", features["TTL 发射"])
+                raw = studio_server._load_device(model).DEVICE.get("options", [])
+                opts = row.get("options", [])
+                self.assertEqual(controls(opts), json.loads(json.dumps(controls(raw))))
+                for opt in opts:
+                    if opt["id"] in ("canon_ttl", "native_ttl"):
+                        desc = opt.get("description") or opt["desc"]
+                        if model in tx:
+                            self.assertEqual(opt["label"], "TTL 发射")
+                            self.assertEqual(desc, features["TTL 发射"])
+                        else:
+                            self.assertIn("生成固件时", desc)
+                            self.assertIn("标准原版协议", desc)
+                text = json.dumps(row, ensure_ascii=False)
+                self.assertNotRegex(text, r"TTL协议|TTL Proto|仅 X3 / X3 Pro|独立 TTL 收发选择|Godox原版协议")
+
+    def test_ttl_legacy_content_display_is_non_mutating(self):
+        device = {
+            "notes": "设置「TTL协议 / TTL Protocol」",
+            "usage": {"tip": "TTL协议 / TTL Proto", "other": "TTL/M"},
+            "options": [{"id": "native_ttl", "desc": "TTL协议", "default": True},
+                        {"id": "touch_ui", "default": False}],
+        }
+        before = json.dumps(device)
+        row = studio_server._studio_ttl_info("x3pros", device)
+        self.assertEqual(json.dumps(device), before)
+        self.assertEqual(row["notes"], "设置「TTL 发射 / TTL TX」")
+        self.assertEqual(row["usage"], {"tip": "TTL 发射 / TTL TX", "other": "TTL/M"})
+        self.assertIn("触摸屏入口", row["options"][0]["desc"])
+        gr = {"id": "tx_gr_scroll", "desc": "常亮灯管理和独立 TTL 收发选择。"}
+        row = studio_server._studio_ttl_info("it30pros", {"options": [gr, device["options"][0]]})
+        self.assertIn("TTL 发射和 TTL 接收", row["options"][0]["desc"])
+        self.assertIn("独立 TTL 收发选择", gr["desc"])
+        rx_only = studio_server._studio_ttl_info("it30pros", {"options": [gr]})
+        self.assertEqual(rx_only["options"][0]["desc"], "常亮灯管理和 TTL 接收。")
+
+    def test_ttl_batch_help_matches_device_menus(self):
+        # Read the bundled labels even when the active content pack predates them.
+        import runpy
+        menu = runpy.run_path(os.path.join(KEYPATCH, "families", "ttl_labels.py"))
+        status, raw, _ = request(self.port, "/")
+        self.assertEqual(status, 200)
+        text = raw.decode("utf-8").split('id="ttl-switch-hint"', 1)[1].split("</details>", 1)[0]
+        for label in (f"{menu['TX_CN']} → {menu['STANDARD_CN']}", f"{menu['TX_CN']} → {menu['LINEAR_CN']}",
+                      f"{menu['RX_CN']} → {menu['AUTO_CN']}", menu["STANDARD_ONLY_CN"],
+                      "KEY OFF", "关闭抗重放", "X3 Pro", "iT30 Pro", "V100", "V480"):
+            self.assertIn(label, text)
+        self.assertNotIn("仅 X3", text)
+
     def _assert_control_option(self, option, models, suffix):
         import common
 
@@ -973,7 +1048,7 @@ class StudioApiTest(unittest.TestCase):
     def test_upload_readonly_firmware_posix(self):
         """POSIX：目标固件为只读（0o444）时上传成功且仍可读、可立即构建；替换失败也不得损坏读位。
 
-        回归点：旧实现直接 ``os.chmod(dst, stat.S_IWRITE)``（POSIX 上 = 0o200），把原厂
+        回归点：旧实现直接 ``os.chmod(dst, stat.S_IWRITE)``（POSIX 上 = 0o200），把原版
         固件改成「只写不可读」。若随后的 ``os.replace`` 失败（磁盘/权限/占用等），
         固件读位已永久丢失，该设备再也无法构建。
         """
@@ -1005,7 +1080,7 @@ class StudioApiTest(unittest.TestCase):
             self.assertEqual(status, 200, parsed_dev)
             row = next(d for d in parsed_dev["devices"] if d["id"] == device_id)
             self.assertTrue(row["firmware"]["matches"],
-                            "上传只读固件后设备应仍可读且匹配原厂 sha256")
+                            "上传只读固件后设备应仍可读且匹配原版 sha256")
             # 2) 替换失败路径：返回 500，但只读固件的读位不得被破坏（旧实现会变 0o200）
             os.chmod(dst, 0o444)
             with mock.patch.object(studio_server.os, "replace",
@@ -1574,7 +1649,7 @@ class StudioApiTest(unittest.TestCase):
 
 
     def test_direct_flash_out_size_expanding_device(self):
-        """直刷分支的长度断言必须对齐 out_size，不能写死原厂长度。
+        """直刷分支的长度断言必须对齐 out_size，不能写死原版长度。
 
         AD100ProII 的 apply 会把镜像扩容（357004 -> 368640 = out_size），
         此前 server.py 直刷分支用 `len(patched) != len(src)` 断言，导致该机型
@@ -1583,7 +1658,7 @@ class StudioApiTest(unittest.TestCase):
         """
         info = self.devices.get("ad100proii")
         if not info or not info["firmware"]["matches"]:
-            self.skipTest("AD100ProII 原厂固件未就位")
+            self.skipTest("AD100ProII 原版固件未就位")
         # 先确认前提：该机型确实是扩容机型，否则本用例测不到东西
         self.assertNotEqual(info.get("out_size"), info["firmware"]["size"],
                             "AD100ProII 应为扩容机型，用例前提不成立")
@@ -1618,7 +1693,7 @@ class StudioApiTest(unittest.TestCase):
     def test_direct_flash_preset_option(self):
         """直刷必须能把 options.preset=false 带到产物名（证明设备增强选项没被丢弃）。"""
         if "x3s" not in self.ready_ids:
-            self.skipTest("X3-S 原厂固件未就位")
+            self.skipTest("X3-S 原版固件未就位")
         status, parsed, _, _ = jrequest(
             self.port, "/api/flasher/direct-flash", "POST",
             {"device_id": "x3s", "mode": "patch", "key": "0xAE2D",

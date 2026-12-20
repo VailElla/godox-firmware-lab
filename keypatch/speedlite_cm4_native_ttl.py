@@ -46,18 +46,14 @@ import struct
 
 OPT_NATIVE_TTL: dict = {
     "id": "native_ttl",
-    "label": "机顶原版 TTL 协议修复与 0xE0..0xE5 主控发射",
+    "label": "精准线性协议与测光修正",
     "type": "bool",
     "default": True,
     "filename_tag": {False: "nonttl"},
     "desc": (
-        "根治各品牌机顶原版 TTL 固件缺陷（Sony/OM/Leica 负 FEC 下溢 +3EV 爆闪、"
-        "OM/Fuji/Leica 8-bit/16-bit 回绕、Canon 硬编码机身偏置与 FEC 饱和、"
-        "Nikon ISO>3200 强制归零与 HSS 回绕、Fuji 暗部 +0.67EV 阶跃断层），"
-        "并在 Master 主控 2.4G TTL 发射时附带 0xE0 品牌头与 0xE5 统一 8u/EV 协议帧"
-        "（向下 100% 兼容未打补丁原版从灯）。"
-        "本项是生成时总开关：闪光灯机内没有「TTL协议」热切换菜单，默认开启即常驻生效；"
-        "需要回退请关闭本项重新生成固件。仅 X3 / X3 Pro 引闪器在机内设置页提供协议切换。"
+        "修正机顶 TTL 测光，并支持主控发送精准线性协议。关闭后使用标准原版协议。"
+        "iT30 Pro 同时开启本项和「主控 Gr 滑动选组」后，可在「TTL 发射」中切换协议。"
+        "V480 和 V1mid 在生成固件时选择。"
     ),
 }
 
