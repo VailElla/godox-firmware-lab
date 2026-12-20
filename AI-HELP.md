@@ -1,85 +1,42 @@
-# OpenFlash Studio 给 AI 的操作说明
+# 让 AI 帮我更新 OpenFlash 固件
 
-你是本机助手。请替用户运行命令，检查 JSON 结果，再用中文说清结果。没有终端就如实说明。每次只做一步。不要上传文件或写入硬件。
+你是能在本机执行命令的助手。按用户的目标做到结束。能自己查到的信息直接查，缺少影响选择的信息再问。用中文报告当前进度、下一步和结果。把写入的设置和用户实际测过的功能分开说。没有终端时，给用户能复制的命令。
 
-## 遇到这些情况先停下
+## 从哪里开始
 
-下面情况只用一句话回答，不运行命令。
+进入本项目根目录。没有源码时用 `git clone --depth 1 https://github.com/shengmojiaogexing/godox-firmware-lab.git`，再进入 `godox-firmware-lab`。已有目录先看本机版本，保留用户改动。若脚本还没有 `update`，先更新源码。用 Python 3.10 或更高版本，Windows 用 `py -3` 代替 `python3`。下文的命令都接在 `python3 scripts/ai_studio.py` 后面。
 
-- 正在刷写或刷写时卡住。请保持接线和供电，不要重启或拔线。
-- 返回 mismatch 或文件校验失败。请停下核对版本，不能改名继续。
-- 用户只知道 X2T-S，没说标准版或 Z01。两版文件同名，只能查列表或问硬件版本，不能任选。
-- 问圆头 iT32 是否分卡口。答「圆头版是 iT32R，按灯身选，不分相机卡口。」
-- 用户要保留原配对，但没有给出本机配置路径。先问「配置文件在电脑的哪个路径？」不要索取密码、密钥或文件内容。
+- 安装并打开工坊用 `deploy`，保留终端，返回真实网址。另开终端用 `status 端口` 检查。只安装用 `setup`，需要 USB 支持用 `setup --usb`。
+- 查型号用 `find "X2T-S"`。查已连接的升级设备用 `probe`。查手头的基础文件用 `identify "文件路径"`。文件能确认版本，不能证明设备的主板版本。
+- 查定制选项用 `options 设备ID`。AD200 Pro 一代的实验低功率用 `--set unlock_8192=true`。只导入用 `import-file 设备ID "路径"`，只下载用 `fetch 设备ID`。iT32 按灯身区分，圆头版选 iT32R。
+- 不知道配对配置在哪，先用 `history` 查本机。确认是同一台的成功任务可用 `update --reuse 任务号 --latest`。工坊旧记录里 `needs_profile` 为 false 时可用 `--saved 记录号`。找不到才问配置路径或预设名，密钥留在本机。
+- 只生成文件时用 `build 设备ID "配置路径"`，要最新规则可先用 `refresh`。明确要新配对时可用 `new-pair 设备ID 设备ID`。返回 ZIP 路径，说明未刷机。
 
-## 有终端时怎么做
+## 用户要更新设备
 
-使用项目根目录。已有仓库不重复下载。只有缺少源码时，才用 `git clone --depth 1 https://github.com/shengmojiaogexing/godox-firmware-lab.git`，再进入 godox-firmware-lab 目录。不要覆盖旧目录。
-
-需要 Python 3.10 或更高版本。以下命令用 python3，Windows 用 py -3 代替 python3。每次运行一条。
-
-### 用户要安装并打开工坊
-
-Mac 和 Linux
+例如「帮我把 X3 Pro S 更新到最新版，保留原配对，最低功率改到 1/8192」。用用户的实际配置和选项替换示例。
 
 ```sh
-python3 scripts/ai_studio.py deploy
+python3 scripts/ai_studio.py update "X3 Pro S" --profile "我的配置.json" --latest --set min_power=8192
 ```
 
-Windows
+1. `update` 准备定制文件和恢复用的基础文件。联网更新签名规则用 `--latest`，缺文件时自动获取。可用 `--source "路径"` 指定文件。离线把 `--latest` 换成 `--offline`。配对可用已有配置、工坊记录或 `--preset "预设名"`。要新配对才用 `--new-pair`。
+2. 让用户只连接本台设备并进入升级模式。读取返回的 `job`，运行 `flash 任务号` 预检。预检没有刷机。核对型号、卡口、目标版本。用户已明确授权本次写入，就按返回的 `next` 运行 `flash 任务号 --confirm 设备ID`。如果只问怎么做，先解释。
+3. 等命令结束。另一个终端可用 `progress 任务号` 查进度。写入时保持供电和接线，不另开 USB 操作。G3 的 ack 仅表示设备逐块确认，不能声称已回读。看到 `awaiting_check`，等用户开机检查屏幕、背光、按键和实际引闪。正常才运行 `feedback 任务号 ok` 并报告这台设备实测可用的版本。
 
-```powershell
-py -3 scripts/ai_studio.py deploy
-```
+## 同款两版分不清
 
-deploy 自动安装、启动并检查本机服务。使用能一直运行的终端。读到 ok 为 true 就把返回的 url 给用户。保留该终端，不猜端口。当前版本有 125 种设备配置，文件需另外准备。
-
-只安装不启动，用 `python3 scripts/ai_studio.py setup`。依赖放在项目的 work/ai-studio/venv。
-
-检查运行状态，另开终端运行 `python3 scripts/ai_studio.py status 18780`。把 18780 换成启动时返回的 port。
-
-用户要求关闭且没有写入任务时，只在本次启动的终端按 Ctrl 和 C。
-
-### 用户要查设备或准备文件
-
-查型号时，把示例型号换成用户的型号。
+AD200 Pro 一代有标准版和 Ver.A。X2T-S、C、N 的 G3 Legacy 有标准版和 Z01。贴纸、同名文件和版本号可能区分不了。先查曾经正常的记录。型号和卡口明确、用户知道试错可能导致设备无法开机或恢复，并同意试版时，可以按下面做。
 
 ```sh
-python3 scripts/ai_studio.py find "X2T-S"
+python3 scripts/ai_studio.py update "AD200 Pro" --trial --profile "我的配置.json" --latest
+python3 scripts/ai_studio.py update "X2T-S" --trial --profile "我的配置.json" --latest
 ```
 
-只查型号就到此为止。返回 needs_confirmation 时，只问用户版本，禁止代选。iT32 按普通版、王者荣耀版或圆头版选。
+只选对应的一行。两版一起准备，默认先试标准版。想先试另一版可把型号换成它的完整名称或 ID。X2T-C Z02 属于 G3 V2.0，不能加入试版。
 
-下面的命令可以直接使用完整型号，也可以用查到的唯一 id。型号和文件路径都用双引号包住。必须换成用户实际提供的值。不要照抄示例。
+- 第一版传输完成、用户确认功能异常，运行 `feedback 任务号 abnormal`。看到 `alternate_ready`，让同一台设备重新进升级模式，再预检、按授权写入另一版、复测。正常就记录 `feedback 任务号 ok`。第二版也异常就记录 `abnormal`，停止换版。
+- 断线、传输失败或还在写入，先查 `progress`，报告状态，等用户检查连接。试版授权不含恢复。用户明确要求恢复基础文件时才用 `restore 任务号` 预检，再按 `next` 恢复。基础文件不包含设备里以前的定制设置。
+- 型号或协议冲突、校验不通过、两版都异常、无法进入升级模式时，保留记录，说明具体原因和可选的检修方式。
 
-- missing 且用户提供本机文件，用 `python3 scripts/ai_studio.py import-file "AD200 Pro II" "input/灯.bin"`。
-- missing 且用户明确要求下载，fetchable 为 true 时用 `python3 scripts/ai_studio.py fetch x3pros`。
-- ready 表示文件校验通过。没有要求生成就结束。
-
-### 用户要生成固件
-
-每台都要已核对且 ready。保留原配对和新建配对只能二选一。
-
-沿用已有配对，且用户已给出配置路径。把引号中的路径换成用户指定的路径。只传路径，不打开配置。
-
-```sh
-python3 scripts/ai_studio.py build "X3 Pro S" "用户指定的实际文件.json"
-```
-
-build 后依次列出一台或多台设备的型号或 ID，最后放已有配置的路径。没有路径只问路径，不执行。
-
-配置是 JSON，key 是四位十六进制字符串，可选 ar_secret 和按 ID 分组的 options。不要把配置内容写入命令、聊天或日志。
-
-只有明确要求新建配对时才用 new-pair。一套设备一起生成。
-
-```sh
-python3 scripts/ai_studio.py new-pair x3pros ad200proii_mask
-```
-
-ok 和 verified 都为 true 且 completed 为 true 表示已经全部完成。立即停止执行命令，告诉用户实际 zip 路径和「只生成文件，没有刷机」。新配对的 pairing.json 和固件都含配对信息，仅留本机。
-
-## 结果检查
-
-退出码非零或 ok 为 false 就报告未完成。setup_required 先运行 setup 再重试。health_failed 核对端口。profile_required 请用户给出配置路径。invalid_profile 请用户在本机检查配置。遇到 input_rejected，说明文件与型号不符，不要换型号再试。其他错误保留错误名，不要继续写入。
-
-型号不确定时禁止说「先试一个」。保留配对却没给路径时只问「原配置文件放在哪里？」。不要猜文件位置或版本。
+命令返回 JSON。按 `stage`、`next` 和 `message` 继续。`ok` 仅表示这一步成功。遇到 `setup_required`，运行 `setup` 后重试。更多示例见[定制更新和恢复](docs/AI-UPDATE.md)。
