@@ -172,13 +172,18 @@ def find(rows, query):
     return result
 
 
-def resolve(rows, selection):
+def resolve(rows, selection, *, confirmed=None):
     # Exact registry IDs are valid. Free text must name one complete model,
     # not just a unique prefix. E.g. 'X2T-S' does not identify a board.
     if any(row["id"] == selection for row in rows):
         return selection
     if family(selection) in updates.PAIRS:
-        raise Halt("unknown_device", **{k: v for k, v in find(rows, selection).items() if k != "ok"})
+        found = find(rows, selection)
+        if confirmed:
+            if any(item["id"] == confirmed for item in found["matches"]):
+                return confirmed
+            raise Halt("profile_device_mismatch")
+        raise Halt("unknown_device", **{k: v for k, v in found.items() if k != "ok"})
     exact = [item["id"] for item in map(describe, rows) if compact(item["model"]) == compact(selection)]
     if len(exact) != 1:
         raise Halt("unknown_device", message="请先用 find 核对完整型号和版本，不要猜 ID。")
@@ -420,7 +425,7 @@ def recipe(server, rows, args, temp):
     if previous:
         if previous.state["stage"] != "working":
             raise Halt("previous_not_confirmed")
-        if args.device and resolve(rows, args.device) != previous.device:
+        if args.device and resolve(rows, args.device, confirmed=previous.device) != previous.device:
             raise Halt("profile_device_mismatch")
         args.device = previous.device
     devices = targets(rows, args.device, args.trial)
