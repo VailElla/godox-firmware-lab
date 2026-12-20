@@ -70,8 +70,10 @@ jobs:
       - name: Flasher & Studio security tests
         run: python flasher/tests/test_flasher.py -v
 
-      - name: Local Studio commands and private export checks
-        run: python studio/tests/test_ai_studio.py -v
+      - name: Local Studio commands, private exports and simulated USB updates
+        run: |
+          python studio/tests/test_ai_studio.py -v
+          python studio/tests/test_ai_update.py -v
 
       - name: Studio API tests
         # 原版固件不在仓库里，涉及固件/生成的用例会自动 skip；
