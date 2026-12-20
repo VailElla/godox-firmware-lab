@@ -692,6 +692,7 @@ SPEEDLITE_NATIVE_TTL_SPECS: dict[str, SpeedliteNativeTTLSpec] = {
         send_prop_va=0x08018774, delay_us_va=0x080279FC,
         hss_ram=0x20000E2D, hss_mode="nz",
         b9_sites=((0x0801CF40, "fbf718fc"), (0x0801D15C, "fbf70afb")),
+        helper0_va=0x0800C788, helper1_va=0x0800C830,
         leica_hs_file_off=0x0A0000, leica_hs_base=0x08002000,
     ),
 }
@@ -780,6 +781,147 @@ def _emit_canon_sat_sub(a: _MiniAsm, dst_reg: int, fec_reg: int, resume_va: int)
     a.bw_abs(resume_va)
 
 
+# The low byte is the compatibility value. The high byte carries any
+# negative compensation lost at the B9 floor to the E5 encoder only.
+# The two V100 slots are also called by the Gr extension for D/E.
+V100_GROUP_METER = 0x080CE100
+V100_HSS_METER = 0x080CE180
+
+
+def _meter_code(spec: SpeedliteNativeTTLSpec, at: int, helper: int, rc9: bool):
+    """Wrap only the per-group FEC call. Leave local and preflash calls alone."""
+    a = _MiniAsm(at)
+    linear = spec.brand in ("sony", "leica")
+    if linear:
+        # A high input plus FEC can exceed the final UXTB. Evaluate 64
+        # units lower in the linear region and saturate after adding back.
+        a.emit(t16_cmp_imm(0, 215 if spec.brand == "sony" else 225))
+        a.bcond_lbl(COND_HI, "high")
+    if rc9:
+        # The RC9 standard-only branch needs only the low byte.
+        a.emit(t32_mov32(2, 0x1000FE88))
+        a.emit(t16_ldrb(2, 2))
+        a.emit(t16_lsls(2, 2, 30))
+        a.bcond_lbl(COND_PL, "ordinary")
+    if linear:
+        a.emit(t16_cmp_imm(0, 30))
+        a.bcond_lbl(COND_HS, "ordinary")
+    a.emit(t16_cmp_imm(1, 0))
+    a.bcond_lbl(COND_EQ, "ordinary")
+    a.emit(t16_cmp_imm(1, 18))  # positive FEC is encoded as a negative byte
+    a.bcond_lbl(COND_HI, "ordinary")
+    a.emit(t16_push([4, 5, 6], lr=True))
+    a.emit(t16_mov_reg(4, 0))
+    a.emit(t16_mov_reg(5, 1))
+    a.bl_abs(helper)
+    if linear:
+        # The ROM helper is pure. Evaluate 30 units higher (30..59),
+        # outside the clipped range. Preserve the native camera control
+        # flag and both sync biases without a second copy of the tables.
+        a.emit(t16_mov_reg(6, 0))
+        a.emit(t16_mov_reg(0, 4))
+        a.emit(t16_adds_imm8(0, 30))
+        a.emit(t16_mov_reg(1, 5))
+        a.bl_abs(helper)
+        a.emit(t16_subs_imm8(0, 30))
+        a.emit(t16_subs_reg(0, 6, 0))
+    else:
+        # F/O use a nonlinear gain curve, followed by symmetric FEC.
+        # Only the zero result needs recovery. Keep gain fixed and use
+        # the native neutral and opposite detents, including any camera
+        # suppression of group compensation. Loss = opposite - 2*neutral.
+        a.emit(t16_cmp_imm(0, 0))
+        a.bcond_lbl(COND_NE, "done")
+        a.emit(t16_mov_reg(0, 4))
+        a.emit(t16_movs(1, 0))
+        a.bl_abs(helper)
+        a.emit(t16_lsls(6, 0, 1))
+        a.emit(t16_mov_reg(0, 4))
+        a.emit(t32_rsb_imm8(1, 5, 0))
+        a.emit(t16_uxtb(1, 1))
+        a.bl_abs(helper)
+        a.emit(t16_subs_reg(0, 0, 6))
+        a.emit(t16_movs(6, 0))
+    a.emit(t16_cmp_imm(0, 30))
+    a.emit(t16_it(COND_HI, 8))
+    a.emit(t16_movs(0, 0))  # no correction outside the valid 0..30 interval
+    a.emit(t16_lsls(0, 0, 8))
+    a.emit(t16_adds_reg(0, 6, 0))
+    a.label("done")
+    a.emit(t16_pop([4, 5, 6], pc=True))
+    a.label("ordinary")
+    a.bw_abs(helper)
+    if linear:
+        a.label("high")
+        a.emit(t16_push([4], lr=True))
+        a.emit(t16_subs_imm8(0, 64))
+        a.bl_abs(helper)
+        a.emit(t16_adds_imm8(0, 64))
+        a.emit(t16_cmp_imm(0, 255))
+        a.emit(t16_it(COND_HI, 8))
+        a.emit(t16_movs(0, 255))
+        a.emit(t16_pop([4], pc=True))
+    return a.finish()[0]
+
+
+def _decode_meter(a: _MiniAsm):
+    # r5 = original compatibility byte, r7 = signed meter for E5.
+    a.emit(bytes.fromhex("2f0a"))  # lsrs r7,r5,#8
+    a.emit(t16_uxtb(5, 5))
+    a.emit(t16_subs_reg(7, 5, 7))
+
+
+def _meter_hooks(spec: SpeedliteNativeTTLSpec, normal: int, high: int):
+    # The first B9 caller is the broadcast preflash. In the group loop
+    # the two sync arms share a single UXTB, except S (one helper).
+    at = spec.b9_sites[1][0]
+    wide = spec.device_id in ("v100f", "v480f", "it30prol")
+    call = at - (14 if wide else 12)
+    helper = spec.helper1_va or spec.helper0_va
+    yield (call, t32_bl(call, helper) + t16_uxtb(2, 0),
+           t32_bl(call, high) + t16_mov_reg(2, 0), "Preserve group FEC through the linear conversion")
+    if spec.helper1_va:
+        site = at + (14 if spec.device_id == "it30prof" else 12)
+        yield (site, t32_bl(site, spec.helper0_va), t32_bl(site, normal), "Normal group compensation")
+    if len(spec.b9_sites) == 3:
+        # O uses a separate normal-only B9 / BC branch. BC skips the call.
+        site = spec.b9_sites[2][0] - 26
+        yield (site, t32_bl(site, spec.helper0_va) + t16_uxtb(2, 0),
+               t32_bl(site, normal) + t16_mov_reg(2, 0), "Group compensation in the mixed mode loop")
+
+
+def v100_meter_patches(device):
+    spec = SPEEDLITE_NATIVE_TTL_SPECS[device]
+    for at, helper in ((V100_GROUP_METER, spec.helper0_va), (V100_HSS_METER, spec.helper1_va)):
+        if not helper:
+            continue
+        blob = _meter_code(spec, at, helper, True)
+        if len(blob) > V100_HSS_METER - V100_GROUP_METER:
+            raise ValueError(f"{device} meter helper overflow")
+        yield at, b"\xff" * len(blob), blob, "Signed group compensation"
+    yield from _meter_hooks(spec, V100_GROUP_METER, V100_HSS_METER if spec.helper1_va else V100_GROUP_METER)
+    a = _MiniAsm(V100_HSS_METER + 128)
+    if device == "v100s":
+        # RC9 S computes E5 before sending B9.
+        _decode_meter(a)
+        a.emit(t16_cmp_imm(6, 0))  # displaced flags for the following ITE
+        site, original = 0x080BCD08, "2f46002e"
+    else:
+        # F/O send B9 first. Keep the full pair in r5 until E5.
+        site = 0x080BCD36 if device == "v100f" else 0x080BCD4C
+        yield site - 10, t16_mov_reg(2, 5), t16_uxtb(2, 5), "Send the compatibility byte only"
+        a.emit(bytes.fromhex("2b0a"))  # lsrs r3,r5,#8
+        a.emit(t16_uxtb(2, 5))
+        a.emit(t16_subs_reg(2, 2, 3))
+        a.emit(t16_subs_reg(2, 2, 6))
+        a.emit(t16_lsls(2, 2, 2))  # displaced sign for the following ITE
+        original = "aa1b9200"
+    a.emit(bytes.fromhex("7047"))
+    blob, _ = a.finish()
+    yield a.base_va, b"\xff" * len(blob), blob, "RC9 signed group meter"
+    yield site, bytes.fromhex(original), t32_bl(site, a.base_va), "RC9 group meter entry"
+
+
 def _emit_master_tx_b9_hook(a: _MiniAsm, spec: SpeedliteNativeTTLSpec) -> None:
     """在主控代码洞生成 Master `0xE0` + `0xB9` + `0xE5` 双兼容发射钩子。
 
@@ -797,6 +939,9 @@ def _emit_master_tx_b9_hook(a: _MiniAsm, spec: SpeedliteNativeTTLSpec) -> None:
     a.emit(t16_push([4, 5, 6, 7], lr=True))
     a.emit(t16_mov_reg(4, 0))                 # r4 = grp
     a.emit(t16_mov_reg(5, 2))                 # r5 = b9_val (0..0xFF)
+
+    if spec.brand in _BRAND_10EV_OFFS:
+        _decode_meter(a)
 
     # 读取 is_hss -> r6 (0 或 1)
     a.emit(t32_mov32(0, spec.hss_ram))
@@ -866,14 +1011,14 @@ def _emit_master_tx_b9_hook(a: _MiniAsm, spec: SpeedliteNativeTTLSpec) -> None:
     else:
         off_n, off_h = _BRAND_10EV_OFFS[spec.brand]
         if off_n == off_h:
-            a.emit(t16_mov_reg(0, 5))
+            a.emit(t16_mov_reg(0, 7))
             a.emit(t16_subs_imm8(0, off_n))
         else:
             a.emit(t16_cmp_imm(6, 0))
             a.emit(t16_it(COND_EQ, 0xC))      # ite eq
             a.emit(t16_movs(1, off_n))        # moveq r1, #off_n
             a.emit(t16_movs(1, off_h))        # movne r1, #off_h
-            a.emit(t16_subs_reg(0, 5, 1))     # r0 = r5 - base_off (signed)
+            a.emit(t16_subs_reg(0, 7, 1))     # signed group reading less sync bias
         a.emit(t16_lsls(0, 0, 2))             # num = x * 4 (sets N)
         a.emit(t16_it(COND_MI, 0xC))          # ite mi (仅测 N 标志，零依赖 V!)
         a.emit(t16_subs_imm8(0, 2))           # submi r0, #2
@@ -1129,6 +1274,14 @@ def plan_patches(device_id: str, base: int) -> tuple[list[tuple[int, bytes, byte
     _emit_master_tx_b9_hook(asm, spec)
 
     # 2) 按品牌生成代码洞助手及原位补丁
+    if spec.brand in _BRAND_10EV_OFFS:
+        asm.align4()
+        normal = high = asm.pc
+        asm.emit(_meter_code(spec, normal, spec.helper0_va, False))
+        if spec.helper1_va:
+            high = asm.pc
+            asm.emit(_meter_code(spec, high, spec.helper1_va, False))
+        patches.extend(_meter_hooks(spec, normal, high))
     if spec.brand == "sony":
         patches.append((
             spec.p0_3ev_va, bytes.fromhex(spec.p0_3ev_orig10_hex), _P0_3EV_FIX10,

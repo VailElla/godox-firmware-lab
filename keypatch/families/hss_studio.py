@@ -127,6 +127,14 @@ def _program(board, limit):
     return a.finish()
 
 
+def direct_space(device, limit):
+    """Unused, aligned tail of the first redirected M bank."""
+    board = _BOARDS[device]
+    code, _ = _program(board, limit)
+    base = _FLASH + board.banks[0]
+    return base + 80 + len(code), base + 324
+
+
 def patches(device, original, limit):
     b = _BOARDS[device]
     code, labels = _program(b, limit)
@@ -243,6 +251,40 @@ def verify(spec, payload, receiver, limit, check):
     def get(addr, size=1):
         return int.from_bytes(u.mem_read(addr, size), "little")
 
+    def verify_linear(bank, normal):
+        # Stop immediately after the original table loads. The pointer
+        # in r4 is revision-specific on AD400, and r1 must survive both
+        # normal (mode) and HSS (timer address) decoding.
+        from .proii_direct import SITES
+
+        if not receiver["brand"]:
+            return
+        ends = {
+            "ad300proii": (0x0800D590, 0x0800D6AC),
+            "ad400proii": (0x0800F366, 0x0800F460),
+            "ad600proii": (0x0800F1E8, 0x0800F300),
+        }
+        for fn in (receiver["p1_fn"], receiver["p2_fn"]):
+            u.mem_write(receiver["grp_s"] + receiver["grp_off"], b"\x00")
+            passed = run(fn, {R0: 80, R1: 0xC0, R2: 3})
+            for value in (0, 0x58, 0x70, 0x71, 0x80, 0x96, 0xB8, 0xC0, 255):
+                passed &= run(fn, {R0: 10, R1: 0xE5, R2: value})
+                if value == 0x96:
+                    # X3 HSS sends a sync profile after the final group.
+                    passed &= run(fn, {R0: 80, R1: 0xC0, R2: 1})
+                index = min(100, max(0, (5 * (value - 112) + 1) // 4))
+                for hs, (site, _) in enumerate(SITES[spec.device_id]):
+                    regs = {R1: diag, R2: diag + 4, R4: 0x20000158}
+                    passed &= run(site, regs, ends[spec.device_id][hs])
+                    width, table = (4, bank + 324) if hs else (2, normal)
+                    passed &= u.reg_read(R0) == get(table + width * index, width)
+                    passed &= u.reg_read(R1) == diag and u.reg_read(LR) == stop | 1
+                if value == 0x96:
+                    passed &= run(fn, {R0: 10, R1: 0xB9, R2: 64}) and get(receiver["brand"]) == 1
+                    passed &= run(fn, {R0: 80, R1: 0xC0, R2: 3})
+            passed &= run(fn, {R0: 10, R1: 0xB9, R2: 64}) and get(receiver["brand"]) == 3
+            check(passed, f"Direct EV {fn:#x}: normal/HSS TTL tables, bank {bank:#x}, B9 restore")
+
     ok = True
     diag = 0x20006000
     for revision, offset in enumerate(board.banks):
@@ -257,6 +299,7 @@ def verify(spec, payload, receiver, limit, check):
                 f"AD400 II revision {revision}: M redirect and independent table pointers",
             )
 
+        verify_linear(bank, ptrs[3] if len(board.banks) == 2 else spec.ext.ttl101_va)
         for read in board.reads:
             site = _FLASH + read
             previous = 1024

@@ -45,6 +45,7 @@ import common  # noqa: E402
 import ext_8192  # noqa: E402
 from families import hss_cm0  # noqa: E402
 import native_ttl_rx  # noqa: E402
+from families import studio_direct  # noqa: E402
 from families import cm0_flash  # noqa: E402
 
 DEVICE = {
@@ -809,8 +810,8 @@ def _build_grp16_patches() -> tuple[tuple[int, bytes, bytes, str], ...]:
     while len(a_cyc.code) < 16:
         a_cyc.emit(cm0_flash.t_nop())
 
-    nttl_blob = native_ttl_rx.build_cm0_nttl_gr16_single(
-        _NTTL_CAVE_VA, a.labels["grp_rf"], _NTTL_STATE_RAM, 0x20000052
+    nttl_blob = studio_direct.receive(
+        "ad200a", _NTTL_CAVE_VA, a.labels["grp_rf"], _NTTL_STATE_RAM, 0x20000052
     )
     assert len(nttl_blob) <= 112, len(nttl_blob)
     nttl_orig = _OD11_CAVE_ORIG_512[
@@ -838,6 +839,7 @@ def _build_grp16_patches() -> tuple[tuple[int, bytes, bytes, str], ...]:
         (0x080062EC, bytes.fromhex("827d521cd2b28275052a01d901228275"), a_cyc.finish(), "16 组：GR 键循环 A..F, 0..9（保持槽位 [0x2000004A]∈1..5）"),
         (0x08004CAC, bytes.fromhex("0934e0b2"), cm0_flash.t_bl(0x08004CAC, a.labels["grp_disp"]), "16 组：组号段码渲染映射 (ext+9)&0xF -> 0x0800CD48[0..15]"),
         (0x0800B048, bytes.fromhex("50281e7803d0334609339842"), rf_nttl_hook, "2.4G RX 0xA9 统一 16 组 + 多品牌 Native TTL (0xE0..0xE5) 入口钩子"),
+        *studio_direct.patches("ad200a"),
         (_NTTL_CAVE_VA, nttl_orig, nttl_blob, f"多品牌 Native TTL RX 引擎 @0x{_NTTL_CAVE_VA:08X} ({len(nttl_blob)}/112 B)"),
         (0x0800ACAE, bytes.fromhex("08701278012a09d00b70"), a_ld.finish(), "16 组：EEPROM 0x2C 载入接受 1..16"),
         (0x0800B7F4, bytes.fromhex("14490978"), cm0_flash.t_bl(0x0800B7F4, a.labels["grp_ee_sv"]), "16 组：EEPROM 0x2C 掉电保存真组号 1..16"),

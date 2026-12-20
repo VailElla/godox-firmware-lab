@@ -99,6 +99,7 @@ AR_OFF_TX_CTR = 0xCC         # u32: 24-bit 单调发射计数器（冷启动初�
 AR_OFF_LAST_CTR = 0xD0       # 4 x u32 (16B): 4 机位独立接收窗 last_ctr[0..3]
 AR_OFF_CAND_CTR = 0xE0       # 4 x u32 (16B): KeeLoq 双帧重同步候选 cand_ctr[0..3]（初值 0xFFFFFFFF）
 AR_OFF_RX_BUF = 0xF0         # 12B: CC2500 RX FIFO 原始 12 字节帧缓存
+NTTL_PROFILE = 0xFC          # +FC..FD: active, saved profile in the gap between buffers
 AR_OFF_TX_BUF = 0x100        # 12B: CC2500 TX FIFO 打包 12 字节安全帧缓存
 AR_OFF_XY = 0x10C            # 8B: SPECK-64/128 {x, y} 原地运算区
 NTTL_OFF_STATE = 0x114       # 4B: 多品牌 Native TTL 2.4G RF v1 状态 [hdr, wire, mask, eff]
@@ -1300,6 +1301,7 @@ def _emit_ext_ensure_init(
     a.str_i(1, 0, 12)
     a.strb_i(1, 0, 0x12)
     a.str_w_i(1, 0, NTTL_OFF_STATE)
+    a.str_w_i(1, 0, NTTL_PROFILE)
     if clear_menu_ptrs:
         for off_p in range(0x14, 0x40 if gr_menu or shoot else AR_OFF_TITLE + 4, 4):
             a.str_i(1, 0, off_p)
@@ -1376,15 +1378,15 @@ def _emit_native_ttl_rx(a: T2Asm, ext_sram: int, nttl: dict[str, int]) -> None:
 
     a.label("nttl_e5_pwr")
     a.strb_w_i(2, 3, NTTL_OFF_STATE + nttl_rx.NTTL_OFF_EFF)
-    a.ldr_lit(0, nttl["brand"])
-    a.movs_i(1, nttl_rx.STOCK_BRAND_8EV)
-    a.strb_i(1, 0, 0)
+    cache = ext_sram + NTTL_PROFILE
+    nttl_rx.emit_borrow(a, cache, nttl["brand"], a.bcond, a.movs_i)
     a.bw_abs(nttl["b9"])
 
     a.label("nttl_done")
     a.bw_abs(nttl["done"])
 
     a.label("nttl_stock")
+    nttl_rx.emit_release(a, cache, nttl["brand"], a.bcond, a.movs_i)
     a.emit(NTTL_SUB_ORIG4)              # sub.w r0, r1, #0xb0
     a.bw_abs(nttl["sub"] + 4)
     a.flush_pool()
@@ -5952,6 +5954,11 @@ def _patch_entries(
 
     if eff_opts.get("unlock_1024"):
         entries.extend(hss_cm4.patches(spec.device_id))
+    from . import speedlite_direct
+    state = (spec.ext_sl or spec.ext_lm).ext_sram + NTTL_PROFILE
+    entries.extend(speedlite_direct.patches(spec.device_id, state))
+    if spec.device_id in ("v100s", "v100f", "v100o"):
+        entries.extend(sl_nttl.v100_meter_patches(spec.device_id))
     return entries, ext_labels
 
 

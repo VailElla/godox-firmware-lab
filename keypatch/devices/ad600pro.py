@@ -46,6 +46,7 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 import native_ttl_rx  # noqa: E402
+from families import studio_direct  # noqa: E402
 from families import hss_cm0  # noqa: E402
 from families import cm0_dfuse as fam  # noqa: E402
 
@@ -1513,9 +1514,10 @@ def _ad600pro_extra_patches(spec: fam.ModelSpec, norm_opts: dict) -> list[tuple[
         out.extend(_build_ui_redesign_patches())
 
     # 7) 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收引擎（常驻）
-    nttl_c1, nttl_c2 = native_ttl_rx.build_cm0_nttl_grpram_split(
-        _NTTL_C1_VA, _NTTL_C2_VA, 0x2000012F, _NTTL_STATE_RAM, 0x20000150
+    nttl_c1, nttl_c2 = studio_direct.receive(
+        "ad600pro", _NTTL_C1_VA, 0x2000012F, _NTTL_STATE_RAM, 0x20000150, second=_NTTL_C2_VA
     )
+    out.extend(studio_direct.patches("ad600pro"))
     out.append((
         0x0800C106, bytes.fromhex("502803d0ce4b1b789842"),
         native_ttl_rx.build_cm0_rx_hook10(0x0800C106, _NTTL_C1_VA),

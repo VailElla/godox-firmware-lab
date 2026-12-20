@@ -43,6 +43,7 @@ if _KEYPATCH_DIR not in sys.path:
 import common  # noqa: E402
 import ext_8192  # noqa: E402
 import native_ttl_rx  # noqa: E402
+from families import studio_direct  # noqa: E402
 from families import hss_cm0
 from families import cm0_dfuse as fam  # noqa: E402
 
@@ -1018,9 +1019,10 @@ def _ad200_extra_patches(spec: fam.ModelSpec, norm_opts: dict) -> list[tuple[int
         _CAVE_EE_VA, _ad200_orig_bytes(_CAVE_EE_VA, 112), ee_blob,
         "ee+grp16: EE_Load 校验 + H56/H22 + 2.4G 16 组 RX 匹配 @0x%08X" % _CAVE_EE_VA,
     ))
-    nttl_blob = native_ttl_rx.build_cm0_nttl_gr16_single(
-        _NTTL_CAVE_VA, _CAVE_GRPRX_VA, _NTTL_STATE_RAM, 0x20000051
+    nttl_blob = studio_direct.receive(
+        "ad200_v1", _NTTL_CAVE_VA, _CAVE_GRPRX_VA, _NTTL_STATE_RAM, 0x20000051
     )
+    out.extend(studio_direct.patches("ad200_v1"))
     assert len(nttl_blob) <= 174, len(nttl_blob)
     rf_nttl_hook = native_ttl_rx.build_cm0_rx_hook12(0x0800A800, _NTTL_CAVE_VA)
     out.append((

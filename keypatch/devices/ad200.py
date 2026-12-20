@@ -56,6 +56,7 @@ import antireplay  # noqa: E402
 import ext_8192  # noqa: E402
 from families import hss_cm0  # noqa: E402
 import native_ttl_rx  # noqa: E402
+from families import studio_direct  # noqa: E402
 
 # ---------------------------------------------------------------- 设备描述
 DEVICE = {
@@ -1662,8 +1663,8 @@ def _extra_patch_list(key: int, full: bool, unlock_512: bool, ui_redesign: bool,
     )
     assert len(gr_hook) == 16
 
-    nttl_blob = native_ttl_rx.build_cm0_nttl_gr16_single(
-        NTTL_CAVE_VA, lbl2["rf_grp_match16"], NTTL_STATE_RAM, 0x2000016E
+    nttl_blob = studio_direct.receive(
+        "ad200", NTTL_CAVE_VA, lbl2["rf_grp_match16"], NTTL_STATE_RAM, 0x2000016E
     )
     assert len(nttl_blob) <= 96, len(nttl_blob)
     rf_nttl_hook = native_ttl_rx.build_cm0_rx_hook12(0x0800B174, NTTL_CAVE_VA)
@@ -1706,6 +1707,7 @@ def _extra_patch_list(key: int, full: bool, unlock_512: bool, ui_redesign: bool,
          "10 段 VA 组别显示映射钩子（原生查表 0x0800D03C 显示 A..F 与 0..9）"),
         (0x0800B174, bytes.fromhex("50281e7803d0334609339842"), rf_nttl_hook,
          "2.4G RX 0xA9 统一 16 组 + 多品牌 Native TTL (0xE0..0xE5) 入口钩子"),
+        *studio_direct.patches("ad200"),
         (NTTL_CAVE_VA, (native_ttl_rx.CM0_DELAY_US_ORIG48 * 2)[:len(nttl_blob)], nttl_blob,
          "多品牌 Native TTL RX 引擎 @0x%08X (%d/96 B, 复用 delay_us 副本洞)" % (NTTL_CAVE_VA, len(nttl_blob))),
         # 固件版本号 U - 1 . 6 -> U - 9 . 1

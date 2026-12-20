@@ -113,9 +113,6 @@ _GR16_RAM_ADDR = 0x200000FD    # 紧邻 OD11 的未引用保留 SRAM 字节（16
 # 紧邻 OD11/GR16 两侧的 4 B 未引用保留 SRAM 槽（统一基址 0x200000FA）：
 #   +0 (0xFA)=NTTL_HDR, +1 (0xFB)=NTTL_WIRE, [+2=OD11, +3=GR16 保留不动], +4 (0xFE)=NTTL_MASK, +5 (0xFF)=NTTL_EFF
 _NTTL_BASE_ADDR = 0x200000FA
-_DELAY_US_PAT48 = bytes.fromhex(
-    "401e80b2002100bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf00bf491c89b20229edd30028e8d17047"
-)
 _BOOT_TRAMP_ADDR = 0x08003010  # ARMv6-M 保留向量槽 [4..10] (28 B 全零)
 _VEC12_ADDR = 0x08003030       # ARMv6-M 保留向量槽 [12..13] (8 B 全零)
 _MAIN_PTR_ADDR = 0x080030CC    # __iar_program_start 末尾 main|1 指针字面量
@@ -1109,19 +1106,6 @@ def _discover_extended_sites(rom: bytes, spec: dict, dm: dict) -> dict:
     if nttl_ttl_ram is None or nttl_brand_ram is None:
         raise ValueError(f"{spec['id']}: case 0xB9/0xC0 目标 RAM 解析失败")
 
-    dly_hits: list[int] = []
-    pos_d = rom.find(_DELAY_US_PAT48)
-    while pos_d != -1:
-        dly_hits.append(BASE + pos_d)
-        pos_d = rom.find(_DELAY_US_PAT48, pos_d + 2)
-    if len(dly_hits) < 3:
-        raise ValueError(f"{spec['id']}: 48B delay_us 副本不足 ({len(dly_hits)})")
-    nttl_keep, nttl_c1, nttl_c2 = spec["delay_us"], dly_hits[1], dly_hits[2]
-    nttl_callers = [
-        BASE + o for o in range(0, n - 3, 2)
-        if _dec_bl(rom, BASE + o) in (nttl_c1, nttl_c2)
-    ]
-
     draw_gr = bold_gr_fn = draw_gr_bl = None
     dgo = rom.find(b"\xa8\x20\x44\x43")
     while dgo != -1:
@@ -1332,10 +1316,6 @@ def _discover_extended_sites(rom: bytes, spec: dict, dm: dict) -> dict:
         "nttl_cur_g": nttl_cur_g,
         "nttl_ttl_ram": nttl_ttl_ram,
         "nttl_brand_ram": nttl_brand_ram,
-        "nttl_keep": nttl_keep,
-        "nttl_c1": nttl_c1,
-        "nttl_c2": nttl_c2,
-        "nttl_callers": nttl_callers,
         "draw_gr": draw_gr,
         "draw_gr_bl": draw_gr_bl,
         "bold_gr_fn": bold_gr_fn,
@@ -1541,56 +1521,6 @@ def _build_vec_tramp_and_vcomp(
     blob = a.finish()
     assert len(blob) == 28, len(blob)
     return blob
-
-
-def _build_nttl_caves(ext: dict) -> tuple[bytes, bytes]:
-    """构造纯 Thumb-1 (ARMv6-M) 16 分组 + 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 双洞接收核 (各 <= 48 B)。"""
-    # Cave 1 (@nttl_c1): 16 分组匹配 + 0xE0..0xE5 键范围判定（股票键 r3=0 直通，0xE0..0xE5 条件跳 Cave 2）
-    a1 = _ThumbAsm(ext["nttl_c1"])
-    a1.ldr_lit(4, "c_nttl")                  # r4 = 0x200000FA (+3=GR16, +0=HDR, +1=WIRE, +4=MASK, +5=EFF)
-    a1.emit16(0x2800 | nttl_rx.GRP_ALL)      # cmp r0, #0x50
-    a1.bcc(0, "grp_ok")                      # beq grp_ok
-    a1.emit16(0x78E3, 0x330A, 0x071B, 0x0F1B)  # ldrb r3,[r4,#3]; adds r3,#0x0A; r3 &= 0x0F
-    a1.emit16(0x4298)                        # cmp r0, r3
-    a1.bcc(1, "ret_exit")                    # bne ret_exit
-    a1.label("grp_ok")
-    a1.emit16(0x000B, 0x3B00 | nttl_rx.KEY_MIN, 0x2B00 | (nttl_rx.KEY_MAX - nttl_rx.KEY_MIN))
-    a1.bcc(9, ext["nttl_c2"])                # bls nttl_c2 (仅 0xE0..0xE5 进入 Cave 2; 间距 48..108 B <= 254 B)
-    a1.emit16(0x2300, 0x4770)                # movs r3, #0; bx lr (原版键直通 rx_a9+16)
-    a1.label("ret_exit")
-    a1.emit16(0x2301, 0x4770)                # movs r3, #1; bx lr (走原版 bne 干净退出)
-    a1.pad4_zero()
-    a1.label("c_nttl")
-    a1.u32(_NTTL_BASE_ADDR)
-    b1 = a1.finish()
-    assert len(b1) <= 48, ("nttl_c1 overflow", len(b1))
-
-    # Cave 2 (@nttl_c2): 消费 0xE0..0xE4 / 0xE5(group=0x50 掩码)；0xE5(本灯组) 写 NTTL_EFF + brand=1 + 改写 r1=0xB9 直通原版 case 0xB9
-    a2 = _ThumbAsm(ext["nttl_c2"])
-    a2.emit16(0x2B01)                        # cmp r3, #1
-    a2.bcc(9, "st_idx")                      # bls st_idx (0xE0->[+0], 0xE1->[+1])
-    a2.emit16(0x2B00 | (nttl_rx.KEY_EFF - nttl_rx.KEY_MIN))  # cmp r3, #5
-    a2.bcc(1, "c2_exit")                     # bne c2_exit (0xE2..0xE4 干净消费)
-    a2.emit16(0x2800 | nttl_rx.GRP_ALL)      # cmp r0, #0x50
-    a2.bcc(0, "e5_mask")                     # beq e5_mask
-    a2.emit16(0x7162)                        # strb r2, [r4, #5] (0x200000FF = NTTL_EFF)
-    a2.ldr_lit(4, "c_brand")                 # r4 = brand_ram
-    a2.emit16(0x2300 | nttl_rx.STOCK_BRAND_8EV, 0x7023)  # movs r3, #1; strb r3, [r4]
-    a2.emit16(0x2100 | nttl_rx.KEY_STOCK_TTL)            # movs r1, #0xB9 (直通原版 case 0xB9)
-    a2.emit16(0x2300, 0x4770)                # movs r3, #0; bx lr
-    a2.label("e5_mask")
-    a2.emit16(0x7122)                        # strb r2, [r4, #4] (0x200000FE = NTTL_MASK)
-    a2.b("c2_exit")
-    a2.label("st_idx")
-    a2.emit16(0x54E2)                        # strb r2, [r4, r3] (r3=0->HDR, r3=1->WIRE)
-    a2.label("c2_exit")
-    a2.emit16(0x2301, 0x4770)                # movs r3, #1; bx lr
-    a2.pad4_zero()
-    a2.label("c_brand")
-    a2.u32(ext["nttl_brand_ram"])
-    b2 = a2.finish()
-    assert len(b2) <= 48, ("nttl_c2 overflow", len(b2))
-    return b1, b2
 
 
 def _build_cfn_hdr_code(hdr_start: int, hdr_end: int, dg16: int, orig_cnt: int) -> tuple[bytes, dict[str, int]]:
@@ -3440,33 +3370,7 @@ def build_all_patches(
     if native_ttl:
         nttl_patches, _nttl_info = speedlite_nttl.build_native_ttl_patches(orig_rom, spec, dm, ext)
         patches.extend(nttl_patches)
-    else:
-        nttl_b1, nttl_b2 = _build_nttl_caves(ext)
-        for caller in ext["nttl_callers"]:
-            patches.append((
-                caller,
-                orig_rom[_off(caller) : _off(caller) + 4],
-                _t_bl(caller, ext["nttl_keep"]),
-                f"48B delay_us 去重重定向 0x{caller:08X} -> 0x{ext['nttl_keep']:08X}",
-            ))
-        patches.append((
-            ext["nttl_c1"],
-            _DELAY_US_PAT48[: len(nttl_b1)],
-            nttl_b1,
-            f"Native TTL 2.4G RF v1 洞 #1 @0x{ext['nttl_c1']:08X} ({len(nttl_b1)}/48 B): 16分组匹配 + 0xE0..0xE5 判定",
-        ))
-        patches.append((
-            ext["nttl_c2"],
-            _DELAY_US_PAT48[: len(nttl_b2)],
-            nttl_b2,
-            f"Native TTL 2.4G RF v1 洞 #2 @0x{ext['nttl_c2']:08X} ({len(nttl_b2)}/48 B): 0xE0..0xE5 状态/brand=1/0xB9直通",
-        ))
-        patches.append((
-            ext["rx_a9"] + 2,
-            orig_rom[_off(ext["rx_a9"] + 2) : _off(ext["rx_a9"] + 14)],
-            _t_bl(ext["rx_a9"] + 2, ext["nttl_c1"]) + b"\x00\xbf" * 3 + b"\x00\x2b",
-            f"2.4G RX 0xA9 16分组 + 多品牌原版 TTL (0xE0..0xE5) 统一挂钩 @0x{ext['rx_a9'] + 2:08X}",
-        ))
+    patches.extend(speedlite_nttl.receiver_patches(orig_rom, ext))
     patches.append((
         ext["draw_gr_bl"],
         orig_rom[_off(ext["draw_gr_bl"]) : _off(ext["draw_gr_bl"]) + 4],

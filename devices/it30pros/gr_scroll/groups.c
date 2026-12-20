@@ -37,7 +37,10 @@ struct gr_state {
     Obj footer;
     u16 mask, retired, draft;
     u8 bound, open;
-    u8 mode[16], power[16], reserved[16], fec[16];
+    u8 mode[16], power[16];
+    /* Logical A..E, independent of row and native metering slot. Stored
+     * as M code + 1: zero means no measurement, 1 means full power. */
+    u8 staged[5], tcm[5], reserved[6], fec[16];
     Obj panel;
     Obj owner;
     u8 pending, loaded, was_multi, ready;
@@ -106,6 +109,7 @@ __attribute__((naked)) void gr_sender_source(void) {
 }
 #endif
 static void clear_detail(void) {
+    clear_tcm();
     for (unsigned i = 0; i < sizeof(*D); ++i) B(0x2001fe00u + i) = 0;
     for (unsigned i = 0; i < 16; ++i) FLASH_K(i) = 0;
 }
@@ -114,6 +118,7 @@ static void queue(unsigned i, unsigned flags) {
     D->queued |= BIT(i);
 }
 static void retire(unsigned i) {
+    if (i < 5) S->tcm[i] = S->staged[i] = 0;
     volatile struct lamp *l = &D->group[i];
     int lit = l->mode == FIXED || l->mode == FOLLOW || (l->jobs & LAMP_JOB);
     D->manual &= ~BIT(i);
@@ -202,11 +207,19 @@ static void load_slots(void) {
         unsigned i = idx(j);
         if (i != EMPTY && !ttl_group(i) && S->mode[i] == TTL) S->mode[i] = OFF;
         u8 mode = i == EMPTY ? OFF : S->mode[i];
+        /* A mode change must deliver BC even when TCM yields the same
+         * number as the last manual command cached by the idle sender. */
+        if (MODE(j) == TTL && mode == MANUAL) B(K_LAST_POWER + j) = 0xfd;
         MODE(j) = mode;
         POWER(j) = i == EMPTY ? 70 : S->power[i];
         FEC(j) = i == EMPTY ? 0 : S->fec[i];
         if (TX && !IS_MULTI) {
             ENABLE(j) = mode != OFF;
+#if MOUNT_S || MOUNT_C || MOUNT_N
+            /* The camera parser skips B9 when a newly bound record is
+             * hidden. Keep the lower seven native settings intact. */
+            if (mode == TTL) B(K_METERED + 6 * j) |= 0x80;
+#endif
             if (mode != OFF) f |= BIT(j);
         }
         if (!S->loaded || before != S->live) {
@@ -233,6 +246,9 @@ static void bind_view(void) {
 }
 /* Only deliberate edits change backing data. Rotation of the viewport
  * cannot fire a radio update, move a TTL group, or mark settings dirty. */
+static unsigned set_output(unsigned i, unsigned value);
+static int snap_thirds(int v);
+static int limit(void);
 static void commit_view(void) {
     if (!S->bound || !S->loaded || !TX || IS_MULTI) return;
     unsigned dirty = 0;
@@ -271,6 +287,16 @@ static void commit_view(void) {
                     if (k != i && (S->mask & BIT(k)) && S->mode[k] == TTL) metered++;
                 if (!ttl_group(i) || metered >= SLOTS) m = MANUAL;
             }
+            if (i < 5) {
+                unsigned sample = S->tcm[i];
+                if (S->mode[i] == TTL && m == MANUAL && B(K_TCM) && sample) {
+                    int level = sample - 1;
+                    if (B(K_THIRDS)) level = snap_thirds(level);
+                    S->power[i] = set_output(i, level > limit() ? limit() : level);
+                    dp = 0;  /* ignore stale power in the recycled UI row */
+                }
+                S->tcm[i] = S->staged[i] = 0;
+            }
             S->mode[i] = m;
             if (m != OFF && D->manual && !D->group[i].zoom) queue(i, ZOOM_JOB);
         }
@@ -280,7 +306,10 @@ static void commit_view(void) {
             unsigned ext = D->group[i].low;
             if (ext && p != 91 + (ext - 101) % 10) D->group[i].low = 0;
         }
-        if (dt) S->fec[i] = t;
+        if (dt) {
+            S->fec[i] = t;
+            if (i < 5) S->tcm[i] = S->staged[i] = 0;
+        }
         if (!(S->live & BIT(i))) S->pending = 1;
         changed = 1;
     }
@@ -439,6 +468,10 @@ void gr_wire(unsigned slot, unsigned key, unsigned val, volatile u8 *buf) {
             val == 91 + (low - 101) % 10)
             val = low;
     }
+    if ((key == 0xb9 || key == 0xe5) && wire >= 10 && wire <= 14 &&
+        (!FIRST || slot) && slot <= 3 && TX && S->init && !IS_MULTI &&
+        B(K_PACKET) == 0xb6 && MODE(slot) == TTL && B(K_TCM))
+        stage_tcm(wire - 10, key, val);
     buf[1] = wire;
     buf[2] = key;
     buf[3] = val;
@@ -1562,6 +1595,7 @@ void gr_mount(Obj screen) {
 /* The native refresh skips full redraws while only a power value changes.
  * Commit before the incremental comparison too, even if the mode is stable. */
 void gr_tick(void) {
+    if (!TX || IS_MULTI || !B(K_TCM)) clear_tcm();
     if (PREF->borrowed && ROLE != 4) restore_rx_brand();
     if (S->open && !S->guard && S->owner == SCREEN && (!TX || IS_MULTI)) {
         S->guard = 1;

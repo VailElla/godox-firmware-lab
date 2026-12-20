@@ -434,6 +434,7 @@ OD11_NUM_RESTORE_VA = 0x08065F00  # 退出 OD11 时复原分子/斜杠/分母句
 DENOM_FONT_VA = 0x08065F80    # denom_font_hook（W-D 分母字库切换洞目标）
 WL_HOOK_VA = 0x08065FE0       # wl_hook（W-A F_I [117] 白名单拦截洞目标）
 DENOM_FONT_CACHE = 0x200005AB  # 分母字体态缓存（0=大字库 0x0804AF04 / 1=中字库 0x08049010）
+TTL_PROFILE = 0x200005AC     # active, saved profile in the same free pool
 OD11_EMPTY_STR_VA = 0x08013D44  # 原版空串（val=0 整档置空子标签用；od11_disp 洞内字面量）
 FONT_DENOM_BIG = 0x0804AF04   # 分母大字字库（36.6px/字，`./0-9`）
 FONT_DENOM_SMALL = 0x08049010 # 数字字库（23.875px/字，bh30；"1024"=95.5px 仍零溢出，较原子标签字库大 50%）
@@ -1569,6 +1570,8 @@ def _asm_restore_key(f: _Fn) -> None:
     f.strb(1, 0, 0)
     f.load32(0, OD11_FLAG)
     f.strb(2, 0, 0)
+    f.movs(1, 0)
+    f.strb(1, 0, TTL_PROFILE - OD11_FLAG)
     f.pop([0, 1, 2])
     f.ldrb_w(0, 12, 0x1A)                     # 重放 ldrb.w r0,[ip,#0x1a]（9c f8 1a 00）
     f.bw(K2_RESUME)
@@ -2267,12 +2270,18 @@ _DIRECT_RX = (
     (0x080149C0, "f948dff8e8b3", 0x08063300, 0x08014A34),
     (0x08016044, "f44cf54b", 0x08063350, 0x080161B4),
 )
+_PROFILE_CHANGE = 0x08063480
 _HSS_M = 0x080633A0
 _HSS_LOW = 0x08063400
 _M_INDEX = ((0x0800F0A2, 0x08063440), (0x0800F0EA, 0x08063460))
 
 
 def _rf_power_sites(opts):
+    from families import speedlite_direct
+
+    for site, old, new, text in speedlite_direct.patches("ad100proii", TTL_PROFILE):
+        if site < FILL_BAND_LO:
+            yield site, old, new, text
     sat = _sat(opts)
     for site, raw, dest, _ in _DIRECT_RX:
         yield site, bytes.fromhex(raw), _branch(site, dest, False) + bytes.fromhex("00bf") * (
@@ -2297,6 +2306,54 @@ def _rf_power_sites(opts):
 
 
 def _rf_segments(opts):
+    from families import speedlite_direct
+
+    for site, _, new, _ in speedlite_direct.patches("ad100proii", TTL_PROFILE):
+        if site >= FILL_BAND_LO:
+            yield site, new
+    # Both radios reach this helper only for an already matched group.
+    # Save once across repeated E5s. A C0 or B9 returns to stock dispatch.
+    f = _Fn(_PROFILE_CHANGE)
+    f.cmp(1, 0xE5)
+    f.bcond(_COND_EQ, "change")
+    f.cmp(1, 0xB9)
+    f.bcond(_COND_EQ, "change")
+    f.cmp(1, 0xC0)
+    f.bcond(_COND_NE, "done")
+    f.label("change")
+    f.load32(3, TTL_PROFILE)
+    f.load32(4, 0x20000021)
+    f.ldrb(0, 3, 0)
+    f.cmp(1, 0xE5)
+    f.bcond(_COND_NE, "release")
+    f.cmp(0, 0)
+    f.bcond(_COND_NE, "borrow")
+    f.ldrb(0, 4, 0)
+    f.strb(0, 3, 1)
+    f.label("borrow")
+    f.movs(0, 1)
+    f.strb(0, 3, 0)
+    f.strb(0, 4, 0)
+    f.movs(1, 0xB9)
+    f.b("done")
+    f.label("release")
+    f.cmp(0, 0)
+    f.bcond(_COND_EQ, "done")
+    f.cmp(1, 0xC0)
+    f.bcond(_COND_NE, "restore")
+    f.cmp(2, 1)
+    f.bcond(_COND_NE, "restore")
+    f.strb(2, 3, 1)
+    f.b("done")
+    f.label("restore")
+    f.ldrb(0, 3, 1)
+    f.strb(0, 4, 0)
+    f.movs(0, 0)
+    f.strb(0, 3, 0)
+    f.label("done")
+    f.bx_lr()
+    yield _PROFILE_CHANGE, f.finalize()
+
     for site, raw, dest, exit_va in _DIRECT_RX:
         f = _Fn(dest)
         f.cmp(1, 0xE0)
@@ -2306,11 +2363,10 @@ def _rf_segments(opts):
         f.bcond(_COND_NE, "consume")  # telemetry only
         f.cmp(0, 0x50)
         f.bcond(_COND_EQ, "consume")  # E5 broadcast is a preflash mask
-        f.load32(3, 0x20000021)
-        f.movs(1, 1)                 # same profile as C0=1, 8 units/EV
-        f.strb(1, 3, 0)
-        f.movs(1, 0xB9)              # let the selected slot consume r2
         f.label("stock")
+        f.push([0, 3, 4], lr=True)
+        f.bl(_PROFILE_CHANGE)
+        f.pop([0, 3, 4], lr=True)
         if site == 0x080149C0:
             f.load32(0, 0x20000091)
             f.load32(11, RAM_MODE34)
