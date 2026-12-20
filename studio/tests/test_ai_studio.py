@@ -52,7 +52,11 @@ class AssistantTest(unittest.TestCase):
     def test_variants_are_distinct(self):
         matches = cli.find(server._device_rows(), "X2T-S")["matches"]
         self.assertEqual({r["model"] for r in matches}, {"X2T-S Z01", "X2T-S 标准版"})
-        self.assertTrue(all("id" not in r for r in matches))
+        self.assertEqual({r["id"] for r in matches}, {"x2ts", "x2ts_v1"})
+        found = cli.find(server._device_rows(), "X2T-S")
+        self.assertTrue(found["needs_confirmation"])
+        self.assertNotIn("device", found)
+        self.assertEqual(found["trial_order"], ["x2ts_v1", "x2ts"])
         self.assertEqual(len({r["model"] for r in matches}), 2)
         self.assertEqual(cli.find(server._device_rows(), "it32")["count"], 3)
         self.assertEqual(cli.find(self.rows, "X3-Pro S")["count"], 1)
@@ -148,6 +152,7 @@ class AssistantTest(unittest.TestCase):
         with patch.object(server, "api_generate", side_effect=self.generate) as run:
             r = self.generate_command("new-pair", "x3pros", "it32r")
             cfg = (self.root / r["zip"]).parent / "pairing.json"
+            self.assertEqual(self.root / r["pairing"], cfg)
             second = self.generate_command("build", "x3pros", "it32r", str(cfg))
             self.assertNotEqual(r["zip"], second["zip"])
             self.assertEqual(run.call_args_list[0].args[0], run.call_args_list[1].args[0])
