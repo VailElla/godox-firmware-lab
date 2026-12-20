@@ -49,6 +49,30 @@ class AssistantTest(unittest.TestCase):
         parsed = cli.parser().parse_args(list(args))
         return cli.build(server, self.rows, parsed)
 
+    def test_typographic_quotes_around_names_and_paths(self):
+        parse = cli.parser().parse_args
+        rows = server._device_rows()
+        for query in ("“X2T-C”", "「X2T-C」", "‘X2T‑C’"):
+            found = cli.find(rows, parse(["find", query]).query)
+            self.assertEqual({d["id"] for d in found["matches"]}, {"x2tc_v1", "x2tc_z01", "x2tc"})
+            self.assertTrue(found["needs_confirmation"])
+        args = parse(["update", "“AD200", "Pro”", "--trial", "--profile", "“我的", "配置.json”", "--offline"])
+        self.assertEqual(cli.targets(rows, args.device, args.trial), ["ad200", "ad200a"])
+        self.assertEqual(args.profile, Path("我的 配置.json"))
+        self.assertTrue(args.offline)
+        self.assertEqual(parse(["build", "x3pros", "work/我的“配置”.json"]).profile,
+                         Path("work/我的“配置”.json"))
+
+    def test_typographic_quotes_do_not_create_flags_or_authorize_writes(self):
+        parse = cli.parser().parse_args
+        for args in (["find", "“X2T-C"], ["update", "“AD200", "Pro", "--new-pair", "X”"],
+                     ["update", "x3pros", "“--new-pair”"], ["update", "AD200", "“”"]):
+            self.error("invalid_arguments", parse, args)
+        for action in ("flash", "restore"):
+            args = parse([action, "0123456789", "--confirm", "“ad200”"])
+            self.assertNotEqual(args.confirm, "ad200")
+            self.error("invalid_arguments", parse, [action, "0123456789", "“--confirm”", "ad200"])
+
     def test_variants_are_distinct(self):
         matches = cli.find(server._device_rows(), "X2T-S")["matches"]
         self.assertEqual({r["model"] for r in matches}, {"X2T-S Z01", "X2T-S 标准版"})
