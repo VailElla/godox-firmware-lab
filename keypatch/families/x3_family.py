@@ -37,6 +37,7 @@ if _KEYPATCH_DIR not in sys.path:
 import antireplay  # noqa: E402
 import common  # noqa: E402
 import ext_8192  # noqa: E402
+from families import ttl_labels  # noqa: E402
 from families.lvgl_menu_font import decode_ar_cn_glyphs  # noqa: E402
 
 RAM_DIST = 0x20000056
@@ -606,7 +607,7 @@ def make_device_dict(spec: X3Spec) -> dict:
             "description": (
                 "默认启用：基于热靴通信实测与通用 APEX-8 线性曝光模型，为 %s 双 MCU（AT32F435 主控 + STM32F0 热靴去重双洞 94B）升级精准线性 TTL 引擎，"
                 "根除下溢爆闪/8位回绕黑片/高感归零/阶跃跳变缺陷，新增 2.4G RF Direct EV 扩展帧 (0xE0..0xE5) 与线性 1/1..1/8192 TCM；"
-                "机内设置「TTL协议」页可随时在「标准原版协议」与「精准线性协议」间无损切换，掉电记忆且向下 100%% 兼容未改机灯具"
+                "机内设置「TTL 发射」可切换「标准原版协议」与「精准线性协议」，掉电记忆。搭配未改机灯具请选择标准原版协议"
                 % mount_lbl
             ),
             "type": "bool",
@@ -3031,8 +3032,8 @@ def build_led_injection(spec: X3Spec, touch_ui: bool = True, led_mgr: bool = Tru
         a.cstr("s_preset_tile_en", "Preset")
     if use_cttl:
         a.cstr("s_cttl_icon", "TTL")
-        a.cstr("s_cttl_tile_cn", "TTL协议")
-        a.cstr("s_cttl_tile_en", "TTL Proto")
+        a.cstr("s_cttl_tile_cn", ttl_labels.TX_CN)
+        a.cstr("s_cttl_tile_en", ttl_labels.TX_EN)
 
     a.align(4)
     if led_mgr:
@@ -3115,7 +3116,7 @@ def _led_patched_regions(spec: X3Spec, touch_ui: bool = True,
     desc_tiles = " + ".join(([LED_STR_TILE_CN] if use_led else [])
                             + ([KEY_STR_TILE_CN] if use_ui else [])
                             + (["预设"] if use_pr else [])
-                            + (["TTL协议"] if use_cttl else []))
+                            + ([ttl_labels.TX_CN] if use_cttl else []))
     return [
         (spec.page_switch, spec.page_switch_orig, b_ps.build(),
          "page_switch(0x%08X): B.W -> 扩展独立页（%s）" % (spec.page_switch, desc_tiles)),
@@ -6087,7 +6088,7 @@ def verify_led_suite(spec: X3Spec, patched: bytes, key: int,
         if has_cttl:
             cttl_idx = 1 + int(use_ui) + int(has_pr)
             c_cttl = st["cards"][cttl_idx] if len(st["cards"]) > cttl_idx else None
-            want_cttl_txt = "TTL协议" if lang == 0 else "TTL Proto"
+            want_cttl_txt = ttl_labels.TX_CN if lang == 0 else ttl_labels.TX_EN
             ok_cttl_c = (c_cttl and c_cttl[1] == panel_ptr
                          and c_cttl[4] == 0xA8 and c_cttl[5] == 0xA6
                          and "TTL" in lbls and want_cttl_txt in lbls)
@@ -6101,7 +6102,7 @@ def verify_led_suite(spec: X3Spec, patched: bytes, key: int,
     results.append((tile_ok,
                     "Unicorn 设置网格追加：Tile 13('LED灯'/'LED Lamp')%s%s 坐标/文字/回调全正确且 0 越界"
                     % (" + Tile 14('KEY模式'/'KEY Mode')" if use_ui else "",
-                       " + Tile('TTL协议'/'TTL Proto')" if has_cttl else "")))
+                       " + Tile('TTL 发射'/'TTL TX')" if has_cttl else "")))
 
     # 2) 验证点击 Tile 13 -> page=14（及 Tile 14 -> page=15）、原版 tbb 完好、Page 14 全部 14 卡片+左白条就绪
     uc, st = _uc_led_env(spec, patched, key_on=0, ident=5, flag_ram=flag_ram, lang=0)

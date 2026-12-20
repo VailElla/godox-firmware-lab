@@ -227,6 +227,7 @@ static int recall_scene(unsigned s) {
     }
     unsigned before = S->mask;
     S->retired = (S->retired | before) & ~r->mask;
+    clear_tcm();
     S->mask = r->mask;
     D->mono = r->mono;
     D->camera = 0;

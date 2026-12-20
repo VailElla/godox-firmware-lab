@@ -72,6 +72,7 @@ import ext_8192  # noqa: E402
 from families import hss_cm0  # noqa: E402
 import common  # noqa: E402
 import native_ttl_rx  # noqa: E402
+from families import studio_direct  # noqa: E402
 
 DEVICE = {
     "id": "ad100",
@@ -2122,8 +2123,8 @@ def _all_patches(key: int, options: dict | None = None) -> list[tuple[int, bytes
     )
     assert len(gr_hook) == 16
 
-    nttl_blob = native_ttl_rx.build_cm0_nttl_gr16_single(
-        NTTL_CAVE_VA, l3["rf_grp_match16"], NTTL_STATE_RAM, 0x20000185
+    nttl_blob = studio_direct.receive(
+        "ad100", NTTL_CAVE_VA, l3["rf_grp_match16"], NTTL_STATE_RAM, 0x20000185
     )
     assert len(nttl_blob) <= 96, len(nttl_blob)
     rf_nttl_hook = native_ttl_rx.build_cm0_rx_hook12(0x0800AFC8, NTTL_CAVE_VA)
@@ -2156,6 +2157,7 @@ def _all_patches(key: int, options: dict | None = None) -> list[tuple[int, bytes
          "GR 键 16 组循环钩子（A..F -> 0..9 -> A，写 EXT_GRP[0x20000487] 1..16，legacy_grp 钳位 1..5）"),
         (0x0800AFC8, bytes.fromhex("50281e7803d0334609339842"), rf_nttl_hook,
          "2.4G RX 0xA9 统一 16 组 + 多品牌 Native TTL (0xE0..0xE5) 入口钩子"),
+        *studio_direct.patches("ad100"),
         (NTTL_CAVE_VA, (native_ttl_rx.CM0_DELAY_US_ORIG48 * 2)[:len(nttl_blob)], nttl_blob,
          "多品牌 Native TTL RX 引擎 @0x%08X (%d/96 B, 复用 delay_us 副本洞)" % (NTTL_CAVE_VA, len(nttl_blob))),
         (0x08004D18, bytes.fromhex("401e00b5c2b20021022000f0d1f900bd"), draw_grp_hook,

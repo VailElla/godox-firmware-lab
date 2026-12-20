@@ -3,7 +3,7 @@
 
 规范文档见 docs/CANON_NATIVE_TTL_PROTOCOL.md。
 
-核心特性（机内「设置 -> TTL协议 / TTL Proto」可实时切换，掉电持久记忆）：
+核心特性（机内「设置 -> TTL 发射 / TTL TX」可实时切换，掉电持久记忆）：
 1. **双协议零侵入切换（标准原版协议 vs 精准线性协议）**：
    - 持久化状态字节：`save_shadow_ram + 0x6F` = ``0x20000DF3``（原版 0 引用，随 ``save_wrap()`` 写入原生 Flash ``0x080F7800``）；
    - ``0``（及未写态 ``0xFF``）= **标准原版协议**：热靴 MCU 与主控 100% 走默认 ``0xB6`` / ``0xB9`` / 默认 TCM，完全兼容未改机灯具；
@@ -17,13 +17,15 @@
    - **32-bit 有符号饱和 APEX-8 线性方程**：``eff_b0 = clamp(raw_b0 + (0xA0 - pre_ref) - (cam_fec ? 0 : sx8(fec)), 0, 255)``，彻底消除低档负 FEC 下溢爆闪与高档正 FEC 上溢黑屏；
    - **修复 HSS 预闪 OOB 越界缺陷**：``0xB1`` 预闪处理先剥离 bit 7（HSS 标志）再判组号，支持全部 A..E 多组独立顺序预闪与 Gr 混合模式；
    - **精确线性 TCM 转换（``1/1..1/8192``）**：绕过经验灯头偏移表与 ``1/256`` 截断，按 8 units/EV -> 10 units/EV 精确换算并支持 0.1 EV / 0.3 EV 步进；
-   - **机内 AMOLED 切换页（Page 17，「TTL协议 / TTL Proto」）**：内嵌 7 个 4bpp 抗锯齿缺失中文字形（准/协/原/性/标/精/议，fallback -> 原版 ``font_cn``），零豆腐块，点击即时保存并异步热推 ``0xA0`` 生效。
+   - **机内 AMOLED 切换页（Page 17，「TTL 发射 / TTL TX」）**：内嵌 9 个 4bpp 抗锯齿缺失中文字形（准/协/原/性/标/精/议/发/射，fallback -> 原版 ``font_cn``），零豆腐块，点击即时保存并异步热推 ``0xA0`` 生效。
 """
 from __future__ import annotations
 
 import base64
 import struct
 import zlib
+
+from families import ttl_labels, x3_ttl_font
 
 # ===========================================================================
 # 常量与内存布局（经 100% 静态扫描与反汇编核实零冲突）
@@ -111,12 +113,12 @@ CTTL_HDR_MAGIC = b"CT\x01\xBA"
 
 # UI 文本（所有字符均经 LVGL 真实字库 + 7 字 4bpp 扩展字库 100% 校验零缺字）
 CTTL_STR_ICON = "TTL"
-CTTL_STR_TILE_CN = "TTL协议"
-CTTL_STR_TILE_EN = "TTL Proto"
-CTTL_STR_GODOX_CN = "标准原版协议"
-CTTL_STR_GODOX_EN = "Stock TTL"
-CTTL_STR_CANON_CN = "精准线性协议"
-CTTL_STR_CANON_EN = "Direct EV TTL"
+CTTL_STR_TILE_CN = ttl_labels.TX_CN
+CTTL_STR_TILE_EN = ttl_labels.TX_EN
+CTTL_STR_GODOX_CN = ttl_labels.STANDARD_CN
+CTTL_STR_GODOX_EN = ttl_labels.STANDARD_EN
+CTTL_STR_CANON_CN = ttl_labels.LINEAR_CN
+CTTL_STR_CANON_EN = ttl_labels.LINEAR_EN
 CTTL_STR_STAT_GODOX = "RF: 0xB9 Stock"
 CTTL_STR_STAT_CANON = "RF: 0xE0-E5 Direct"
 
@@ -148,7 +150,7 @@ CANON_TTL_OPTION = {
     "label": "精准线性 TTL 引擎 · Direct EV TTL（机内双协议热切）",
     "description": (
         "默认启用：基于热靴通信实测与通用 APEX-8 线性曝光模型，为 X3-C（Canon卡口）双 MCU 增强 TTL 引擎，"
-        "在设置菜单独立新增「TTL协议 / TTL Proto」切换页（支持「标准原版协议 / Stock TTL」与「精准线性协议 / Direct EV TTL」掉电记忆实时热切）。"
+        "在设置菜单独立新增「TTL 发射 / TTL TX」切换页（支持「标准原版协议 / Standard」与「精准线性协议 / Linear」掉电记忆实时热切）。"
         "切至精准线性协议时：消除机身经验偏置与 8-bit 下溢爆闪缺陷，采用 32-bit 饱和运算、多组顺序预闪、Gr 混合、HSS 标定与 1/1..1/8192 无损线性 TCM，"
         "并通过统一 2.4G 扩展帧（0xE0..0xE5）向兼容闪光灯透传线性功率；切回标准原版协议则 100% 保持默认行为"
     ),
@@ -775,7 +777,7 @@ def build_main_canon_ttl_injection(spec) -> tuple[bytes, dict]:
     a.bx_lr()
 
     # -------------------------------------------------------------------------
-    # 7) Page 17 机内 AMOLED「TTL协议 / TTL Proto」高质感单选卡片页（紧凑编码，<=4KB）
+    # 7) Page 17 机内 AMOLED「TTL 发射 / TTL TX」高质感单选卡片页（紧凑编码，<=4KB）
     # -------------------------------------------------------------------------
     # hlp_cttl_pal(r0=pal_idx) -> r0 = lv_color_rgb(tbl[idx]) (尾调用节省指令)
     a.label("hlp_cttl_pal")
@@ -1041,6 +1043,7 @@ def build_main_canon_ttl_injection(spec) -> tuple[bytes, dict]:
         a.word_label(cn_lbl)
     a.align(4)
 
+    x3_ttl_font.tx_fallback(a, spec)
     code = a.build()
     if len(code) > CTTL_INJ_SIZE:
         raise ValueError("主控 Canon TTL 注入 %d B 超出 4 KiB 预留区 %d B" % (len(code), CTTL_INJ_SIZE))
@@ -1056,56 +1059,14 @@ def build_main_canon_ttl_injection(spec) -> tuple[bytes, dict]:
         "hlp_refresh_cttl_ui": a.labels["hlp_refresh_cttl_ui"],
         "cttl_page_cb": a.labels["cttl_page_cb"],
         "font_cttl_cn": CTTL_FONT_BASE,
+        "ttl_title_font": a.labels["ttl_title_font"],
         "size": len(code),
     }
 
 
-def build_cttl_font_blob(spec) -> bytes:
-    """构建独立放置于 0x080F0780 的 LVGL v8 7 字 4bpp 抗锯齿中文 fallback 字库（佳/协/原/牛/神/能/议）。"""
-    from families import x3_family
-    a = x3_family._Asm(CTTL_FONT_BASE)
+def build_cttl_font_blob(spec, title_font: int) -> bytes:
     glyphs = _decode_cttl_cn_glyphs()
-    r_start = glyphs[0][0]
-    r_end = glyphs[-1][0]
-    r_len = (r_end - r_start) + 1
-    deltas = [g[0] - r_start for g in glyphs]
-
-    a.label("font_cttl_cn")
-    a.emit(struct.pack("<IIIII",
-                       spec.lv_font_get_dsc_fn,
-                       spec.lv_font_get_bmp_fn,
-                       33, 8, 0x0001FD00))
-    a.word_label("cttl_font_dsc")
-    a.emit(struct.pack("<II", spec.font_cn_addr, 0))
-
-    a.label("cttl_font_dsc")
-    a.word_label("cttl_glyph_bmp")
-    a.word_label("cttl_glyph_dsc")
-    a.word_label("cttl_cmap")
-    a.emit(struct.pack("<IHHI", 0, 0x0010, 0x0801, 0))
-
-    a.label("cttl_cmap")
-    a.emit(struct.pack("<IHH", r_start, r_len, 1))
-    a.word_label("cttl_cmap_ulist")
-    a.emit(struct.pack("<IHBB", 0, len(glyphs), 3, 0))
-
-    a.label("cttl_cmap_ulist")
-    for d in deltas:
-        a.emit(struct.pack("<H", d))
-    a.align(4)
-
-    a.label("cttl_glyph_dsc")
-    a.emit(b"\x00" * 8)
-    bmp_blob = bytearray()
-    for _cp, adv, bw, bh, ox, oy, raw in glyphs:
-        bidx = len(bmp_blob)
-        w0 = ((adv * 16) << 20) | (bidx & 0xFFFFF)
-        a.emit(struct.pack("<IBBbb", w0, bw, bh, ox, oy))
-        bmp_blob.extend(raw)
-    a.label("cttl_glyph_bmp")
-    a.emit(bytes(bmp_blob))
-    a.align(4)
-    blob = a.build()
+    blob = x3_ttl_font.build(spec, CTTL_FONT_BASE, glyphs, title_font)
     if len(blob) > CTTL_FONT_SIZE:
         raise ValueError("Canon TTL 字库 %d B 超出 0x080F0780 预留区 %d B" % (len(blob), CTTL_FONT_SIZE))
     return blob
@@ -1120,7 +1081,7 @@ def canon_ttl_patched_regions(spec) -> list[tuple[int, bytes, bytes, str]]:
     _Asm = x3_family._Asm
 
     main_code, mlo = build_main_canon_ttl_injection(spec)
-    font_blob = build_cttl_font_blob(spec)
+    font_blob = build_cttl_font_blob(spec, mlo["ttl_title_font"])
     hs_code, hlo = build_hs_canon_ttl_injection()
 
     def _bl(src: int, dst: int) -> bytes:
@@ -1552,7 +1513,7 @@ def verify_canon_ttl_suite(spec, orig: bytes, patched: bytes, key: int,
              and v_canon == 1 and sv1 == 1 and a0_1 == 1 and txt_canon == CTTL_STR_STAT_CANON
              and v_godox == 0 and sv2 == 2 and a0_2 == 1 and txt_godox == CTTL_STR_STAT_GODOX)
     results.append((ok_ui,
-                    "[主控 M4] Page %d「TTL协议」AMOLED 切换(0x2005FC00 零冲突): 0xFF->0->Canon(save=%d,A0_flg=%d,%s)->Godox(save=%d,A0_flg=%d,%s)"
+                    "[主控 M4] Page %d「TTL 发射」AMOLED 切换(0x2005FC00 零冲突): 0xFF->0->Canon(save=%d,A0_flg=%d,%s)->Godox(save=%d,A0_flg=%d,%s)"
                     % (canon_ttl_page_id, sv1, a0_1, txt_canon, sv2, a0_2, txt_godox)))
 
     # B9) LVGL 真实字库函数调用校验：验证全部中/英文字形 0 缺字

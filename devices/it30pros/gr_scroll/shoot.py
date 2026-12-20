@@ -11,7 +11,7 @@ from lvgl import GROUPS, STATE, check
 from menu import FLAGS, LAMP, PIN, SHOOT, Menu
 from speedlite_cm4_native_ttl import SPEEDLITE_NATIVE_TTL_SPECS, expected_eff_b0
 from targets import hw
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ
 from unicorn.arm_const import (
     UC_ARM_REG_LR,
     UC_ARM_REG_PC,
@@ -96,10 +96,6 @@ class Camera(Menu):
         self.local.clear()
         self.call(CONTACT_IRQ)
         return self.result(), self.local[:]
-
-    def arm(self):
-        for idx in range(hw.first, 4):
-            self.byte(hw.metered + 6 * (idx - 1), 0x80)
 
     def preflash(self, sample):
         # N addresses three separate slots. C, F, O and L use B1, with
@@ -226,6 +222,119 @@ def verify_sender_flash(image):
     return {"dispatches": 8}
 
 
+def verify_tcm(image):
+    """A real B6 and contact edge, then a TTL -> M tap on a remapped group."""
+    d = Camera(image)
+    # Let native delay loops observe SysTick COUNTFLAG without a real clock.
+    d.u.mem_map(0xE000E000, 0x1000)
+
+    def tick(u, access, addr, size, value, data):
+        u.mem_write(addr, struct.pack("<I", 0x10001))
+
+    d.u.hook_add(UC_HOOK_MEM_READ, tick, begin=0xE000E010, end=0xE000E010)
+    d.select("AE")
+    d.drain()
+
+    def enable(name):
+        d.detail(name)
+        if d.mode() == "M":
+            d.key(VALUE)
+        if d.mode() == "OFF":
+            d.key(VALUE)
+        check(d.mode() == "TTL", f"Cannot meter {name}")
+        d.back()
+        d.drain()
+
+    def convert(name, expected, *, on_list=False):
+        if on_list:
+            slot, y = d.named(name)
+            check(d.byte(STATE + 0x60 + slot) == 0, f"Lost TTL row for {name}")
+            d.press(160, y, True)
+            check(d.byte(STATE + 0x60 + slot) == 1, f"Lost M row for {name}")
+        else:
+            d.detail(name)
+            check(d.mode() == "TTL", f"Lost TTL before conversion of {name}")
+            d.manual()
+            d.back()
+        frames = d.drain()
+        want = command(name, 0xBC, expected)
+        sent = [p for p in frames if p[:3] == want[:3]]
+        check(sent and all(p == want for p in sent), f"TCM {name} expected {expected}, got {frames}")
+
+    for name in "AE":
+        enable(name)
+    d.byte(hw.other_setting, 1)
+    d.byte(hw.thirds, 0)
+    # Binding a newly selected TTL group must set up its
+    # own records, even if a different logical group used this slot before.
+    for direct, hs, group in ((True, 0, "E"), (True, 1, "A"), (False, 1, "E"), (False, 0, "A")):
+        d.byte(FLAGS, 0 if direct else STANDARD)
+        d.preflash(32)
+        d.edge()
+        values = (160, 144, 128, 120) if not hw.first else (48, 64, 80, 96)
+        frames = d.prepare(hs, gains=values)
+        wire = command(group, 0, 0)[1]
+        b9, = [p[3] for p in frames if p[1:3] == bytes((wire, 0xB9))]
+        if direct:
+            eff, = [p[3] for p in frames if p[1:3] == bytes((wire, 0xE5))]
+            level = ((192 - eff) * 10 + 4) // 8
+        else:
+            check(not any(p[2] == 0xE5 for p in frames), "Extended frame in standard mode")
+            if hw.camera == 1:
+                level = ((192 - b9) * 10 + 4) // 8
+            elif hw.camera == 2:
+                delta = ((b9 + 128) % 256 - 75) if hs else b9 - 59
+                level = 100 - (1 if delta >= 0 else -1) * ((abs(delta) * 10 + 6) // 12)
+            else:
+                base = {3: (17, 17), 4: (10, 9), 5: (11, 2), 7: (10, 5)}[hw.camera][hs]
+                level = 100 + base - b9
+        d.edge()
+        d.byte(SHOT, 0)
+        convert(group, max(0, min(130, level)), on_list=bool(hs))
+        enable(group)
+
+    # An unfinished preparation, a corrupt meter packet, and preflash
+    # data must not replace the old M value when no main edge followed.
+    old = d.byte(hw.power + hw.first)
+    d.byte(FLAGS, 0)
+    d.preflash(64)
+    d.prepare(gains=(128, 40, 24, 14))
+    d.byte(SHOT, 0)
+    d.prepare(good=False)
+    d.byte(SHOT, 0)
+    convert("A", old)
+    enable("A")
+    for guard, rejected in ((READY, 0), (hw.signal, 1)):
+        d.prepare(gains=(128, 40, 24, 14))
+        before = d.byte(guard)
+        d.byte(guard, rejected)
+        d.edge()
+        d.byte(guard, before)
+        d.byte(SHOT, 0)
+        convert("A", old)
+        enable("A")
+    d.byte(hw.other_setting, 0)
+    d.prepare(gains=(128, 40, 24, 14))
+    d.edge()
+    d.byte(SHOT, 0)
+    convert("A", old)
+    # Save two different groups, retire A, then convert E after it has
+    # moved to the first native slot. Exercise the one-third-stop grid.
+    enable("A")
+    d.byte(hw.other_setting, 1)
+    d.byte(hw.thirds, 1)
+    frames = d.prepare(gains=values)
+    eff, = [p[3] for p in frames if p[1:3] == b"\x0e\xe5"]
+    d.edge()
+    d.byte(SHOT, 0)
+    d.select("E")
+    d.drain()
+    level = max(0, min(130, ((192 - eff) * 10 + 4) // 8))
+    snapped = (0, 0, 3, 3, 3, 7, 7, 7, 7, 10)[level % 10]
+    convert("E", 10 * (level // 10) + snapped)
+    return {"converted": 5, "cancelled": True, "disabled": True, "rebound": True}
+
+
 def verify_shoot(image):
     d = Camera(image)
     off = b"\xa9\x50\xb4\x02"
@@ -272,7 +381,6 @@ def verify_shoot(image):
         d.drag(155, 30, 66, 30, 5)
         d.back()
     d.drain()
-    d.arm()
     mask = sum(1 << GROUPS.index(name) for name in metered)
     check(d.rd(STATE + 0x5C, 2) == mask, "Metered groups lack native slots")
     shots = 0
@@ -441,6 +549,7 @@ def verify_flash_cct(image):
 def verify_protocols(image):
     report = {
         "shoot": verify_shoot(image),
+        "tcm": verify_tcm(image),
         "pin": verify_contact(image),
         "rx": verify_rx(image),
         "flash_cct": verify_flash_cct(image),

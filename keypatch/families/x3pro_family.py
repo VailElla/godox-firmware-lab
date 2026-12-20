@@ -1992,6 +1992,16 @@ def build_extras_blob(ex: X3ProExtras, orig_image: bytes, base: int,
     a.strb_w_imm12(8, 1, 2)                  # [2] 步进
     a.b_w(ex.preset_apply + 0x8E)
 
+    if power_ext and ex.gc_orig_tid and ex.gc_small_tid:
+        # TTL bypasses the M formatter. Both the four-digit wildcard and
+        # the optional single-group overlay can leave a different font on
+        # this recycled card. Preserve CMP flags and the FEC value in r3.
+        info["inj_gc_ttl"] = a.here()
+        a.strb_w_imm12(1, 4, 0x305 + ex.gc_shift)
+        a.movw(2, ex.gc_orig_tid)
+        a.strh_w_imm12(2, 4, 0x22C + ex.gc_shift)
+        a.b_w(ex.gc_fn + 0xDC)
+
     blob = a.build()
     for k in (
         "inj_tg_get", "inj_topbar_key", "inj_tick_key_badge",
@@ -2115,6 +2125,11 @@ def build_extras_regions(ex: X3ProExtras, orig_image: bytes, base: int,
             (ex.fmt_fn + 0x14, bytes.fromhex("c0b288b9"), _bw(ex.fmt_fn + 0x14, extra_info["inj_fmt_pwr"]),
              "Screen1_1View 功率格式化支持 1/1024..1/8192、小数 -0.1..-3.0 与 %s" % od_tag),
         ]
+        if ex.gc_orig_tid and ex.gc_small_tid:
+            site = ex.gc_fn + 0xD8
+            before = struct.pack("<HH", 0xF884, 0x1305 + ex.gc_shift)  # strb.w r1, [r4, ...]
+            regions.append((site, before, _bw(site, extra_info["inj_gc_ttl"]),
+                            "GroupCard 切回 TTL 时恢复曝光补偿数字和小数点字形"))
         if n_stops >= 4:
             str_mp_u16 = (("%8s\x00" % mp_str).encode("utf-16le"))
             regions.append((
@@ -3023,7 +3038,7 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
         a.mov(1, 5)
         a.bl(ex.sv_scroll_add)
         if eff_nttl_ui:
-            # 构造独立第 16 项 SetView_Item「TTL协议 / TTL Protocol」@ TTL_ITEM_RAM (0x20182400, x=10, y=1522)
+            # 构造独立第 16 项 SetView_Item「TTL 发射 / TTL TX」@ TTL_ITEM_RAM (0x20182400, x=10, y=1522)
             _emit_addr(5, _native_ttl.TTL_ITEM_RAM)
             a.mov(0, 5)
             a.bl(ex.sv_item_ctor)
@@ -3106,7 +3121,7 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
         a.add_w_imm12(0, 6, 0x1D8)
         a.bl(ex.inv_fn)
         if eff_nttl_ui:
-            # 配置独立第 16 项「TTL协议 / TTL Protocol」(icon=1 热靴图标, cid=18)
+            # 配置独立第 16 项「TTL 发射 / TTL TX」(icon=1 热靴图标, cid=18)
             _emit_addr(6, _native_ttl.TTL_ITEM_RAM)
             a.mov(0, 6)
             a.movs(1, 1)             # icon 1 (原生热靴图标)
@@ -5356,9 +5371,9 @@ def _check_tgfx_glyphs(spec: X3ProSpec, patched: bytes,
                 (43, nttl_spec.menu_cn, "独立第16项TTL协议中文标题"),
                 (42, nttl_spec.menu_en, "独立第16项TTL协议英文标题"),
                 (43, nttl_spec.stock_cn, "TTL协议标准原版中文"),
-                (43, nttl_spec.native_cn, "TTL协议原版中文"),
+                (43, nttl_spec.native_cn, "TTL 发射精准线性中文"),
                 (27, nttl_spec.stock_en, "TTL协议标准原版英文"),
-                (27, nttl_spec.native_en, "TTL协议原版英文"),
+                (27, nttl_spec.native_en, "TTL 发射精准线性英文"),
             ]
             added_pix[43] = added_pix.get(43, "") + nttl_spec.extra_cn_chars
         if ex is not None:

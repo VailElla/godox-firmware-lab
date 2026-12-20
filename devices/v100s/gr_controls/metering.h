@@ -59,8 +59,13 @@ __attribute__((used, noinline)) static void extra_exposure(void) {
     if (!e_ready() || B(K_SHOE + 10) != SHOE_ID)
         return;
     unsigned raw = B(K_METER + S->routes);
+#if MOUNT_N
     unsigned fn = B(K_CORRECTION_MODE) ? K_HSS_CORRECT : 0x08008790;
     unsigned corrected = FN(fn, u8, unsigned, unsigned)(raw, *compensation(4));
+#else
+    unsigned fn = B(K_CORRECTION_MODE) ? K_HIGH_METER : K_GROUP_METER;
+    unsigned corrected = FN(fn, unsigned, unsigned, unsigned)(raw, *compensation(4));
+#endif
     FN(K_B9, void, unsigned, unsigned, unsigned)(5, 0xb9, corrected);
     FN(K_DELAY, void, unsigned)(200);
 }

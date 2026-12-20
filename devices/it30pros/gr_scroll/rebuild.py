@@ -66,6 +66,7 @@ def compile_groups(directory: Path, name):
         FIRST=hw.first, NATIVE_TILES=hw.tiles, LAST_NATIVE=hw.tiles - 1,
         TOTAL_TILES=hw.tiles + 7, SHOOT_ID=hw.tiles + 2, SHOE_ID=hw.camera,
         FEC_LIMIT=18 if hw.first else 24,
+        K_TCM=hw.other_setting, K_METERED=hw.metered - 6,
     )
     (directory / "layout.h").write_text(
         "".join(f"#define {key} {value:#x}\n" for key, value in constants.items()), encoding="ascii"

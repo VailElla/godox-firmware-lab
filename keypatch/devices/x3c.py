@@ -258,13 +258,13 @@ DEVICE = x3_family.make_device_dict(UI_SPEC)
 DEVICE["options"] = list(DEVICE.get("options") or []) + [dict(x3c_canon_ttl.CANON_TTL_OPTION)]
 DEVICE["notes"] = (
     str(DEVICE.get("notes") or "")
-    + "；【X3-C 专属】精准线性 TTL（Direct EV TTL）双 MCU 协议引擎（机内设置「TTL协议 / TTL Proto」可实时热切换标准原版协议 / 精准线性协议并掉电记忆："
+    + "；【X3-C 专属】精准线性 TTL（Direct EV TTL）双 MCU 协议引擎（机内设置「TTL 发射 / TTL TX」可实时热切换标准原版协议 / 精准线性协议并掉电记忆："
     "移除机身 ID 经验偏置与 8-bit 下溢爆闪，32-bit 饱和运算 + 多组独立顺序预闪 + Gr 混合 + HSS 标定 + 1/1..1/8192 精确线性 TCM + 统一 2.4G 扩展帧 0xE0..0xE5）"
 )
 DEVICE["usage"] = {
     **dict(DEVICE.get("usage") or {}),
     "canon_ttl": (
-        "设置 -> TTL协议 / TTL Proto（Page 17）：点击切换「标准原版协议（RF: 0xB9 Stock，兼容未改机原版灯）」或"
+        "设置 -> TTL 发射 / TTL TX（Page 17）：点击切换「标准原版协议（RF: 0xB9 Stock，兼容未改机原版灯）」或"
         "「精准线性协议（RF: 0xE0-E5 Direct，通用 APEX-8 线性 32-bit 饱和运算 + 精确线性 TCM）」，自动保存并热推热靴 MCU 即时生效"
     ),
 }

@@ -54,7 +54,10 @@ static unsigned load_choices(unsigned tag, unsigned word, int good) {
  * preflash mask. A group's E5 can borrow the 8-unit scale until the next
  * ordinary B9/C0. No 8-unit interpretation leaks into a standard frame. */
 __attribute__((used, noinline)) static unsigned rx_skip(unsigned wire, unsigned key, unsigned val) {
-    if (key == 0xb9 || key == 0xc0) restore_rx_brand();
+    if (key == 0xc0 && val == 1 && PREF->borrowed) {
+        /* X3 sends this sync profile after the last HSS group energy. */
+        PREF->brand = 1;
+    } else if (key == 0xb9 || key == 0xc0) restore_rx_brand();
     unsigned my_wire = B(K_WIRE);
     if (ROLE == 4 && (my_wire < 10 || my_wire > 14) &&
         (key == 0xb9 || (key == 0xb1 && val == TTL))) return 1;
@@ -71,6 +74,32 @@ __attribute__((naked)) void gr_rx_policy(void) {
         "push {r0-r2,lr}\n bl rx_skip\n cmp r0,#0\n pop.w {r0-r2,lr}\n"
         "bne 1f\n ldr r3,=" STR(GR_RX) "\n bx r3\n"
         "1: pop {r4,pc}\n .ltorg");
+}
+
+/* External groups never pass through the local head's TTL-to-M routine.
+ * Capture only a checked B6's per-group meter value. For a standard-only
+ * sender convert the native B9 scale; on Direct EV use the final E5. */
+static void clear_tcm(void) {
+    for (unsigned i = 0; i < 5; ++i) S->tcm[i] = S->staged[i] = 0;
+}
+static void stage_tcm(unsigned i, unsigned key, int value) {
+    int level;
+    if (key == 0xe5) {
+        level = ((192 - value) * 10 + 4) / 8;
+    } else {
+        if (DIRECT_AVAILABLE && !(PREF->flags & TX_STANDARD)) return;
+#if MOUNT_C
+        level = ((192 - value) * 10 + 4) / 8;
+#elif MOUNT_N
+        int delta = B(K_HSS) ? ((value + 128) & 255) - 0x4b : value - 0x3b;
+        level = 100 - (delta * 10 + (delta < 0 ? -6 : 6)) / 12;
+#else
+        int base = MOUNT_S ? 17 : MOUNT_O ? (B(K_SHOT) == 26 ? 9 : 10) :
+                   MOUNT_F ? (B(K_HSS) ? 2 : 11) : (B(K_HSS) ? 5 : 10);
+        level = 100 + base - value;
+#endif
+    }
+    S->staged[i] = 1 + (level < 0 ? 0 : level > 130 ? 130 : level);
 }
 
 /* The camera's PA10 falling edge is already debounced by the legacy
@@ -90,7 +119,19 @@ static int manual_ready(void) {
 }
 static int contact_active(void) { return LEGACY && (TX || ROLE == 0); }
 __attribute__((used, noinline)) static unsigned contact_gate(void) {
-    if (!contact_active()) return B(K_SIGNAL);
+    if (!contact_active()) {
+        /* Ignore the preflash edge. A cancelled preparation alone must
+         * never replace the last exposure used by TCM. */
+        unsigned signal = B(K_SIGNAL);
+        if (TX && !IS_MULTI && B(K_TCM) && (B(K_SHOT) == 10 || B(K_SHOT) == 26)) {
+            int digital = !signal && B(K_READY) == 1;
+            for (unsigned i = 0; i < 5; ++i) {
+                if (digital && S->staged[i]) S->tcm[i] = S->staged[i];
+                S->staged[i] = 0;
+            }
+        }
+        return signal;
+    }
     if (!manual_ready() || B(K_READY) != 1 || B(K_SHOT) || (B(0x20000079) & 0x80)) return 256;
     return 1;
 }
@@ -121,6 +162,8 @@ __attribute__((naked)) void gr_contact(void) {
  * second digital shot/TTL/Multi command must not arm another trigger. */
 __attribute__((used, noinline)) static unsigned skip_packet(void) {
     unsigned op = B(K_PACKET);
+    if (op == 0xb6 && TX)
+        for (unsigned i = 0; i < 5; ++i) S->staged[i] = 0;
     return contact_active() && ((op >= 0xb0 && op <= 0xb7) || op == 0xb9);
 }
 __attribute__((naked)) void gr_camera(void) {

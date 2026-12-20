@@ -84,8 +84,10 @@ EXT_RAM_AR_RXBUF = EXT_RAM_BASE + 0x40      # 12 B: 12 字节安全帧 RX/TX 缓
 EXT_RAM_AR_TX_CTR = EXT_RAM_BASE + 0x4C     # 4 B: TX 单调递增 24 位计数器（iT30Pro/iT32）
 # The Gr overlay owns these same bytes in builds with its own Shoot menu.
 EXT_RAM_SHOOT = EXT_RAM_BASE + 0x54         # 1 B: 0=One-Shoot, 1=All-Shoot
+# Match the Gr overlay's PREF->borrowed / PREF->brand in both layouts.
+IT_TTL_CACHE = EXT_RAM_SHOOT + 1
 EXT_RAM_TILE_SHOOT = EXT_RAM_BASE + 0x58    # 4 B: lv_obj_t *
-EXT_RAM_NTTL = EXT_RAM_BASE + 0x50          # 4 B: 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 状态区 (hdr/wire/mask/eff)
+EXT_RAM_NTTL = EXT_RAM_BASE + 0x50          # +0x50..53: hdr/wire/mask/eff, +0x56..57: Pro II Direct EV state
 
 # 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 各机型已核验精确挂钩规格
 PROII_NTTL_SPECS: dict[str, dict] = {
@@ -2259,6 +2261,30 @@ def _plan_proii_ext(
     units.append(("shared_ttl", u_shared))
 
     if nttl is not None:
+        if nttl["brand"]:
+            from . import hss_studio, proii_direct
+
+            def u_prepare(a, _s):
+                proii_direct.emit_prepare(a, spec.device_id)
+
+            units.append(("ttl_prepare", u_prepare))
+            sites = proii_direct.SITES[spec.device_id]
+            start, end = hss_studio.direct_space(spec.device_id, 100 if u1024 else 90)
+            decoder = _ThumbAsm(start, end)
+            proii_direct.emit(decoder, EXT_RAM_NTTL, nttl["ttl"], nttl["brand"], sites)
+            body, direct = decoder.build()
+            patches.append((_off(start), orig_at(start, len(body)), body, "Direct EV TTL selectors"))
+            for name, (site, lookup) in zip(("normal", "hss"), sites, strict=True):
+                # Verify the displaced literal load and destination, and
+                # that the original conversion caps the index at 100.
+                old = orig_at(site, 4)
+                literal = ((site + 4) & ~3) + 4 * old[0]
+                if (old[1:] != bytes.fromhex("480078")
+                        or orig_at(literal, 4) != struct.pack("<I", nttl["ttl"])
+                        or orig_at(lookup - 6, 6) != bytes.fromhex("642800d96420")):
+                    raise ValueError(f"{spec.device_id}: unexpected {name} TTL lookup")
+                patches.append((_off(site), old, t32_bw(site, direct[name]), f"{name} linear TTL index"))
+
         def u_nttl_rx(a: _ThumbAsm, _s: dict[str, int]) -> None:
             # 双路径 RF1/RF2 共享原版 TTL 2.4G RF v1 (0xE0..0xE5) 组过滤+分发子程序
             # 入参: r0=group, r1=key, r2=val, r3=my_group_wire
@@ -2272,8 +2298,8 @@ def _plan_proii_ext(
             a.mov_r(3, 1)
             a.subs_i(3, nttl_rx.KEY_MIN)
             a.cmp_i(3, nttl_rx.KEY_MAX - nttl_rx.KEY_MIN)
-            a.bcc16("hi", "nttl_ret_cont")
             if nttl["brand"]:
+                a.bcc("hi", direct["standard"])
                 a.push([4], lr=False)
                 a.ldr_lit(4, EXT_RAM_NTTL)
                 a.cmp_i(3, 1)
@@ -2283,14 +2309,8 @@ def _plan_proii_ext(
                 a.cmp_i(0, nttl_rx.GRP_ALL)
                 a.bcc16("eq", "nttl_e5_mask")
                 a.strb_i(2, 4, nttl_rx.NTTL_OFF_EFF)
-                a.ldr_lit(4, nttl["brand"])
-                a.movs(3, nttl_rx.STOCK_BRAND_8EV)
-                a.strb_i(3, 4, 0)
-                a.movs(1, nttl_rx.KEY_STOCK_TTL)
-                a.pop([4], pc=False)
-                a.label("nttl_ret_cont")
-                a.movs(3, 0)
-                a.bx_lr()
+                a.pop([4])
+                a.b(direct["direct"])
                 a.label("nttl_e5_mask")
                 a.strb_i(2, 4, nttl_rx.NTTL_OFF_MASK)
                 a.b16("nttl_pop_exit")
@@ -2302,6 +2322,7 @@ def _plan_proii_ext(
                 a.movs(3, 1)
                 a.bx_lr()
             else:
+                a.bcc16("hi", "nttl_ret_cont")
                 # 纯手动灯 (AD600BM II): r4 在双路径入口与退出前均已压栈且死寄存器，零 push/pop 紧凑 44 B
                 a.ldr_lit(4, EXT_RAM_NTTL)
                 a.cmp_i(3, 1)
@@ -3712,6 +3733,10 @@ def _plan_proii_ext(
             "完全相同重复函数 0x%08X 去重跳转 → 0x%08X (释放 %d B 洞)" % (dup_va, keep_va, span - 4),
         ))
     if nttl is not None:
+        if nttl["brand"]:
+            for site, old in proii_direct.PREPARE[spec.device_id][4]:
+                patches.append((_off(site), bytes.fromhex(old), t32_bl(site, syms["ttl_prepare"]),
+                                "Refresh TTL width when arming the main flash"))
         for p_lbl, hva, orig8 in (
             ("RF1", nttl["p1_hook"], nttl["p1_orig8"]),
             ("RF2", nttl["p2_hook"], nttl["p2_orig8"]),
@@ -6376,7 +6401,8 @@ def _plan_it_ext(
 
     # 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收钩子（复用主 0xFF 洞，零触碰热靴区）
     it_nttl = None if ext.skip_nttl else IT_NTTL_SPECS.get(spec.device_id)
-    if it_nttl is not None:
+
+    def emit_it_receiver(a):
         a.align(2)
         a.label("cave_nttl_rx")
         a.cmp_i(1, nttl_rx.KEY_MIN)
@@ -6402,16 +6428,28 @@ def _plan_it_ext(
         a.b(it_nttl["done"])
         a.label("nttl_e5_pwr")
         a.strb_i(2, 3, nttl_rx.NTTL_OFF_EFF)
-        a.ldr_lit(0, it_nttl["brand"])
-        a.movs(1, nttl_rx.STOCK_BRAND_8EV)
-        a.strb_i(1, 0, 0)
+        # The optional Gr menu already owns the profile lifetime in
+        # gr_rx_policy. Other builds use the padding before the Shoot tile.
+        cache = IT_TTL_CACHE
+        if add_shoot:
+            nttl_rx.emit_borrow(a, cache, it_nttl["brand"], a.bcc16, a.movs)
+        else:
+            a.ldr_lit(0, it_nttl["brand"])
+            a.movs(1, nttl_rx.STOCK_BRAND_8EV)
+            a.strb_i(1, 0, 0)
         a.b(it_nttl["b9"])
         a.label("nttl_done")
         a.b(it_nttl["done"])
         a.label("nttl_stock")
+        if add_shoot:
+            nttl_rx.emit_release(a, cache, it_nttl["brand"], a.bcc16, a.movs)
         a.raw(bytes.fromhex("a1f1b000"))  # sub.w r0, r1, #0xb0
         a.b(it_nttl["sub"] + 4)
 
+    # The extra profile handling must use the tail's own literal pool.
+    # Otherwise a full-featured S build exceeds the first LDR.W's 4 KiB range.
+    if it_nttl is not None and not add_shoot:
+        emit_it_receiver(a)
     if use_segs:
         seg_blobs, syms = a.build_segments()
         ext_blob = b""
@@ -6532,6 +6570,8 @@ def _plan_it_ext(
                 a2.b(tx16_info["send_prop_fn_va"])
 
         if add_shoot:
+            if it_nttl is not None:
+                emit_it_receiver(a2)
             shoot_touch.emit(a2, spec, EXT_RAM_SHOOT, tx16_info is not None)
         t2_blob, t2_syms = a2.build()
         if add_shoot:
@@ -7200,6 +7240,10 @@ def _plan_it(
     if (opts or {}).get("tx_gr_scroll"):
         from . import it30pros_gr
         patches = it30pros_gr.integrate(spec, patches, addrs)
+
+    from . import speedlite_direct
+    for addr, old, new, text in speedlite_direct.patches(spec.device_id, IT_TTL_CACHE):
+        patches.append((_off(addr), old, new, text))
 
     return patches, addrs
 

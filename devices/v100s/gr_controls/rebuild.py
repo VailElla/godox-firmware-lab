@@ -15,6 +15,7 @@ ROOT = HERE.parents[2]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "keypatch")]
 from control_build import variant
 from families.v100_gr_hooks import HOOKS
+from speedlite_cm4_native_ttl import V100_GROUP_METER, V100_HSS_METER
 from targets import DEVICES, SYMBOLS, profile
 
 SOURCE = HERE / "groups.c"
@@ -36,7 +37,8 @@ def compile_groups(directory: Path, name):
     hw = profile(name)
     constants = {f"K_{key.upper()}": getattr(hw, key) for key in SYMBOLS}
     constants.update({f"MOUNT_{d[-1].upper()}": int(d == name) for d in DEVICES})
-    constants.update(FIRST_ROW=hw.first_row, NATIVE_COUNT=hw.native_count,
+    constants.update(K_GROUP_METER=V100_GROUP_METER, K_HIGH_METER=V100_HSS_METER,
+                     FIRST_ROW=hw.first_row, NATIVE_COUNT=hw.native_count,
                      SHOE_ID={"v100n": 2, "v100f": 5, "v100o": 4}.get(name, 0))
     (directory / "layout.h").write_text(
         "".join(f"#define {key} {value:#x}\n" for key, value in constants.items()), encoding="ascii"

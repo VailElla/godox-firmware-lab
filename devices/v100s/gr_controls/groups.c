@@ -726,7 +726,7 @@ __attribute__((used, noinline)) static int extra_exposure(void) {
         if (!slot || !metered(i))
             continue;
         unsigned raw = B(K_METER + slot);
-        unsigned corrected = FN(K_HSS_CORRECT, u8, unsigned, unsigned)(raw, *compensation(i));
+        unsigned corrected = FN(K_GROUP_METER, unsigned, unsigned, unsigned)(raw, *compensation(i));
         /* Same B9 / optional direct-EV encoder as A..C, including HSS. */
         FN(K_B9, void, unsigned, unsigned, unsigned)(i + 1, 0xb9, corrected);
         FN(K_DELAY, void, unsigned)(200);

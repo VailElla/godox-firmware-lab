@@ -2229,13 +2229,14 @@ def _emit_ad600_flash_ext(
     ))
 
     if spec["id"] in avr_direct.RX:
-        rf_new = avr_direct.group_code(spec, ext_gr, avr_direct.rx_code(spec, pool))
+        entry = avr_direct.rx_code(spec, pool, use_ar, patches)
+        patches.append(avr_direct.group_patch(spec, ext_gr, entry))
     else:
         rf_new = _avr_lds(18, ext_gr) + _avr_ldi(19, 0) + _avr_subi(18, 0xF7) + _avr_andi(18, 0x0F)
-    patches.append((
-        fe["rf_match"], bytes.fromhex(fe["rf_match_orig"]), rf_new,
-        "2.4G 0xA9 16 组匹配 (A..F=0x0A..0x0F, 0..9=0x00..0x09, ALL=0x50)",
-    ))
+        patches.append((
+            fe["rf_match"], bytes.fromhex(fe["rf_match_orig"]), rf_new,
+            "2.4G 0xA9 16 组匹配 (A..F=0x0A..0x0F, 0..9=0x00..0x09, ALL=0x50)",
+        ))
 
 
 # ---------------------------------------------------------------------------
@@ -3531,9 +3532,8 @@ def _emit_famb_flash_ext(
     # 2.4G 0xA9 16 组线协议匹配 (A..F=0x0A..0x0F, 0..9=0x00..0x09, ALL=0x50)
     if fe["rf_reg"] != 18:
         raise ValueError("unexpected AVR radio group register")
-    rf_new = avr_direct.group_code(spec, ext_gr, avr_direct.rx_code(spec, pool))
-    patches.append((fe["rf_match"], bytes.fromhex(fe["rf_match_orig"]), rf_new,
-                    "2.4G 0xA9 16 组匹配 (A..F=0x0A..0x0F, 0..9=0x00..0x09, ALL=0x50)"))
+    entry = avr_direct.rx_code(spec, pool, use_ar, patches)
+    patches.append(avr_direct.group_patch(spec, ext_gr, entry))
 
     # 9) 9 款非Canon机型 (is_8ev=False) 修复 2.4G RF disp_arr 原版 8-step 取整 BUG -> 精确 6-step 向上取整！
     if fe.get("rf_disp_round"):
@@ -3716,8 +3716,8 @@ def _collect_flash_power_patches(
         w_bc = struct.unpack("<H", orig_bc)[0]
         k_bc = ((w_bc >> 4) & 0xF0) | (w_bc & 0xF)
         assert (w_bc & 0xF0F0) == 0x30A0
-        if spec["id"] in avr_direct.TX:
-            bss_ext = shoot_avr.flag(spec, use_ar) - ps["od11_flag"] + 1
+        if spec["id"] in avr_direct.RX:
+            bss_ext = avr_direct.saved_profile(spec, use_ar) - ps["od11_flag"] + 1
         new_sum = k_bc + bss_ext
         patches.append((
             bc["addr"], orig_bc, _avr_cpi(26, new_sum & 0xFF),
@@ -4738,8 +4738,8 @@ def _collect_payload_patches(
         patches.append((
             spec["bss_cpi_addr"],
             bytes.fromhex(spec["bss_cpi_orig_hex"]),
-            bytes.fromhex(spec["bss_cpi_new_hex"]),
-            f"__do_clear_bss 扩展 1 字节覆盖 KEY_FLAG(0x{spec['flag_addr']:04X})，确保空白 EEPROM 启动默认普通模式",
+            _avr_cpi(26, (avr_direct.saved_profile(spec, use_ar) + 1) & 255),
+            "Initialize the key switch and the volatile TTL profile",
         ))
         cave_blob, boot_load_addr, btn_combo_addr = build_x1r_cave(spec, use_ar=use_ar)
         patches.append((
@@ -4775,7 +4775,7 @@ def _collect_payload_patches(
             ar_pool.alloc_at("cc_init_cave", _mk_x1r_cc_init, "CC2500 47 寄存器初始化循环压缩 (+192B 抗重放洞)")
             if use_ar:
                 ar_sync_addr = _emit_avr_anti_replay(spec, key, opts, ar_pool, patches)
-            direct_rx = avr_direct.rx_code(spec, ar_pool, in_sync=use_ar)
+            direct_rx = avr_direct.rx_code(spec, ar_pool, use_ar, patches)
             patches.extend(ar_pool.allocs)
         xe = spec.get("x1r_ext")
         if xe:
@@ -4824,12 +4824,7 @@ def _collect_payload_patches(
                 xe["gr_dn_ldi"], _avr_ldi(24, 0x04), _avr_ldi(24, 0x0F),
                 f"X1R GR 递减回绕 0->15 ('9') @ 0x{xe['gr_dn_ldi']:05X}",
             ))
-            patches.append((
-                xe["rf_sbci"] - 8,
-                _avr_lds(18, xe["gr_addr"]) + _avr_ldi(19, 0) + _avr_subi(18, 0xF6) + _avr_sbci(19, 0xFF),
-                avr_direct.group_code(spec, xe["gr_addr"], direct_rx),
-                "X1R 16 组过滤与 Direct EV 接收",
-            ))
+            patches.append(avr_direct.group_patch(spec, xe["gr_addr"], direct_rx))
             patches.append((
                 xe["test_id_rjmp"], bytes.fromhex(xe["test_id_orig_hex"]),
                 _avr_rjmp(xe["test_id_rjmp"], id_exit_addr),
@@ -6559,7 +6554,7 @@ def _verify_famb_ext(
     # 1) __do_clear_bss 清零全部扩展字节（含跨页 bss_hi！）
     od_flag = ps["od11_flag"]
     shot = shoot_avr.flag(spec, use_ar)
-    bss_ext = shot - od_flag + 1
+    bss_ext = avr_direct.saved_profile(spec, use_ar) - od_flag + 1
     bc = ps["bss_cpi"]["addr"]
     bh = ps["bss_hi"]["addr"]
     eb = AvrEmu(payload)
@@ -6932,6 +6927,8 @@ def _verify_flash_ext(
     bc = ps["bss_cpi"]["addr"]
     od_flag = ps["od11_flag"]
     bss_ext = ar["bss_total_ext"] if (use_ar and ar and ar.get("bss_total_ext")) else 4
+    if spec["id"] in avr_direct.RX:
+        bss_ext = avr_direct.saved_profile(spec, use_ar) - od_flag + 1
     eb = AvrEmu(payload)
     for a in range(od_flag, od_flag + bss_ext):
         eb.sram[a] = 0xA5
@@ -7381,7 +7378,8 @@ def verify_spec(
 
         # 5a) __do_clear_bss 覆盖 KEY_FLAG_ADDR（验证从 flag_addr-2 起跑循环清零）
         emu_bss = AvrEmu(payload)
-        emu_bss.sram[spec["flag_addr"]] = 0xA5
+        saved = avr_direct.saved_profile(spec, use_ar_x1r)
+        emu_bss.sram[spec["flag_addr"]] = emu_bss.sram[saved] = 0xA5
         emu_bss.regs[1] = 0
         emu_bss.regs[18] = spec["flag_addr"] >> 8
         emu_bss.regs[26] = spec["flag_addr"] & 0xFF
@@ -7389,7 +7387,7 @@ def verify_spec(
         # 从 st X+, r1 (bss_cpi_addr - 2) 起跑，在 bss_cpi_addr + 6 处停
         emu_bss.stubs[spec["bss_cpi_addr"] + 6] = lambda e: "stop"
         emu_bss.run(spec["bss_cpi_addr"] - 2, max_insns=30)
-        ok_bss = emu_bss.sram[spec["flag_addr"]] == 0
+        ok_bss = emu_bss.sram[spec["flag_addr"]] == emu_bss.sram[saved] == 0
         results.append((
             ok_bss,
             "X1R __do_clear_bss 清零 KEY_FLAG(0x%04X)：0xA5 -> 0x%02X（期望 0x00）"

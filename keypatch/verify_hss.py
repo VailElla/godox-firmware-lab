@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import struct
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 import x3_brand_ttl as brand
@@ -16,7 +17,7 @@ import x3c_canon_ttl as canon
 import x3pro_native_ttl as native
 from families import shoot_x3, x3_shutter
 from families import x3pro_family as pro
-from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc
+from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_WRITE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc
 from unicorn.arm_const import (
     UC_ARM_REG_CPSR,
     UC_ARM_REG_LR,
@@ -250,11 +251,51 @@ def _shoe(model, im, proto, hss, ttl):
                 0x4D: 0x30,
             },
         }[model]
+        if hashlib.sha256(hsdata).hexdigest() == hs.hs_sha256:
+            # A pristine hot shoe has not redirected the first SPI and
+            # delay routines. Stub the unmodified peripheral entries only.
+            assert proto == 0
+            hs = replace(hs, spi1_va=hs.spi0_va, dly1_va=hs.dly0_va)
         ok, tx = native._emu_hs_dual_cave_b6_full(
             hsdata, hs, proto, {0x20000000 + p: v for p, v in ram.items()}
         )
     assert ok and tx[-1] == 255, tx.hex()
     return tx[:-1]
+
+
+class TimerStart(unittest.TestCase):
+    def test_only_extended_manual_or_direct_uses_start_anchor(self):
+        from families.proii_direct import DIRECT_ACTIVE
+
+        # Exercise the emitted trampoline without any external image.
+        u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+        u.mem_map(ad.BASE, 0x60000)
+        u.mem_map(0x20000000, 0x20000)
+        for addr, data, _ in ad._direct_ev_patches(130)[0]:
+            u.mem_write(addr, data)
+        for flags, head, sub, colour, direct, eligible in (
+            (0x11, 1, 6, 0, 0, True), (1, 2, 2, 0, 0, True), (1, 3, 7, 0, 0, True),
+            (0x10, 1, 6, 0, 0, False), (0x12, 1, 6, 0, 1, False), (0x13, 1, 6, 0, 1, False),
+            (0x11, 4, 6, 0, 0, False), (0x11, 1, 5, 0, 0, False), (0x11, 2, 2, 1, 0, False),
+            (0x10, 1, 6, 0, 1, True), (0, 2, 2, 0, 1, True), (0, 3, 7, 0, 1, True),
+            (0x10, 4, 6, 0, 1, False), (0x10, 1, 5, 0, 1, False), (0x10, 2, 2, 1, 1, False),
+        ):
+            _put(u, ad.RAM_NTTL_STATE + DIRECT_ACTIVE, direct)
+            for addr, val in ((ad.RAM_MODE_FLAGS, flags), (ad.RAM_HEAD_TYPE, head),
+                              (ad.RAM_HEAD_SUB, sub), (ad.SETTINGS_ADDR + 1, colour)):
+                _put(u, addr, val)
+            for compare in (0, 12, 15, 31, *range(32, 43), 315):
+                u.reg_write(UC_ARM_REG_SP, 0x20010000)
+                u.reg_write(UC_ARM_REG_LR, 0x08019E1D)
+                u.reg_write(UC_ARM_REG_R0, 840)
+                u.reg_write(UC_ARM_REG_R1, compare)
+                u.reg_write(UC_ARM_REG_R2, 0x2000096C)
+                u.emu_start(0x08016727, 0x0801672A, count=64)
+                self.assertEqual(u.reg_read(UC_ARM_REG_PC), 0x0801672A)
+                expected = 42 if eligible and 32 <= compare < 42 else compare
+                self.assertEqual(_args(u), (840, expected, 0x2000096C))
+                self.assertEqual(u.reg_read(UC_ARM_REG_SP), 0x2000FFF8)
+                self.assertEqual(u.mem_read(0x2000FFFC, 4), struct.pack("<I", 0x08019E1D))
 
 
 class _Transmitter:
@@ -356,7 +397,7 @@ class _Transmitter:
 
 
 class _Receiver:
-    """Run the RF ISR, bypassing just the output pulse and its hardware delays."""
+    """Run the RF ISR. Optionally follow HSS through timer shutdown."""
 
     def __init__(
         self,
@@ -371,6 +412,7 @@ class _Receiver:
         ident=5,
         ch=6,
         ready=1,
+        trace_hss=False,
     ):
         self.u, uend = ad._make_uc(im)
         u = self.u
@@ -403,6 +445,26 @@ class _Receiver:
         ]:
             _put(u, a, value)
         u.mem_write(0x20000198, b"\0\0")
+        # Nominal reading for the stock pulse calculation. The ready bit
+        # alone does not populate the voltage measurement in emulation.
+        u.mem_write(0x20000046, struct.pack("<H", 0x1EF))
+
+        if trace_hss:
+            # Run the real V1.05 timer setup. Record register writes, not
+            # the lookup result: the first and later compares are distinct.
+            ad._call(u, uend, 0x080143D0)
+            assert u.reg_read(UC_ARM_REG_PC) == uend
+            self.periods, self.compares, self.enabled = [], [], []
+
+            def timer(cpu, access, addr, size, value, data):
+                if addr == 0x4000202C:
+                    self.periods.append(value + 1)
+                elif addr == 0x40002034:
+                    self.compares.append(value + 1)
+                elif addr == 0x40002000:
+                    self.enabled.append(value & 1)
+
+            u.hook_add(UC_HOOK_MEM_WRITE, timer, begin=0x40002000, end=0x40002034)
 
         def hook(u, a, s, _):
             if a == ad.FN_CC2500_READ_RX:
@@ -420,6 +482,8 @@ class _Receiver:
                 return
             if a in (0x8019BD2, 0x8019A88, 0x8019A80):
                 self.branches.append({0x8019BD2: "HSS", 0x8019A88: "REG", 0x8019A80: "SPECIAL"}[a])
+                if trace_hss and a == 0x8019BD2:
+                    return
                 # All three paths share the same saved register frame.
                 # Return via its POP and run the real command/PKTLEN cleanup
                 # before allowing the next preparation on this receiver.
@@ -432,6 +496,7 @@ class _Receiver:
             ad.FN_CC2500_READ_RX,
             ad.HELPER_STROBE,
             ad.HELPER_DELAY,
+            0x801D924,  # busy wait, no clock in emulation
             0x801A028,
             ad.HELPER_REG_WRITE + 4,
             0x8019BD2,
@@ -501,6 +566,53 @@ class ShutterToFlash(unittest.TestCase):
                                 with self.subTest(proto=protocol, ttl=ttl, mode=mode, hss=hss):
                                     self.shoot(dev, data, profile, protocol, ttl, mode, hss)
 
+    def test_standard_to_stock_light(self):
+        """Compare complete group setup, main command and edge with the stock TX."""
+        light = _original("ad200proii_mask")
+        for model, (profile, _) in PRO.items():
+            original = _original(model)
+            patched = load(model).apply(original, 0x5261)[0]
+            for ttl in (0, 1):
+                for hs in (0, 1):
+                    with self.subTest(model=model, ttl=ttl, hss=hs):
+                        self.check_standard_pair(model, original, patched, light, profile, ttl, hs)
+
+    def check_standard_pair(self, model, original, patched, light, profile, ttl, hs):
+        def capture(image):
+            tx = _Transmitter(model, image, proto=0, ttl=ttl, mode=0)
+            _put(tx.u, tx.native.rx_hss_ram, hs)
+            _put(tx.u, tx.native.g_groups + 1, 60)  # M 1/64 in the common range
+            tx.call(GROUP_SEND[model])
+            shoe = _shoe(model, image, 0, hs, ttl)
+            tx.feed(shoe)
+            start = len(tx.fifo)
+            tx.fire()
+            return shoe, tx.fifo[:start], tx.fifo[start:]
+
+        reference = capture(original)
+        shoe, props, shots = capture(patched)
+        self.assertEqual((shoe, props, shots), reference)
+        self.assertTrue(shots)
+        self.assertEqual(shoe[0], 0xB6)
+        self.assertFalse(any(0xE0 <= p[2] <= 0xE5 for p in props))
+        rx = _Receiver(light, ttl=ttl, brand_id=profile, trace_hss=True)
+        for frame in props:
+            self.assertIsNone(rx.feed(frame))
+        if ttl:
+            value, = [p[3] for p in props if p[1:3] == bytes((10, 0xB9))]
+            self.assertEqual(_byte(rx.u, ad.RAM_TTL_PWR), value)
+        else:
+            self.assertIn(bytes((0xA9, 10, 0xBC, 60)), props)
+            self.assertEqual(_byte(rx.u, ad.RAM_M_POWER), 60)
+        if not hs:
+            # Stock firmware computes the normal pulse in its background task.
+            ad._call(rx.u, rx.end, 0x0800FD80)
+            self.assertGreater(int.from_bytes(rx.u.mem_read(0x2000004E, 2), "little"), 0)
+        self.assertEqual(rx.feed(shots[0]), "HSS" if hs else "REG")
+        if hs:
+            self.assertEqual(rx.enabled, [1, 0])
+            self.assertTrue(rx.compares)
+
     def test_extended_hss_power(self):
         light = ad.apply(_original("ad200proii_mask"), 0x5261, options={"unlock_8192": True})[0]
         for dev, (profile, _) in PRO.items():
@@ -553,6 +665,52 @@ class ShutterToFlash(unittest.TestCase):
         if power is not None:
             self.assertEqual(_byte(rx.u, ad.RAM_M_POWER), power)
         self.assertEqual(_byte(rx.u, ad.RAM_ATK_ALARM), 0)
+
+    def test_hss_timer(self):
+        dev = "x3pros"
+        data = load(dev).apply(_original(dev), 0x5261,
+                               options={"min_power": "8192", "group_controls": True})[0]
+        extended = ad.apply(_original("ad200proii_mask"), 0x5261, options={"unlock_8192": True})[0]
+        self.check_hss_timer(data, extended)
+
+    def check_hss_timer(self, data, extended):
+        # Both a stale TTL receiver and a fresh manual one must accept the
+        # actual snapshot before B6/BA. Do not pre-seed the requested power.
+        dev = "x3pros"
+        for level, steady in ((70, 42), (80, 40), (90, 39), (100, 37), (101, 37),
+                              (110, 35), (120, 34), (127, 32), (128, 32), (129, 32), (130, 32)):
+            for proto in (0, 1):
+                for mode in (0, 1, 2):
+                    with self.subTest(level=level, proto=proto, mode=mode):
+                        tx = _Transmitter(dev, data, proto, 0, mode)
+                        _put(tx.u, tx.native.g_groups + 1, level)
+                        _put(tx.u, tx.native.g_sys_cfg + 1, 130)
+                        tx.call(GROUP_SEND[dev])
+                        tx.feed(_shoe(dev, data, proto, 1, 0))
+                        before = len(tx.fifo)
+                        tx.fire()
+                        rx = _Receiver(extended, ttl=proto, mode=mode, trace_hss=True)
+                        for packet in tx.fifo[:before:2 if mode == 1 else 1]:
+                            self.assertIsNone(rx.feed(packet))
+                        self.assertEqual(rx.feed(tx.fifo[before][:rx.length]), "HSS")
+                        self.assertEqual(_byte(rx.u, ad.RAM_M_POWER), level)
+                        self.assertEqual(rx.enabled, [1, 0])
+                        self.assertEqual(rx.periods, [840] * 101)
+                        self.assertEqual(rx.compares, [42] + [steady] * 100)
+                        self.assertEqual(_byte(rx.u, 0x20000042), 0)
+                        self.assertEqual(_byte(rx.u, ad.RAM_ATK_ALARM), 0)
+
+    def test_hss_timer_gates(self):
+        light = ad.apply(_original("ad200proii_mask"), 0x5261, options={"unlock_8192": True})[0]
+        for ready, level in ((0, 130), (1, 255)):
+            with self.subTest(ready=ready, level=level):
+                rx = _Receiver(light, ready=ready, trace_hss=True)
+                for group, key, value in ((10, 0xB1, 1), (10, 0xBC, level),
+                                          (80, 0xB3, 1), (80, 0xB4, 2)):
+                    rx.feed(bytes((0xA9, group, key, value)))
+                rx.feed(b"\xd5\x19")
+                self.assertEqual(rx.compares, [])
+                self.assertEqual(rx.enabled, [])
 
     def test_incomplete_command_is_not_a_shutter(self):
         rx = _Receiver(self.light)

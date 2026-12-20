@@ -33,6 +33,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+from families import ttl_labels, x3_ttl_glyphs  # noqa: E402
 import x3c_canon_ttl  # noqa: E402
 import x3pro_led_prog as _led_prog  # noqa: E402
 
@@ -51,8 +52,8 @@ TTL_ITEM_RAM = 0x20182400        # 0x3E4 B：SetView 独立第 16 项 SetView_It
 TTL_TELEM_RAM = 0x20182800       # 64 B：0xBA 帧遥测快照（+00 hdr/+01 b4/+02 mask/+03 hss/+04..08 raw/+09..0D pre/+0E..12 fec/+13..17 eff）
 
 # ===========================================================================
-# Font[43] 预渲染校准 4bpp A4 缺失中文 15 字形（Noto Sans SC 36px，1:1 对齐原版基线/度量）
-# 通用 7 字：准/协/原/性/标/精/议（全 5 卡口共用，'T'/'L'/'版'/'线' 在全 5 款 X3Pro 原版 Font[43] 中均已存在）
+# Font[43] 预渲染校准 4bpp A4 协议字形（Noto Sans SC 36px，1:1 对齐原版基线/度量）
+# 协议选项 7 字加标题 2 字：准/协/原/性/标/精/议/发/射（全 5 卡口共用，'T'/'L'/'版'/'线' 在全 5 款 X3Pro 原版 Font[43] 中均已存在）
 # ===========================================================================
 TTL_FONT43_GLYPHS_ZLIB_B64 = (
     "eNrlmUmOLDUQQO9S6154dvpfBbHwFAIJCRZMEuLuRHjO8VcDG4TV6srOep22wzHnN3+8fnl9EcxJ9fH67fWFPr7DD/Hx+vnH"
@@ -93,7 +94,7 @@ def _get_all_ttl_glyphs() -> dict[int, dict]:
     if _TTL_GLYPH_MAP is None:
         raw = zlib.decompress(base64.b64decode(TTL_FONT43_GLYPHS_ZLIB_B64))
         items = json.loads(raw.decode("ascii"))
-        _TTL_GLYPH_MAP = {int(g["u"]): g for g in items}
+        _TTL_GLYPH_MAP = {int(g["u"]): g for g in [*items, *x3_ttl_glyphs.TOUCHGFX]}
     return _TTL_GLYPH_MAP
 
 
@@ -160,12 +161,12 @@ class X3ProNativeTtlSpec:
     brand_cn: str                # "Canon" / "Sony" / "Nikon" / "Fuji" / "奥巴"
     brand_proto_name: str        # "Canon原版 E-TTL II" 等
     # 机内设置菜单文案（TouchGFX Font[43] 中文 / Font[42]&Font[27] 英文）
-    menu_cn: str                 # "TTL协议"
-    menu_en: str                 # "TTL Protocol"
+    menu_cn: str                 # "TTL 发射"
+    menu_en: str                 # "TTL TX"
     stock_cn: str                # "标准原版协议"
-    stock_en: str                # "Stock TTL"
+    stock_en: str                # "Standard"
     native_cn: str               # "精准线性协议"
-    native_en: str               # "Direct EV TTL"
+    native_en: str               # "Linear"
     extra_cn_chars: str          # Font[43] 需补全的中文字符
     # 主控 0xD0 / 0xA0 同步
     d0_build_fn: int
@@ -385,13 +386,13 @@ X3PRO_NATIVE_TTL_SPECS: dict[str, X3ProNativeTtlSpec] = {
         brand_tag=b"CAN\x00",
         brand_cn="Canon",
         brand_proto_name="精准线性 TTL (Canon卡口)",
-        menu_cn="TTL协议",
-        menu_en="TTL Protocol",
-        stock_cn="标准原版协议",
-        stock_en="Stock TTL",
-        native_cn="精准线性协议",
-        native_en="Direct EV TTL",
-        extra_cn_chars="准协原性标精议",
+        menu_cn=ttl_labels.TX_CN,
+        menu_en=ttl_labels.TX_EN,
+        stock_cn=ttl_labels.STANDARD_CN,
+        stock_en=ttl_labels.STANDARD_EN,
+        native_cn=ttl_labels.LINEAR_CN,
+        native_en=ttl_labels.LINEAR_EN,
+        extra_cn_chars="准协原性标精议发射",
         d0_build_fn=0x08025DE4,
         d0_strh_hook=0x08025E46,
         d0_buf_ram=0x20000E20,
@@ -445,13 +446,13 @@ X3PRO_NATIVE_TTL_SPECS: dict[str, X3ProNativeTtlSpec] = {
         brand_tag=b"SON\x00",
         brand_cn="Sony",
         brand_proto_name="精准线性 TTL (Sony卡口)",
-        menu_cn="TTL协议",
-        menu_en="TTL Protocol",
-        stock_cn="标准原版协议",
-        stock_en="Stock TTL",
-        native_cn="精准线性协议",
-        native_en="Direct EV TTL",
-        extra_cn_chars="准协原性标精议",
+        menu_cn=ttl_labels.TX_CN,
+        menu_en=ttl_labels.TX_EN,
+        stock_cn=ttl_labels.STANDARD_CN,
+        stock_en=ttl_labels.STANDARD_EN,
+        native_cn=ttl_labels.LINEAR_CN,
+        native_en=ttl_labels.LINEAR_EN,
+        extra_cn_chars="准协原性标精议发射",
         d0_build_fn=0x08025DB8,
         d0_strh_hook=0x08025E1A,
         d0_buf_ram=0x20000E20,
@@ -505,13 +506,13 @@ X3PRO_NATIVE_TTL_SPECS: dict[str, X3ProNativeTtlSpec] = {
         brand_tag=b"NIK\x00",
         brand_cn="Nikon",
         brand_proto_name="精准线性 TTL (Nikon卡口)",
-        menu_cn="TTL协议",
-        menu_en="TTL Protocol",
-        stock_cn="标准原版协议",
-        stock_en="Stock TTL",
-        native_cn="精准线性协议",
-        native_en="Direct EV TTL",
-        extra_cn_chars="准协原性标精议",
+        menu_cn=ttl_labels.TX_CN,
+        menu_en=ttl_labels.TX_EN,
+        stock_cn=ttl_labels.STANDARD_CN,
+        stock_en=ttl_labels.STANDARD_EN,
+        native_cn=ttl_labels.LINEAR_CN,
+        native_en=ttl_labels.LINEAR_EN,
+        extra_cn_chars="准协原性标精议发射",
         d0_build_fn=0x08025DCC,
         d0_strh_hook=0x08025E2E,
         d0_buf_ram=0x20000E20,
@@ -565,13 +566,13 @@ X3PRO_NATIVE_TTL_SPECS: dict[str, X3ProNativeTtlSpec] = {
         brand_tag=b"FUJ\x00",
         brand_cn="Fuji",
         brand_proto_name="精准线性 TTL (Fuji卡口)",
-        menu_cn="TTL协议",
-        menu_en="TTL Protocol",
-        stock_cn="标准原版协议",
-        stock_en="Stock TTL",
-        native_cn="精准线性协议",
-        native_en="Direct EV TTL",
-        extra_cn_chars="准协原性标精议",
+        menu_cn=ttl_labels.TX_CN,
+        menu_en=ttl_labels.TX_EN,
+        stock_cn=ttl_labels.STANDARD_CN,
+        stock_en=ttl_labels.STANDARD_EN,
+        native_cn=ttl_labels.LINEAR_CN,
+        native_en=ttl_labels.LINEAR_EN,
+        extra_cn_chars="准协原性标精议发射",
         d0_build_fn=0x08025DB0,
         d0_strh_hook=0x08025E12,
         d0_buf_ram=0x20000E20,
@@ -625,13 +626,13 @@ X3PRO_NATIVE_TTL_SPECS: dict[str, X3ProNativeTtlSpec] = {
         brand_tag=b"OLY\x00",
         brand_cn="奥巴",
         brand_proto_name="精准线性 TTL (M4/3卡口)",
-        menu_cn="TTL协议",
-        menu_en="TTL Protocol",
-        stock_cn="标准原版协议",
-        stock_en="Stock TTL",
-        native_cn="精准线性协议",
-        native_en="Direct EV TTL",
-        extra_cn_chars="准协原性标精议",
+        menu_cn=ttl_labels.TX_CN,
+        menu_en=ttl_labels.TX_EN,
+        stock_cn=ttl_labels.STANDARD_CN,
+        stock_en=ttl_labels.STANDARD_EN,
+        native_cn=ttl_labels.LINEAR_CN,
+        native_en=ttl_labels.LINEAR_EN,
+        extra_cn_chars="准协原性标精议发射",
         d0_build_fn=0x08025DD0,
         d0_strh_hook=0x08025E32,
         d0_buf_ram=0x20000E24,
@@ -704,9 +705,9 @@ def make_native_ttl_option(device_or_ver_id: str) -> dict:
         "label": "多品牌原版 TTL 协议引擎（%s，机内实时切换）" % proto,
         "desc": (
             "开启（默认）：在 0x081E8000 注入双 MCU 原版 TTL 协议引擎并同步修补内嵌热靴子 MCU 镜像（开机自动更新热靴）；"
-            "设置页新增独立第 16 项「TTL协议 / TTL Protocol」（支持触屏与旋钮），可实时切换「Godox原版协议 / %s」（掉电持久化并异步热推 0xA0）；"
+            "设置页新增独立第 16 项「TTL 发射 / TTL TX」（支持触屏与旋钮），可实时切换「标准原版协议 / %s」（掉电持久化并异步热推 0xA0）；"
             "原版模式下彻底消除相机机身偏置、支持 32-bit 饱和防爆闪/黑屏、cam_fec 防双重补偿、HSS 预闪零越界及 1/1..1/8192 无损线性 TCM；"
-            "标准模式下 100%% 保持原版行为；关闭：不注入原版 TTL 引擎与热靴补丁" % (sp.native_cn if sp else "原版协议")
+            "搭配未改机灯具请选择标准原版协议；关闭：不注入原版 TTL 引擎与热靴补丁" % (sp.native_cn if sp else "原版协议")
         ),
         "risk": "low",
         "filename_tag": {False: "nonttl"},
@@ -3326,7 +3327,7 @@ def _emu_hs_m0_frame(hs_patched: bytes, proto_mode: int, cam_id: int,
 
 def _verify_x3pro_ttl_ui(spec, nspec: X3ProNativeTtlSpec, patched: bytes,
                          main_layout: dict) -> list[tuple[bool, str]]:
-    """Unicorn 真实执行 X3Pro 设置页独立第 16 项「TTL协议 / TTL Protocol」、旋钮、点击切换、持久化与异步 0xA0 热推。"""
+    """Unicorn 真实执行 X3Pro 设置页独立第 16 项「TTL 发射 / TTL TX」、旋钮、点击切换、持久化与异步 0xA0 热推。"""
     from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_CODE
     from unicorn.arm_const import (
         UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,

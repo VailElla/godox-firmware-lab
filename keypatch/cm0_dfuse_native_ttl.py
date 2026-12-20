@@ -63,12 +63,10 @@ NATIVE_TTL_OPTION = {
     "id": "native_ttl",
     "type": "bool",
     "default": True,
-    "label": "原版品牌 TTL 协议升级（六大品牌缺陷根治 + 2.4G 0xE0..0xE5 多品牌原生收发）",
+    "label": "精准线性协议与测光修正",
     "description": (
-        "根治 Canon(去机身偏置+饱和防爆闪) / Sony(+3EV下溢爆闪) / Nikon(ISO>0x60归零+HSS有符号防爆闪) / "
-        "Fuji(Gen1暗部+0.67EV跳变) / OM(+3EV爆闪+uxtb溢出黑片) / Pentax(误丢FEC) 真实原版缺陷；"
-        "并在全部 17 款 XPro/TT350/V350 主控发射 0xE0+0xE5+0xB9、全部 11 款 TT350/V350 从灯原生接收 0xE0..0xE5。"
-        "本项是生成时总开关，不会新增机内「TTL协议」切换页；关闭即可恢复原版协议行为。"
+        "主控可发送标准 B9 和精准线性协议的 E5 指令。TT350 和 V350 还可接收线性指令。"
+        "此选项在生成固件时生效，关闭后使用标准原版协议。机内没有切换入口。"
     ),
     "filename_tag": {False: "nonttl"},
 }
