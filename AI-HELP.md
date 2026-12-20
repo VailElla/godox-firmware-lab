@@ -7,7 +7,7 @@
 进入本项目根目录。没有源码时用 `git clone --depth 1 https://github.com/shengmojiaogexing/godox-firmware-lab.git`，再进入 `godox-firmware-lab`。已有目录先看本机版本，保留用户改动。若脚本还没有 `update`，先更新源码。用 Python 3.10 或更高版本，Windows 用 `py -3` 代替 `python3`。下文的命令都接在 `python3 scripts/ai_studio.py` 后面。
 
 - 安装并打开工坊用 `deploy`，保留终端，返回真实网址。另开终端用 `status 端口` 检查。只安装用 `setup`，需要 USB 支持用 `setup --usb`。
-- 查型号用 `find "X2T-S"`。查已连接的升级设备用 `probe`。查手头的基础文件用 `identify "文件路径"`。文件能确认版本，不能证明设备的主板版本。
+- 查型号用 `find "X2T-S"`。用户只想查时，列出匹配版本就完成了。命令里用英文双引号。查已连接的升级设备用 `probe`。查手头的基础文件用 `identify "文件路径"`。文件能确认版本，不能证明设备的主板版本。
 - 查定制选项用 `options 设备ID`。AD200 Pro 一代的实验低功率用 `--set unlock_8192=true`。只导入用 `import-file 设备ID "路径"`，只下载用 `fetch 设备ID`。iT32 按灯身区分，圆头版选 iT32R。
 - 不知道配对配置在哪，先用 `history` 查本机。确认是同一台的成功任务可用 `update --reuse 任务号 --latest`。工坊旧记录里 `needs_profile` 为 false 时可用 `--saved 记录号`。找不到才问配置路径或预设名，密钥留在本机。
 - 只生成文件时用 `build 设备ID "配置路径"`，要最新规则可先用 `refresh`。明确要新配对时可用 `new-pair 设备ID 设备ID`。返回 ZIP 路径，说明未刷机。
