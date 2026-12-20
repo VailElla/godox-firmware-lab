@@ -137,7 +137,7 @@ def serve(server, port):
 
 
 def compact(s):
-    return re.sub(r"[\s_().\-]+", "", s.casefold())
+    return re.sub(r"[\s_().‐‑–—－-]+", "", s.casefold())
 
 
 def describe(row):
@@ -658,7 +658,33 @@ def update_action(args):
     return prepare(server, rows, args, content or "source")
 
 
+def unquote_values(argv):
+    """Shells can leave typographic quotes in argv and split a quoted name."""
+    if not argv or argv[0] not in ("find", "options", "identify", "fetch", "import-file",
+                                  "build", "new-pair", "update"):
+        return argv
+    pairs = {"“": "”", "‘": "’", "「": "」", "『": "』"}
+    values = iter(argv)
+    result = []
+    for value in values:
+        end = pairs.get(value[:1])
+        if end:
+            while not value.endswith(end):
+                part = next(values, None)
+                if not part or part.startswith("-") or end in value:
+                    raise Halt("invalid_arguments", message="请核对型号或文件路径两端的引号。")
+                value += " " + part
+            value = value[1:-1]
+            if not value.strip() or value.startswith("-"):
+                raise Halt("invalid_arguments")
+        result.append(value)
+    return result
+
+
 class Parser(argparse.ArgumentParser):
+    def parse_args(self, args=None, namespace=None):
+        return super().parse_args(unquote_values(sys.argv[1:] if args is None else args), namespace)
+
     def error(self, message):
         if self.prog.endswith(" build") and "profile" in message:
             raise Halt("profile_required")
