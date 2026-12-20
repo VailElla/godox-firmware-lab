@@ -399,11 +399,35 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.act("history")["jobs"][0]["stage"], "working")
         again = self.build("--reuse", job)
         self.assertEqual(again["devices"], ["x2ts"])
+        named = self.build("X2T-S", "--reuse", job)
+        self.assertEqual(named["devices"], ["x2ts"])
+        self.assertEqual(named["options"], again["options"])
+        self.fails("profile_device_mismatch", self.build, "X2T-S 标准版", "--reuse", job)
+        self.fails("profile_device_mismatch", self.build, "x2ts_v1", "--reuse", job)
+        self.fails("profile_device_mismatch", self.build, "X2T-N", "--reuse", job)
         self.assertEqual(again["options"]["x2ts"]["min_power"], "8192")
         self.scan.return_value = [target(serial="different")]
         self.fails("device_changed", self.act, "flash", again["job"])
         self.profile.write_text('{"key":"1234"}')
         self.fails("profile_changed", self.build, "--reuse", job)
+
+    def test_named_reuse_resolves_a_confirmed_board_without_trial(self):
+        result = self.prepare("AD200 Pro", "--set", "unlock_8192=true")
+        job = result["job"]
+        self.write(job, "ad200")
+        self.act("feedback", job, "abnormal")
+        self.fails("previous_not_confirmed", self.build, "AD200 Pro", "--reuse", job)
+        self.opened.return_value = MockG3HidDevice()
+        self.write(job, "ad200a")
+        self.act("feedback", job, "ok")
+        for label in ("AD200 Pro", "AD200 Pro 一代", "AD200 Pro Ver.A"):
+            reused = self.build(label, "--reuse", job, "--set", "unlock_8192=true")
+            self.assertEqual(reused["devices"], ["ad200a"])
+            self.assertFalse(reused["trial"])
+            self.assertTrue(reused["options"]["ad200a"]["unlock_8192"])
+        for other in ("ad200", "AD200 Pro 标准版", "AD200 Pro II", "X2T-C"):
+            self.fails("profile_device_mismatch", self.build, other, "--reuse", job)
+        self.fails("unknown_device", self.build, "AD200 Pro", "--profile", str(self.profile))
 
     def test_first_success_and_new_pair_persist(self):
         result = self.build("AD200 Pro", "--trial", "--new-pair")
