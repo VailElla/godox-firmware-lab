@@ -233,7 +233,8 @@ def verify_tcm(image):
         u.mem_write(addr, struct.pack("<I", 0x10001))
 
     d.u.hook_add(UC_HOOK_MEM_READ, tick, begin=0xE000E010, end=0xE000E010)
-    d.select("AE")
+    last = hw.default_groups[-1]
+    d.select("A" + last)
     d.drain()
 
     def enable(name):
@@ -262,13 +263,13 @@ def verify_tcm(image):
         sent = [p for p in frames if p[:3] == want[:3]]
         check(sent and all(p == want for p in sent), f"TCM {name} expected {expected}, got {frames}")
 
-    for name in "AE":
+    for name in "A" + last:
         enable(name)
     d.byte(hw.other_setting, 1)
     d.byte(hw.thirds, 0)
     # Binding a newly selected TTL group must set up its
     # own records, even if a different logical group used this slot before.
-    for direct, hs, group in ((True, 0, "E"), (True, 1, "A"), (False, 1, "E"), (False, 0, "A")):
+    for direct, hs, group in ((True, 0, last), (True, 1, "A"), (False, 1, last), (False, 0, "A")):
         d.byte(FLAGS, LOW | (LINEAR if direct else 0))
         d.preflash(32)
         d.edge()
@@ -285,7 +286,7 @@ def verify_tcm(image):
                 level = ((192 - b9) * 10 + 4) // 8
             elif hw.camera == 2:
                 delta = ((b9 + 128) % 256 - 75) if hs else b9 - 59
-                level = 100 - (1 if delta >= 0 else -1) * ((abs(delta) * 10 + 6) // 12)
+                level = (1200 - delta * 10 + 6) // 12
             else:
                 base = {3: (17, 17), 4: (10, 9), 5: (11, 2), 7: (10, 5)}[hw.camera][hs]
                 level = 100 + base - b9
@@ -340,20 +341,20 @@ def verify_tcm(image):
     d.edge()
     d.byte(SHOT, 0)
     convert("A", old)
-    # Save two different groups, retire A, then convert E after it has
+    # Save two different groups, retire A, then convert the last group after it has
     # moved to the first native slot. Exercise the one-third-stop grid.
     enable("A")
     d.byte(hw.other_setting, 1)
     d.byte(hw.thirds, 1)
     frames = d.prepare(gains=values)
-    eff, = [p[3] for p in frames if p[1:3] == b"\x0e\xe5"]
+    eff, = [p[3] for p in frames if p[1:3] == command(last, 0xE5, 0)[1:3]]
     d.edge()
     d.byte(SHOT, 0)
-    d.select("E")
+    d.select(last)
     d.drain()
     level = max(0, min(130, ((192 - eff) * 10 + 4) // 8))
     snapped = (0, 0, 3, 3, 3, 7, 7, 7, 7, 10)[level % 10]
-    convert("E", 10 * (level // 10) + snapped)
+    convert(last, 10 * (level // 10) + snapped)
     return {"converted": 5, "context_changes": 2, "cancelled": True, "disabled": True, "rebound": True}
 
 
@@ -389,7 +390,7 @@ def verify_shoot(image):
     check(repeated[0] == repeated[1], "All-Shoot reused previous photographer's cached parameters")
     d.select(GROUPS)
     d.drain()
-    metered = "ADE" if hw.first else "ABDE"
+    metered = hw.default_groups
     for name in metered:
         d.detail(name)
         if d.mode() == "M":

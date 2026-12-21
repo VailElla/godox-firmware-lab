@@ -123,6 +123,10 @@ def compare(image, ref):
                         if wire != 0x50:
                             eff = expected_eff_b0(TTL_SPEC.brand, value, int(hss))
                             expected[-1] = bytes((0xA9, wire, 0xE5, eff))
+                    if wire != 0x50 and wire >= hw.slots + 10:
+                        # Direct encoder invocation may have emitted its global
+                        # header. No group-specific exposure may leave.
+                        expected = expected[:1] if direct else []
                     check(sent == expected, f"iT30Pro TX mismatch {wire} {value} {sent}")
                     tx_cases += 1
                     if value not in (0, 1, 16, 17, 34, 90, 100, 127, 254, 255):
@@ -141,7 +145,8 @@ def compare(image, ref):
     return {
         "tx_sequences": tx_cases,
         "cross_rx_sequences": rx_cases,
-        "ttl": "ABCDE",
+        "ttl_tx": hw.default_groups,
+        "ttl_rx": "ABCDE",
         "broadcast": True,
         "hss": True,
         "standard_fallback": True,

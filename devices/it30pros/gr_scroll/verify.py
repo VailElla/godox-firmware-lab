@@ -82,7 +82,7 @@ def exercise(image):
     for rank in (4, 5, 6):
         j, y = d.show(rank + hw.first - 1)
         check(d.hit(160, y) == d.rd(TX_UI + 0x64 + j * 28), "Power cell unavailable")
-        for want in (0, 1) if rank <= 5 else (1,):
+        for want in (0, 1) if rank <= hw.slots else (1,):
             d.press(160, y, long=True, repeat=True)
             check(d.rd(STATE + 0x0F + rank, 1) == want, "Incorrect Gr mode cycle")
             events = poll()
@@ -215,23 +215,24 @@ def exercise_all(image):
                 "Unexpected edit at " + str(r),
             )
 
-    for n in "F123":
+    manual = GROUPS[hw.slots:]
+    for n in manual:
         check(switch(n) == 1 and not metered(), "Manual only: " + n)
         check(switch(n) == 2 and not metered(), "Directly back to OFF: " + n)
     for n in hw.default_groups:
         check(switch(n) == 2, "Initial M to OFF: " + n)
-    first_set, next_set = ("ADE", "CDE") if hw.first else ("ABDE", "BCDE")
-    overflow = "B" if hw.first else "C"
+    first_set = hw.default_groups
+    next_set = first_set[1:]
+    overflow = manual[0]
     for i, n in enumerate(first_set):
         check(
             switch(n) == 0 and metered() == first_set[: i + 1] and set(metered()) <= set(active()),
             "TTL group " + n,
         )
     check(switch(overflow) == 1 and metered() == active() == first_set, "Excess TTL request")
-    check(switch("A") == 1 and metered() == first_set[1:], "Release A")
-    if not hw.first:
-        check(switch("C") == 2, "C from M to OFF")
-    check(switch("C") == 0 and metered() == active() == next_set, "Acquire C")
+    check(switch("A") == 1 and metered() == next_set, "Release A")
+    check(switch(overflow) == 2 and switch(overflow) == 1 and metered() == next_set,
+          "A free metering slot changed the mount limit")
     browse(list(range(9 + hw.first)) + list(range(7 + hw.first, -1, -1)))
 
     for n in next_set:
@@ -239,7 +240,7 @@ def exercise_all(image):
     for rank, n in enumerate(GROUPS, 1):
         i = RADIO_GROUPS.index(n)
         if d.rd(STATE + 16 + i, 1) == 2:
-            check(switch(n, 1 if n in "F123" else 2) == 1, "Enable " + n)
+            check(switch(n, 1 if n in manual else 2) == 1, "Enable " + n)
         check(d.rd(STATE + 16 + i, 1) == 1, "Not manual " + n)
         _, y = d.show(rank + hw.first - 1)
         old = bytes(d.u.mem_read(STATE + 32, 16))
@@ -250,7 +251,7 @@ def exercise_all(image):
     return dict(
         touch_threshold_ms=d.long_ms,
         ttl_slots=[first_set, next_set],
-        manual_only="F123",
+        manual_only=manual,
         excess_TTL=overflow + " switched to M",
         scroll_positions=28 + 2 * hw.first,
         independent_power_changes=len(GROUPS),

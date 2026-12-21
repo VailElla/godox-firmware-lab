@@ -303,7 +303,7 @@ def verify_focus_and_modes(image):
         d.drain()
         d.key(VALUE)
         first = d.drain()
-        if c in "ABCDE":
+        if c in hw.default_groups:
             check(d.mode() == "TTL" and command(c, 0xB1, 0) in first, f"{c} TTL")
             d.key(VALUE)
             d.drain()
@@ -387,8 +387,8 @@ def verify_focus_and_modes(image):
     check(d.label(VALUE) == "1/1", "Could not return to flash power")
     d.back()
     return {
-        "ttl": "ABCDE",
-        "manual_only": "F123",
+        "ttl": hw.default_groups,
+        "manual_only": GROUPS[hw.slots:],
         "lock_mm": 47,
         "follow_mm": 87,
         "automatic_display": "AUTO",
@@ -585,7 +585,8 @@ def verify_guards(image):
     d.presets()
     state = d.live(), d.rd(MASK, 2)
     excess = ["ABCD", "BCDE"] if hw.first else ["ABCDE"]
-    for illegal in ["F", "1", "2", "3", *excess]:
+    manual = GROUPS[hw.slots:]
+    for illegal in [*manual, *excess]:
         damaged = bytearray(row)
         for group in illegal:
             damaged[8 + GROUPS.index(group) * 6] = 0  # TTL
@@ -611,7 +612,7 @@ def verify_guards(image):
     check(not d.frames and len(f.programs) == RECORD // 4, "Cancel produced side effects")
     # Check every manually controlled group as a native slot, not just an
     # off-screen extra row. Turning the physical dial must also skip TTL.
-    for name in "F123":
+    for name in manual:
         d.select(name)
         d.drain()
         j, _ = d.named(name)
@@ -632,10 +633,10 @@ def verify_guards(image):
     d.update()
     check(not d.rd(POPUP) and d.rd(DIAL, 1) == 0, "Preset panel leaked into Multi")
     return {
-        "rejected_ttl": 4 + len(excess),
+        "rejected_ttl": len(manual) + len(excess),
         "cancel_cycles": 8,
         "languages": ["zh", "en"],
-        "encoder_manual_only": "F123",
+        "encoder_manual_only": manual,
     }
 
 
