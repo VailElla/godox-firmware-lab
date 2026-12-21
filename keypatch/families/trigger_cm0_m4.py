@@ -5386,6 +5386,9 @@ def apply(
         payload.extend(b"\xff" * (xpro2_panel.size(spec) - len(payload)))
 
     patches = _compute_patches(spec, key, options)
+    if spec.device_id=="xprop":
+        from families import xpro_panel
+        xpro_panel.install(spec,None,patches,options,bytes(payload))
     log: list[dict] = []
     for addr, orig_b, new_b, desc in patches:
         off = addr - spec.base
@@ -7769,6 +7772,9 @@ def verify(
 
     # 3) 所有补丁位逐字节核对
     patches = _compute_patches(spec, key, options)
+    if spec.device_id=="xprop":
+        from families import xpro_panel
+        xpro_panel.install(spec,None,patches,options,payload,checking=True)
     allowed_offsets: set[int] = set()
     bytes_ok = True
     bad_sites = []

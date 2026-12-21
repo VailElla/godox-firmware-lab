@@ -269,7 +269,7 @@ class NativeMenus(unittest.TestCase):
 
                     b.hook(draw, record)
                     b.call(entry)
-                    row = list(zip(step_display.XPRO_1024[::2], step_display.XPRO_1024[1::2]))
+                    row = [(77, 1), (83, 0x44), (89, 2), (96, 5), (103, 6), (111, 0x48), (116, 0)]
                     row.extend(((123, 0x40), (126, step)))
                     self.assertTrue(any(calls[i:i + len(row)] == row for i in range(len(calls))), calls)
 
