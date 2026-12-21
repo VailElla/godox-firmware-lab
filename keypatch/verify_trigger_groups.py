@@ -123,7 +123,8 @@ class TriggerGroups(unittest.TestCase):
             from families import x2t_panel
 
             shape = 6
-            u.mem_write(x2t_panel.state(m.SPEC) + 1, bytes([int(direct)]))
+            # Persisted choice is valid only after the panel boot marker.
+            u.mem_write(x2t_panel.state(m.SPEC), bytes([0x3D, int(direct)]))
         first = name.startswith("xpro") and not name.startswith("xpro2")
         fec = cfg - (6 if first else 22)
         raw = cfg + {"xproc": 76, "xpros": 94, "x2tn": 289, "x2tn_z01": 330}.get(

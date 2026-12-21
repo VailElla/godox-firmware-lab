@@ -8,6 +8,7 @@ the number of independent readings provided by any physical camera.
 from __future__ import annotations
 
 import unittest
+from importlib.util import find_spec
 
 import verify_direct_ev as ev
 from families import it32_direct as di
@@ -36,7 +37,7 @@ PROFILES = {
 }
 
 
-def mounted(d, image, hss):
+def mounted(d, image, hss, direct):
     s = ev.dual.SPEEDLITE_NATIVE_TTL_SPECS[d]
     m = ev.load(d)
     g = m.SPEC.ext_sl
@@ -44,6 +45,10 @@ def mounted(d, image, hss):
     start, stop, ui, fec, mount = PROFILES[d]
     fec += R
     u = ev._selector_cpu(image, m.DEVICE["base"], {})
+    if find_spec("families.compact_preferences"):
+        from families import compact_preferences
+
+        u.mem_write(g.ext_sram + compact_preferences.TX, bytes([int(direct)]))
     role = g.rf_rx_grp_ram - 2
     shot = R + 0x2200
     shoe = R + 0x2300
@@ -182,7 +187,9 @@ class TouchGroups(unittest.TestCase):
                 for high in (0, 1):
                     with self.subTest(model=d, direct=direct, hss=high):
                         first = ev.load(d).SPEC.ext_sl.grp_cur_base
-                        self.isolated(mounted(d, image, high), first, 5 - first, direct)
+                        self.isolated(
+                            mounted(d, image, high, direct), first, 5 - first, direct
+                        )
 
     def test_detached(self):
         # Exercise *every* embedded X5 image. These are the real group
