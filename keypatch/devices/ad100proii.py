@@ -1137,7 +1137,7 @@ class _Fn:
         return bytes(self.buf)
 
 
-def _asm_menu14_build(f: _Fn) -> None:
+def _asm_menu14_build(f: _Fn, rx_row: int = 0) -> None:
     """tail_menu14_build：r4 = 0x200003E8（页面结构体基址）。
 
     以 i=13 复刻原版循环 1/2/3 的创建序列（调用顺序与实参逐条一致，
@@ -1148,13 +1148,13 @@ def _asm_menu14_build(f: _Fn) -> None:
     # ---- 行 14（循环 1 序列）
     f.ldr_w(0, 4, 0xF4)                       # r0 = [r4+0xF4] 滚动列表容器
     f.bl(LVG_CREATE)
-    f.load32(5, POOL_ROW14)
+    f.load32(5, _RX_POOL if rx_row else POOL_ROW14)
     f.str_(0, 5, 0)
     f.load32(1, STYLE_ROW)
     f.bl(LVG_STYLE_DEF)
     f.ldr(0, 5, 0)
     f.movs(1, 5)
-    f.load16(2, ROW14_Y)
+    f.load16(2, ROW14_Y + (47 if rx_row == 14 else 0))
     f.bl(LVG_SET_POS)
     f.ldr(0, 5, 0)
     f.load16(1, 0x136)
@@ -1207,7 +1207,7 @@ def _asm_menu14_build(f: _Fn) -> None:
     f.bl(LVG_LABEL)
     f.ldr(0, 5, 4)
     f.movs(1, ICON14_X)
-    f.load16(2, ICON14_Y)
+    f.load16(2, ICON14_Y + (47 if rx_row == 14 else 0))
     f.bl(LVG_SET_POS)
     f.ldr(0, 5, 4)
     f.movs(1, 0x1E)
@@ -1255,7 +1255,7 @@ def _asm_menu14_build(f: _Fn) -> None:
     f.bl(LVG_LABEL)
     f.ldr(0, 5, 8)
     f.movs(1, TITLE14_X)
-    f.load16(2, TITLE14_Y)
+    f.load16(2, TITLE14_Y + (47 if rx_row == 14 else 0))
     f.bl(LVG_SET_POS)
     f.ldr(0, 5, 8)
     f.load16(1, 0xA5)
@@ -1281,9 +1281,12 @@ def _asm_menu14_build(f: _Fn) -> None:
     f.bl(LVG_CREATE)
     f.str_(0, 5, 12)                          # [POOL_VAL14] = 句柄
     f.ldr(0, 5, 12)
-    f.load32(6, STATE_BYTE)
+    f.load32(6, _RX_PREF if rx_row else STATE_BYTE)
     f.ldrb(6, 6, 0)
-    _asm_val_str_select(f, 6)
+    if rx_row:
+        _rx_value(f, 6)
+    else:
+        _asm_val_str_select(f, 6)
     f.movs(2, 0)
     f.bl(LVG_STYLE_DEF)                       # f26B3C(h, text)：设置值标签文本
     f.ldr(0, 5, 12)
@@ -1292,7 +1295,7 @@ def _asm_menu14_build(f: _Fn) -> None:
     f.bl(LVG_ATTR774)
     f.ldr(0, 5, 12)
     f.movs(1, VAL14_X)
-    f.load16(2, VAL14_Y)
+    f.load16(2, VAL14_Y + (47 if rx_row == 14 else 0))
     f.bl(LVG_SET_POS)
     f.ldr(0, 5, 12)
     f.movs(1, VAL14_W)
@@ -1314,7 +1317,7 @@ def _asm_menu14_build(f: _Fn) -> None:
     f.bl(LVG_ATTR6CC)
     # ---- 补回被 P2 替换的刷新调用
     f.mov(0, 4)
-    f.bl(REFRESH_FN)
+    f.bl(TAIL_MENU14_BUILD if rx_row == 14 else REFRESH_FN)
     f.pop([4, 5, 6, 7], pc=True)
 
 
@@ -1725,6 +1728,10 @@ def _asm_od11_rf(f: _Fn, kind: str, beq_tgt: int | None, resume: int,
     if direct_store_reg is not None:
         f.strb(2, direct_store_reg, 0)        # g2：直写 [117]=0（绕过 0x14 下限）
     _od11_flag_set(f, 1)
+    if kind == "j":
+        # The second radio resumes after the displaced store and compare.
+        f.strb(2, strb_reg, 0)
+        f.cmp(2, full_sat)
     f.bw(exit_va if exit_va is not None else resume)
     f.label("clear")
     _od11_flag_set(f, 0)
@@ -2578,6 +2585,349 @@ def build_od11_patches(sat: int = POWER_SAT_1024) -> list[tuple[int, bytes, str]
 # ---------------------------------------------------------------- 打补丁
 
 
+# AD100Pro II V1.07. The optional KEY row keeps its native slot and state.
+# The fourth low-power display table ends below 0x08063600. Budget each
+# function separately so new code cannot grow into another segment.
+_RX_BUILD = 0x08063600
+_RX_REFRESH = 0x08063900
+_RX_FOCUS = 0x08063A00
+_RX_CLICK = 0x08063A80
+_RX_RESTORE = 0x08063B80
+_RX_PACK = 0x08063C00
+_RX_RESET = 0x08063C80
+_RX_RELEASE = 0x08063D00
+_RX_RADIO = 0x08063E00
+_RX_TEXT = 0x08064000
+_RX_PREF = TTL_PROFILE + 2
+_RX_POOL = 0x200005B0
+_RX_BACKUP = 0x200005C0
+_RX_ENERGY = 0x20000060
+_RX_INDEX = 0x20000091
+_RX_SLOT_COUNT = 6  # the next RAM structure starts at 0x20000066
+_RX_TAG = 0xA0
+
+
+def _rx_value(f, state):
+    f.cmp(state, 1)
+    f.bcond(_COND_EQ, "std")
+    f.load32(1, _RX_TEXT + 8)
+    f.b("str")
+    f.label("std")
+    f.load32(1, _RX_TEXT + 12)
+    f.label("str")
+
+
+def _rx_refresh(f, row):
+    f.push([0, 3, 4, 5, 6, 7], lr=True)
+    f.load32(4, RAM_SEL_ROW)
+    f.ldrb(4, 4, 0)
+    # Native highlight/clear loop stops after row 12. Clear both extra
+    # rows when leaving them, including a move back to the info row.
+    for index, pool in [(row, _RX_POOL)] + ([(13, POOL_ROW14)] if row == 14 else []):
+        f.load32(5, pool)
+        f.ldr(0, 5, 0)
+        f.cmp(0, 0)
+        f.bcond(_COND_EQ, f"skip{index}")
+        f.cmp(4, index)
+        f.bcond(_COND_EQ, f"skip{index}")
+        f.movs(1, 0)
+        f.movs(2, 0)
+        f.bl(LVG_ATTR6EE)
+        f.label(f"skip{index}")
+    f.cmp(4, row)
+    f.bcond(_COND_NE, "end")
+    f.load32(5, _RX_POOL)
+    f.ldr(0, 5, 0)
+    f.movs(1, 255)
+    f.movs(2, 0)
+    f.bl(LVG_ATTR6EE)
+    f.load32(0, WHITE)
+    f.bl(LVG_COLOR)
+    f.mov(1, 0)
+    f.ldr(0, 5, 0)
+    f.movs(2, 0)
+    f.bl(LVG_ATTR6D6)
+    _rx_set_label(f)
+    f.label("end")
+    f.pop_w([0, 3, 4, 5, 6, 7], lr=True)
+    if row == 14:
+        f.bw(TAIL_REFRESH14)
+    else:
+        f.push([3, 4, 5, 6, 7], lr=True)
+        f.mov(4, 0)
+        f.bw(REFRESH_BODY)
+
+
+def _rx_set_label(f):
+    f.load32(5, _RX_POOL)
+    f.ldr(0, 5, 12)
+    f.load32(6, _RX_PREF)
+    f.ldrb(6, 6, 0)
+    _rx_value(f, 6)
+    f.movs(2, 0)
+    f.bl(LVG_STYLE_DEF)
+    f.ldr(0, 5, 12)
+    f.load32(1, FONT_ASCII)
+    f.movs(2, 0)
+    f.bl(LVG_ATTR774)
+
+
+def _rx_focus(f, row):
+    # The stock row table ends at +0xf0. The next word is the container.
+    f.cmp(0, 13)
+    f.bcond(_COND_LO, "stock")
+    if row == 14:
+        f.bcond(_COND_NE, "ttl")
+        f.load32(0, POOL_ROW14)
+        f.b("read")
+        f.label("ttl")
+    f.load32(0, _RX_POOL)
+    f.label("read")
+    f.ldr(0, 0, 0)
+    f.bw(0x08012FC0)
+    f.label("stock")
+    f.raw(bytes.fromhex("06eb8000"))  # add.w r0,r6,r0,lsl #2
+    f.bw(0x08012FBC)
+
+
+def _rx_click(f, row):
+    f.cmp(0, row)
+    f.bcond(_COND_EQ, "ttl")
+    f.cmp(0, 12)
+    f.bcond(_COND_LO, "other")
+    f.bw(0x08016A68)  # Info and optional KEY still use funnel(5).
+    f.label("other")
+    f.bw(0x08016A5C)
+    f.label("ttl")
+    f.push([4, 5, 6], lr=True)
+    f.load32(5, _RX_PREF)
+    f.ldrb(4, 5, 0)
+    f.movs(6, 1)
+    f.eors(4, 6)
+    f.strb(4, 5, 0)
+    f.bl(_RX_RELEASE)
+    f.bl(PACK_FILL_FN)
+    f.bl(COMMIT_FN)
+    f.load32(5, RAM_VAL_MODE)
+    f.movs(0, 0)
+    f.strb(0, 5, 0)
+    _rx_set_label(f)
+    f.pop_w([4, 5, 6], lr=True)
+    f.bw(0x08016AE0)
+
+
+def _rx_restore(f, row):
+    # +1a contains five mode bits. The stock reader masks them to 0x1f.
+    # Only a valid tagged mode implies STD. Legacy and erased data use AUT.
+    f.push([0, 1, 2], lr=True)
+    f.ldrb_w(0, 12, 0x1A)
+    f.movs(1, 0)
+    f.and_i(2, 0, 3)
+    f.cmp(2, 3)
+    f.bcond(_COND_EQ, "done")
+    f.and_i(2, 0, 0xE0)
+    f.cmp(2, _RX_TAG)
+    f.bcond(_COND_NE, "done")
+    f.movs(1, 1)
+    f.label("done")
+    f.load32(0, TTL_PROFILE)
+    f.strb(1, 0, 2)
+    f.movs(1, 0)
+    f.strb(1, 0, 0)
+    f.bl(_RX_RELEASE)
+    f.pop_w([0, 1, 2], lr=True)
+    if row == 14:
+        f.bw(TAIL_RESTORE_KEY)
+    else:
+        f.ldrb_w(0, 12, 0x1A)
+        f.bw(K2_RESUME)
+
+
+def _rx_pack(f):
+    f.ldrb(1, 1, 0)
+    f.and_i(1, 1, 31)
+    f.load32(3, _RX_PREF)
+    f.ldrb(3, 3, 0)
+    f.cmp(3, 1)
+    f.bcond(_COND_NE, "done")
+    f.movs(3, _RX_TAG)
+    f.orrs(1, 3)
+    f.label("done")
+    f.strb(1, 0, 0x1A)
+    f.bw(0x0801678A)
+
+
+def _rx_reset(f):
+    f.push([4], lr=True)
+    f.movs(0, 0)
+    f.load32(1, _RX_PREF)
+    f.strb(0, 1, 0)
+    f.bl(_RX_RELEASE)
+    f.load32(0, RAM_MODE34)
+    f.bw(0x0800DF40)
+
+
+def _rx_release(f):
+    f.load32(0, TTL_PROFILE)
+    f.ldrb(1, 0, 0)
+    f.cmp(1, 1)
+    f.bcond(_COND_NE, "clear")
+    f.ldrb(1, 0, 1)
+    f.load32(2, 0x20000021)
+    f.strb(1, 2, 0)
+    f.load32(3, _RX_BACKUP)
+    f.load32(2, _RX_ENERGY)
+    for i in range(_RX_SLOT_COUNT):
+        f.ldrb(1, 3, i + _RX_SLOT_COUNT)
+        f.cmp(1, 1)
+        f.bcond(_COND_NE, f"next{i}")
+        f.ldrb(1, 3, i)
+        f.strb(1, 2, i)
+        f.label(f"next{i}")
+    f.label("clear")
+    f.movs(1, 0)
+    f.strb(1, 0, 0)
+    f.strb(1, 0, 1)
+    f.load32(3, _RX_BACKUP)
+    for off in range(0, 2 * _RX_SLOT_COUNT, 4):
+        f.str_(1, 3, off)
+    f.bx_lr()
+
+
+def _rx_radio(f, dest, leave, opts):
+    # Both sites are below native group filtering. r0=address, r1=op,
+    # r2=value. Radio 1 keeps RAM_SETTINGS in LR across the entire parser.
+    f.push([3, 4, 5], lr=True)
+    f.cmp(1, 0xBC)
+    f.bcond(_COND_EQ, "manual")
+    f.cmp(1, 0xBD)
+    f.bcond(_COND_NE, "protocol")
+    f.label("manual")
+    f.cmp(2, 130)
+    f.bcond(_COND_LS, "bound")
+    f.cmp(2, 254)
+    f.bcond(_COND_NE, "off")
+    if opts["overdrive_11"]:
+        f.load32(3, RAM_SETTINGS)
+        f.ldrb(3, 3, 3)
+        f.cmp(3, 1)
+        f.bcond(_COND_NE, "forward")
+    f.movs(2, 0)
+    f.b("forward")
+    f.label("off")
+    f.movs(2, 255)
+    f.b("forward")
+    f.label("bound")
+    f.cmp(2, _sat(opts))
+    f.bcond(_COND_LS, "forward")
+    f.movs(2, _sat(opts))
+    f.b("forward")
+    f.label("protocol")
+    f.cmp(1, 0xB9)
+    f.bcond(_COND_EQ, "release")
+    f.cmp(1, 0xC0)
+    f.bcond(_COND_NE, "ext")
+    f.cmp(2, 1)
+    f.bcond(_COND_EQ, "forward")
+    f.label("release")
+    f.push([0, 1, 2, 3])
+    f.bl(_RX_RELEASE)
+    f.pop([0, 1, 2, 3])
+    f.b("forward")
+    f.label("ext")
+    f.cmp(1, 0xE0)
+    f.bcond(_COND_LO, "forward")
+    f.cmp(1, 0xE6)
+    f.bcond(_COND_HI, "forward")
+    f.load32(3, _RX_PREF)
+    f.ldrb(3, 3, 0)
+    f.cmp(3, 1)
+    f.bcond(_COND_EQ, "ignore")
+    f.cmp(1, 0xE5)
+    f.bcond(_COND_NE, "forward")
+    f.cmp(0, 0x50)
+    f.bcond(_COND_EQ, "ignore")
+    # Save a slot only on the first E5 in a burst, even if the other
+    # radio has already borrowed the same profile.
+    f.load32(3, _RX_INDEX)
+    f.ldrb(3, 3, 0)
+    f.cmp(3, _RX_SLOT_COUNT)
+    f.bcond(_COND_HS, "ignore")
+    f.load32(4, _RX_BACKUP)
+    f.raw(bytes.fromhex("e518"))  # adds r5,r4,r3
+    f.ldrb(4, 5, _RX_SLOT_COUNT)
+    f.cmp(4, 1)
+    f.bcond(_COND_EQ, "forward")
+    f.load32(4, _RX_ENERGY)
+    f.raw(bytes.fromhex("e45c"))  # ldrb r4,[r4,r3]
+    f.strb(4, 5, 0)
+    f.movs(4, 1)
+    f.strb(4, 5, _RX_SLOT_COUNT)
+    f.label("forward")
+    f.pop_w([3, 4, 5], lr=True)
+    f.bw(dest)
+    f.label("ignore")
+    f.pop_w([3, 4, 5], lr=True)
+    f.bw(leave)
+
+
+def _rx_edits(opts):
+    key_row = bool(opts["key_menu14"])
+    row = 13 + int(key_row)
+    menu = {a: b for a, b, _ in build_menu14_patches()} if key_row else {}
+    if key_row:
+        menu.update({a: b for a, b, _ in build_persist_patches()})
+    # Expect the precise intermediate image (both menu configurations).
+    for site, stock, target in (
+        (P2_BUILD_TAIL_BL, "e3f7fcfa", _RX_BUILD),
+        (P3_REFRESH_ENTRY, "f8b50446", _RX_REFRESH),
+        (0x08012FB8, "06eb8000", _RX_FOCUS),
+        (K2_HOOK_SITE, "9cf81a00", _RX_RESTORE),
+        (0x08016786, "09788176", _RX_PACK),
+        (0x0800DF3C, "174810b5", _RX_RESET),
+    ):
+        yield site, menu.get(site, bytes.fromhex(stock)), _branch(site, target, site == P2_BUILD_TAIL_BL)
+    yield P1_DOWN_CLAMP, bytes([row - 1, 0x2D]), bytes([row, 0x2D])
+    yield P1B_MENU_DISPATCH, bytes([row - 1, 0x28, 5, 0xD0]), _branch(P1B_MENU_DISPATCH, _RX_CLICK, False)
+    for i, (site, _, dest, leave) in enumerate(_DIRECT_RX):
+        target = _RX_RADIO + 256 * i
+        yield site, _branch(site, dest, False), _branch(site, target, False)
+        f = _Fn(target)
+        _rx_radio(f, dest, leave, opts)
+        code = f.finalize()
+        assert len(code) <= 256
+        yield target, b"\xff" * len(code), code
+    for site, end, emit in (
+        (_RX_BUILD, _RX_REFRESH, lambda f: _asm_menu14_build(f, row)),
+        (_RX_REFRESH, _RX_FOCUS, lambda f: _rx_refresh(f, row)),
+        (_RX_FOCUS, _RX_CLICK, lambda f: _rx_focus(f, row)),
+        (_RX_CLICK, _RX_RESTORE, lambda f: _rx_click(f, row)),
+        (_RX_RESTORE, _RX_PACK, lambda f: _rx_restore(f, row)),
+        (_RX_PACK, _RX_RESET, _rx_pack),
+        (_RX_RESET, _RX_RELEASE, _rx_reset),
+        (_RX_RELEASE, _RX_RADIO, _rx_release),
+    ):
+        f = _Fn(site)
+        emit(f)
+        if site == _RX_BUILD:
+            _patch_str_refs(f, {2: [_RX_TEXT + 16, _RX_TEXT]})
+        code = f.finalize()
+        assert len(code) <= end - site, (hex(site), len(code))
+        yield site, b"\xff" * len(code), code
+    strings = b"TTL RX\0\0AUT\0STD\0" + ICON14_TEXT
+    yield _RX_TEXT, b"\xff" * len(strings), strings
+
+
+def _rx_base(image, opts):
+    buf = bytearray(image)
+    for site, old, new in _rx_edits(opts):
+        off = _off(site)
+        if buf[off:off + len(new)] != new:
+            raise ValueError(f"AD100Pro II RX 字节不符 @0x{site:08X}")
+        buf[off:off + len(old)] = old
+    return bytes(buf)
+
+
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     try:
         from keypatch import common  # type: ignore
@@ -2675,6 +3025,8 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
             "after": "填充带自建段 %d 段" % len(list(_rf_segments(opts))),
             "desc": "镜像填充带 0x%08X..0x%08X" % (FILL_BAND_LO, FILL_BAND_HI),
         })
+    for site, old, new in _rx_edits(opts):
+        _apply_one(buf, log, site, old, new, "TTL RX · AUT / STD")
     patched = bytes(buf)
     assert len(patched) == IMAGE_OUT_SIZE
     return patched, log
@@ -3776,6 +4128,12 @@ def _verify_direct_hss(patched, opts):
                 ok &= receive((group + 1) % 16, 0xE5, 0xB0)
                 ok &= uc.mem_read(0x20000060 + slot, 1)[0] == 0xAA
                 ok &= uc.mem_read(0x20000021, 1)[0] == 3
+                uc.mem_write(_RX_PREF, b"\x01")
+                for k in range(0xE0, 0xE7):
+                    ok &= receive(group, k, 0x82)
+                ok &= uc.mem_read(0x20000060 + slot, 1)[0] == 0xAA
+                ok &= uc.mem_read(TTL_PROFILE, 1)[0] == 0
+                uc.mem_write(_RX_PREF, b"\x00")
                 for value in (0, 0x58, 0x70, 0xA0, 0xC0, 0xFF):
                     ok &= receive(group, 0xE5, value)
                     ok &= uc.mem_read(0x20000060 + slot, 1)[0] == value
@@ -3786,7 +4144,7 @@ def _verify_direct_hss(patched, opts):
         for code in (70, 71, 80, sat, sat + 1, 255):
             ok &= receive(10, 0xBC, code)
             ok &= uc.mem_read(RAM_VAL116, 1)[0] == (255 if code == 255 else min(sat, code))
-        out.append((ok, f"Direct EV @0x{entry:08X} 两个槽位、掩码、分组过滤、切回 B9 与 HSS M"))
+        out.append((ok, f"Direct EV @0x{entry:08X} AUT / STD、两个槽位、掩码、分组过滤、切回 B9 与 HSS M"))
 
     ok = True
     stops = []
@@ -4579,6 +4937,7 @@ def _verify_od11_uc(patched: bytes, opts: dict | None = None) -> list[tuple[bool
             for code, hss_val, od_pre, want_var, want_od, tag2 in cases:
                 uc, _t, run = _make_power_uc(patched)
                 uc.mem_write(OD11_FLAG, bytes([od_pre]))
+                uc.mem_write(ram, b"\x25")
                 regs = [(UC_ARM_REG_R2, code), (hss_reg, hss_val)]
                 run(entry, regs=regs, stops=stops)
                 got_var = uc.mem_read(ram, 1)[0]
@@ -5346,6 +5705,14 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
         import common  # type: ignore
     opts = common.normalize_options(DEVICE, options)
 
+    actual = patched
+    try:
+        patched = _rx_base(actual, opts)
+    except ValueError as ex:
+        return [(False, str(ex))]
+    results.append((True, "TTL RX 菜单、保存与双路接收逐字节验证"))
+    if full:
+        results += _verify_direct_hss(actual, opts)
     results.append((patched[_off(FILL_BAND_LO):_off(FILL_BAND_HI)] == _fill_band_image(opts)
                     and all(patched[_off(va):_off(va) + len(new)] == new
                             for va, _, new, _ in _rf_power_sites(opts)),
@@ -5491,7 +5858,6 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
         results += _verify_persist_uc(patched, key, opts)
 
     # ---- 2b-b) Unicorn 调用级：RF1（Sub/外部模块）同步字三态覆盖（2026-12-06 补 S2）
-    results += _verify_direct_hss(patched, opts)
     results += _verify_sync1_uc(patched, key)
 
     # ---- 2b-c) Unicorn 调用级：同步字即时重下发（关 KEY 免重启恢复原版引闪）
