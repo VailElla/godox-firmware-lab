@@ -192,6 +192,7 @@ class GeneratedMenus(unittest.TestCase):
                     image[addr - base:addr - base + 4] = hook
                 boot = compact_preferences.LAYOUT[device][3] - base
                 image[boot:boot + 4] = bytes.fromhex("01f01f01")
+                image[boot+28:boot + 32] = bytes.fromhex("10f01f00")
                 compact_preferences.verify_storage(spec, bytes(image), self.assertTrue)
 
     def test_shared_pixels(self):
@@ -356,8 +357,10 @@ _COMPACT = {
 
 
 class _Compact(_Panel):
-    def __init__(self, d, role):
-        super().__init__(d, _image(d, anti_replay=True, touch_ui=True, ui_redesign=True))
+    def __init__(self, d, role, *, image=None, manual=False):
+        if image is None:
+            image = _image(d, anti_replay=True, touch_ui=True, ui_redesign=True)
+        super().__init__(d, image)
         spec = load(d).SPEC
         self.ext = ext = spec.ext_sl
         self.ram = ext.ext_sram
@@ -377,8 +380,11 @@ class _Compact(_Panel):
         self.set(spec.settings_base + ext.lang_off, 0)
         self.set(spec.rf_cfg_base, role)
         self.set(spec.rf_cfg_base + 1, 10)
-        self.uc.mem_write(ext.mode_byte_ram, bytes([2 if role == 3 else 1] + [1] * 5))
+        self.uc.mem_write(ext.mode_byte_ram, bytes([2 if role == 3 and not manual else 1] + [1] * 5))
         self.uc.mem_write(ext.m_arr_ram, bytes([100, 100, 90, 80, 10, 0]))
+        if manual:
+            self.uc.mem_write(0x40020810, struct.pack("<I", 0x20))
+            self.uc.mem_write(ext.m_arr_ram, bytes([50] * 5))
         self.call(init)
         self.advance()
 

@@ -39,6 +39,8 @@ jobs:
 
       - name: Menu transitions, C.Fn branches and LCD layout
         run: python keypatch/verify_panel_ui.py -v
+      - name: Compact touch panel and lighting
+        run: python keypatch/verify_compact_panel.py -v
 
       - name: iT32 settings tiles and font records
         run: python keypatch/verify_it32_ui.py -v

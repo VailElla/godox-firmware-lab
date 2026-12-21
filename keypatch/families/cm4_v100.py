@@ -1309,6 +1309,9 @@ def _emit_ext_ensure_init(
         for off_p in range(0x14, 0x40 if gr_menu or shoot else AR_OFF_TITLE + 4, 4):
             a.str_i(1, 0, off_p)
     if shoot:
+        a.ldr_lit(0, prefs.PANEL_STATE)
+        a.str_i(1, 0, 0)
+        a.ldr_lit(0, ext_sram)
         for off in prefs.POINTERS:
             a.str_w_i(1, 0, off)
     if has_ar:
@@ -2037,7 +2040,29 @@ def _build_speedlight_ext(
         a.bl("ext_ensure_init")
         a.ldr_lit(7, ext.ext_sram)
 
-        a.cbz(4, "sp_up")
+        if not ext.is_v100:
+            # The native list shares a single local OD latch. Remote OD is
+            # selected explicitly on a group, never by that global latch.
+            a.ldr_lit(3, spec.rf_cfg_base)
+            a.ldrb_i(3, 3, 0)
+            a.cmp_i(3, 3)
+            a.bcond("ne", "sp_local")
+            a.cmp_i(4, 0)
+            a.bcond("ne", "sp_down_tx")
+            a.cmp_i(5, 0)
+            a.bcond("eq", "sp_ret_0")
+            a.b("sp_local")
+            a.label("sp_down_tx")
+            a.ldrb_w_i(3, 7, prefs.LOW)
+            a.cmp_i(3, 1)
+            a.bcond("eq", "sp_local")
+            a.cmp_i(5, 80)
+            a.bcond("lo", "sp_local")
+            a.mov(0, 5)
+            a.pop([4, 5, 6, 7], pc=True)
+            a.label("sp_local")
+        a.cmp_i(4, 0)
+        a.bcond("eq", "sp_up")
         # dir != 0: Step DOWN (decrease power)
         a.cmp_i(5, 0xFF)
         a.bcond("ne", "sp_dn_not_ff")
@@ -2073,14 +2098,20 @@ def _build_speedlight_ext(
         a.cmp_i(5, max_pwr)
         a.bcond("hs", "sp_ret_max")
         a.adds_i3(0, 5, 1)
-        a.pop([4, 5, 6, 7], pc=True)
+        if u1024 and not ext.is_v100:
+            a.b("sp_tx_bounds")
+        else:
+            a.pop([4, 5, 6, 7], pc=True)
 
         a.label("sp_dn_10")
         a.adds_i8(5, 10)
         a.cmp_i(5, max_pwr)
         a.bcond("hs", "sp_ret_max")
         a.mov(0, 5)
-        a.pop([4, 5, 6, 7], pc=True)
+        if u1024 and not ext.is_v100:
+            a.b("sp_tx_bounds")
+        else:
+            a.pop([4, 5, 6, 7], pc=True)
 
         a.label("sp_dn_03")
         a.cmp_i(5, max_pwr)
@@ -2104,11 +2135,31 @@ def _build_speedlight_ext(
         a.label("sp_dn03_clamp")
         a.cmp_i(0, max_pwr)
         a.bcond("hs", "sp_ret_max")
-        a.pop([4, 5, 6, 7], pc=True)
+        if u1024 and not ext.is_v100:
+            a.b("sp_tx_bounds")
+        else:
+            a.pop([4, 5, 6, 7], pc=True)
 
         a.label("sp_ret_max")
         a.movs_i(0, max_pwr)
-        a.pop([4, 5, 6, 7], pc=True)
+        if u1024 and not ext.is_v100:
+            a.b("sp_tx_bounds")
+        else:
+            a.pop([4, 5, 6, 7], pc=True)
+        if u1024 and not ext.is_v100:
+            a.label("sp_tx_bounds")
+            a.cmp_i(0, 80)
+            a.bcond("ls", "sp_tx_done")
+            a.ldr_lit(3, spec.rf_cfg_base)
+            a.ldrb_i(3, 3, 0)
+            a.cmp_i(3, 3)
+            a.bcond("ne", "sp_tx_done")
+            a.ldrb_w_i(3, 7, prefs.LOW)
+            a.cmp_i(3, 1)
+            a.bcond("eq", "sp_tx_done")
+            a.movs_i(0, 80)
+            a.label("sp_tx_done")
+            a.pop([4, 5, 6, 7], pc=True)
 
         # dir == 0: Step UP (increase power)
         a.label("sp_up")
@@ -3124,6 +3175,9 @@ def _build_speedlight_ext(
     if not ext.is_v100:
         a.strb_w_i(1, 0, shoot_touch.FLAG)
         a.str_w_i(1, 0, prefs.TX)
+        a.ldr_lit(0, prefs.PANEL_STATE)
+        a.str_i(1, 0, 0)
+        a.ldr_lit(0, ext.ext_sram)
     if ar_on:
         a.strb_w_i(1, 0, AR_OFF_FLAG)   # AR_FLAG = 0
         a.strb_w_i(1, 0, AR_OFF_ATK)    # ATK_FLAG = 0
@@ -3691,15 +3745,20 @@ def _build_speedlight_ext(
     rx_max_pwr = 0x64 if (u1024 or ext.thiery_unpack_va) else 0x50
     a.cmp_i(2, rx_max_pwr)
     a.bcond("ls", "rrm_st")
-    a.cmp_i(2, 0xFF)
-    a.bcond("eq", "rrm_st")
+    a.cmp_i(2, 100)
+    a.bcond("ls", "rrm_limit")
+    # Codes above the manual range are not powers. Retire unknown
+    # commands and unsupported OD like the explicit OFF sentinel.
+    a.movs_i(2, 0xFF)
+    a.b("rrm_st")
+    a.label("rrm_limit")
     a.movs_i(2, rx_max_pwr)
     a.label("rrm_st")
     a.strb_r(2, 1, 0)
     a.pop_w(0x4008)                     # pop.w {r3, lr}
     a.bw_abs(ext.rf_rx_m_done_va)
 
-    if od11:
+    if od11 and ext.is_v100:
         a.label("cave_rf_tx_a9")
         a.cmp_i(1, 0xBC)                # M 功率设置指令
         a.bcond("ne", "rftx_go")
@@ -4148,6 +4207,8 @@ def _build_speedlight_ext(
     else:
         patches.extend(shoot_touch.patches(spec.device_id, labels, 0, _t_bl))
         patches.extend(prefs.patches(spec.device_id, labels, _t_bw))
+        from . import compact_panel
+        patches.extend(compact_panel.patches(spec, opts, _t_bl, _t_bw))
         patches.extend(v100_menu.patches(spec, labels))
     # V100 的 1/1024 由 RC9 自带，设备层固定关闭通用 unlock_1024。
     if ext.thiery_unpack_va:
@@ -4225,7 +4286,7 @@ def _build_speedlight_ext(
             _t_bw(nttl_spec["sub"], labels["cave_nttl_rx"]),
             "2.4G 0xA9 多品牌 Native TTL v1 (0xE0..0xE5) 接收引擎：消费 0xE0..0xE4 / 0xE5(0x50) 掩码，路由 0xE5(eff_b0) -> 0xB9",
         ))
-    if od11:
+    if od11 and ext.is_v100:
         patches.append((
             ext.rf_tx_a9_tail_va,
             ext.rf_tx_a9_orig4,
@@ -7387,7 +7448,8 @@ def _verify_speedlight_ext(
     u_fr.mem_write(spec.prev_id_addr, bytes([37]))
     if not ext.is_v100:
         u_fr.mem_write(ext.ext_sram + shoot_touch.FLAG, bytes([1]))
-        u_fr.mem_write(ext.ext_sram + prefs.TX, bytes([1, 1]))
+        u_fr.mem_write(ext.ext_sram + prefs.TX, bytes([1] * 4))
+        u_fr.mem_write(prefs.PANEL_STATE, bytes([255]*4))
     fres_mask = struct.unpack_from("<H", ext.freset_ret_orig4, 2)[0]
     pop_cnt = bin(fres_mask).count("1")
     sp_base = UC_STACK - pop_cnt * 4
@@ -7401,7 +7463,8 @@ def _verify_speedlight_ext(
              and u_fr.mem_read(spec.prev_id_addr, 1)[0] == 0xFF)
     if not ext.is_v100:
         fr_ok &= u_fr.mem_read(ext.ext_sram + shoot_touch.FLAG, 1)[0] == 0
-        fr_ok &= u_fr.mem_read(ext.ext_sram + prefs.TX, 2) == bytes(2)
+        fr_ok &= u_fr.mem_read(ext.ext_sram + prefs.TX, 4) == bytes(4)
+        fr_ok &= u_fr.mem_read(prefs.PANEL_STATE, 4) == bytes(4)
     check(packed_byte == want_pk and unpk_lr_ok and unpk_r0 == 1 and unpk_key == 1 and unpk_opt == 1
           and (not ar_on or unpk_ar == 1) and vg_ok and fr_ok,
           "Flash 持久化闭环(端到端bx lr零破坏LR): pack=0x%02X -> unpack(r0=%d,KEY=%d,OPT=%d,AR=%d) + 空白0xFF + 出厂归零"
@@ -7723,12 +7786,13 @@ def _verify_speedlight_ext(
     rx_fe = run_rf_rx(0xFE, 0)
     rx_clr = run_rf_rx(0x32, 1)
     want_max = 0x64 if (u1024 or ext.thiery_unpack_va) else 0x50
-    rx_ok = (rx_1024["pwr"] == want_max and rx_1024["od"] == 0
+    rx_ok = (all(run_rf_rx(code, int(od11))["pwr"] == 0xFF for code in (101, 173, 253, 255))
+             and (od11 or rx_fe["pwr"] == 0xFF) and rx_1024["pwr"] == want_max and rx_1024["od"] == 0
              and (not od11 or (rx_fe["pwr"] == 0 and rx_fe["od"] == 1 and rx_fe["prev"] == b"\xfe" * 6
                                and rx_clr["pwr"] == 0x32 and rx_clr["od"] == 0 and rx_clr["prev"] == b"\xfe" * 6)))
     tx_ok = True
     if od11:
-        for od_t, want_b in ((1, 0xFE), (0, 0x00)):
+        for od_t, want_b in ((1, 0xFE if ext.is_v100 else 0), (0, 0x00)):
             utx = _uc_create(spec, payload, extra_stubs=[ext.rf_tx_send_va])
             utx.mem_write(ext.ext_sram, bytes([od_t, 0, 0, EXT_INIT_MAGIC]))
             utx.mem_write(0x20039200, bytes([0xA9, 0x0A, 0xBC, 0x00]))
@@ -7739,7 +7803,7 @@ def _verify_speedlight_ext(
             if utx.mem_read(0x20039203, 1)[0] != want_b:
                 tx_ok = False
     check(rx_ok and tx_ok,
-          "2.4G RF 0xA9 收发对齐: RX 0x64->%#x, RX 0xFE->(pwr=%d,OD=%d,强刷), TX OD11->0xFE (%s)"
+          "2.4G RF 0xA9 收发对齐: RX 0x64->%#x, RX 0xFE->(pwr=%d,OD=%d,强刷), TX 远程手动档隔离 (%s)"
           % (rx_1024["pwr"], rx_fe["pwr"], rx_fe["od"], "OK" if tx_ok else "FAIL"))
 
     # 11) 16 组拓展（A..F=0x0A..0x0F, 0..9=0x00..0x09）：4x4 选择器 + 点击 + 徽章 + 开机恢复 + 按键循环
