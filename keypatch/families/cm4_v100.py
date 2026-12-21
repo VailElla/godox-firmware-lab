@@ -4450,6 +4450,8 @@ def _build_luxmaster_ext(
     payload_in: bytes,
 ) -> tuple[bytes, dict[str, int], list[tuple[int, bytes, bytes, str]]]:
     """构造 Lux Master 的扩展代码洞（101 档安全表 + OD11 + 编码器 + 渲染 + 顶栏 KEY 徽章 + 抗重放）。"""
+    from . import lux_receiver as rx
+
     ext = spec.ext_lm
     assert ext is not None
     u1024 = bool(opts.get("unlock_1024", False))
@@ -4872,7 +4874,7 @@ def _build_luxmaster_ext(
 
     # LVGL can recycle the previous screen's memory during a transition.
     # An address can be valid again but no longer refer to a label.
-    for owner, slots in ((4, (4,)), (8, (8, 12, AR_OFF_ROW, AR_OFF_VAL))):
+    for owner, slots in ((4, (4,)), (8, (8, 12, rx.ROW, rx.VALUE, AR_OFF_ROW, AR_OFF_VAL))):
         if owner == 4 and not ui:
             continue
         a.label(f"lm_delete_{owner}")
@@ -5025,7 +5027,7 @@ def _build_luxmaster_ext(
     a.ldrb_i(4, 0, 0x13)                # PERSIST_MAGIC
     a.cmp_i(4, PERSIST_MAGIC)
     a.bcond("ne", "lmpk_st")
-    a.and_i(3, 3, 0x3F if ar_on else 0x7F)
+    rx.pack(a)
     if ar_on:
         a.ldrb_w_i(4, 0, AR_OFF_FLAG)   # AR_FLAG -> bit 6
         a.and_i(4, 4, 1)
@@ -5053,10 +5055,12 @@ def _build_luxmaster_ext(
     a.lsrs_i(4, 3, 7)
     a.and_i(4, 4, 1)
     a.strb_i(4, 1, 0x10)                # KEY_FLAG
-    a.and_i(3, 3, 0x3F if ar_on else 0x7F)  # 剥离高位还原原版 Beep
+    rx.unpack(a)
+    a.and_i(3, 3, 0x1F)  # 剥离高位还原原版 Beep
     a.b("lmupk_magic")
     a.label("lmupk_virgin")
     a.movs_i(4, 0)
+    a.strb_i(4, 1, rx.PREF)
     a.strb_i(4, 1, 0x10)
     if ar_on:
         a.strb_w_i(4, 1, AR_OFF_FLAG)
@@ -5068,10 +5072,12 @@ def _build_luxmaster_ext(
     a.bw_abs(ext.unpack_key_va + 4)     # 叶函数 0x08020BA8..0x08020CB2(bx lr) 零破坏 LR！
 
     a.label("cave_lm_reset")
-    a.push([0, 1], lr=True)
+    a.push([0, 1, 2], lr=True)
+    a.bl("lm_rx_release")
     a.ldr_lit(0, ext.ext_sram)
     a.movs_i(1, 0)
     a.strb_i(1, 0, 0)                   # OD11_FLAG = 0
+    a.strb_i(1, 0, rx.PREF)
     a.strb_i(1, 0, 0x10)                # KEY_FLAG = 0
     if ar_on:
         a.strb_w_i(1, 0, AR_OFF_FLAG)   # AR_FLAG = 0
@@ -5081,13 +5087,13 @@ def _build_luxmaster_ext(
     a.ldr_lit(0, spec.prev_id_addr)
     a.movs_i(1, 0xFF)
     a.strb_i(1, 0, 0)
-    a.pop_w(0x4003)                     # pop.w {r0, r1, lr}
+    a.pop_w(0x4007)
     a.bw_abs(ext.freset_target_va)
 
     a.flush_pool()
 
     # ------------------------------------------------------------------
-    # 7) 设置子菜单第 3 页独立圆形 KEY (36,124) 与 AR (124,124) 按钮（80x80 r=40，不占 Auto Off）
+    # 7) 设置子菜单第 3 页独立圆形 KEY、可选 AR 与 TTL RX，保留 Auto Off
     # ------------------------------------------------------------------
     a.label("lm_upd_key_btn")
     a.push([4, 5, 6], lr=True)
@@ -5283,15 +5289,15 @@ def _build_luxmaster_ext(
     a.str_i(5, 7, 8)                    # LM_KEY_BTN_PTR
     v100_menu.on_delete(a, ext, "lm_delete_8")
     a.mov(0, 5)
-    a.movs_i(1, 80)
-    a.movs_i(2, 80)
+    a.movs_i(1, 60 if ar_on else 80)
+    a.movs_i(2, 60 if ar_on else 80)
     a.bl_abs(ext.lv_set_size)
     a.mov(0, 5)
-    a.movs_i(1, 36)
-    a.movs_i(2, 124)
+    a.movs_i(1, 16 if ar_on else 36)
+    a.movs_i(2, 132 if ar_on else 124)
     a.bl_abs(ext.lv_set_pos)
     a.mov(0, 5)
-    a.movs_i(1, 40)
+    a.movs_i(1, 30 if ar_on else 40)
     a.movs_i(2, 0)
     a.bl_abs(ext.lv_radius)
     a.mov(0, 5)
@@ -5321,20 +5327,20 @@ def _build_luxmaster_ext(
     a.bl_abs(ext.lv_text_align)
 
     if ar_on:
-        # 对称右下圆形 AR（抗重放）独立按钮 (124, 124) 80x80 r=40
+        # 中间圆形 AR 按钮
         a.ldr_w_i(0, 4, 0x190)          # Page 3 container
         a.bl_abs(ext.lv_btn_create)
         a.mov(5, 0)                     # r5 = AR btn
         a.str_w_i(5, 7, AR_OFF_ROW)     # LM_AR_BTN_PTR
-        a.movs_i(1, 80)
-        a.movs_i(2, 80)
+        a.movs_i(1, 76)
+        a.movs_i(2, 76)
         a.bl_abs(ext.lv_set_size)
         a.mov(0, 5)
-        a.movs_i(1, 124)
+        a.movs_i(1, 82)
         a.movs_i(2, 124)
         a.bl_abs(ext.lv_set_pos)
         a.mov(0, 5)
-        a.movs_i(1, 40)
+        a.movs_i(1, 38)
         a.movs_i(2, 0)
         a.bl_abs(ext.lv_radius)
         a.mov(0, 5)
@@ -5363,6 +5369,7 @@ def _build_luxmaster_ext(
         a.movs_i(2, 0)
         a.bl_abs(ext.lv_text_align)
 
+    rx.create(a, ext, ar_on)
     a.bl("lm_upd_key_btn")
     # 执行原位被顶掉的两条指令：ldr.w r0, [r4, #0xa4]; bl lv_obj_create
     a.ldr_w_i(0, 4, 0xA4)
@@ -5421,6 +5428,8 @@ def _build_luxmaster_ext(
 
     # 8b) 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收引擎
     nttl_spec = NATIVE_TTL_RX_SPECS[spec.device_id]
+    rx.handlers(a, ext, nttl_spec, (COL_CYAN, COL_LM_OFF, COL_WHITE), NTTL_PROFILE, NTTL_OFF_STATE)
+    rx.policy(a, ext, nttl_spec, od11, max_pwr)
     _emit_native_ttl_rx(a, ext.ext_sram, nttl_spec)
 
     # ------------------------------------------------------------------
@@ -5522,13 +5531,13 @@ def _build_luxmaster_ext(
         ext.pack_key_va,
         ext.pack_key_orig4,
         _t_bw(ext.pack_key_va, labels["cave_lm_pack_key"]),
-        "LM Flash pack 钩子(B.W叶函数零破坏LR)：AR/KEY_FLAG 持久化存入 Beep 高位 bit 6..7（不占 Auto Off）",
+        "LM Flash pack 钩子(B.W叶函数零破坏LR)：TTL/AR/KEY_FLAG 持久化存入 Beep 高位 bit 5..7（不占 Auto Off）",
     ))
     patches.append((
         ext.unpack_key_va,
         ext.unpack_key_orig4,
         _t_bw(ext.unpack_key_va, labels["cave_lm_unpack_key"]),
-        "LM Flash unpack 钩子(B.W叶函数零破坏LR)：开机恢复 AR/KEY_FLAG 并还原 Beep 低位",
+        "LM Flash unpack 钩子(B.W叶函数零破坏LR)：开机恢复 TTL/AR/KEY_FLAG 并还原 Beep 低位",
     ))
     patches.append((
         ext.freset_bl_va,
@@ -5540,7 +5549,7 @@ def _build_luxmaster_ext(
         ext.setting_p3_hook_va,
         ext.setting_p3_orig8,
         _t_bl(ext.setting_p3_hook_va, labels["cave_lm_add_key_btn"]) + NOP_2 * 2,
-        "LM 设置第 3 页空闲区新增独立圆形 KEY(ON/OFF) 按钮（不占 Auto Off）",
+        "LM 设置第 3 页独立 KEY、可选 AR 与 TTL RX 按钮，保留 Auto Off",
     ))
     patches.append((
         ext.rf_rx_m_va,
@@ -5551,7 +5560,7 @@ def _build_luxmaster_ext(
     patches.append((
         nttl_spec["sub"],
         NTTL_SUB_ORIG4,
-        _t_bw(nttl_spec["sub"], labels["cave_nttl_rx"]),
+        _t_bw(nttl_spec["sub"], labels["lm_rx_policy"]),
         "LM 2.4G 0xA9 多品牌 Native TTL v1 (0xE0..0xE5) 接收引擎：消费 0xE0..0xE4 / 0xE5(0x50) 掩码，路由 0xE5(eff_b0) -> 0xB9",
     ))
     # 16 组补丁
@@ -8307,7 +8316,7 @@ def _verify_luxmaster_ext(
           "LM Flash 端到端叶函数闭环(0x08009A58/0x08020BA8->bx lr零破坏LR): pack=0x%02X -> unpack(Beep=%d,KEY=%d,AR=%d) + 空白0xFF + 出厂归零"
           % (lm_pk, lm_unpk_beep, lm_unpk_key, lm_unpk_ar))
 
-    # 6) LM 设置第 3 页独立圆形 KEY (36,124) 与 AR (124,124) 按钮创建与点击切换（不占 Auto Off）
+    # 6) LM 设置第 3 页独立圆形 KEY、可选 AR 和 TTL RX 按钮创建与点击切换
     lm_btn_stubs = [
         ext.lv_is_valid, ext.lv_btn_create, ext.lv_obj_create, ext.lv_lbl_create,
         ext.lv_set_size, ext.lv_set_pos, ext.lv_radius, ext.lv_bg_opa,
@@ -8370,9 +8379,10 @@ def _verify_luxmaster_ext(
     u_kc.hook_add(UC_HOOK_CODE, hk_kc)
     u_kc.emu_start(labels["cb_lm_key_btn"] | 1, 0, 0, 6000)
 
-    want_pos = [(36, 124), (124, 124)] if ar_on else [(36, 124)]
+    want_pos = [(16, 132), (82, 124), (164, 132)] if ar_on else [(36, 124), (124, 124)]
     want_cb = ([labels["cb_lm_key_btn"] | 1, labels["cb_lm_ar_btn"] | 1]
                if ar_on else [labels["cb_lm_key_btn"] | 1])
+    want_cb.append(labels["lm_rx_click"] | 1)
     ar_btn_ok = True
     if ar_on:
         u_ac = _uc_create(spec, payload, extra_stubs=lm_btn_stubs)
@@ -8402,12 +8412,13 @@ def _verify_luxmaster_ext(
                      and u_ac.mem_read(spec.prev_id_addr, 1)[0] == 0xFF
                      and u_ac.mem_read(ext.save_flag_addr, 1)[0] == 1)
 
-    check(kb_pos == want_pos and "KEY\nOFF" in kb_txt and kb_cb == want_cb and ar_btn_ok
+    check(kb_pos == want_pos and "KEY\nOFF" in kb_txt and "TTL\nAUT" in kb_txt
+          and kb_cb == want_cb and ar_btn_ok
           and dot_ret == 0x2003B300 and u_kc.mem_read(ext.ext_sram + 0x10, 1)[0] == 1
           and u_kc.mem_read(spec.prev_id_addr, 1)[0] == 0xFF and u_kc.mem_read(ext.save_flag_addr, 1)[0] == 1
           and "KEY\nON" in kc_txt,
-          "LM 设置第 3 页独立圆形按钮: KEY(36,124)%s + 点击联动 + prev_id=0xFF + Flash保存"
-          % (" + AR(124,124)" if ar_on else ""))
+          "LM 设置第 3 页独立圆形按钮 KEY%s + TTL RX + 点击联动及保存"
+          % (" + AR" if ar_on else ""))
 
     # 7) LM HSS 0x0800B0C8 下溢钳位 + 2.4G RF 0xA9 RX 0xFE 接收
     def run_lm_rx(code: int, init_od: int = 0) -> tuple[int, int, int]:
@@ -8596,6 +8607,11 @@ def verify_spec(
           "payload 差异恰为 %d 字节，全部落在声明补丁区" % len(actual_diff))
 
     # 4b) 静态叶函数 BL 安全门禁：禁止在无 push {lr}（bx lr 结尾）的叶函数内新插入 BL 破坏 LR
+    # A different Lux button layout moves every later entry point.
+    # Never emulate a mismatched image with those computed addresses.
+    if spec.ext_lm is not None and not all(ok for ok, _ in results):
+        return results
+
     def _is_t2_bl(buf_b: bytes, pos: int) -> bool:
         if pos + 4 > len(buf_b):
             return False
