@@ -13,13 +13,12 @@ from zlib import crc32
 
 from cm0_dfuse_native_ttl import _MODEL_SPECS, NTTL_RAM_ADDR
 from common import normalize_options
-from dfuse import calc_crc, unpack_dfu
+from dfuse import unpack_dfu
 
 from families import cm0_dfuse as thumb
 from families import segment_panel_code as asm
+from families.panel_image import BASE, LIMIT, resize
 
-BASE = 0x08003000
-LIMIT = 0x08010000
 RAM = 0x20000F80
 SIZE = 800
 TRAILER = 60
@@ -57,30 +56,6 @@ def rows(value, p):
         (8, 25, 13, 0, 15, 0, 26, 0),  # od OF/On
     )
     return b"".join(bytes(row) for row in entries if row[0] & value)
-
-
-def resize(data, payload):
-    """Change only one single-element G2 image. Preserve its prefix and suffix."""
-    info = unpack_dfu(data)
-    if (
-        info["payload_offset"] != 293
-        or info["base_addr"] != BASE
-        or info["payload_size"] + 309 != len(data)
-        or len(info["targets"]) != 1
-        or len(info["targets"][0]["elements"]) != 1
-    ):
-        raise ValueError("Unexpected segment display DFU profile")
-    out = bytearray(data[:293] + payload + data[-16:])
-    for addr, size in (
-        (6, len(out) - 16),
-        (277, len(payload) + 8),
-        (289, len(payload)),
-    ):
-        struct.pack_into("<I", out, addr, size)
-    struct.pack_into("<I", out, len(out) - 4, calc_crc(out[:-4]))
-    if unpack_dfu(out)["payload"] != payload:
-        raise ValueError("DFU element length mismatch")
-    return bytes(out)
 
 
 @dataclass(frozen=True)
