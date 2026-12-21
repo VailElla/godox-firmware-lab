@@ -14,6 +14,7 @@ from families import x3pros_group_code as code
 
 from devices import load
 from families.x3pro_layout import LAYOUTS
+from families.x3pro_panel_code import ENTRIES as PANEL
 
 DEVICE = "x3pros"
 
@@ -349,6 +350,9 @@ def wheel(image):
         q.wheel(1)
         q.wheel(0)
         q.wheel(1)
+        assert q.group()[1] == 90  # LOW starts off
+        q.call(PANEL["panel_toggle"], 1)
+        q.wheel(1)
         assert q.group()[1] > 90  # lower power
         q.wheel(0)
         q.wheel(1)
@@ -450,6 +454,10 @@ def power(image, before):
             assert q.cpu.mem_read(panel + 0x5EC, 40) == old.cpu.mem_read(panel + 0x5EC, 40)
             assert q.group() == old.group()
     q.write(q.spec.extras.g_sys_cfg, 0, 1)
+    q.tap(60, 253)
+    q.tick(3)
+    assert q.group()[1] == 90
+    q.call(PANEL["panel_toggle"], 1)
     for x, expected in ((60, 93), (60, 97), (60, 100), (405, 97), (405, 93), (405, 90)):
         q.tap(x, 253)
         q.tick(3)

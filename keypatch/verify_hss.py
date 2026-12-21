@@ -392,6 +392,10 @@ class _Transmitter:
     def fire(self):
         self.call(PRO[self.id][1])
 
+    def allow_low(self):
+        from families.x3pro_panel import ENTRIES
+        self.call(ENTRIES["panel_toggle"], 1)
+
     def state(self):
         return (_byte(self.u, self.native.rx_hss_ram), _byte(self.u, self.native.prearm_flag_ram))
 
@@ -626,6 +630,7 @@ class ShutterToFlash(unittest.TestCase):
     def shoot(self, dev, data, profile, protocol, ttl, mode, hss, light=None, power=None):
         tx = _Transmitter(dev, data, protocol, ttl, mode)
         if power is not None:
+            tx.allow_low()
             _put(tx.u, tx.native.g_groups + 1, power)
             _put(tx.u, tx.native.g_sys_cfg + 1, power)
             _put(tx.u, tx.native.rx_hss_ram, hss)
@@ -683,6 +688,7 @@ class ShutterToFlash(unittest.TestCase):
                 for mode in (0, 1, 2):
                     with self.subTest(level=level, proto=proto, mode=mode):
                         tx = _Transmitter(dev, data, proto, 0, mode)
+                        tx.allow_low()
                         _put(tx.u, tx.native.g_groups + 1, level)
                         _put(tx.u, tx.native.g_sys_cfg + 1, 130)
                         tx.call(GROUP_SEND[dev])

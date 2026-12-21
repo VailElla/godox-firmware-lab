@@ -95,6 +95,9 @@ class _Radio:
         if d in h.PRO:
             self.tx = h._Transmitter(d, image, direct, ttl=1)
             self.u = self.tx.u
+            # Groups in this fixture extend down to 1/1024.
+            h._put(self.u, self.tx.native.g_sys_cfg + 1, 100)
+            self.tx.allow_low()
             return
         self.u = u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         u.mem_map(F, 0x100000)
