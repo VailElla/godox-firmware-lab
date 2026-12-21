@@ -157,12 +157,14 @@ class SpeedlightGroups(unittest.TestCase):
                 if flags is not None:
                     protocols.append((True, False))
                 for (compiled, direct), high in product(protocols, (False, True)):
-                    image = mod.apply(original, 0x6210, options={"native_ttl": compiled})[
-                        0
-                    ]
+                    image = mod.apply(
+                        original, 0x6210, options={"native_ttl": compiled}
+                    )[0]
                     q = Master(name, image, info, ext, high)
                     if flags is not None:
-                        q.u.mem_write(mod.SPEC["settings_base"] + flags, bytes([int(direct)]))
+                        q.u.mem_write(
+                            mod.SPEC["settings_base"] + flags, bytes([int(direct)])
+                        )
                     v = SAMPLES[q.mount]
                     shared = q.mount in "sfop"
                     source = q.inputs(v)
@@ -511,11 +513,11 @@ class Legacy:
 
 
 class LegacyGroups(unittest.TestCase):
-    def check_fec(self, run, count, hss, direct):
+    def check_fec(self, run, count, hss, direct, start=10):
         def read(index=None):
             events = run(hss, index)
             groups = [g for a, g, k, v in events if a == 0xA9 and k == 0xB9]
-            self.assertEqual(groups, list(range(10, 10 + count)))
+            self.assertEqual(groups, list(range(start, start + count)))
             linear = [g for a, g, k, v in events if a == 0xA9 and k == 0xE5]
             self.assertEqual(linear, groups if direct else [])
             return [
@@ -556,25 +558,52 @@ class LegacyGroups(unittest.TestCase):
             device = load(name)
             raw = _original(name)
             spec = legacy_direct.MASTERS[name]
-            for direct, image in enumerate((raw, device.apply(raw, 0x6210)[0])):
-                self.check_x1(
-                    name, image, direct, spec, normal, high, width, fec, gain, sync
+            for enhanced, image in enumerate((raw, device.apply(raw, 0x6210)[0])):
+                modes = (
+                    (False, True)
+                    if enhanced and hasattr(device, "x1t_panel")
+                    else (bool(enhanced),)
                 )
+                for direct in modes:
+                    self.check_x1(
+                        name,
+                        image,
+                        enhanced,
+                        direct,
+                        spec,
+                        normal,
+                        high,
+                        width,
+                        fec,
+                        gain,
+                        sync,
+                    )
 
-    def check_x1(self, name, image, direct, spec, normal, high, width, fec, gain, sync):
+    def check_x1(
+        self, name, image, enhanced, direct, spec, normal, high, width, fec, gain, sync
+    ):
         u = Uc(UC_ARCH_ARM, UC_MODE_MCLASS | UC_MODE_THUMB)
         u.mem_map(F, 0x20000)
         u.mem_map(R, 0x8000)
         u.mem_write(load(name).DEVICE["base"], unpack_dfu(image)["payload"])
         frames = []
 
+        # Capture the actual radio driver after address translation, not
+        # the sender's zero-based group parameter.
+        radio, buffer, bank = {
+            "x1tf": (0x0800BB08, R + 0xEF, R + 0x463),
+            "x1to": (0x0800B860, R + 0xE6, R + 0x39E),
+        }[name]
+
         def send(cpu, pc, size, ctx):
-            g, k, v = [cpu.reg_read(UC_ARM_REG_R0 + i) for i in range(3)]
-            if k in (0xB9, 0xE5) and v != 0xFF:
-                frames.append((0xA9, g + 10, k, v))
+            frame = tuple(cpu.mem_read(buffer, 4))
+            if frame[2] in (0xB9, 0xE5) and frame[3] != 0xFF:
+                frames.append(frame)
             cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
 
-        u.hook_add(UC_HOOK_CODE, send, begin=spec.sender, end=spec.sender)
+        u.hook_add(UC_HOOK_CODE, send, begin=radio, end=radio)
+        if enhanced and hasattr(load(name), "x1t_panel"):
+            u.mem_write(load(name).x1t_panel.RAM, bytes([int(direct)]))
 
         def step(pc, stop):
             u.reg_write(UC_ARM_REG_SP, R + 0x4000)
@@ -600,10 +629,12 @@ class LegacyGroups(unittest.TestCase):
             step(F + (high if hss else normal), spec.sites[hss][-1] + 4)
             return frames.copy()
 
-        for count in (3, 5):
+        banks = ((0, 3, 10), (1, 5, 10), (2, 5, 11))
+        for selected, count, first in banks if enhanced else banks[:2]:
+            u.mem_write(bank, bytes([selected]))
             for hss in range(2):
-                with self.subTest(name=name, direct=direct, high=hss, count=count):
-                    self.check_fec(run, count, hss, direct)
+                with self.subTest(name=name, direct=direct, high=hss, bank=selected):
+                    self.check_fec(run, count, hss, direct, first)
 
     def test_v860iin_g3(self):
         name = "v860iin_g3"
