@@ -199,6 +199,40 @@ def _selectors(device, board):
         yield dest, old, code.ljust(len(old), b"\x00"), "Bounded native TTL scale and group selector"
 
 
+_AD300_CCT = _FLASH + _BOARDS["ad300"].duplicate + 56
+
+
+def _ad300_cct():
+    """AD300 Pro displays 30..60. Its PWM lookup is (value - 30) / 5."""
+    a = _T1Asm(_AD300_CCT)
+    a.cmp_imm(1, 0xD8)
+    a.bcc("bne", "continue")
+    a.cmp_imm(2, 18)
+    a.bcc("blo", "ignore")
+    a.cmp_imm(2, 100)
+    a.bcc("bhi", "ignore")
+    # Nearest native stop, maximum six increments. Keep the switch at
+    # 0x20000196 and ten-step brightness at 0x20000195 untouched.
+    a.movs(0, 30)
+    a.label("next")
+    a.cmp_imm(2, 33)
+    a.bcc("blo", "store")
+    a.adds_imm8(0, 5)
+    a.subs_imm8(2, 5)
+    a.cmp_imm(0, 60)
+    a.bcc("blo", "next")
+    a.label("store")
+    a.ldr_lit(3, 0x20000197)
+    a.strb_imm(0, 3)
+    a.label("ignore")
+    a.movs(3, 1)
+    a.movs(0, 0)
+    a.emit16(0x4728)  # bx r5, caller's mismatched-group return
+    a.label("continue")
+    a.bx_lr()
+    return a.finish()[0]
+
+
 def patches(device):
     board = _BOARDS[device]
     if board.duplicate:
@@ -208,6 +242,10 @@ def patches(device):
         if device in _SPLIT:
             assert len(body) == 58
             body += _scale(start + len(body), 0, 3)
+        if device == "ad300":
+            if start + len(body) != _AD300_CCT:
+                raise ValueError("Unexpected AD300 display tail")
+            body += _ad300_cct()
         if len(body) > len(old):
             raise ValueError(f"{device} profile handler exceeds the shared display tail")
         yield start, old[:len(body)], body, "Share display tail and restore native TTL profile"
@@ -281,6 +319,8 @@ def receive(device, start, group, telemetry, profile, *, second=None):
     else:
         b.pop(0x101)
     a.label("stock")
+    if ad300:
+        a.bl(_AD300_CCT)
     a.raw(t16_b(a.pc(), b.labels["dispatch"]))
     a.label("eff")
     a.raw(t16_b(a.pc(), tail))

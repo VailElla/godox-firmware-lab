@@ -33,7 +33,7 @@ SECTIONS {{
 """
 
 
-def compile_controls(directory, layout):
+def compile_controls(directory, layout, lighting):
     constants = {
         "MODE_GROUPS": 3 if layout.n_encoder else 5,
         "SHOE_LIMIT": 0x20000E92 if layout.ram_shift else 0x20000E8E,
@@ -64,7 +64,7 @@ def compile_controls(directory, layout):
     linker.write_text(LINKER, encoding="ascii")
     subprocess.run(
         [
-            "arm-none-eabi-gcc", "-std=c11", "-Os", "-Wall", "-Wextra", "-Werror",
+            "arm-none-eabi-gcc", f"-DLIGHTING={int(lighting)}", "-std=c11", "-Os", "-Wall", "-Wextra", "-Werror",
             "-ffreestanding", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft",
             "-fno-builtin", "-fno-stack-protector", "-nostdlib", "-Wl,--build-id=none",
             "-fstack-usage", "-I", directory, "-T", linker, SOURCE, "-o", elf,
@@ -85,12 +85,12 @@ def compile_controls(directory, layout):
     return entries, code
 
 
-def generate(directory: Path) -> str:
-    entries, code = compile_controls(directory, LAYOUTS["x3pros"])
+def generate(directory: Path, lighting=True) -> str:
+    entries, code = compile_controls(directory, LAYOUTS["x3pros"], lighting)
     variants = []
     for name, layout in LAYOUTS.items():
         if name != "x3pros":
-            symbols, other = compile_controls(directory, layout)
+            symbols, other = compile_controls(directory, layout, lighting)
             variants.extend(variant(name, symbols, code, other))
     source = b"".join(path.read_text(encoding="utf-8").encode("utf-8")
                       for path in (SOURCE, ROOT / "keypatch/families/x3pro_layout.py"))
@@ -122,11 +122,12 @@ def main():
     parser.add_argument("--write", action="store_true", help="Replace the precompiled module")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        result = generate(Path(tmp))
-    if args.write:
-        MODULE.write_text(result, encoding="utf-8", newline="\n")
-    elif result != MODULE.read_text(encoding="utf-8"):
-        raise SystemExit("Controls differ. Check compiler version or rebuild with --write.")
+        for enabled, module in ((True, MODULE), (False, MODULE.with_name("x3pros_plain_code.py"))):
+            result = generate(Path(tmp), enabled)
+            if args.write:
+                module.write_text(result, encoding="utf-8", newline="\n")
+            elif result != module.read_text(encoding="utf-8"):
+                raise SystemExit(f"{module.name} differs. Check compiler version or rebuild with --write.")
     print("X3 Pro module matches controls.c")
 
 

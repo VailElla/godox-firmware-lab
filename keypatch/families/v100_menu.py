@@ -88,7 +88,8 @@ def options(*, supports_gr=False):
         # RC9 supplies the power range, groups and Direct EV TTL itself.
         if opt["id"] in ("unlock_1024", "overdrive_11", "native_ttl"):
             continue
-        opt["label"], opt["description"] = captions[opt["id"]]
+        if opt["id"] != "tx_id":
+            opt["label"], opt["description"] = captions[opt["id"]]
         result.append(opt)
     return result
 

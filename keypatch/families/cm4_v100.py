@@ -63,6 +63,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
+from families.transmitter import number_option
 import antireplay  # noqa: E402
 import common  # noqa: E402
 import container  # noqa: E402
@@ -217,7 +218,7 @@ OPT_LED_FLASH_MODE = {
 
 
 def make_speedlight_options() -> list[dict]:
-    """返回 11 台内置 LED 触屏机顶灯（V100×5 / V480×5 / V1mid N）的标准 7 选项列表。"""
+    """返回 11 台内置 LED 触屏机顶灯（V100×5 / V480×5 / V1mid N）的标准选项列表。"""
     return [
         dict(OPT_UNLOCK_1024),
         dict(OPT_OVERDRIVE_11),
@@ -226,6 +227,7 @@ def make_speedlight_options() -> list[dict]:
         dict(OPT_LED_FLASH_MODE),
         dict(antireplay.ANTI_REPLAY_OPTION),
         dict(sl_nttl.OPT_NATIVE_TTL),
+        number_option(),
     ]
 
 
@@ -3993,7 +3995,7 @@ def _build_speedlight_ext(
     # 10) 三层抗重放内核（SPECK-64/128 + CC2500 物理层反制 + 4 槽滑动窗/双帧重同步）
     if ar_on:
         assert ext.ar is not None
-        _emit_ar_core(a, spec, ext.ext_sram, ext.ar, key, is_lux=False, tx_id=0)
+        _emit_ar_core(a, spec, ext.ext_sram, ext.ar, key, is_lux=False, tx_id=int(opts["tx_id"]))
 
     # 11) Sony MI 热靴协议防越界钳位（TX <= 0x50，保留 TTL FEC）与回波保护（RX 0x50 不回弹 0x51..0x64）
     sg = ext.sony_guard
@@ -6323,6 +6325,7 @@ def _verify_ar_core(
     check,
     *,
     is_lux: bool = False,
+    tx_id: int = 0,
 ) -> None:
     """对三层抗重放真机器码执行端到端 Unicorn 2.1.4 指令级验证（与 Python antireplay.py 逐字节交叉校验）。"""
     from unicorn import UC_HOOK_CODE
@@ -6542,6 +6545,7 @@ def _verify_ar_core(
         check(r5_1 == ext_sram + AR_OFF_TX_BUF and r6_1 == 12
               and dec1["ok"] and dec1["payload4"] == b"\xA9\x0A\xBC\xFE" and dec1["ctr"] == 0x41
               and dec2["ok"] and dec2["payload4"] == b"\xD5\x09\x00\x00" and dec2["ctr"] == 0x42
+              and dec1["tx_id"] == dec2["tx_id"] == tx_id
               and dly_on == 0x3E8 and dly_off == 0x258
               and r5_off == ar.tx_buf_ram and r6_off == 4,
               "AR Master TX 打包(对标 antireplay.unpack_secure_frame): ctr=0x%X->0x%X, dly=%dus/%dus, AR=OFF回退4B"
@@ -7898,7 +7902,7 @@ def _verify_speedlight_ext(
             check(b_ar == ("防护" if ext.is_v100 else "AR", COL_CYAN)
                   and b_atk == ("告警" if ext.is_v100 else "ATK", COL_RED) and atk_clr_ok,
                   "AR 顶栏状态徽章: AR=%r, ATK告警=%r, 点按消警保留KEY=%s" % (b_ar, b_atk, atk_clr_ok))
-        _verify_ar_core(spec, payload, key, ext.ext_sram, ext.ar, labels, check, is_lux=False)
+        _verify_ar_core(spec, payload, key, ext.ext_sram, ext.ar, labels, check, is_lux=False, tx_id=int(opts["tx_id"]))
 
     # 12) Sony MI 热靴防越界钳位 + 回波保护 Unicorn 真机器码全路径验证
     sg = ext.sony_guard
