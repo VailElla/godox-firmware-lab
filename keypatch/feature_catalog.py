@@ -37,7 +37,7 @@ TX = TRIGGERS | DUAL
 RX = STUDIO | DUAL | RELAY
 LAMPS = STUDIO | DUAL | MANUAL
 ALL = TRIGGERS | RELAY | LAMPS
-TOUCH = X3 | X3_PRO | IT30 | X5 | V480 | V100
+TOUCH = X3 | X3_PRO | IT30 | X5 | V480 | V100 | {"luxmaster"}
 USB_TRIGGER = X3 | XPRO_II | X2T
 NATIVE_512 = PRO_II | X3 | X3_PRO | {"ad600bmii"}
 OPTICAL_SKIP = (DUAL - _ids("v860iin_g3 v860iif v860iio tt685f tt685o it32r"))
@@ -65,7 +65,7 @@ PANEL = {**dict.fromkeys(TOUCH, "amoled_touch"),
          **dict.fromkeys(RELAY, "mini_receiver"),
          **dict.fromkeys(TRIGGERS - TOUCH, "dot_matrix_trigger"),
          **dict.fromkeys(PRO_II | V1_PRO | _ids("ad1200 ad600bmii p2400"), "color_lcd"),
-         "ad100": "oled_128x64", "ad200": "seg_lcd_ad200"}
+         "ad100": "oled_128x64", "ad200": "seg_lcd_ad200", "luxmaster": "round_touch"}
 
 # (domain, Chinese name, English name, unit or short display label).
 # Keep persisted option ids and family-specific values stable across releases.
@@ -105,6 +105,8 @@ BUILD_HELP = "生成固件时选择是否启用精准线性协议。关闭后使
 
 def ttl_controls(did: str) -> dict[str, tuple[str, ...]]:
     """Return panel entries and build dependencies, independent of selection."""
+    if did == "luxmaster":
+        return {"rx": ()}
     if did in V100 | IT32:
         return {"tx": (), "rx": ()}
     if did in IT30:

@@ -58,7 +58,12 @@ class CatalogTest(unittest.TestCase):
                 for values in itertools.product((True, False), repeat=len(deps)):
                     menu = catalog.capabilities(did, dict(zip(deps, values)))["ttl_menu"]
                     self.assertEqual(menu[role]["enabled"], all(values))
-        self.assertEqual((tx, rx), (24, 13))
+        self.assertEqual((tx, rx), (24, 14))
+        for state in (True, False):
+            lux = catalog.capabilities("luxmaster", {"anti_replay": state, "ui_redesign": state})
+            self.assertTrue(lux["touch"])
+            self.assertEqual(lux["panel"], "round_touch")
+            self.assertEqual(lux["ttl_menu"], {"rx": {"requires": [], "enabled": True}})
         self.assertEqual(catalog.ttl_controls("it32_wz"), {})
         for key in ("desc", "description", "help"):
             old = {"id": "old", "role": "trigger", "options": [{"id": "control", key: "说明"}]}
