@@ -312,9 +312,10 @@ class Layout(unittest.TestCase):
                     self.assertEqual(bytes(u.mem_read(s.grp_ram, 96)), before)
 
     def test_detail_drag_and_queue(self):
-        for d in DEVICES:
-            with self.subTest(dev=d):
-                b = X3(d, led_mgr=True)
+        from itertools import product
+        for d, led in product(DEVICES, (False, True)):
+            with self.subTest(dev=d, led_mgr=led):
+                b = X3(d, led_mgr=led)
                 s, u = b.spec, b.uc
                 offset = -4 if d == "x3o" else 0
                 cfg = x3_preset._X3_PRESET_MODELS[d]
@@ -329,11 +330,14 @@ class Layout(unittest.TestCase):
                 before = bytes(u.mem_read(s.grp_ram, 96))
                 entry = 0xD4A4 + {"x3o": -52, "x3c": 96, "x3l": 72}.get(d, 0)
                 b.call(entry, b.screen, idx)
-                b.set(s.topbar_hideB_flag + 8, idx+1)
+                b.set(0x200003E4 + offset, idx+1)
                 b.render()
                 zoom, cct = b.word(address + 24), b.word(address + 28)
-                self.assertEqual(b.rect(zoom), (14, 352, 179, 401))
-                self.assertEqual(b.rect(cct), (188, 352, 353, 401))
+                self.assertEqual(b.rect(zoom), (14, 352, 179 if led else 353, 401))
+                if led:
+                    self.assertEqual(b.rect(cct), (188, 352, 353, 401))
+                else:
+                    self.assertEqual(cct, 0)
                 u.mem_write(0x20000290 + offset, struct.pack("<I", pointer))
 
                 def touch(obj, code, x, y=370):
@@ -352,15 +356,22 @@ class Layout(unittest.TestCase):
                 self.assertEqual(b.word(address + 20), 0)
                 touch(zoom, 1, 18)
                 touch(zoom, 2, 181)
-                touch(cct, 2, 325)
+                if led:
+                    touch(cct, 2, 325)
                 touch(zoom, 8, 181)
                 self.assertEqual(b.byte(address + idx), 200)
                 self.assertEqual(b.byte(address + idx + 10), 0)
-                touch(cct, 1, 340)
-                touch(cct, 2, 194)
-                touch(cct, 8, 194)
-                self.assertEqual(b.byte(address + idx + 10), 28)
-                self.assertEqual(b.word(address + 20), 0x00800080)
+                if led:
+                    touch(cct, 1, 340)
+                    touch(cct, 2, 194)
+                    touch(cct, 8, 194)
+                    self.assertEqual(b.byte(address + idx + 10), 28)
+                    self.assertEqual(b.word(address + 20), 0x00800080)
+                else:
+                    self.assertEqual(b.word(address + 20), 0x80)
+                    # A job left by a previous session must not trigger a D8 packet.
+                    b.set(address + 22, 0x80)
+                    b.set(address + idx + 10, 56)
                 self.assertEqual(bytes(u.mem_read(s.grp_ram, 96)), before)
                 self.assertEqual(b.byte(0x20000062), 24)
                 u.mem_write(0x20000290 + offset, bytes(4))
@@ -386,8 +397,8 @@ class Layout(unittest.TestCase):
                 poll(506)
                 self.assertEqual(packets, [(wire, 0xB2, 200)])
                 poll(510)
-                self.assertEqual(packets, [(wire, 0xB2, 200), (wire, 0xD8, 28)])
-                self.assertEqual(b.word(address + 20), 0)
+                self.assertEqual(packets, [(wire, 0xB2, 200)] + [(wire, 0xD8, 28)] * led)
+                self.assertEqual(b.word(address + 20), 0 if led else 0x800000)
                 self.assertEqual(bytes(u.mem_read(s.grp_ram, 96)), before)
                 b.render()
 
@@ -447,10 +458,17 @@ class Layout(unittest.TestCase):
 
     def test_preset_writes(self):
         for dev in DEVICES:
-            with self.subTest(dev=dev):
-                b = X3(dev, preset=True)
-                checks = x3_preset.verify_preset_suite(b.spec, b.image, exhaustive=True)
-                self.assertFalse([msg for ok, msg in checks if not ok])
+            for led in (False, True):
+                with self.subTest(dev=dev, lighting=led):
+                    from families import x3_detail_code, x3_zoom_code, x3_scene_code, x3_plain_scene_code
+                    b = X3(dev, preset=True, led_mgr=led)
+                    for module in (x3_detail_code, x3_scene_code):
+                        self.assertEqual(module.CODE in b.image, led)
+                    for module in (x3_zoom_code, x3_plain_scene_code):
+                        self.assertEqual(module.CODE in b.image, not led)
+                    checks = x3_preset.verify_preset_suite(
+                        b.spec, b.image, 15 + int(led), led_mgr=led, exhaustive=True)
+                    self.assertFalse([msg for ok, msg in checks if not ok])
 
 
 if __name__ == "__main__":

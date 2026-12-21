@@ -109,7 +109,7 @@ static int allowed(const Scene *s) {
         const Group *g = s->groups + i;
         if (!(g->flags & SHOW)) continue;
         if (!valid_zoom(s->manual[i])) return 0;
-        if (s->cct[i] && (*HW->has_cct != 1 || s->cct[i] < 28 || s->cct[i] > 60))
+        if (LIGHTING && s->cct[i] && (*HW->has_cct != 1 || s->cct[i] < 28 || s->cct[i] > 60))
             return 0;
         if (g->mode > TTL || (g->mode == TTL && i >= ttl_addresses(HW->ttl_groups)) || g->prop > 1) return 0;
         if (g->fec > 60 || (g->lamp & 127) < 10 || (g->lamp & 127) > 100) return 0;
@@ -137,7 +137,7 @@ static void capture(Scene *s, unsigned index) {
         s->groups[i].prop &= 1;
         unsigned slot = i + (i >= 6);
         s->manual[i] = DETAIL->zoom[slot];
-        s->cct[i] = DETAIL->cct[slot];
+        if (LIGHTING) s->cct[i] = DETAIL->cct[slot];
     }
     s->zoom = HW->zoom[0];
     s->auto_zoom = HW->zoom[1];
@@ -207,9 +207,9 @@ int preset_load_slot(unsigned slot) {
         } else {
             *dest = *g;
             if (src->manual[i] || DETAIL->zoom[slot]) DETAIL->lens_jobs |= 1u << slot;
-            if (src->cct[i]) DETAIL->cct_jobs |= 1u << slot;
+            if (LIGHTING && src->cct[i]) DETAIL->cct_jobs |= 1u << slot;
             DETAIL->zoom[slot] = src->manual[i];
-            DETAIL->cct[slot] = src->cct[i];
+            if (LIGHTING) DETAIL->cct[slot] = src->cct[i];
         }
     }
     HW->zoom[0] = src->zoom;
