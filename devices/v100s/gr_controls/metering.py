@@ -114,11 +114,11 @@ def verify_metering(image, baseline):
         data = packet(q)
         assert bytes(q.u.mem_read(hw.mode, 17)) == before
         assert list(q.u.mem_read(hw.fec, 4)) == offsets[:4] and q.rd(E_FEC, 1) == offsets[4]
-        # A-C keep their slots. D and E get unused OFF, then manual slots.
+        # A-C keep their slots. D gets an OFF slot before a manual one.
         # Only excess groups can share a camera reading.
         slots = {i: i for i in range(3) if modes[i] == TTL}
         spare = [i for m in (OFF, MANUAL) for i in range(3) if modes[i] == m]
-        for i in (3, 4):
+        for i in (3,):
             if modes[i] == TTL:
                 slots[i] = spare.pop(0) if spare else i - 3
         assert len(set(slots.values())) == min(3, len(slots))
@@ -131,7 +131,7 @@ def verify_metering(image, baseline):
             else:
                 assert data[15 + 2 * j] == modes[j]
         assert data[21] == (OFF if modes[3] == TTL else modes[3])
-        unchanged = modes[3] != TTL and modes[4] != TTL
+        unchanged = modes[3] != TTL
         if unchanged:
             configure(control, modes, offsets, overlay=False)
             assert data == packet(control), modes
@@ -148,8 +148,7 @@ def verify_metering(image, baseline):
                 assert (pre, fire) == shot(control, hss), modes
             shots += 1
 
-    # D and E borrow A and B for their raw readings. Both have the
-    # minimum B9 here, but the original gains differ by a full stop.
+    # D can borrow A. Simulating a legacy E mode byte must not enable E.
     for hss in (0, 1):
         for direct in (0, 2):
             configure(q, [OFF, OFF, OFF, TTL, TTL], [0, 0, 0, 18, 18])
@@ -158,12 +157,12 @@ def verify_metering(image, baseline):
             receive(q, [0xB2, 0x50, 37 | hss << 7])
             fire = receive(q, [0xB6, hss, 0, 16, 10, 20, 56, 69])
             minimum = 0 if hss else 10
-            assert addressed(fire, 0xB9) == [(3, minimum), (4, minimum)]
-            expected = [(3, 82 if hss else 90), (4, 90 if hss else 98)]
+            assert addressed(fire, 0xB9) == [(3, minimum)]
+            expected = [(3, 82 if hss else 90)]
             assert addressed(fire, 0xE5) == (expected if direct else []), fire
             shots += 1
 
-    # A valid E preflash followed by OFF must never get a stale B9.
+    # A legacy E request followed by OFF must never get a stale B9.
     configure(q, [OFF, OFF, OFF, OFF, TTL], [0] * 5)
     packet(q)
     receive(q, [0xB2, 0x50, 37])
@@ -171,7 +170,7 @@ def verify_metering(image, baseline):
     fire = receive(q, [0xB6, 0, 12, 16, *READINGS, 69])
     assert not addressed(fire, 0xB9)
     print(
-        f"Sony MI checksum, A-E metering, HSS and direct EV passed for {shots} shots (243 mode combinations)"
+        f"Sony MI checksum, A-D metering, HSS and direct EV passed for {shots} shots (243 mode combinations)"
     )
 
 
@@ -187,7 +186,7 @@ def preflash(q, slots):
 
 def verify_mount(image, baseline):
     """Compare native A-D (A-E on C) against the unmodified RC9 sender.
-    Check E separately against the mount's own metering and HSS functions.
+    Check all remaining legacy E states for manual-only operation.
     """
     q, control = Board(image), Board(baseline)
     for b in (q, control):
@@ -203,16 +202,7 @@ def verify_mount(image, baseline):
         assert tuple(q.u.mem_read(hw.mode, 5)) == modes
         assert list(q.u.mem_read(hw.fec, hw.native_count)) == offsets[:hw.native_count]
         slots = {i: i for i in range(hw.native_count) if modes[i] == TTL}
-        extra = bool(hw.first_row and modes[4] == TTL)
-        if extra:
-            spare = [i for m in (OFF, MANUAL) for i in range(4) if modes[i] == m]
-            j = slots[4] = spare[0] if spare else 1
-            assert data[9] & (2 << j) and data[15 + j * 2] == TTL
-            if spare:
-                assert data[16 + j * 2] == q.call(hw.fmt_fec, offsets[4]) & 255
-            assert q.rd(E_FEC, 1) == offsets[4]
-        else:
-            assert data == stock, (modes, data, stock)
+        assert data == stock, (modes, data, stock)
         for direct, hss in product((0, 2), (0, 1)):
             for b in (q, control):
                 b.wr(DIRECT, direct)
@@ -225,27 +215,21 @@ def verify_mount(image, baseline):
             native = receive(control, payload)
             assert q.rd(hw.flash_state, 1) == (0x1A if hss else 10)
             expected = addressed(native, 0xB9)
-            if extra:
-                raw = q.rd(hw.meter + slots[4] + 1, 1)
-                # F/O receive a shared reading. N supplies individual bytes.
-                assert raw == ((*READINGS, 69)[slots[4]] if hw.device == "v100n" else 16)
-                fn = hw.hss_correct if hss else 0x08008790
-                expected.append((4, q.call(fn, raw, offsets[4]) & 255))
             assert addressed(fire, 0xB9) == expected, (modes, hss, direct, expected, fire)
             assert [i for i, _ in expected] == list(slots), (modes, expected)
             assert [i for i, _ in addressed(fire, 0xE5)] == (list(slots) if direct else [])
             shots += 1
     if hw.device in ("v100o", "v100f"):
-        # E and A share a reading. Preserve a three-stop difference
+        # D and A share a reading. Preserve a three-stop difference
         # even where the lower B9 would discard the last few detents.
         for hss in (0, 1):
-            configure(q, [TTL, OFF, OFF, OFF, TTL], [0, 0, 0, 0, 18])
+            configure(q, [TTL, OFF, OFF, TTL, OFF], [0, 0, 0, 18, 0])
             q.wr(DIRECT, 2)
             packet(q)
-            preflash(q, {0: 0, 4: 1})
+            preflash(q, {0: 0, 3: 3})
             fire = receive(q, [0xB6, hss, 12, 0, *READINGS, 69])
             a, e = addressed(fire, 0xE5)
-            assert (a[0], e[0], a[1] - e[1]) == (0, 4, 24), fire
+            assert (a[0], e[0], a[1] - e[1]) == (0, 3, 24), fire
             shots += 1
     if hw.first_row:
         configure(q, [OFF, OFF, OFF, OFF, TTL], [0] * 5)

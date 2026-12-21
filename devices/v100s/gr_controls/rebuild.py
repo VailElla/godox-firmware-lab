@@ -20,8 +20,8 @@ from targets import DEVICES, SYMBOLS, profile
 
 SOURCE = HERE / "groups.c"
 MODULE = HERE.parents[2] / "keypatch/families/v100s_gr_code.py"
-START = 0x080C2000
-END = 0x080C6000
+START = 0x080E0000
+END = 0x080E8000
 
 LINKER = f"""SECTIONS {{
   . = {START:#x};
@@ -37,7 +37,7 @@ def compile_groups(directory: Path, name):
     hw = profile(name)
     constants = {f"K_{key.upper()}": getattr(hw, key) for key in SYMBOLS}
     constants.update({f"MOUNT_{d[-1].upper()}": int(d == name) for d in DEVICES})
-    constants.update(K_GROUP_METER=V100_GROUP_METER, K_HIGH_METER=V100_HSS_METER,
+    constants.update(K_SHOT=hw.flash_state, K_RESET=hw.reset, K_GROUP_METER=V100_GROUP_METER, K_HIGH_METER=V100_HSS_METER,
                      FIRST_ROW=hw.first_row, NATIVE_COUNT=hw.native_count,
                      SHOE_ID={"v100n": 2, "v100f": 5, "v100o": 4}.get(name, 0))
     (directory / "layout.h").write_text(
@@ -96,7 +96,7 @@ def generate(directory: Path) -> str:
             symbols, other = compile_groups(directory, name)
             variants.extend(variant(name, symbols, code, other))
     source = b"".join((HERE / filename).read_text(encoding="utf-8").encode("utf-8")
-                      for filename in ("groups.c", "metering.h", "targets.py"))
+                      for filename in ("groups.c", "metering.h", "scenes.h", "targets.py"))
     rows = [
         '"""Thumb code generated from devices/v100s/gr_controls/groups.c with rebuild.py.',
         "",

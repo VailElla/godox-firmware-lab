@@ -229,6 +229,18 @@ class Board:
         self.y = self.rect(self.rd(S + 12))[1] + 40
         assert 42 <= self.y < 296, (self.y, self.rect(self.rd(S + 12)))
 
+    def options(self):
+        self.bottom()
+        self.tap(404, self.y)
+        assert self.rd(S + 7, 1) == 3
+
+    def enable_low(self):
+        self.options()
+        self.tap(72, 92)
+        self.tap(407, 261)
+        self.scroll(0)
+        assert self.rd(S + 154, 1) & 1
+
     def pick(self):
         self.bottom()
         self.tap(245, self.y)
