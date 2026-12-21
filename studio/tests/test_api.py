@@ -627,7 +627,8 @@ class StudioApiTest(unittest.TestCase):
         from families import v100s_gr as gr, v100s_gr_code as code
 
         root = Path(REPO, "devices/v100s/gr_controls")
-        self._assert_control_sources(code, [root / f for f in ("groups.c", "metering.h", "targets.py")])
+        self._assert_control_sources(code, [root / f for f in ("groups.c", "metering.h", "scenes.h", "targets.py")])
+        self.assertEqual(code.START, 0x080E0000)
         self.assertCountEqual(code.VARIANTS, self.V100_GR[1:])
         for model in self.V100_GR:
             with self.subTest(model=model):
@@ -637,7 +638,7 @@ class StudioApiTest(unittest.TestCase):
                     self.assertEqual(len(old), len(new))
                     self.assertNotEqual(old, new)
                     end = start + len(new)
-                self.assertLessEqual(end, 0x080C6000)
+                self.assertLessEqual(end, 0x080E8000)
         with patch.object(code, "CODE", code.CODE[:-1]), self.assertRaises(ValueError):
             gr.patches()
         with patch.dict(code.ENTRIES, {"gr_mount": code.START - 2}), self.assertRaises(ValueError):
@@ -649,11 +650,11 @@ class StudioApiTest(unittest.TestCase):
         from families.control_code import expand
 
         _, digest, packed = code.VARIANTS["v100c"]
-        payload = expand(code.CODE, packed, digest, 0x4000)
-        for data, expected, limit in ((packed[:-1], digest, 0x4000),
+        payload = expand(code.CODE, packed, digest, 0x8000)
+        for data, expected, limit in ((packed[:-1], digest, 0x8000),
                                       (packed, digest, len(payload) - 1),
-                                      (packed + b"!", digest, 0x4000),
-                                      (packed, code.CODE_SHA256, 0x4000)):
+                                      (packed + b"!", digest, 0x8000),
+                                      (packed, code.CODE_SHA256, 0x8000)):
             with self.assertRaises(ValueError):
                 expand(code.CODE, data, expected, limit)
 
