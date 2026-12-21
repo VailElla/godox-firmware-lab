@@ -100,6 +100,7 @@ struct State {
     u8 old_tiles[7];
 };
 #define S ((volatile struct State *)0x1000fd18u)
+#define PULSE (STANDALONE && S->flash_target)
 _Static_assert(sizeof(*S) <= 256, "State overlaps RC9 CCM data");
 _Static_assert(offsetof(struct State, group) == 44, "Status offset");
 /* The image scatter loader zeroes CCM. Reserve 256 bytes for live controls and 512 for scene I/O,
@@ -610,7 +611,7 @@ static void paint_detail(void *ctx) {
     if (i >= 16)
         return;
     const volatile struct Remote *r = &S->group[i];
-    unsigned m = flash_mode(i), z = zoom_index(i), pct = r->level, k = S->flash_target ? S->flash_k[i] : r->kelvin;
+    unsigned m = flash_mode(i), z = zoom_index(i), pct = r->level, k = PULSE ? S->flash_k[i] : r->kelvin;
     int cn = CHINESE;
     for (unsigned id = 0; id < DETAIL_KEYS; id++) {
         Cell c = cell(DETAIL, id);
@@ -667,9 +668,9 @@ static void paint_detail(void *ctx) {
                 *p++ = 'K';
                 *p = 0;
             }
-            label(ctx, c.x + 45, y - 6, SMALL, S->flash_target ? ACCENT : DIM, S->flash_target ? "FLASH" : "LED");
+            label(ctx, c.x + 45, y - 6, SMALL, PULSE ? ACCENT : DIM, PULSE ? "FLASH" : "LED");
             label(ctx, x, y - 6, LARGE, WHITE, s);
-            line(ctx, c.x + 15, y + 23, c.w - 30, k ? (int)k - (S->flash_target ? 18 : 28) : -1, S->flash_target ? 82 : 32, WHITE, 1);
+            line(ctx, c.x + 15, y + 23, c.w - 30, k ? (int)k - (PULSE ? 18 : 28) : -1, PULSE ? 82 : 32, WHITE, 1);
         }
     }
 }
@@ -872,7 +873,7 @@ __attribute__((used, noinline)) static void flush(void) {
     S->next = (i + 1) & 15;
     volatile struct Remote *d = &S->group[i];
     unsigned work = d->jobs, lamp = d->lamp, pct = d->level, k = d->kelvin;
-    unsigned flash_k = S->flash_k[i];
+    unsigned flash_k = STANDALONE ? S->flash_k[i] : 0;
     S->busy = 1;
     S->pending &= ~BIT(i);
     d->jobs = 0;
@@ -902,15 +903,22 @@ __attribute__((used, noinline)) static void flush(void) {
                     emit(i, 0xd1, pct);
             }
         }
-        if ((work & TEMP) && k && !S->flash_target)
+        if ((work & TEMP) && k && !PULSE)
             emit(i, 0xd8, k);
-        if ((work & STROBE_CCT) && flash_k && S->flash_target)
+        if ((work & STROBE_CCT) && flash_k && PULSE)
             emit(i, 0xc3, flash_k);
     }
     S->busy = 0;
 }
+#if STRIP
+#define FLUSH "lamp_flush"
+#define MOUNT "lamp_mount"
+#else
+#define FLUSH "flush"
+#define MOUNT "mount"
+#endif
 __attribute__((naked)) void gr_deferred(void) {
-    __asm__ volatile("push {r0-r3,r12,lr}\n bl flush\n pop {r0-r3,r12,lr}\n"
+    __asm__ volatile("push {r0-r3,r12,lr}\n bl " FLUSH "\n pop {r0-r3,r12,lr}\n"
                      "ldr r12,=" STR(K_TX_TAIL) "\n bx r12\n .ltorg");
 }
 static void set_mode(unsigned i, unsigned m) {
@@ -1054,15 +1062,15 @@ static void change(unsigned id, int dir, int tick, int fast) {
         FN(K_LAMP_SET, int, unsigned, unsigned)(i, l->lamp == DARK ? 0 : (v + 5) / 10);
         changed(i, LAMP);
     } else {
-        volatile u8 *temp = S->flash_target ? &S->flash_k[i] : &l->kelvin;
-        int k = *temp, lo = S->flash_target ? 18 : 28;
+        volatile u8 *temp = PULSE ? &S->flash_k[i] : &l->kelvin;
+        int k = *temp, lo = PULSE ? 18 : 28;
         if (tick >= 0)
             k = lo + tick;
         else if (dir)
-            k = k ? limit(k + dir * (fast ? 5 : 1), lo, S->flash_target ? 100 : 60)
-                  : S->flash_target ? 56 : 42;
+            k = k ? limit(k + dir * (fast ? 5 : 1), lo, PULSE ? 100 : 60)
+                  : PULSE ? 56 : 42;
         *temp = k;
-        changed(i, S->flash_target ? STROBE_CCT : TEMP);
+        changed(i, PULSE ? STROBE_CCT : TEMP);
     }
     unlock(irq);
     if (tick >= 0) {
@@ -1278,6 +1286,7 @@ static void activate(unsigned id) {
             return;
         }
         if (id == CCT_VALUE) {
+            if (!STANDALONE) return;
             S->flash_target ^= 1;
             for (unsigned i = 0; i < 16; i++) S->group[i].jobs &= ~(TEMP | STROBE_CCT);
             invalidate(S->panel);
@@ -1312,7 +1321,7 @@ static void track(unsigned id, int x) {
         return;
     Cell c = cell(DETAIL, id);
     int pad = id == POWER_VALUE ? 6 : 15, width = c.w - 2 * pad;
-    int steps = id == ZOOM_VALUE ? 9 : id == LED_VALUE ? 90 : S->flash_target ? 82 : 32;
+    int steps = id == ZOOM_VALUE ? 9 : id == LED_VALUE ? 90 : PULSE ? 82 : 32;
     if (id == POWER_VALUE) {
         steps = flash_mode(i) == TTL ? 18 : remote_max();
         if (*mode(i) == MANUAL && B(0x2000005a))
@@ -1557,7 +1566,7 @@ __attribute__((used, noinline)) static void mount(void) {
 }
 __attribute__((naked)) void gr_mount(void) {
     /* RC9 focus restoration reads r4 (the original list). */
-    __asm__ volatile("push {r0-r3,r12,lr}\n bl mount\n pop {r0-r3,r12,lr}\n"
+    __asm__ volatile("push {r0-r3,r12,lr}\n bl " MOUNT "\n pop {r0-r3,r12,lr}\n"
                      "ldr r12,=0x080bd40d\n bx r12\n .ltorg");
 }
 Obj gr_list_target(Obj root, int fallback) {
@@ -1832,3 +1841,7 @@ __attribute__((naked)) void gr_menu(void) {
     __asm__ volatile("push {r0-r3,r12,lr}\n bl foreground\n pop {r0-r3,r12,lr}\n"
                      "ldr r12,=" STR(K_MENU_TAIL) "\n bx r12\n .ltorg");
 }
+
+#if STRIP
+#include "lamps.h"
+#endif

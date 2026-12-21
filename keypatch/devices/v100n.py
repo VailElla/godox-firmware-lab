@@ -24,6 +24,7 @@ if _KEYPATCH_DIR not in sys.path:
 
 import common  # noqa: E402
 from devices import v100_thiery_delta  # noqa: E402
+from families import lighting  # noqa: E402
 from families.v100s_gr import OPTION as TX_GR_SCROLL  # noqa: E402
 from families import v100_menu  # noqa: E402
 from families.cm4_v100 import (  # noqa: E402
@@ -62,7 +63,7 @@ DEVICE = {
         "设置菜单提供无线密钥（RAM 0x200AAD88）、抗重放和关闭光控，距离单位仍可独立切换。"
         "双同步字点(S1+S2)保留原版 SCAL/延时 + 独立 EEPROM 0x4F 持久化（与 T.hiery 设置存储零冲突）+ 本机版本 V9.1.2。裸 App 镜像，支持额外生成 G3 V2.0 容器。"
     ),
-    "options": [*v100_menu.options(supports_gr=True), TX_GR_SCROLL],
+    "options": [*v100_menu.options(supports_gr=True), TX_GR_SCROLL, lighting.option("control", "dual")],
     "usage": {
         **v100_menu.usage(supports_gr=True),
         "tip": '由 T.hiery (@ggssghatsys-beep) 开发 V100 RC9 功能基线（1/1024、主控/从属 16 组、主控内存精简、联调与造型灯、短按 SET/主页键/ZOOM 修复、快门亮屏与 Direct EV TTL）；本工坊叠加私有密钥 KEY、三层抗重放 Anti-Replay、No Optical 关闭光控与顶栏快捷胶囊',
@@ -380,7 +381,7 @@ SPEC = FamilySpec(
     ),
 )
 
-_APPLY_DEVICE = {**DEVICE, "options": [*make_speedlight_options(), TX_GR_SCROLL]}
+_APPLY_DEVICE = {**DEVICE, "options": [*make_speedlight_options(), TX_GR_SCROLL, lighting.option("control", "dual")]}
 
 
 def _effective_opts(options: dict | None) -> dict:
