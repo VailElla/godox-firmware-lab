@@ -206,7 +206,7 @@ def _lsls_reg(a, rdn: int, rm: int) -> None:
     a.emit(struct.pack("<H", 0x4080 | ((rm & 7) << 3) | (rdn & 7)))
 
 
-def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]:
+def build_preset_injection(spec, preset_page_id: int = 15, *, led_mgr: bool = False) -> tuple[bytes, dict]:
     """构建 X3 8 槽位预设引擎 + Page 16 UI + 下拉快捷按钮 + 7 字 4bpp 中文字库（0x080F4000 起）。"""
     from families.x3_family import _Asm, _emit_addr
 
@@ -850,29 +850,24 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.ldr_reg(0, 7, 0); a.b_w("pe_focus")
 
     a.label("pe_chk_other")
-    if preset_page_id == 16:
-        # Page 14 (LED): 11 按钮，聚焦 LED ON (+0x20)
-        a.cmp_imm(4, 14); a.bne("pe_chk15")
+    # The key, preset and TTL pages move when the LED tile is absent.
+    key_page = 14 + int(led_mgr)
+    if led_mgr:
+        a.cmp_imm(4, 14); a.bne("pe_after_led")
         _emit_addr(a, 7, spec.led_state_ram)
         a.addr_label(0, "pe_led_offs"); a.movs(1, 11); a.bl("hlp_enc_add_list")
         a.ldr(0, 7, 0x20); a.b_w("pe_focus")
-        # Page 15 (KEY): 4 按钮，聚焦 KEY ON (+0x04)
-        a.label("pe_chk15")
-        a.cmp_imm(4, 15); a.bne("pe_chk17")
+        a.label("pe_after_led")
+    if preset_page_id == key_page + 1:
+        a.cmp_imm(4, key_page); a.bne("pe_after_key")
         _emit_addr(a, 7, spec.key_ui_state_ram)
         a.addr_label(0, "pe_key_offs"); a.movs(1, 4); a.bl("hlp_enc_add_list")
         a.ldr(0, 7, 0x04); a.b_w("pe_focus")
-        # Page 17 (TTL): 3 按钮，聚焦 Godox (+0x04)
-        a.label("pe_chk17")
-        a.cmp_imm(4, 17); a.bne("pe_exit")
-        try:
-            import x3c_canon_ttl as _cttl_m  # noqa: E402
-            _cttl_ram = int(getattr(_cttl_m, "CTTL_STATE_RAM", 0x2005FC00))
-        except Exception:
-            _cttl_ram = 0x2005FC00
-        _emit_addr(a, 7, _cttl_ram)        # CTTL_STATE_RAM
-        a.addr_label(0, "pe_ttl_offs"); a.movs(1, 3); a.bl("hlp_enc_add_list")
-        a.ldr(0, 7, 0x04)
+        a.label("pe_after_key")
+    a.cmp_imm(4, preset_page_id + 1); a.bne("pe_exit")
+    _emit_addr(a, 7, 0x2005FC00)
+    a.addr_label(0, "pe_ttl_offs"); a.movs(1, 3); a.bl("hlp_enc_add_list")
+    a.ldr(0, 7, 0x04)
 
     a.label("pe_focus")
     a.cmp_imm(0, 0); a.beq("pe_exit")
@@ -899,8 +894,9 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.align(4)
     a.label("pe_offs_tbl")
     a.emit(bytes([0x0C, 0x10, 0x14, 0x18, 0x1C, 0x20, 0x24, 0x28, 0x04, 0x2C, 0x08, 0x30]))
-    a.label("pe_led_offs")
-    a.emit(bytes([0x08, 0x0C, 0x14, 0x20, 0x24, 0x34, 0x38, 0x3C, 0x40, 0x44, 0x30]))
+    if led_mgr:
+        a.label("pe_led_offs")
+        a.emit(bytes([0x08, 0x0C, 0x14, 0x20, 0x24, 0x34, 0x38, 0x3C, 0x40, 0x44, 0x30]))
     a.label("pe_key_offs")
     a.emit(bytes([0x04, 0x08, 0x0C, 0x00]))
     a.label("pe_ttl_offs")
@@ -1025,14 +1021,14 @@ def build_preset_font_blob(spec) -> bytes:
     return blob
 
 
-def preset_patched_regions(spec, preset_page_id: int = 16) -> list[tuple[int, bytes, bytes, str]]:
+def preset_patched_regions(spec, preset_page_id: int = 15, *, led_mgr: bool = False) -> list[tuple[int, bytes, bytes, str]]:
     """返回 X3 预设模块的全部补丁区间（下拉 2×2 钩子 + 4 页滚轮焦点组钩子 + 0x080F4000 引擎/UI + 0x080F0000 字库）。"""
     from families.x3_family import _Asm
 
     if not has_preset(spec):
         return []
     cfg = _X3_PRESET_MODELS[spec.device_id]
-    code, layout = build_preset_injection(spec, preset_page_id=preset_page_id)
+    code, layout = build_preset_injection(spec, preset_page_id=preset_page_id, led_mgr=led_mgr)
     font_blob = build_preset_font_blob(spec)
     qp_bl_orig = _Asm(cfg["qp_tail_bl"])
     qp_bl_orig.bl(spec.lv_obj_set_bg_color)
@@ -1062,7 +1058,7 @@ def detect_preset_from_image(spec, patched: bytes) -> bool:
     return 0 <= o and (o + 4) <= len(patched) and patched[o:o + 4] == PRESET_HDR_MAGIC
 
 
-def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16) -> list[tuple[bool, str]]:
+def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 15, *, led_mgr: bool = False) -> list[tuple[bool, str]]:
     """对 X3 8 槽位预设引擎执行离线全链路 Unicorn 真实机器码仿真验证。"""
     results: list[tuple[bool, str]] = []
     if not has_preset(spec) or not detect_preset_from_image(spec, patched):
@@ -1076,7 +1072,7 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16) -> list[
     from families import x3_family
 
     cfg = _X3_PRESET_MODELS[spec.device_id]
-    _code, lo = build_preset_injection(spec, preset_page_id=preset_page_id)
+    _code, lo = build_preset_injection(spec, preset_page_id=preset_page_id, led_mgr=led_mgr)
 
     # 1) 校验 7 字 4bpp 中文字库 + fallback 原版 font_cn 完整覆盖全部预设中文字符
     pr_chars = x3_family.parse_lv_font_chars(patched, lo["font_preset_cn"], spec.base)

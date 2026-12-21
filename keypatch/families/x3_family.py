@@ -5042,10 +5042,10 @@ def _patched_regions(spec: X3Spec, key: int,
     preset_font_addr = 0
     if use_preset:
         preset_page_id = LED_PAGE_ID + int(use_led) + int(use_ui)
-        _pr_code, pr_layout = x3_preset.build_preset_injection(spec, preset_page_id=preset_page_id)
+        _pr_code, pr_layout = x3_preset.build_preset_injection(spec, preset_page_id=preset_page_id, led_mgr=use_led)
         preset_page_addr = pr_layout["build_preset_page"]
         preset_font_addr = pr_layout["font_preset_cn"]
-        regions.extend(x3_preset.preset_patched_regions(spec, preset_page_id=preset_page_id))
+        regions.extend(x3_preset.preset_patched_regions(spec, preset_page_id=preset_page_id, led_mgr=use_led))
     bttl_page_addr = 0
     bttl_font_addr = 0
     if use_bttl:
@@ -6010,7 +6010,7 @@ def verify_led_suite(spec: X3Spec, patched: bytes, key: int,
     pr_pg_a, pr_fnt_a = 0, 0
     if has_pr:
         pr_pg_id = LED_PAGE_ID + 1 + int(use_ui)
-        _, pr_lo = x3_preset.build_preset_injection(spec, preset_page_id=pr_pg_id)
+        _, pr_lo = x3_preset.build_preset_injection(spec, preset_page_id=pr_pg_id, led_mgr=True)
         pr_pg_a, pr_fnt_a = pr_lo["build_preset_page"], pr_lo["font_preset_cn"]
     has_cttl, cttl_pg_a, cttl_fnt_a = _detect_canon_ttl_info(spec, patched)
     led_code, layout = build_led_injection(
@@ -9205,7 +9205,7 @@ def verify(spec: X3Spec, patched: bytes, key: int,
     # 5n-3) 8 槽位 A/B 原子预设保存/读取/删除 + 下拉快捷栏 + Page 16 UI 全链实测
     if has_pr:
         pr_pg_id = LED_PAGE_ID + int(led_mgr) + int(touch_ui)
-        results.extend(x3_preset.verify_preset_suite(spec, patched, preset_page_id=pr_pg_id))
+        results.extend(x3_preset.verify_preset_suite(spec, patched, preset_page_id=pr_pg_id, led_mgr=led_mgr))
 
     # 5n-4) 五大品牌原版级 TTL 协议（Sony/Nikon/Fuji/OM/Leica）双 MCU Unicorn 验证
     if has_cttl and spec.device_id != "x3c":
