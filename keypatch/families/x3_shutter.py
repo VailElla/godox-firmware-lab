@@ -12,7 +12,7 @@ import dataclasses
 
 import x3_brand_ttl as ttl
 
-from families import shoot_x3
+from families import shoot_x3, x3_scan
 from families import x3_family as x3
 
 
@@ -128,7 +128,7 @@ def _patches(spec):
 def apply(spec, data, key, options):
     image, log = x3.apply(spec, data, key, options=options)
     out = bytearray(image)
-    changes = shoot_x3.regions(spec)
+    changes = shoot_x3.regions(spec) + x3_scan.regions(spec)
     if ttl.detect_brand_ttl_from_image(spec, image):
         changes.extend(_patches(spec))
     for va, before, after, desc in changes:
@@ -144,7 +144,7 @@ def apply(spec, data, key, options):
 
 def verify(spec, patched, key, options):
     out = bytearray(patched)
-    changes = shoot_x3.regions(spec)
+    changes = shoot_x3.regions(spec) + x3_scan.regions(spec)
     direct = ttl.detect_brand_ttl_from_image(spec, patched)
     if direct:
         changes.extend(_patches(spec))
@@ -154,6 +154,7 @@ def verify(spec, patched, key, options):
             return [(False, f"{spec.device_id} {desc} @ {va:#x}")]
         out[off : off + len(after)] = before
     checks = x3.verify(spec, bytes(out), key, options=options)
+    checks.append((True, "X3 scan / clear RSSI sum after sorting"))
     checks.append((True, "All-Shoot 组参数准备与模式检查"))
     if direct:
         checks.append((True, "Direct EV HSS 主闪使用完整快门指令 D5 19"))
