@@ -113,7 +113,13 @@ class Studio(unittest.TestCase):
     def test_source(self):
         path = Path(__file__).resolve().parents[1] / "devices/ad400/controls/panel.S"
         self.assertEqual(
-            hashlib.sha256(path.read_bytes()).hexdigest(), panel.asm.SOURCE_SHA256
+            hashlib.sha256(
+                path.read_bytes()
+                + (
+                    Path(__file__).resolve().parent / "families/studio_receiver.inc"
+                ).read_bytes()
+            ).hexdigest(),
+            panel.asm.SOURCE_SHA256,
         )
         self.assertEqual(hashlib.sha256(panel.asm.CODE).hexdigest(), panel.asm.SHA256)
         self.assertEqual(set(TARGETS), set(panel.BOARDS))

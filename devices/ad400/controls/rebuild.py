@@ -9,6 +9,7 @@ from textwrap import wrap
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE / "panel.S"
+COMMON = HERE.parents[2] / "keypatch/families/studio_receiver.inc"
 TARGET = HERE.parents[2] / "keypatch/families/studio_panel_code.py"
 
 
@@ -45,7 +46,7 @@ def build(directory):
     return "\n".join(
         [
             '"""Generated from devices/ad400/controls/panel.S by rebuild.py."""',
-            f'SOURCE_SHA256 = "{hashlib.sha256(SOURCE.read_bytes()).hexdigest()}"',
+            f'SOURCE_SHA256 = "{hashlib.sha256(SOURCE.read_bytes() + COMMON.read_bytes()).hexdigest()}"',
             f'SHA256 = "{hashlib.sha256(body).hexdigest()}"',
             "OFFSETS = {",
             *(f'    "{k}": {v},' for k, v in names.items()),
