@@ -147,10 +147,17 @@ class SplitLighting(unittest.TestCase):
         for d in ("x3pro", "x3pron", "x3pros", "x3proo", "x3prof"):
             with self.subTest(d=d):
                 m = load(d)
-                data = m.apply(_original(d), 0x4321, options={"group_controls": True})[
-                    0
-                ]
                 spec = lp.SPECS[lp.resolve_ver_id(d)]
+                source = _original(d)
+                for groups in (False, True):
+                    plain = m.apply(source, 0x4321, options={"group_controls": groups})[0]
+                    for va in (spec.hook_ble_disp, spec.hook_rf2_bw, spec.hook_main_5ms, lp.INJ_BASE):
+                        i = va - m.SPEC.base
+                        self.assertEqual(plain[i:i+4], source[i:i+4])
+                    for va, before, after, _ in lp.modeling_regions(spec.ver_id):
+                        i = va - m.SPEC.base
+                        self.assertEqual(plain[i:i+len(after)], after)
+                data = m.apply(source, 0x4321, options={"group_controls": True, "led_mgr": True})[0]
                 e = Engine(spec, data)
                 frames = timeline()
                 e.native(frames[0])
