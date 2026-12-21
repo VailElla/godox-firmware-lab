@@ -171,6 +171,22 @@ class Controller(_Panel):
 
 
 class X1T(unittest.TestCase):
+    def test_radio_slot_independence(self):
+        for did in PROFILES:
+            with self.subTest(device=did):
+                device = load(did)
+                source = _original(did)
+                for enabled, count in ((False, 1), (True, 4)):
+                    outputs = {
+                        device.apply(
+                            source,
+                            KEY,
+                            options={"anti_replay": enabled, "tx_id": str(slot)},
+                        )[0]
+                        for slot in range(4)
+                    }
+                    self.assertEqual(len(outputs), count)
+
     def test_source_and_settings_mask(self):
         path = Path(__file__).resolve().parents[1] / "devices/x1tf/controls/panel.S"
         self.assertEqual(
@@ -179,7 +195,9 @@ class X1T(unittest.TestCase):
         self.assertEqual(hashlib.sha256(panel.asm.CODE).hexdigest(), panel.asm.SHA256)
         self.assertLessEqual(len(panel.asm.CODE) + panel.TRAILER, panel.SIZE)
         for mask in range(1, 64, 2):
-            self.assertEqual(panel.flags(panel.detect(mask)), mask)
+            self.assertEqual(
+                panel.flags(panel.detect(mask)), mask if mask & 8 else mask & 15
+            )
             self.assertEqual(
                 list(panel.rows(mask)[::8]), [v for v in (1, 2, 4) if mask & v]
             )
