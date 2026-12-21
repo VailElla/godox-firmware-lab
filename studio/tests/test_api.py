@@ -559,14 +559,19 @@ class StudioApiTest(unittest.TestCase):
 
         for model in models:
             dev = self.devices[model]
-            self.assertIs(common.normalize_options(dev)[option], False)
-            for enabled, end in ((False, "D798.bin"), (True, f"D798_{suffix}.bin")):
+            default = common.normalize_options(dev)[option]
+            self.assertIs(type(default), bool)
+            if option == "group_controls":
+                self.assertTrue(default)
+            for enabled in (False, True):
+                tag = "" if enabled == default else "_" + ("" if enabled else "no") + suffix
+                end = f"D798{tag}.bin"
                 opts = common.normalize_options(dev, {option: enabled})
                 filename = common.format_out_name(dev["out_name"], 0xD798, dev, opts)
                 self.assertTrue(filename.endswith(end), filename)
 
     def test_it30pros_gr_option(self):
-        """All registered mounts must expose exactly one opt-in control layer."""
+        """All registered mounts must expose exactly one group control layer."""
         import hashlib
         from families import it30pros_gr_code as code
 
@@ -723,13 +728,17 @@ class StudioApiTest(unittest.TestCase):
                     entry, = parsed["build"]["files"]
                     self.assertTrue(entry["verify_results"])
                     self.assertTrue(all(row["ok"] for row in entry["verify_results"]))
-                    self.assertEqual(f"_{suffix}." in entry["filename"], bool(opts.get(name)))
+                    spec = next(o for o in self.devices[model]["options"] if o["id"] == name)
+                    default = spec["default"]
+                    enabled = opts.get(name, default)
+                    self.assertEqual(f"_{suffix}." in entry["filename"], enabled and not default)
+                    self.assertEqual(f"_no{suffix}." in entry["filename"], not enabled and default)
                     status, raw, _ = request(self.port, entry["download"])
                     self.assertEqual(status, 200)
                     outputs.append(raw)
-                self.assertEqual(outputs[0], outputs[1])
-                self.assertNotEqual(outputs[0], outputs[2])
-                results.append((model, outputs[0], outputs[2], entry["filename"]))
+                self.assertEqual(outputs[0], outputs[1 + default])
+                self.assertNotEqual(outputs[1], outputs[2])
+                results.append((model, outputs[1], outputs[2], entry["filename"]))
         return results
 
     def test_x3pros_single_group_generate(self):
