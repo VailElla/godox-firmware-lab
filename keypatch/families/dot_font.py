@@ -35,3 +35,19 @@ def pack_columns(table: bytes, widths: list[int]) -> tuple[bytes, int]:
                 compressed.append(255)
                 compressed.extend(pair)
     return bytes(header) + dictionary + bytes(compressed), len(header)
+
+
+# Only new labels use these letterforms. The stock W/X slots have a
+# diagonal above the cap line, and W is clipped to six columns.
+LABEL_EXTRAS = bytes.fromhex(
+    "0703f003fe000e0070000e03fe03f00000"
+    "06030e039e00f000f0039e030e00000000"
+)
+
+
+def menu_label(label: str, length: int, first_extra: int) -> bytes:
+    """Encode a fixed-size label. The control on the right may use every byte."""
+    if len(label) > length:
+        raise ValueError("Label does not fit")
+    special = {" ": 254, "W": first_extra, "X": first_extra + 1}
+    return bytes(special.get(c, ord(c) - 55) for c in label).ljust(length, b"\xff")

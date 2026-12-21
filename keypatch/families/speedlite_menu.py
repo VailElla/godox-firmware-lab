@@ -11,7 +11,7 @@ import hashlib
 import struct
 
 from . import speedlite_menu_code as blob
-from .dot_font import pack_columns
+from .dot_font import LABEL_EXTRAS, menu_label, pack_columns
 
 BASE = 0x08003000
 FLAG = 15
@@ -27,13 +27,11 @@ def word(rom, va):
 def pack_font(table):
     if len(table) != FONT_LENGTH or hashlib.sha256(table).hexdigest() != FONT_SHA256:
         raise ValueError("Unexpected 168x96 font bank")
-    return pack_columns(table, [17] * 79 + [33] * 42)
+    return pack_columns(table + LABEL_EXTRAS, [17] * 79 + [33] * 42 + [17, 17])
 
 
 def _text(s, n):
-    if len(s) > n:
-        raise ValueError("Label does not fit")
-    return bytes(254 if ch == " " else ord(ch) - 55 for ch in s).ljust(n, b"\xff")
+    return menu_label(s, n, 121)
 
 
 def rows(mask):
