@@ -62,7 +62,7 @@ void x3m_observe(unsigned group, unsigned key, unsigned value, u32 origin) {
     if (group == 0x50 && key == 0xb4) {
         STATE->staged_at = *CFG->ticks;
         STATE->phase = value == 2 && d->mask ? 2 : 0;
-    } else if (group >= 10 && group < 10 + BOARD->metered &&
+    } else if (group >= 10 && group < 10 + ttl_addresses(BOARD->metered) &&
                key == (linear ? 0xe5u : 0xb9u)) {
         unsigned i = group - 10;
         const volatile Group *g = BOARD->group + i;
@@ -84,7 +84,7 @@ void x3m_done(void) {
     r->sync = d->sync;
     r->tcm = d->tcm;
     unsigned mask = 0;
-    for (unsigned i = 0; i < BOARD->metered; ++i) {
+    for (unsigned i = 0; i < ttl_addresses(BOARD->metered); ++i) {
         const volatile Group *g = BOARD->group + i;
         if ((d->mask & (1u << i)) && g->mode == 1 && (g->flags >> 6) == 3 && d->fec[i] == g->fec) {
             r->values[i] = d->values[i];
@@ -101,7 +101,7 @@ void x3m_cancel(void) {
 
 unsigned x3m_take(unsigned i) {
     volatile Reading *r = &STATE->complete;
-    if (i >= BOARD->metered || STATE->magic != MAGIC || !current(r)) {
+    if (i >= ttl_addresses(BOARD->metered) || STATE->magic != MAGIC || !current(r)) {
         clear();
         return 256;  /* native invalid-reading sentinel */
     }
@@ -116,7 +116,7 @@ void x3m_membership(unsigned i) {
     volatile Group *group = BOARD->group + i;
     if (!supported(i)) group->flags &= ~(VISIBLE | ENABLED);
     if (!group->mode && !within(group->power)) group->flags &= ~ENABLED;
-    if (i < BOARD->metered) {
+    if (i < ttl_addresses(BOARD->metered)) {
         STATE->complete.mask &= ~(1u << i);
         STATE->draft.mask &= ~(1u << i);
     }
