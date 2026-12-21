@@ -1,5 +1,5 @@
 """Generated from devices/ad400/controls/panel.S by rebuild.py."""
-SOURCE_SHA256 = "8f932772ceae36fb6136dcd9e3abd2b77e28ecc49d1f1a55c0630aa379ed68c1"
+SOURCE_SHA256 = "f9702c92f041edaab06ced012c8e09c596ce8f6422f62e04a2eb90147a62ece8"
 SHA256 = "74e170a6fb51a361fc36b6bee0232b45bb31055c29088960eaa09d4302f23527"
 OFFSETS = {
     "render": 0,
