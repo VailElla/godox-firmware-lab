@@ -536,10 +536,15 @@ class LegacyGroups(unittest.TestCase):
             with self.subTest(device=name):
                 raw = _original(name)
                 image = load(name).apply(raw, 0x6210)[0]
-                for direct, other in enumerate((raw, image)):
+                for enhanced, other in enumerate((raw, image)):
                     q = Legacy(name, other)
-                    for hss in range(2):
-                        self.check_fec(q.run, q.count, hss, direct)
+                    m = load(name)
+                    switch = enhanced and hasattr(m, "avr_controls")
+                    for direct in (False, True) if switch else (bool(enhanced),):
+                        if switch:
+                            q.cpu.sram[m.avr_controls.settings(m.SPEC)] = int(direct)
+                        for hss in range(2):
+                            self.check_fec(q.run, q.count, hss, direct)
 
     def test_x1_avr(self):
         for name in X1:
