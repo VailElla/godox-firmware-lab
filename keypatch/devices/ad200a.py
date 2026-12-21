@@ -48,6 +48,8 @@ import native_ttl_rx  # noqa: E402
 from families import studio_direct  # noqa: E402
 from families import cm0_flash  # noqa: E402
 
+from families import strobe_segment  # noqa: E402
+
 DEVICE = {
     "id": "ad200a",
     "name": "Godox AD200 Pro (Version A)",
@@ -1617,7 +1619,7 @@ SPEC = cm0_flash.Cm0FlashSpec(
 )
 
 
-def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+def _apply_base(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     norm = common.normalize_options(DEVICE, options)
     eff_od11 = bool(norm.get("overdrive_11", True)) and norm.get("overdrive_level") != "off"
     eff_ar = bool(norm.get("anti_replay", True))
@@ -1645,7 +1647,7 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
     return patched, log
 
 
-def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+def _verify_base(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     key = common.validate_key(key)
     if len(patched) != SPEC.image_size:
         return [(False, f"固件长度 {len(patched)} 字节（应为 {SPEC.image_size}）")]
@@ -1682,7 +1684,7 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
             original = common.read_file(path)
             if common.sha256_hex(original) != DEVICE["sha256"]:
                 return [(False, "原版固件 SHA-256 不匹配")]
-            expected, _ = apply(original, key, options=eff_opts)
+            expected, _ = _apply_base(original, key, options=eff_opts)
             res8.append((patched == expected, "1/8192 全镜像逐字节匹配原版固件和所选补丁"))
         else:
             res8.append((True, "[SKIP] 未放置原版镜像，跳过全镜像比对"))
@@ -1698,3 +1700,17 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
                      if options is not None else None)
         return cm0_flash.verify(SPEC, patched_chk, key, options=base_opts) + od13_res
     return cm0_flash.verify(SPEC, patched, key, options=eff_opts)
+
+
+_PANEL = strobe_segment.section(DEVICE["id"], 45636)
+DEVICE["out_size"] = _PANEL.source_size + _PANEL.size
+DEVICE["notes"] += " 末项 F9 单独控制 TTL 接收。AU 自动，St 仅标准。"
+DEVICE["usage"]["tip"] += " F9 选择 TTL 接收方式，首次和复位默认为 AU。"
+
+
+def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+    return _PANEL.apply(DEVICE, _apply_base, data, key, options)
+
+
+def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+    return _PANEL.verify(DEVICE, _verify_base, patched, key, options)

@@ -53,6 +53,8 @@ import antireplay  # noqa: E402
 import native_ttl_rx  # noqa: E402
 from families import studio_direct  # noqa: E402
 
+from families import strobe_segment  # noqa: E402
+
 DEVICE = {
     "id": "ad300",
     "name": "Godox AD300 Pro",
@@ -1890,7 +1892,7 @@ def _extra_patch_list(key: int, full: bool, unlock_1024: bool, ui_redesign: bool
     return patches, sync0_mode_addr
 
 
-def apply(data: bytes, key: int, full: bool = True,
+def _apply_base(data: bytes, key: int, full: bool = True,
           options: dict | None = None) -> tuple[bytes, list[dict]]:
     """把原版镜像打上独立 F9 KEY(OFF/On/Ar) + 三层抗重放 + 16 组 + U-9.1 + 1/1024 + 1.1/1 + 段码 UI 补丁。"""
     key = common.validate_key(key)
@@ -2341,7 +2343,7 @@ def _uc_record_load(image: bytes, rec: bytes) -> bytes:
 # ---------------------------------------------------------------------------
 # 离线验证
 # ---------------------------------------------------------------------------
-def verify(patched: bytes, key: int, full: bool = True,
+def _verify_base(patched: bytes, key: int, full: bool = True,
            options: dict | None = None) -> list[tuple[bool, str]]:
     """离线验证 AD300 Pro 补丁：静态字节/零触碰 CT 表/差异范围 + Unicorn 同步字/F9 KEY(OFF/On/Ar)/抗重放/F8 COLOR/16 组/U-9.1/1-1024/1.1-1/UI 全量验证。"""
     key = common.validate_key(key)
@@ -3326,3 +3328,21 @@ def verify(patched: bytes, key: int, full: bool = True,
                            r_compat4["fired"], r_compat4["rx_len"])))
 
     return results
+
+
+_PANEL = strobe_segment.section(DEVICE["id"], 44220)
+DEVICE["out_size"] = _PANEL.source_size + _PANEL.size
+DEVICE["notes"] += " 末项 F0 单独控制 TTL 接收。AU 自动，St 仅标准。"
+DEVICE["usage"]["tip"] = "F0 选择 TTL 接收方式，首次和复位默认为 AU。"
+
+
+def apply(data: bytes, key: int, full: bool = True, options: dict | None = None) -> tuple[bytes, list[dict]]:
+    if not full:
+        return _apply_base(data, key, full=False, options=options)
+    return _PANEL.apply(DEVICE, _apply_base, data, key, options)
+
+
+def verify(patched: bytes, key: int, full: bool = True, options: dict | None = None) -> list[tuple[bool, str]]:
+    if not full:
+        return _verify_base(patched, key, full=False, options=options)
+    return _PANEL.verify(DEVICE, _verify_base, patched, key, options)
