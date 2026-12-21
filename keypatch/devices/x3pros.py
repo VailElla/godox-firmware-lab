@@ -24,7 +24,7 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 import common  # noqa: E402
-from families import x3pro_family, x3pros_group, x3pro_panel
+from families import x3pro_family, x3pros_group, x3pro_panel, x3pro_scene
 
 SPEC = x3pro_family.X3ProSpec(
     device_id="x3pros",
@@ -548,7 +548,8 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
     opts = common.normalize_options(DEVICE, options)
     controls = opts.pop("group_controls")
     patched, log = _apply_base(data, key, opts)
-    patched = x3pro_panel.install(SPEC,patched,log)
+    patched = x3pro_panel.install(SPEC, patched, log)
+    patched = x3pro_scene.install(SPEC, patched, log, x3pro_panel.ENTRIES["panel_main_screen"])
     if controls:
         patched = x3pros_group.apply(patched, log)
     return patched, log
@@ -592,7 +593,11 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
     base, checks = x3pros_group.verify_and_restore(patched, controls)
     if not all(ok for ok, _ in checks):
         return checks
-    base, panel_checks = x3pro_panel.restore(SPEC,base)
+    base, scene_checks = x3pro_scene.restore(SPEC, base, x3pro_panel.ENTRIES["panel_main_screen"])
+    checks.extend(scene_checks)
+    if not all(ok for ok, _ in scene_checks):
+        return checks
+    base, panel_checks = x3pro_panel.restore(SPEC, base)
     checks.extend(panel_checks)
     if not all(ok for ok, _ in panel_checks):
         return checks
