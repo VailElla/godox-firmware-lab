@@ -2,7 +2,7 @@
 """Godox G1 / G2 / G3 统一刷固件工具全协议仿真与端到端测试套件。
 
 使用严格逐字节核对的虚拟 Bootloader 硬件仿真器（MockG1XmegaDevice /
-MockG2Stm32DfuSeDevice / MockG3HidDevice）对真实原厂固件执行完整刷写 +
+MockG2Stm32DfuSeDevice / MockG3HidDevice）对真实原版固件执行完整刷写 +
 回读校验 + 安全防误刷拦截 + CLI + Studio HTTP API 集成测试。
 """
 from __future__ import annotations
@@ -409,7 +409,7 @@ def _find_sample(pattern: str) -> Path:
         hits = sorted(root.rglob(pattern))
         if hits:
             return hits[0]
-    raise unittest.SkipTest(f"原厂固件样本未就位（CI 仓库不含厂商固件），跳过: {pattern}")
+    raise unittest.SkipTest(f"原版固件样本未就位（CI 仓库不含厂商固件），跳过: {pattern}")
 
 
 class TestFirmwareProbeAndSafety(unittest.TestCase):
@@ -627,13 +627,13 @@ class TestFirmwareProbeAndSafety(unittest.TestCase):
 
 
 class TestFullProtocolHardwareSimulation(unittest.TestCase):
-    """用真实原厂固件在硬件级 Mock Bootloader 上执行端到端刷写与逐字节验证。"""
+    """用真实原版固件在硬件级 Mock Bootloader 上执行端到端刷写与逐字节验证。"""
 
     def test_g1_real_fri_flash_and_verify_both_arch(self) -> None:
         # 挑一个 >64KB (跨页!) 的真实 G1 固件和一个 <=64KB 的真实 G1 固件
         all_fris = sorted((REPO / "devices").rglob("*.fri"))
         if not all_fris:
-            self.skipTest("原厂 G1 .fri 固件未就位（CI 仓库不含厂商固件），跳过真实样本仿真")
+            self.skipTest("原版 G1 .fri 固件未就位（CI 仓库不含厂商固件），跳过真实样本仿真")
         arch0 = None
         arch1 = None
         for p in all_fris:
@@ -1174,7 +1174,7 @@ class TestCliAndStudioApi(unittest.TestCase):
                 srv.server_close()
 
     def test_studio_security_and_ar_secret_endpoints(self) -> None:
-        """零原厂固件依赖测试（CI 每次必跑）：防 DNS Rebinding、防 CSRF、128-bit AR 随机密钥与 T.hiery 署名。"""
+        """零原版固件依赖测试（CI 每次必跑）：防 DNS Rebinding、防 CSRF、128-bit AR 随机密钥与 T.hiery 署名。"""
         sys.path.insert(0, str(REPO / "studio"))
         import server as studio_server  # type: ignore
 
@@ -1255,7 +1255,7 @@ class TestAutoMatchAndUnifiedConfig(unittest.TestCase):
             "options": [
                 {"id": "anti_replay", "type": "bool", "default": True},
                 {"id": "touch_ui", "type": "bool", "default": True},
-                {"id": "led_mgr", "type": "bool", "default": True},
+                {"id": "led_mgr", "type": "bool", "default": False},
                 {"id": "unlock_1024", "type": "bool", "default": True},
                 {
                     "id": "tx_id",
@@ -1296,11 +1296,11 @@ class TestAutoMatchAndUnifiedConfig(unittest.TestCase):
         }
         self.assertEqual(
             map_unified_options(power_meta, {"min_power": "8192", "max_power": "1.3", "led_suite": False, "usb_trigger": False}),
-            {"unlock_1024": True, "unlock_8192": True, "overdrive_11": True, "overdrive_level": "1.3", "led_flash_mode": False, "usb_trigger": False},
+            {"unlock_1024": True, "unlock_8192": True, "overdrive_11": True, "overdrive_level": "1.3", "usb_trigger": False},
         )
         self.assertEqual(
             map_unified_options(power_meta, {"min_power": "stock", "max_power": "stock", "led_suite": True, "usb_trigger": True}),
-            {"unlock_1024": False, "unlock_8192": False, "overdrive_11": False, "overdrive_level": "off", "led_flash_mode": True, "usb_trigger": True},
+            {"unlock_1024": False, "unlock_8192": False, "overdrive_11": False, "overdrive_level": "off", "usb_trigger": True},
         )
         x3_meta = {
             "id": "x3c",
@@ -1318,7 +1318,7 @@ class TestAutoMatchAndUnifiedConfig(unittest.TestCase):
             map_unified_options(x3_meta, {"min_power": "stock", "max_power": "stock"}),
             {"min_power": "stock", "overdrive_level": "off"},
         )
-        # 灯体机型（原厂范围含 1/256，choices 无 "stock"）仍须映射为 256
+        # 灯体机型（原版范围含 1/256，choices 无 "stock"）仍须映射为 256
         ad100_meta = {
             "id": "ad100proii",
             "options": [
@@ -1446,7 +1446,7 @@ class TestAutoMatchAndUnifiedConfig(unittest.TestCase):
 
 
 class TestAntiBrickSafetyInterlocks(unittest.TestCase):
-    """零原厂固件依赖（CI 必跑）的全面防变砖识别与底层互锁回归测试套件。"""
+    """零原版固件依赖（CI 必跑）的全面防变砖识别与底层互锁回归测试套件。"""
 
     def test_strict_g3_device_id_blocks_substring_collisions(self) -> None:
         from flasher.firmware_probe import g3_device_id_matches_text
@@ -1578,7 +1578,7 @@ class TestAntiBrickSafetyInterlocks(unittest.TestCase):
             self.assertTrue(m_v860["requires_manual_confirm"])
 
     def test_frozen_data_dir_resolve_and_v860iiis_verify(self) -> None:
-        """模拟 PyInstaller 打包运行环境（_KEYPATCH_DIR 指向无固件的只读 _MEIPASS，原厂固件在 GODOX_DATA_DIR）：
+        """模拟 PyInstaller 打包运行环境（_KEYPATCH_DIR 指向无固件的只读 _MEIPASS，原版固件在 GODOX_DATA_DIR）：
         确保 common.resolve_repo_path 与 cm0_speedlite.verify_spec (v860iiis) 离线验证 100% 通过。
         """
         import shutil

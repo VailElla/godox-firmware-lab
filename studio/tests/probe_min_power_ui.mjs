@@ -2,11 +2,11 @@
 /**
  * studio/tests/probe_min_power_ui.mjs
  *
- * 「原厂最低功率」文案的**按机型区分**探针。
+ * 「原版最低功率」文案的**按机型区分**探针。
  *
  * 背景：`ext_8192.X3_MIN_POWER_OPTION` 是共享选项对象，但它只在 11 款 X3 / X3 Pro 上
  * 表示 1/512（值 `stock`）；16 款 X2T / XProII 走 `trigger_cm0_m4` 自己的声明，
- * 原厂档仍是 1/256（choices 无 `stock`）。代码路径已经分开，但**文案层**曾把 1/512
+ * 原版档仍是 1/256（choices 无 `stock`）。代码路径已经分开，但**文案层**曾把 1/512
  * 一律写给 27 款，于是这 16 款在「刷入后开关说明」「机型简介」「概览徽标」「功能摘要」
  * 里都被写成了 1/512。本探针把这些文案与判定逻辑一起钉住。
  *
@@ -14,7 +14,7 @@
  *   [1] app.js USAGE_SWITCH：3 条 trigger 必须 1/256、4 条 X3 必须 1/512
  *   [2] app.js MOCK_MODELS：4 条 trigger 必须 1/256、3 条 X3 必须 1/512
  *   [3] app.js stockMinLabel 纯函数：单选/多选一致/多选混合/空选/未知 id
- *   [4] index.html 批量下拉：中性文案「原厂（按机型）」，不得写成 X3 专属
+ *   [4] index.html 批量下拉：中性文案「原版（按机型）」，不得写成 X3 专属
  *   [5] server.py _build_feature_summary：x3s 与 x2tc 都用「随机型不同」的通用表述
  *
  * 做法：app.js 是零依赖 IIFE，末尾把 `window.StudioApp` 挂出来，因此这里在 Node 里
@@ -192,9 +192,9 @@ const cases = [
   [['xpro2c'], '1/256', 'XProII 单选'],
   [['x3s', 'x3c'], '1/512', 'X3 多选（一致）'],
   [['x2tc', 'x2ts'], '1/256', 'trigger 多选（一致）'],
-  [['x3s', 'x2tc'], '原厂', '混合多选不猜数字'],
-  [[], '原厂', '无选中'],
-  [['nope'], '原厂', '未知 id（无 min_power 声明）'],
+  [['x3s', 'x2tc'], '原版', '混合多选不猜数字'],
+  [[], '原版', '无选中'],
+  [['nope'], '原版', '未知 id（无 min_power 声明）'],
 ];
 for (const [ids, want, why] of cases) {
   const got = App.stockMinLabel(ids);
@@ -212,7 +212,7 @@ for (const id of X3) {
 }
 
 /* ------------------------------------------- [4] index.html 批量下拉文案 */
-console.log('\n[4] index.html：批量下拉的原厂选项必须是中性文案');
+console.log('\n[4] index.html：批量下拉的原版选项必须是中性文案');
 const html = fs.readFileSync(path.join(STUDIO, 'static', 'index.html'), 'utf8');
 for (const selectId of ['opt-min-power', 'fl-cfg-minpwr']) {
   const menu = html.split('id="' + selectId + '"')[1].split('</select>')[0];
@@ -247,7 +247,7 @@ check('index.html 不得再出现「X3 系列 1/512」这种机型专属写法',
   html.indexOf('X3 系列 1/512') === -1, '仍存在');
 
 /* ------------------------------------------- [5] server 功能摘要通用表述 */
-console.log('\n[5] server.py _build_feature_summary：不猜单一原厂下限');
+console.log('\n[5] server.py _build_feature_summary：不猜单一原版下限');
 for (const id of ['x3s', 'x2tc']) {
   const cards = D.feature[id] || [];
   const card = cards[0] || {};
@@ -255,8 +255,8 @@ for (const id of ['x3s', 'x2tc']) {
   check(id + ' 有「超低功率解锁」功能卡', cards.length === 1,
     '实际 ' + cards.length + ' 张：' + JSON.stringify(cards.map((c) => c.name)));
   check(id + ' 摘要含「随机型不同」的通用表述', text.indexOf('随机型不同') !== -1, text);
-  check(id + ' 摘要不得把原厂下限写死为单一数字',
-    text.indexOf('原厂下限 1/512，滚轮仅') === -1 && text.indexOf('原厂下限 1/256，滚轮仅') === -1,
+  check(id + ' 摘要不得把原版下限写死为单一数字',
+    text.indexOf('原版下限 1/512，滚轮仅') === -1 && text.indexOf('原版下限 1/256，滚轮仅') === -1,
     text);
 }
 
