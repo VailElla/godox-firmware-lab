@@ -110,6 +110,7 @@ _AR_XY = 0x200000F0            #  8 B: SPECK-64/128 {x, y} 临时块 (_AR_BUF12 
 _AR_ATK_FLAG = 0x200000F8      #  1 B: 重放/篡改 ATK 告警标志 (_AR_BUF12 + 20)
 _AR_CH_CACHE = 0x200000F9      #  1 B: 当前 CC2500 信道缓存 (_AR_BUF12 + 21)
 _OD11_FLAG_ADDR = 0x200000FC   # 向量表尾部未引用保留 SRAM 字节（开机 boot_tramp 清零）
+PROTOCOL_FLAGS_OFFSET = 15  # Final byte of the native settings allocation
 _GR16_RAM_ADDR = 0x200000FD    # 紧邻 OD11 的未引用保留 SRAM 字节（16 分组索引 0..15，Flash +0x0F 持久化）
 # 紧邻 OD11/GR16 两侧的 4 B 未引用保留 SRAM 槽（统一基址 0x200000FA）：
 #   +0 (0xFA)=NTTL_HDR, +1 (0xFB)=NTTL_WIRE, [+2=OD11, +3=GR16 保留不动], +4 (0xFE)=NTTL_MASK, +5 (0xFF)=NTTL_EFF
@@ -350,6 +351,7 @@ def make_device_info(spec: dict) -> dict:
             f"独立新增 C.Fn 项 #{key_idx} KEY（第 {key_page} 页第 {key_row} 行, 0x{key_addr:08X}，三态 OFF / ON / ON+AR 抗重放）"
             f"与 #{opt_idx} NO-OPT 光控屏蔽开关（第 {opt_page} 页第 {opt_row} 行, 0x{opt_addr:08X}），"
             f"第 4 页第 {(orig_cnt+2)%4+1} 行 SHOOT 可在 ONE 单拍与 ALL 群拍间切换。原版 C.Fn #8 LIGHT 保留。"
+            "继续翻页可设置 TTL TX、TTL RX、LOW 和 OD。新建为标准发射与自动接收，两项功率扩展均关闭。"
             f"KEY=OFF(0) -> 原版 50024/(ID+1)；KEY=ON(1) -> 标准私有 KEY^(ID&0x7F)；"
             f"KEY=ON+AR(2, 抗重放) -> SPECK-64/128 12B 滚动码+32 位 MAC + CC2500 白化(WHITE_DATA=1) + PKTLEN=12 + 密钥频偏 + 封堵 0x1A 盲闪 + 顶栏 ATK 告警；"
             f"NO-OPT=ON(1) -> 屏蔽并关闭 S1/S2 光控引闪；"
@@ -1985,6 +1987,7 @@ def _build_rpt_and_tail_code(
     a.emit16(0x7001 | (key_idx << 6))  # strb r1, [r0, #key_idx]
     a.emit16(0x7001 | (opt_idx << 6))  # strb r1, [r0, #opt_idx]
     a.emit16(0x7001 | ((opt_idx+1) << 6))  # SHOOT=ONE
+    a.emit16(0x73C1)                    # protocol and power defaults
     a.emit16(0x2314, 0x7143, 0x4770)   # movs r3,#0x14; strb r3,[r0,#5]; bx lr
 
     # 3) clr_sync_hook (16 B): r4=settings_base, r0=ID, 清 KEY/NO-OPT/GR16 后调 sync_fn(r0)
@@ -1993,28 +1996,13 @@ def _build_rpt_and_tail_code(
     a.emit16(0x7021 | (key_idx << 6))  # strb r1, [r4, #key_idx]
     a.emit16(0x7021 | (opt_idx << 6))  # strb r1, [r4, #opt_idx]
     a.emit16(0x7021 | ((opt_idx+1) << 6))  # SHOOT=ONE
+    a.emit16(0x73E1)                     # defaults
     a.ldr_lit(2, "r_od")
     a.emit16(0x7051)                 # strb r1, [r2, #1] (GR16 = 0)
     a.bl(spec["sync_fn"])
     a.emit16(0xBD00)
 
-    # 4) tx_a9_hook (26 B): rf_tx_a9 发 0xBC 功率且 val==0 && OD11==1 时改为 0xFE
-    if overdrive_11:
-        a.label("tx_a9_hook")
-        a.emit16(0x7099, 0x29BC)     # strb r1,[r3,#2]; cmp r1,#0xBC
-        a.bcc(1, "txa_st")
-        a.emit16(0x2A00)             # cmp r2, #0
-        a.bcc(1, "txa_st")
-        a.emit16(0xB401)             # push {r0}
-        a.ldr_lit(0, "r_od")
-        a.emit16(0x7800, 0x2801)
-        a.bcc(1, "txa_pop")
-        a.emit16(0x22FE)             # r2 = 0xFE
-        a.label("txa_pop")
-        a.emit16(0xBC01)             # pop {r0}
-        a.label("txa_st")
-        a.emit16(0x70DA, 0x4770)     # strb r2,[r3,#3]; bx lr
-
+    # The outbound gate now handles remote OD together with LOW.
     a.pad4_zero()
     a.label("r_od")
     a.u32(_OD11_FLAG_ADDR)
@@ -3214,19 +3202,26 @@ def build_all_patches(
         patches.append((addr, bytes.fromhex(orig_hex), bytes.fromhex(new_hex), desc))
 
     # 3) C.Fn 项数扩容 N -> N+3 (KEY / NO-OPT / SHOOT) & 上电校验 12 -> 15 & KEY 三态上限 1 -> 2
-    patches.extend(shoot_speedlite.build(orig_rom, spec, ext, hdr_lbl))
-    new_max_item = ext["opt_idx"] + 1
+    from . import speedlite_menu
+    features=(speedlite_menu.RX | (speedlite_menu.TX if native_ttl else 0)
+              | (speedlite_menu.LOW if unlock_1024 else 0)
+              | (speedlite_menu.OD if overdrive_11 else 0))
+    extra,controls,new_max_item=speedlite_menu.create(
+        spec,orig_rom,dm,ext,features,
+        speedlite_nttl._profile_space(orig_rom)[1]+2,_t_bl)
+    patches.extend(extra)
+    patches.extend(shoot_speedlite.build(orig_rom, spec, ext, hdr_lbl, controls))
     patches.append((
         ext["dec_wrap"],
         bytes([ext["orig_cnt"] - 1]),
         bytes([new_max_item]),
-        f"C.Fn dec_fn 回绕上限 0x{ext['dec_wrap']:08X}: {ext['orig_cnt'] - 1} -> {new_max_item} (新增 KEY / NO-OPT / SHOOT)",
+        f"C.Fn dec_fn 回绕上限 0x{ext['dec_wrap']:08X}: {ext['orig_cnt'] - 1} -> {new_max_item} (新增 KEY / NO-OPT / SHOOT 及协议与功率项)",
     ))
     patches.append((
         ext["inc_wrap"],
         bytes([ext["orig_cnt"] - 1]),
         bytes([new_max_item]),
-        f"C.Fn inc_fn 回绕上限 0x{ext['inc_wrap']:08X}: {ext['orig_cnt'] - 1} -> {new_max_item} (新增 KEY / NO-OPT / SHOOT)",
+        f"C.Fn inc_fn 回绕上限 0x{ext['inc_wrap']:08X}: {ext['orig_cnt'] - 1} -> {new_max_item} (新增 KEY / NO-OPT / SHOOT 及协议与功率项)",
     ))
     patches.append((
         ext["boot_cnt"],
@@ -3377,7 +3372,7 @@ def build_all_patches(
     if native_ttl:
         nttl_patches, _nttl_info = speedlite_nttl.build_native_ttl_patches(orig_rom, spec, dm, ext)
         patches.extend(nttl_patches)
-    patches.extend(speedlite_nttl.receiver_patches(orig_rom, ext))
+    patches.extend(speedlite_nttl.receiver_patches(orig_rom, ext, controls["receive"]))
     patches.append((
         ext["draw_gr_bl"],
         orig_rom[_off(ext["draw_gr_bl"]) : _off(ext["draw_gr_bl"]) + 4],
@@ -3473,12 +3468,6 @@ def build_all_patches(
 
     # 9) Master TX 0xFE 钩子 & step_all 更新
     if overdrive_11:
-        patches.append((
-            ext["rf_tx_a9"] + 0x10,
-            orig_rom[_off(ext["rf_tx_a9"] + 0x10) : _off(ext["rf_tx_a9"] + 0x14)],
-            _t_bl(ext["rf_tx_a9"] + 0x10, rpt_lbl["tx_a9_hook"]),
-            f"Master TX 0xA9 发送 1.1/1(0xFE) 钩子 @0x{ext['rf_tx_a9'] + 0x10:08X}",
-        ))
         patches.append((
             ext["tx_diff_cmp_site"],
             orig_rom[_off(ext["tx_diff_cmp_site"]) : _off(ext["tx_diff_cmp_site"]) + 4],
@@ -3877,7 +3866,10 @@ def _uc_run_cfn_handler(
     settings = bytearray(16)
     if item != ID_IDX:
         settings[ID_IDX] = ident
-    settings[item] = value & 0xFF
+    if item < spec["cfn_item_count"]+3:
+        settings[item] = value & 0xFF
+    else:
+        settings[PROTOCOL_FLAGS_OFFSET] = value & 0x0F
 
     uc = Uc(UC_ARCH_ARM, UC_MODE_MCLASS)
     uc.mem_map(UC_ROM, UC_ROM_SIZE, UC_PROT_ALL)
@@ -4459,7 +4451,7 @@ def verify_dotmatrix_and_extended(
 
     # --- Suite H: Factory Default (fdef) + 2-Button CLEAR + Boot Validator ---
     uc_fd = _new_uc(patched)
-    uc_fd.mem_write(spec["settings_base"], b"\x01" * 15)
+    uc_fd.mem_write(spec["settings_base"], b"\x01" * 15 + b"\x0f")
     uc_fd.mem_write(_GR16_RAM_ADDR, b"\x0B")
     uc_fd.reg_write(UC_ARM_REG_R0, spec["settings_base"])
     uc_fd.reg_write(UC_ARM_REG_R1, 0)
@@ -4470,12 +4462,13 @@ def verify_dotmatrix_and_extended(
         uc_fd.mem_read(spec["settings_base"] + 5, 1)[0] == 0x14
         and uc_fd.mem_read(flag_addr, 1)[0] == 0
         and uc_fd.mem_read(opt_addr, 2) == bytes(2)
+        and uc_fd.mem_read(spec["settings_base"] + PROTOCOL_FLAGS_OFFSET, 1)[0] == 0
         and uc_fd.mem_read(_GR16_RAM_ADDR, 1)[0] == 0
         and uc_fd.reg_read(UC_ARM_REG_R2) == 1
     )
 
     uc_cl = _new_uc(patched)
-    uc_cl.mem_write(spec["settings_base"], b"\x01" * 15)
+    uc_cl.mem_write(spec["settings_base"], b"\x01" * 15 + b"\x0f")
     uc_cl.mem_write(_GR16_RAM_ADDR, b"\x0F")
     uc_cl.mem_write(spec["sync_fn"], b"\x70\x47")
     clr_sync_hit = [False]
@@ -4488,6 +4481,7 @@ def verify_dotmatrix_and_extended(
         clr_sync_hit[0]
         and uc_cl.mem_read(flag_addr, 1)[0] == 0
         and uc_cl.mem_read(opt_addr, 2) == bytes(2)
+        and uc_cl.mem_read(spec["settings_base"] + PROTOCOL_FLAGS_OFFSET, 1)[0] == 0
         and uc_cl.mem_read(_GR16_RAM_ADDR, 1)[0] == 0
     )
     res.append((
@@ -4870,15 +4864,16 @@ def verify_dotmatrix_and_extended(
         )
 
         # 4) Master TX rf_tx_a9 + tx_diff: 1.1/1 发送 0xFE，1/1 发送 0x00，diff-sync 感知 1/1 <-> 1.1/1 切换!
-        def _uc_tx_a9(cmd: int, val: int, od_f: int) -> int:
+        def _uc_tx_a9(cmd: int, val: int, od_f: int, flags: int = 12) -> int:
             uc = _new_uc(patched)
             uc.mem_write(_OD11_FLAG_ADDR, bytes([od_f]))
             uc.reg_write(UC_ARM_REG_R1, cmd)
             uc.reg_write(UC_ARM_REG_R2, val)
-            uc.reg_write(UC_ARM_REG_R3, 0x20003500)
+            uc.mem_write(spec["settings_base"]+15,bytes([flags]))
             uc.reg_write(UC_ARM_REG_SP, 0x20004000)
-            uc.emu_start((ext["rf_tx_a9"] + 0x10) | 1, ext["rf_tx_a9"] + 0x14, count=60)
-            return uc.mem_read(0x20003503, 1)[0]
+            tx=ext["rf_tx_a9"]
+            uc.emu_start(tx | 1, tx+0x14, count=100)
+            return uc.mem_read(struct.unpack_from("<I",patched,_off(tx+28))[0]+3, 1)[0]
 
         def _uc_tx_diff_st(val: int, od_f: int) -> int:
             uc = _new_uc(patched)
@@ -4893,7 +4888,10 @@ def verify_dotmatrix_and_extended(
         tx_fe_ok = (
             _uc_tx_a9(0xBC, 0x00, 1) == 0xFE
             and _uc_tx_a9(0xBC, 0x00, 0) == 0x00
-            and _uc_tx_a9(0xBC, 0x64, 1) == 0x64
+            and _uc_tx_a9(0xBC, 0x64, 1) == (0x64 if p1024_on else 0xff)
+            and _uc_tx_a9(0xBC, 0, 1, 0) == 0xff
+            and _uc_tx_a9(0xBC, 0x64, 0, 0) == 0xff
+            and _uc_tx_a9(0xBC, 0, 0, 0) == 0
             and _uc_tx_a9(0xB9, 0x00, 1) == 0x00
             and _uc_tx_diff_st(0x00, 1) == 0xFE
             and _uc_tx_diff_st(0x00, 0) == 0x00
@@ -5398,18 +5396,27 @@ def verify_spec(
     dec_fn, inc_fn = spec["dec_fn"], spec["inc_fn"]
     nav_dec0 = _uc_run_cfn_handler(spec, patched, dec_fn, 0, 0, val_edit=0)
     shoot_idx = opt_idx + 1
-    nav_inc_last = _uc_run_cfn_handler(spec, patched, inc_fn, shoot_idx, 0, val_edit=0)
+    enabled = [bit for bit, on in ((1,nttl_on),(2,True),(4,p1024_on),(8,od_on)) if on]
+    menu_last=shoot_idx+len(enabled)
+    nav_inc_last = _uc_run_cfn_handler(spec, patched, inc_fn, menu_last, 0, val_edit=0)
     nav_inc_key = _uc_run_cfn_handler(spec, patched, inc_fn, key_idx, 0, val_edit=0)
     nav_ok = (
-        nav_dec0["returned"] and nav_dec0["new_idx"] == shoot_idx
+        nav_dec0["returned"] and nav_dec0["new_idx"] == menu_last
         and nav_inc_last["returned"] and nav_inc_last["new_idx"] == 0
         and nav_inc_key["returned"] and nav_inc_key["new_idx"] == opt_idx
     )
     results.append((
         nav_ok,
-        f"Unicorn C.Fn 光标翻页回绕校验: 0-dec->{nav_dec0['new_idx']}(期望{shoot_idx}), "
-        f"{key_idx}-inc->{nav_inc_key['new_idx']}, {shoot_idx}-inc->{nav_inc_last['new_idx']}(期望0)",
+        f"Unicorn C.Fn 光标翻页回绕校验: 0-dec->{nav_dec0['new_idx']}(期望{menu_last}), "
+        f"{key_idx}-inc->{nav_inc_key['new_idx']}, {menu_last}-inc->{nav_inc_last['new_idx']}(期望0)",
     ))
+    for row, bit in enumerate(enabled, shoot_idx + 1):
+        ok=True
+        for handler, before in ((inc_fn,0),(dec_fn,15)):
+            result=_uc_run_cfn_handler(spec,patched,handler,row,before)
+            ok &= (result["returned"] and result["sp"]==UC_STACK and not result["sync"]
+                   and result["new_idx"]==row and result["settings"][PROTOCOL_FLAGS_OFFSET]==before^bit)
+        results.append((ok,f"C.Fn 独立设置 #{row} 正反向切换"))
     key_cases = (
         ((key_idx, 0, 2, 2, 0), (key_idx, 2, 1, 1, 2), (key_idx, 1, 0, 0, 1))
         if ar_on else
