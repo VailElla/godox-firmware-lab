@@ -12,7 +12,7 @@ import dataclasses
 
 import x3_brand_ttl as ttl
 
-from families import shoot_x3
+from families import shoot_x3, x3_controls
 from families import x3_family as x3
 
 
@@ -139,10 +139,14 @@ def apply(spec, data, key, options):
         log.append(
             {"addr": va, "offset": off, "before": before.hex(), "after": after.hex(), "desc": desc}
         )
-    return bytes(out), log
+    return x3_controls.apply(spec, bytes(out), log)
 
 
 def verify(spec, patched, key, options):
+    try:
+        patched = x3_controls.previous(spec, patched)
+    except ValueError as exc:
+        return [(False, str(exc))]
     out = bytearray(patched)
     changes = shoot_x3.regions(spec)
     direct = ttl.detect_brand_ttl_from_image(spec, patched)

@@ -103,6 +103,7 @@ class _Radio:
         self.raw = []
         self.prepared = 0
         u.mem_write(s.base, image)
+        self.call(s.reset_settings, 0)
         if d == "x3c":
             self.rx = F + 0x12D8C
             cam, protocol = 1, canon.CTTL_PROTO_RAM
@@ -210,6 +211,10 @@ class _Radio:
     def groups(self):
         base = shoot_x3._config(self.s)[3]
         want = []
+        if not self.tx:
+            # Explicit low-power choice for the 1/512..1/1024 test entries.
+            h._put(self.u, self.s.save_shadow_ram + 0x37, 0xB4)
+            h._put(self.u, self.s.min_power_ram, 100)
         for i in range(16):
             flags = 0x80 if i in (2, 6) else 0xC0
             if i == 7:
@@ -217,7 +222,7 @@ class _Radio:
             self.u.mem_write(
                 base + i * (10 if self.tx else 6), bytes([int(i == 0), 85 + i, 30, flags])
             )
-            if i not in (0, 7):
+            if i not in (0, 7) and (self.tx or i in (1, 2, 3, 4, 5, 8, 9)):
                 want.append(((i + 10) % 16, 255 if flags == 0x80 else 85 + i))
         return sorted(want)
 

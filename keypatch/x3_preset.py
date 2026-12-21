@@ -1,26 +1,16 @@
 # -*- coding: utf-8 -*-
-"""Godox X3 全 6 款（C/S/N/F/O/L）8 槽位 A/B 原子预设保存/读取/删除引擎。
+"""X3 P1–P4 lighting presets for A–F and 1–3.
 
-架构设计（对齐 X3 Pro 8 槽预设体验，并修复 X3 Pro 误覆写语言/亮度与无 CRC 的原版缺陷）：
-1. **独立零冲突 Flash 区**：
-   - 代码 + 7 字 4bpp 抗锯齿中文字库（预/保/存/读/删/除/空，fallback->原版 font_cn）：
-     ``0x080F4000..0x080F4FFF``（4 KB，全 6 款原版 100% 全 0xFF 空白，零冲突）；
-   - 运行时预设存储区：双 2 KB 独立扇区 ``0x080F6000`` (Sector A) & ``0x080F6800`` (Sector B)，
-     A/B 乒乓原子写入（Footer 魔数 ``PRS3`` + 单调 ``gen`` + ``hdr_crc16`` + 末字节提交 ``0x5A``），
-     任意写入瞬间断电自动回退至完好的上一代扇区，绝不触碰 ``0x080F7000`` IAP 标志与 ``0x080F7800`` 原版设置区；
-   - 搬运缓冲使用 128 B 栈缓冲（RAM），彻底规避 AT32 Bank 2 同 Bank 读-写总线冲突。
-2. **保存内容（96 B 分组 + 20 B 拍摄场景参数，严格隔离系统/加密参数）**：
-   - 16 组 × 6 B ``grp_ram``（Mode / M 功率[完整支持 1/1024..1/8192 & 1.1/1..1.3/1] / TTL FEC / 显示开关掩码 / 造型灯 / PROP）；
-   - 20 B 全局拍摄场景参数（CH / ID / id_off / dist / sync / sync_2nd / shoot / multi 4B / glob_mod / min_power / step / disp_fmt / tcm_head / glob_zoom / zoom_auto / legacy_hs / app_sub）；
-   - 严禁覆写屏幕亮度、系统语言、锁屏、自动休眠、蜂鸣器、拨轮方向、``KEY_ON``、``AR_ON`` 与 ``AR_EPOCH``。
-3. **双触屏入口（设置网格 + 下拉快捷栏一键直达）**：
-   - 设置网格追加独立格 ``PRE / 预设 (Preset)``（Page 16）；
-   - 下拉快捷栏 ``qp_build`` 上方卡片改组为对称 2×2 大圆钮网格（原版锁屏按钮宽度由 ``264`` 收缩为 ``108`` 居中左移，右下角腾出与原版 3 钮完全等大的 ``108×108`` 圆形快捷按钮 ``预设 / Preset``），零重叠且触控高度由 ``42px`` 扩至 ``108px``，按 ``<`` 或加载后直返主屏/频闪屏；
-   - 加载完成后自动调用 ``save_wrap()`` 持久化当前状态，主循环 ``rf_diff_sync`` 自动重配 CC2500 并广播差异分组。
+Two 2 KiB areas at 0x080F6000 and 0x080F6800 contain alternating generations.
+Each writes four 84-byte scenes and a 16-byte footer. The settings and IAP
+areas start at 0x080F7800 and 0x080F7000 respectively and are never erased
+here. Version 3 does not import the old eight-slot format or its global
+device settings. See devices/x3s/controls/scenes.c for the on-device ABI.
 """
 from __future__ import annotations
 
 import base64
+import hashlib
 import struct
 import zlib
 
@@ -34,13 +24,13 @@ PRESET_STATE_RAM = 0x2005FD00   # 128 B 零冲突高区 SRAM (0x2005FD00..0x2005
 # Layout inside PRESET_STATE_RAM:
 #   +0x00: selected_slot (u8)     +0x01: valid_mask (u8)     +0x02: from_drawer (u8)
 #   +0x04: btn_load (u32)         +0x08: btn_del (u32)
-#   +0x0C..+0x28: slot_btns[0..7] +0x2C: btn_save (u32)      +0x30: btn_back (u32)
-#   +0x40..+0x5C: slot_lbls[0..7] +0x60: lbl_load (u32)      +0x64: lbl_save (u32)      +0x68: lbl_del (u32)
+#   +0x0C..+0x18: slot_btns[0..3] +0x2C: btn_save (u32)      +0x30: btn_back (u32)
+#   +0x40..+0x4C: slot_lbls[0..3] +0x60: lbl_load (u32)      +0x64: lbl_save (u32)      +0x68: lbl_del (u32)
 
-PRESET_HDR_MAGIC = b"PR\x01\x08"
-PRESET_SECTOR_MAGIC = 0x50525333  # "3SRP" LE
-PRESET_SLOT_MAGIC = 0x3350        # 'P', '3' LE
-PRESET_COMMIT_BYTE = 0x5A
+PRESET_HDR_MAGIC = b"PR\x03\x04"
+PRESET_SLOTS = 4
+PRESET_RECORD_SIZE = 84
+PRESET_PAGE_SIZE = 352
 
 PRESET_STR_ICON = "PRE"
 PRESET_STR_TILE_CN = "预设"
@@ -175,30 +165,35 @@ def crc16_ccitt(data: bytes) -> int:
     return crc
 
 
-def _global_scene_addrs(spec, cfg: dict[str, int]) -> list[int]:
-    """20 个随预设保存/恢复的拍摄场景全局字节地址（严格排除亮度/语言/锁屏/休眠/KEY/AR）。"""
-    return [
-        spec.channel_ram,          # 0: CH (1..32)
-        spec.id_ram,               # 1: ID (0..99)
-        spec.id_off_flag_ram,      # 2: id_off_flag
-        spec.ram_dist,             # 3: dist (0=1-100m, 1=0-30m)
-        0x20000058,                # 4: sync_mode
-        cfg["sync_2nd_bak"],       # 5: sync_2nd_bak
-        0x20000059,                # 6: shoot_mode
-        0x20000034,                # 7: multi_mask (bit7=Multi ON, bits0..4=A..E)
-        spec.multi_power_ram,      # 8: multi_pwr
-        0x20000066,                # 9: multi_times
-        0x20000067,                # 10: multi_hz
-        cfg["glob_mod"],           # 11: glob_mod
-        spec.min_power_ram,        # 12: min_power
-        spec.step_mode_ram,        # 13: step_mode
-        spec.dec_mode_ram,         # 14: disp_fmt
-        0x2000006B,                # 15: tcm_head
-        0x20000062,                # 16: glob_zoom
-        0x20000063,                # 17: zoom_auto
-        0x20000032,                # 18: legacy_hs
-        0x2000005A,                # 19: app_sub
-    ]
+def _emit_journal(a, spec, cfg):
+    from families import x3_scene_code as journal
+
+    hooks = (
+        cfg["flash_unlock"] | 1, cfg["flash_lock"] | 1, cfg["flash_sector_erase"] | 1,
+        cfg["flash_write_bytes"] | 1, spec.grp_ram, spec.min_power_ram, 0x20000062,
+        PRESET_STATE_RAM, spec.save_flag_ram, 0x20000034, 3 if spec.device_id == "x3n" else 5,
+        spec.save_shadow_ram + 0x4F, 0x080F2820, 0x080F5118,
+    )
+    a.emit(struct.pack("<14I", *hooks))
+    if journal.START != PRESET_INJ_BASE + 64 or hashlib.sha256(journal.CODE).hexdigest() != journal.SHA256:
+        raise ValueError("X3 preset code mismatch")
+    a.emit(bytes(journal.START - a.here()))
+    a.labels.update(journal.ENTRIES)
+    a.emit(journal.CODE)
+    # Preserve the UI calling convention (active, generation, occupancy).
+    a.label("preset_find_active")
+    a.push(0x10, lr=True)
+    a.bl("preset_active")
+    a.movs(1, 0)
+    a.movs(2, 0)
+    a.cmp_imm(0, 0)
+    a.beq("preset_empty")
+    a.movw(3, PRESET_RECORD_SIZE * PRESET_SLOTS)
+    a.adds_reg(3, 0, 3)
+    a.ldr(1, 3, 4)
+    a.ldrb(2, 3, 8)
+    a.label("preset_empty")
+    a.pop(0x10, pc=True)
 
 
 def _lsls_reg(a, rdn: int, rm: int) -> None:
@@ -207,14 +202,12 @@ def _lsls_reg(a, rdn: int, rm: int) -> None:
 
 
 def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]:
-    """构建 X3 8 槽位预设引擎 + Page 16 UI + 下拉快捷按钮 + 7 字 4bpp 中文字库（0x080F4000 起）。"""
+    """构建 X3 4 槽位预设引擎 + Page 16 UI + 下拉快捷按钮 + 7 字 4bpp 中文字库（0x080F4000 起）。"""
     from families.x3_family import _Asm, _emit_addr
 
     if not has_preset(spec):
         raise ValueError("%s 尚未配置 X3 预设参数" % spec.device_id)
     cfg = _X3_PRESET_MODELS[spec.device_id]
-    g_addrs = _global_scene_addrs(spec, cfg)
-    assert len(g_addrs) == 20
 
     a = _Asm(PRESET_INJ_BASE)
 
@@ -223,228 +216,8 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.emit(PRESET_HDR_MAGIC)
 
     # -------------------------------------------------------------------------
-    # 1) preset_crc16(r0=ptr, r1=len) -> r0=crc16 (CRC-16/CCITT-FALSE)
-    # -------------------------------------------------------------------------
-    a.label("preset_crc16")
-    a.push(0x30, lr=True)                 # push {r4, r5, lr}
-    a.movw(2, 0xFFFF)
-    a.movw(5, 0x1021)
-    a.cmp_imm(1, 0); a.beq("crc_done")
-    a.label("crc_blp")
-    a.ldrb(3, 0, 0); a.adds_imm(0, 0, 1)
-    a.lsls_imm(3, 3, 8); a.eors(2, 3)
-    a.movs(4, 8)
-    a.label("crc_bit")
-    a.lsls_imm(2, 2, 1)
-    a.lsrs_imm(3, 2, 16)
-    a.cmp_imm(3, 0); a.beq("crc_nx")
-    a.eors(2, 5)
-    a.label("crc_nx")
-    a.uxth(2, 2)
-    a.subs_imm(4, 4, 1); a.bne("crc_bit")
-    a.subs_imm(1, 1, 1); a.bne("crc_blp")
-    a.label("crc_done")
-    a.mov(0, 2)
-    a.pop(0x30, pc=True)
+    _emit_journal(a, spec, cfg)
 
-    # -------------------------------------------------------------------------
-    # 2) preset_check_sector(r0=sec_addr) -> r0=gen (0 if invalid)
-    # -------------------------------------------------------------------------
-    a.label("preset_check_sector")
-    a.push(0x30, lr=True)                 # push {r4, r5, lr}
-    a.movw(1, 0x0400); a.adds_reg(4, 0, 1)  # r4 = footer
-    a.ldr(0, 4, 0)
-    _emit_addr(a, 1, PRESET_SECTOR_MAGIC)
-    a.cmp_reg(0, 1); a.bne("pcs_bad")
-    a.ldrb(0, 4, 0x0C); a.cmp_imm(0, PRESET_COMMIT_BYTE); a.bne("pcs_bad")
-    a.ldr(5, 4, 4); a.cmp_imm(5, 0); a.beq("pcs_bad")
-    a.mov(0, 4); a.movs(1, 10); a.bl("preset_crc16")
-    a.ldrh(1, 4, 0x0A); a.cmp_reg(0, 1); a.bne("pcs_bad")
-    a.mov(0, 5); a.pop(0x30, pc=True)
-    a.label("pcs_bad")
-    a.movs(0, 0); a.pop(0x30, pc=True)
-
-    # -------------------------------------------------------------------------
-    # 3) preset_find_active() -> r0=sec_addr (0 if none), r1=gen, r2=valid_mask
-    # -------------------------------------------------------------------------
-    a.label("preset_find_active")
-    a.push(0x30, lr=True)
-    _emit_addr(a, 0, PRESET_SECTOR_A); a.bl("preset_check_sector"); a.mov(4, 0)
-    _emit_addr(a, 0, PRESET_SECTOR_B); a.bl("preset_check_sector"); a.mov(5, 0)
-    a.mov(0, 4); a.orrs(0, 5); a.cmp_imm(0, 0); a.bne("pfa_nz")
-    a.movs(0, 0); a.movs(1, 0); a.movs(2, 0); a.pop(0x30, pc=True)
-    a.label("pfa_nz")
-    a.cmp_reg(5, 4); a.bhi("pfa_b")
-    _emit_addr(a, 0, PRESET_SECTOR_A); a.mov(1, 4); a.b_w("pfa_mask")
-    a.label("pfa_b")
-    _emit_addr(a, 0, PRESET_SECTOR_B); a.mov(1, 5)
-    a.label("pfa_mask")
-    a.movw(3, 0x0408); a.adds_reg(3, 0, 3); a.ldrb(2, 3, 0)
-    a.pop(0x30, pc=True)
-
-    # -------------------------------------------------------------------------
-    # 4) preset_commit_slot(r0=slot[0..7], r1=is_save[0/1]) -> r0=1/0
-    #    A/B 乒乓双扇区原子提交 + 128 B 栈缓冲规避 AT32 Bank 2 同 Bank 读写冲突
-    # -------------------------------------------------------------------------
-    a.label("preset_commit_slot")
-    a.push(0xF8, lr=True)                 # push {r3, r4, r5, r6, r7, lr} (24B)
-    a.sub_sp(144)                         # [0..127]=sp_buf, [128]=slot, [132]=is_save, [136]=src_sec, [140]=new_gen
-    a.cmp_imm(0, 8); a.bhs_far("pcm_fail")
-    a.str_sp(0, 128); a.str_sp(1, 132)
-
-    a.bl("preset_find_active")            # r0=src_sec, r1=old_gen, r2=old_mask
-    a.str_sp(0, 136)
-    a.adds_imm(1, 1, 1); a.str_sp(1, 140)
-
-    # r6 = new_mask
-    a.movs(3, 1); a.ldr_sp(7, 128); _lsls_reg(a, 3, 7)
-    a.ldr_sp(7, 132); a.cmp_imm(7, 0); a.beq("pcm_clr")
-    a.orrs(2, 3); a.b_w("pcm_m_ok")
-    a.label("pcm_clr")
-    a.bics(2, 3)
-    a.label("pcm_m_ok")
-    a.uxtb(6, 2)
-
-    # r5 = dst_sec（A/B 交替）
-    _emit_addr(a, 5, PRESET_SECTOR_A)
-    a.cmp_reg(0, 5); a.bne("pcm_dst_ok")
-    _emit_addr(a, 5, PRESET_SECTOR_B)
-    a.label("pcm_dst_ok")
-
-    a.bl(cfg["flash_unlock"])
-    a.mov(0, 5); a.bl(cfg["flash_sector_erase"])
-
-    # 循环拷贝/构造 8 个 128 B 槽位（全部经 RAM sp_buf 写入，零同 Bank 冲突）
-    a.movs(4, 0)                          # r4 = i (0..7)
-    a.label("pcm_slp")
-    # 清零 sp_buf[0..127]
-    a.mov(0, 13); a.movs(1, 0); a.movs(2, 0)
-    a.label("pcm_zlp")
-    a.str_reg(2, 0, 1); a.adds_imm(1, 1, 4); a.cmp_imm(1, 128); a.blo("pcm_zlp")
-
-    a.ldr_sp(7, 128); a.cmp_reg(4, 7); a.bne("pcm_copy_old")
-    # 当前槽位：Delete 保持全 0；Save 打包 96B grp_ram + 20B globals + CRC16
-    a.ldr_sp(7, 132); a.cmp_imm(7, 0); a.beq_far("pcm_wr_slot")
-    a.mov(7, 13)                          # r7 = sp_buf
-    a.movw(0, PRESET_SLOT_MAGIC); a.strh(0, 7, 0)
-    a.movs(0, 1); a.strb_imm(0, 7, 2)     # version = 1
-    a.strb_imm(4, 7, 3)                   # slot_id = i
-    a.strb_imm(0, 7, 4)                   # valid_flag = 1
-    # 拷贝 96 B grp_ram -> sp_buf + 8
-    _emit_addr(a, 0, spec.grp_ram)
-    a.mov(1, 7); a.adds_imm(1, 1, 8)
-    a.movs(2, 0)
-    a.label("pcm_glp")
-    a.ldrb_reg(3, 0, 2); a.strb_reg(3, 1, 2)
-    a.adds_imm(2, 2, 1); a.cmp_imm(2, 96); a.blo("pcm_glp")
-    # 拷贝 20 B 全局场景字节 -> sp_buf + 104
-    a.addr_label(0, "global_addrs_tbl")
-    a.movs(1, 104); a.adds_reg(1, 7, 1)
-    a.movs(2, 0)
-    a.label("pcm_alp")
-    a.lsls_imm(3, 2, 2); a.ldr_reg(3, 0, 3); a.ldrb(3, 3, 0)
-    a.strb_reg(3, 1, 2)
-    a.adds_imm(2, 2, 1); a.cmp_imm(2, 20); a.blo("pcm_alp")
-    # slot_crc16 覆盖 sp_buf[8..127] (120 B)
-    a.mov(0, 7); a.adds_imm(0, 0, 8); a.movs(1, 120); a.bl("preset_crc16")
-    a.strh(0, 7, 6)
-    a.b_w("pcm_wr_slot")
-
-    a.label("pcm_copy_old")
-    a.ldr_sp(0, 136); a.cmp_imm(0, 0); a.beq("pcm_wr_slot")
-    a.lsls_imm(1, 4, 7); a.adds_reg(0, 0, 1)  # r0 = src_sec + i*128
-    a.mov(1, 13); a.movs(2, 0)
-    a.label("pcm_clp")
-    a.ldr_reg(3, 0, 2); a.str_reg(3, 1, 2)
-    a.adds_imm(2, 2, 4); a.cmp_imm(2, 128); a.blo("pcm_clp")
-
-    a.label("pcm_wr_slot")
-    a.lsls_imm(0, 4, 7); a.adds_reg(0, 5, 0)
-    a.mov(1, 13); a.movs(2, 128)
-    a.bl(cfg["flash_write_bytes"])
-    a.adds_imm(4, 4, 1); a.cmp_imm(4, 8); a.blo_far("pcm_slp")
-
-    # 构造 16 B Footer 并最后提交（commit=0x5A）
-    a.mov(7, 13)
-    _emit_addr(a, 0, PRESET_SECTOR_MAGIC); a.str(0, 7, 0)
-    a.ldr_sp(0, 140); a.str(0, 7, 4)      # gen
-    a.strb_imm(6, 7, 8)                   # valid_mask
-    a.ldr_sp(0, 128); a.strb_imm(0, 7, 9) # last_slot
-    a.mov(0, 7); a.movs(1, 10); a.bl("preset_crc16")
-    a.strh(0, 7, 10)                      # hdr_crc16
-    a.movs(0, PRESET_COMMIT_BYTE); a.strb_imm(0, 7, 12)
-    a.movs(0, 0); a.strb_imm(0, 7, 13); a.strb_imm(0, 7, 14); a.strb_imm(0, 7, 15)
-
-    a.movw(0, 0x0400); a.adds_reg(0, 5, 0)
-    a.mov(1, 7); a.movs(2, 16)
-    a.bl(cfg["flash_write_bytes"])
-    a.bl(cfg["flash_lock"])
-
-    _emit_addr(a, 0, PRESET_STATE_RAM)
-    a.strb_imm(6, 0, 1)                   # 更新 valid_mask 缓存
-    a.movs(0, 1); a.add_sp(144); a.pop(0xF8, pc=True)
-
-    a.label("pcm_fail")
-    a.movs(0, 0); a.add_sp(144); a.pop(0xF8, pc=True)
-
-    # -------------------------------------------------------------------------
-    # 5) preset_load_slot(r0=slot[0..7]) -> r0=1/0
-    #    校验魔数+CRC16 -> 还原 96B grp_ram + 20B 场景参数 -> 钳位 CH/ID -> save_wrap()
-    #    严禁触碰语言/亮度/锁屏/KEY_ON/AR_ON/AR_EPOCH！
-    # -------------------------------------------------------------------------
-    a.label("preset_load_slot")
-    a.push(0xF8, lr=True)                 # push {r3..r7, lr} (24B)
-    a.cmp_imm(0, 8); a.bhs_far("pld_fail")
-    a.mov(4, 0)
-    a.bl("preset_find_active")            # r0=src_sec, r1=gen, r2=mask
-    a.cmp_imm(0, 0); a.beq_far("pld_fail")
-    a.movs(3, 1); _lsls_reg(a, 3, 4); a.ands(3, 2)
-    a.cmp_imm(3, 0); a.beq_far("pld_fail")
-
-    a.lsls_imm(1, 4, 7); a.adds_reg(5, 0, 1)  # r5 = slot_ptr
-    a.ldrh(0, 5, 0); a.movw(1, PRESET_SLOT_MAGIC)
-    a.cmp_reg(0, 1); a.bne_far("pld_fail")
-    a.ldrb(0, 5, 4); a.cmp_imm(0, 1); a.bne_far("pld_fail")
-    a.mov(0, 5); a.adds_imm(0, 0, 8); a.movs(1, 120); a.bl("preset_crc16")
-    a.ldrh(1, 5, 6); a.cmp_reg(0, 1); a.bne_far("pld_fail")
-
-    # 还原 96 B grp_ram
-    a.mov(0, 5); a.adds_imm(0, 0, 8)
-    _emit_addr(a, 1, spec.grp_ram)
-    a.movs(2, 0)
-    a.label("pld_glp")
-    a.ldrb_reg(3, 0, 2); a.strb_reg(3, 1, 2)
-    a.adds_imm(2, 2, 1); a.cmp_imm(2, 96); a.blo("pld_glp")
-
-    # 还原 20 B 全局拍摄场景参数
-    a.addr_label(0, "global_addrs_tbl")
-    a.movs(1, 104); a.adds_reg(1, 5, 1)
-    a.movs(2, 0)
-    a.label("pld_alp")
-    a.ldrb_reg(6, 1, 2)
-    a.lsls_imm(3, 2, 2); a.ldr_reg(3, 0, 3)
-    a.strb_imm(6, 3, 0)
-    a.adds_imm(2, 2, 1); a.cmp_imm(2, 20); a.blo("pld_alp")
-
-    # 合法性钳位：CH in [1..32], ID in [0..99]
-    _emit_addr(a, 0, spec.channel_ram); a.ldrb(1, 0, 0)
-    a.cmp_imm(1, 1); a.bhs("pld_ch_lo"); a.movs(1, 1)
-    a.label("pld_ch_lo")
-    a.cmp_imm(1, 32); a.bls("pld_ch_ok"); a.movs(1, 32)
-    a.label("pld_ch_ok")
-    a.strb_imm(1, 0, 0)
-
-    _emit_addr(a, 0, spec.id_ram); a.ldrb(1, 0, 0)
-    a.cmp_imm(1, 99); a.bls("pld_id_ok"); a.movs(1, 0); a.strb_imm(1, 0, 0)
-    a.label("pld_id_ok")
-
-    a.bl(spec.save_wrap)                  # 立即将恢复后的场景持久化至原版 0x080F7800 环形区
-    a.movs(0, 1); a.pop(0xF8, pc=True)
-
-    a.label("pld_fail")
-    a.movs(0, 0); a.pop(0xF8, pc=True)
-
-    # -------------------------------------------------------------------------
     # 6) hlp_exit_to_main()：与原版 set_exit_cb 完全一致，退出设置并重建主屏/频闪屏
     # -------------------------------------------------------------------------
     a.label("hlp_exit_to_main")
@@ -461,7 +234,7 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.bl(cfg["ret_multi"]); a.pop(0x10, pc=True)
 
     # -------------------------------------------------------------------------
-    # 7) AMOLED 样式助手 + hlp_refresh_preset_ui()：统一高对比极简风刷新 8 槽卡片及 读/删 按钮
+    # 7) AMOLED 样式助手 + hlp_refresh_preset_ui()：统一高对比极简风刷新 4 槽卡片及 读/删 按钮
     # -------------------------------------------------------------------------
     a.label("hlp_pr_pal")
     a.addr_label(3, "pr_pal_tbl")
@@ -499,9 +272,9 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     #          8:black(#000000) 9:dis_bg(#161618) 10:dis_txt(#52525A) 11:del_bg(#2C1416)
 
     _emit_addr(a, 5, PRESET_STATE_RAM)
-    a.ldrb(6, 5, 0)                       # r6 = selected_slot (0..7)
+    a.ldrb(6, 5, 0)                       # r6 = selected_slot (0..3)
     a.ldrb(7, 5, 1)                       # r7 = valid_mask
-    a.movs(4, 0)                          # r4 = i (0..7)
+    a.movs(4, 0)                          # r4 = i (0..3)
     a.label("rpu_lp")
     a.lsls_imm(0, 4, 2); a.adds_imm(0, 0, 0x0C); a.ldr_reg(0, 5, 0)  # slot_btns[i]
     a.cmp_imm(0, 0); a.beq("rpu_nxt")
@@ -521,7 +294,7 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.cmp_imm(0, 0); a.beq("rpu_nxt")
     a.movs(2, 0); a.bl(spec.lv_obj_set_text_color)
     a.label("rpu_nxt")
-    a.adds_imm(4, 4, 1); a.cmp_imm(4, 8); a.blo("rpu_lp")
+    a.adds_imm(4, 4, 1); a.cmp_imm(4, PRESET_SLOTS); a.blo("rpu_lp")
 
     # 刷新 btn_load（可用：#FD9F0A 琥珀金 + 黑字；空槽：#161618 + 暗灰字）与 btn_del（可用：#2C1416 + 红框粉红字；空槽：暗灰）
     a.movs(4, 1); _lsls_reg(a, 4, 6); a.ands(4, 7)  # r4 != 0 iff selected occupied
@@ -555,16 +328,17 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.add_sp(48); a.pop(0xF8, pc=True)
 
     # -------------------------------------------------------------------------
-    # 8) build_preset_page(r0=win)：构建 368×448 AMOLED Page 16 预设页（圆返回 + 悬浮标题 + 细线 + 2×4槽 + 读/存/删）
+    # 8) build_preset_page(r0=win)：构建 368×448 AMOLED Page 16 预设页（圆返回 + 悬浮标题 + 细线 + 2×2 槽 + 读/存/删）
     # -------------------------------------------------------------------------
     a.label("build_preset_page")
     a.push(0xF8, lr=True)                 # push {r3..r7, lr} (24B)
     a.sub_sp(40)                          # [0..11]=args, [12]=card_tmp, [16..31]=str_buf, [32]=src_sec, [36]=valid_mask
     a.mov(4, 0)                           # r4 = win
     _emit_addr(a, 5, PRESET_STATE_RAM)
-    a.ldrb(0, 5, 0); a.cmp_imm(0, 8); a.blo("bpp_sel_ok")
+    a.ldrb(0, 5, 0); a.cmp_imm(0, PRESET_SLOTS); a.blo("bpp_sel_ok")
     a.movs(0, 0); a.strb_imm(0, 5, 0)
     a.label("bpp_sel_ok")
+    a.movs(0, 0); a.strb_imm(0, 5, 3)     # no pending action on entry
     a.bl("preset_find_active")            # r0=src_sec, r1=gen, r2=valid_mask
     a.str_sp(0, 32); a.str_sp(2, 36)
     a.strb_imm(2, 5, 1)
@@ -633,15 +407,15 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.label("bpp_f_nxt")
     a.adds_imm(6, 6, 1); a.cmp_imm(6, 5); a.blo_far("bpp_flp")
 
-    # 8b) 2 列 × 4 行 槽位网格（P1..P8：已存显示 "P1 CH21"，空槽显示 "P1 空" / "P1 --"）
-    a.movs(6, 0)                          # r6 = slot i (0..7)
+    # P1–P4, 2 × 2 cards, 10 px gap. Occupied cards show actual group names.
+    a.movs(6, 0)                          # r6 = slot i (0..3)
     a.label("bpp_slp")
     a.movs(0, 166); a.str_sp(0, 0)        # w = 166
-    a.movs(0, 58); a.str_sp(0, 4)         # h = 58
+    a.movs(0, 126); a.str_sp(0, 4)        # h = 126
     a.movs(2, 14); a.movs(0, 1); a.ands(0, 6); a.cmp_imm(0, 0); a.beq("bpp_sx")
     a.movs(2, 188)                        # col1 x = 188 (12px 中缝，左右 14px 对称)
     a.label("bpp_sx")
-    a.lsrs_imm(3, 6, 1); a.movs(0, 68); a.muls(3, 0); a.adds_imm(3, 3, 72)  # y = 72 + row*68
+    a.lsrs_imm(3, 6, 1); a.movs(0, 136); a.muls(3, 0); a.adds_imm(3, 3, 72)  # y = 72 + row*136
     a.mov(0, 4); a.movs(1, 1); a.bl(spec.obj_card_fn); a.str_sp(0, 12)
     a.movs(1, 16); a.movs(2, 0); a.bl(spec.lv_obj_set_radius)
     a.ldr_sp(0, 12); a.movs(1, 0xFF); a.movs(2, 0); a.bl(spec.lv_obj_set_bg_opa)
@@ -655,16 +429,8 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.movs(0, ord(" ")); a.strb_imm(0, 7, 2)
     a.ldr_sp(2, 36); a.movs(3, 1); _lsls_reg(a, 3, 6); a.ands(3, 2)
     a.cmp_imm(3, 0); a.beq("bpp_s_emp")
-    # 已存槽位：读 Flash 中保存的 CH -> "P1 CH21"
-    a.ldr_sp(0, 32); a.lsls_imm(1, 6, 7); a.adds_reg(0, 0, 1)
-    a.movs(1, 0x68); a.ldrb_reg(0, 0, 1)  # r0 = saved CH (1..32)
-    a.movs(1, 10); a.udiv(2, 0, 1)        # r2 = tens
-    a.muls(1, 2); a.subs_reg(3, 0, 1)     # r3 = ones
-    a.movs(0, ord("C")); a.strb_imm(0, 7, 3)
-    a.movs(0, ord("H")); a.strb_imm(0, 7, 4)
-    a.movs(0, ord("0")); a.adds_reg(2, 2, 0); a.strb_imm(2, 7, 5)
-    a.adds_reg(3, 3, 0); a.strb_imm(3, 7, 6)
-    a.movs(0, 0); a.strb_imm(0, 7, 7)
+    a.ldr_sp(0, 32); a.movs(1, PRESET_RECORD_SIZE); a.muls(1, 6); a.adds_reg(0, 0, 1)
+    a.mov(1, 7); a.bl("preset_title")
     _emit_addr(a, 0, spec.font_en_addr); a.str_sp(0, 0)
     a.b_w("bpp_s_lbl")
 
@@ -691,7 +457,7 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.ldr_sp(0, 12); a.movs(1, 3); a.movs(2, 4); a.bl(spec.lv_obj_set_border_width)  # LV_STATE_FOCUS_KEY=4 醒目 3px 白色滚轮焦点框
     a.ldr_sp(0, 12); a.addr_label(1, "preset_page_cb", add=1); a.movs(2, 0); a.mov(3, 6)
     a.bl(spec.lv_obj_add_event_cb)
-    a.adds_imm(6, 6, 1); a.cmp_imm(6, 8); a.blo_far("bpp_slp")
+    a.adds_imm(6, 6, 1); a.cmp_imm(6, PRESET_SLOTS); a.blo_far("bpp_slp")
 
     # 左侧原生白色滑动退出提示条（0, 0xB2, 4, 0x5C）
     a.movs(0, 4); a.str_sp(0, 0); a.movs(0, 0x5C); a.str_sp(0, 4)
@@ -703,7 +469,7 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.add_sp(40); a.pop(0xF8, pc=True)
 
     # -------------------------------------------------------------------------
-    # 9) preset_page_cb(lv_event_t *e)：通过 e->user_data [r0, #0x0C] 分发 0..7 槽位 / 8 返回 / 9 读 / 10 存 / 11 删
+    # 9) preset_page_cb(lv_event_t *e)：通过 e->user_data [r0, #0x0C] 分发 0..3 槽位 / 8 返回 / 9 读 / 10 存 / 11 删
     # -------------------------------------------------------------------------
     a.label("preset_page_cb")
     a.push(0xF8, lr=True)                 # push {r3..r7, lr} (24B)
@@ -714,13 +480,15 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     _emit_addr(a, 5, PRESET_STATE_RAM)
 
     a.cmp_imm(4, 8); a.bhs("pcb_act")
-    # 0..7: 选中槽位
+    a.cmp_imm(4, PRESET_SLOTS); a.bhs_far("pcb_ret")
     a.strb_imm(4, 5, 0)
+    a.ldrb(0, 5, 3); a.cmp_imm(0, 0); a.bne_far("pcb_redraw")
     a.bl("hlp_refresh_preset_ui")
     a.b_w("pcb_ret")
 
     a.label("pcb_act")
     a.cmp_imm(4, 8); a.bne("pcb_chk_ld")
+    a.movs(0, 0); a.strb_imm(0, 5, 3)
     # 8: < 返回（从下拉进入直返主屏，从设置进入返回设置网格）
     a.ldrb(0, 5, 2); a.cmp_imm(0, 0); a.beq("pcb_back_set")
     a.movs(0, 0); a.strb_imm(0, 5, 2)
@@ -732,30 +500,53 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.movs(0, 1); a.strb_imm(0, 1, 0xA)
     a.b_w("pcb_ret")
 
+    # Save and delete require a distinct OK tap, including with the dial.
+    # Selecting any card, leaving, or rebuilding the page cancels the prompt.
     a.label("pcb_chk_ld")
-    a.cmp_imm(4, 9); a.bne("pcb_chk_sv")
-    # 9: Load 读取选中槽位，成功则直返主屏生效
-    a.ldrb(0, 5, 0); a.bl("preset_load_slot")
-    a.cmp_imm(0, 0); a.beq("pcb_ret")
+    a.ldrb(6, 5, 0); a.cmp_imm(6, PRESET_SLOTS); a.bhs_far("pcb_ret")
+    a.lsls_imm(0, 6, 2); a.adds_imm(0, 0, 0x40); a.ldr_reg(7, 5, 0)
+    a.cmp_imm(4, 9); a.bne("pcb_prompt")
+    a.ldrb(1, 5, 3)
+    a.cmp_imm(1, 0); a.bne("pcb_confirm")
+    a.mov(0, 6); a.bl("preset_load_slot")
+    a.cmp_imm(0, 0); a.beq("pcb_error")
     a.movs(0, 0); a.strb_imm(0, 5, 2)
     a.bl("hlp_exit_to_main")
     a.b_w("pcb_ret")
 
-    a.label("pcb_chk_sv")
-    a.cmp_imm(4, 10); a.bne("pcb_chk_dl")
-    # 10: Save 保存当前场景至选中槽位并刷新页面
-    a.ldrb(0, 5, 0); a.movs(1, 1); a.bl("preset_commit_slot")
-    a.b_w("pcb_redraw")
+    a.label("pcb_confirm")
+    a.movs(0, 0); a.strb_imm(0, 5, 3)
+    a.cmp_imm(1, 10); a.beq("pcb_save")
+    a.cmp_imm(1, 11); a.bne("pcb_redraw")
+    a.movs(1, 0); a.b_w("pcb_commit")
+    a.label("pcb_save")
+    a.movs(1, 1)
+    a.label("pcb_commit")
+    a.mov(0, 6); a.bl("preset_commit_slot")
+    a.cmp_imm(0, 0); a.bne("pcb_redraw")
+    a.label("pcb_error")
+    a.movs(0, 1); a.strb_imm(0, 5, 3)
+    a.addr_label(1, "s_pr_error")
+    a.b_w("pcb_msg")
 
-    a.label("pcb_chk_dl")
-    a.cmp_imm(4, 11); a.bne("pcb_ret")
-    # 11: Delete 删除选中槽位（仅有效槽触发擦写）
-    a.ldrb(0, 5, 0); a.ldrb(1, 5, 1)
-    a.movs(2, 1); _lsls_reg(a, 2, 0); a.ands(2, 1)
+    a.label("pcb_prompt")
+    a.cmp_imm(4, 11); a.bhi("pcb_ret")
+    a.cmp_imm(4, 10); a.beq("pcb_store")
+    a.ldrb(1, 5, 1); a.movs(2, 1); _lsls_reg(a, 2, 6); a.ands(2, 1)
     a.cmp_imm(2, 0); a.beq("pcb_ret")
-    a.movs(1, 0); a.bl("preset_commit_slot")
+    a.addr_label(1, "s_pr_remove")
+    a.b_w("pcb_ask")
+    a.label("pcb_store")
+    a.addr_label(1, "s_pr_store")
+    a.label("pcb_ask")
+    a.strb_imm(4, 5, 3)
+    a.label("pcb_msg")
+    a.mov(0, 7); a.bl(spec.lv_label_set_text)
+    a.ldr(0, 5, 0x60); a.addr_label(1, "s_pr_ok"); a.bl(spec.lv_label_set_text)
+    a.b_w("pcb_ret")
 
     a.label("pcb_redraw")
+    a.movs(0, 0); a.strb_imm(0, 5, 3)
     _emit_addr(a, 1, spec.ui_busy_ram)
     a.movs(0, 10); a.strb_imm(0, 1, 7)    # 触发重建编码器焦点组，确保 Save/Del 重绘后滚轮继续可用
     a.movs(0, preset_page_id)
@@ -839,11 +630,11 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.ldr(6, 5, 0)                        # r6 = *enc_grp_ptr (lv_group_t*)
     a.cmp_imm(6, 0); a.beq_far("pe_exit")
 
-    # 匹配 Page 16 (preset_page_id) -> 12 按钮，聚焦当前槽位
+    # 匹配 Page 16 (preset_page_id) -> 8 按钮，聚焦当前槽位
     a.cmp_imm(4, preset_page_id); a.bne("pe_chk_other")
     _emit_addr(a, 7, PRESET_STATE_RAM)
-    a.addr_label(0, "pe_offs_tbl"); a.movs(1, 12); a.bl("hlp_enc_add_list")
-    a.ldrb(0, 7, 0); a.cmp_imm(0, 8); a.blo("pe_fok")
+    a.addr_label(0, "pe_offs_tbl"); a.movs(1, 8); a.bl("hlp_enc_add_list")
+    a.ldrb(0, 7, 0); a.cmp_imm(0, PRESET_SLOTS); a.blo("pe_fok")
     a.movs(0, 0)
     a.label("pe_fok")
     a.lsls_imm(0, 0, 2); a.adds_imm(0, 0, 0x0C)
@@ -898,7 +689,7 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
 
     a.align(4)
     a.label("pe_offs_tbl")
-    a.emit(bytes([0x0C, 0x10, 0x14, 0x18, 0x1C, 0x20, 0x24, 0x28, 0x04, 0x2C, 0x08, 0x30]))
+    a.emit(bytes([0x0C, 0x10, 0x14, 0x18, 0x04, 0x2C, 0x08, 0x30]))
     a.label("pe_led_offs")
     a.emit(bytes([0x08, 0x0C, 0x14, 0x20, 0x24, 0x34, 0x38, 0x3C, 0x40, 0x44, 0x30]))
     a.label("pe_key_offs")
@@ -919,13 +710,11 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     ]))
 
     # -------------------------------------------------------------------------
-    # 12) 数据表（20 全局地址表 + 固定 UI 表 + 字符串 + 7 字 4bpp LVGL fallback 字库）
-    # -------------------------------------------------------------------------
     a.align(4)
-    a.label("global_addrs_tbl")
-    for ga in g_addrs:
-        a.emit(struct.pack("<I", ga))
-
+    a.cstr("s_pr_store", "Save?")
+    a.cstr("s_pr_remove", "Delete?")
+    a.cstr("s_pr_error", "!")
+    a.cstr("s_pr_ok", "OK")
     a.cstr("s_pr_back", "<")
     a.cstr("s_pr_tile_cn", PRESET_STR_TILE_CN)
     a.cstr("s_pr_tile_en", PRESET_STR_TILE_EN)
@@ -1049,7 +838,7 @@ def preset_patched_regions(spec, preset_page_id: int = 16) -> list[tuple[int, by
          "set_enc_group_rebuild(0x%08X): B.W -> 4 页自定义滚轮焦点组(LED/KEY/Preset/TTL) + Case0 越界保护"
          % cfg["enc_hook"]),
         (PRESET_INJ_BASE, b"\xff" * len(code), code,
-         "空闲闪存 0x%08X 8 槽位 A/B 原子预设引擎 + Page %d AMOLED UI/滚轮（%d/%d B）"
+         "空闲闪存 0x%08X 4 槽位 A/B 原子预设引擎 + Page %d AMOLED UI/滚轮（%d/%d B）"
          % (PRESET_INJ_BASE, preset_page_id, len(code), PRESET_INJ_SIZE)),
         (PRESET_FONT_BASE, b"\xff" * len(font_blob), font_blob,
          "空闲闪存 0x%08X 7 字 4bpp 抗锯齿中文字库 font_preset_cn（%d/%d B）"
@@ -1062,8 +851,8 @@ def detect_preset_from_image(spec, patched: bytes) -> bool:
     return 0 <= o and (o + 4) <= len(patched) and patched[o:o + 4] == PRESET_HDR_MAGIC
 
 
-def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16) -> list[tuple[bool, str]]:
-    """对 X3 8 槽位预设引擎执行离线全链路 Unicorn 真实机器码仿真验证。"""
+def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16, *, exhaustive=False) -> list[tuple[bool, str]]:
+    """对 X3 4 槽位预设引擎执行离线全链路 Unicorn 真实机器码仿真验证。"""
     results: list[tuple[bool, str]] = []
     if not has_preset(spec) or not detect_preset_from_image(spec, patched):
         return results
@@ -1155,9 +944,13 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16) -> list[
             dst = u.reg_read(UC_ARM_REG_R0)
             src = u.reg_read(UC_ARM_REG_R1)
             cnt = u.reg_read(UC_ARM_REG_R2)
+            if state.get("remaining") is not None:
+                cnt = min(cnt, state["remaining"])
+                state["remaining"] -= cnt
             if src >= 0x08080000 and src < 0x08100000:
                 state["bank2_src"] = True
-            if (not state["unlocked"]) or not (PRESET_SECTOR_A <= dst and dst + cnt <= PRESET_SECTOR_A + 0x1000):
+            if (not state["unlocked"] or not state["erased"]
+                    or not state["erased"][-1] <= dst <= dst + cnt <= state["erased"][-1] + 352):
                 state["oob"] = True
             else:
                 cur = bytes(u.mem_read(dst, cnt))
@@ -1187,6 +980,9 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16) -> list[
             state["next_obj"] += 0x40
             state["lbls"].append((u.reg_read(UC_ARM_REG_R0), fnt_p, raw_s))
             u.reg_write(UC_ARM_REG_R0, obj)
+        elif tag == "set_text":
+            value = bytes(u.mem_read(u.reg_read(UC_ARM_REG_R1), 16)).split(b"\0")[0]
+            state.setdefault("messages", []).append(value)
         elif tag == "set_bg":
             state["bg_calls"].append((u.reg_read(UC_ARM_REG_R0), u.reg_read(UC_ARM_REG_R1)))
         elif tag == "color_rgb":
@@ -1204,14 +1000,16 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16) -> list[
             if u.reg_read(UC_ARM_REG_R2) == 4:
                 state["focus_bdr_w"].append((u.reg_read(UC_ARM_REG_R0), u.reg_read(UC_ARM_REG_R1)))
 
-    uc.hook_add(UC_HOOK_CODE, on_stub)
+    for sa in stubs:
+        uc.hook_add(UC_HOOK_CODE, on_stub, begin=sa, end=sa)
 
-    def call(fn_addr: int, *args: int, max_ins: int = 80000) -> int:
+    def call(fn_addr: int, *args: int, max_ins: int = 500000) -> int:
         uc.reg_write(UC_ARM_REG_SP, x3_family.UC_STACK)
         uc.reg_write(UC_ARM_REG_LR, x3_family.UC_SENTINEL | 1)
         for ri, rv in enumerate(args):
             uc.reg_write([UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3][ri], rv)
         uc.emu_start(fn_addr | 1, x3_family.UC_SENTINEL, count=max_ins)
+        assert uc.reg_read(UC_ARM_REG_PC) == x3_family.UC_SENTINEL
         assert uc.reg_read(UC_ARM_REG_SP) == x3_family.UC_STACK, "SP 不平衡!"
         return uc.reg_read(UC_ARM_REG_R0)
 
@@ -1223,100 +1021,108 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16) -> list[
     want_crc = crc16_ccitt(test_msg)
     crc_ok = (got_crc == want_crc)
 
-    # 2b) A/B 双扇区原子保存/掉电回滚/读取/隔离/删除全链实测
-    g_addrs = _global_scene_addrs(spec, cfg)
-    ab_ok = crc_ok
-    ab_det: list[str] = [] if crc_ok else ["crc=0x%04X!=0x%04X" % (got_crc, want_crc)]
+    # Fixed independent expectations. Compare the on-device write trace,
+    # page format, reserved groups and all non-lighting settings.
+    ab_det = []
 
-    # 构造差异化场景 1（含 1/1024=0x64, 1.1/1=0xFE, 16 组, CH=21, ID=37）存入 Slot 0 -> Sector A (gen=1)
-    grp_s0 = bytes([0, 0x64, 0x1E, 0xC0, 0xB2, 0,
-                    0, 0xFE, 0x21, 0xC0, 0x90, 1] + [((i * 13 + 5) & 0x7F) for i in range(84)])
-    glob_s0 = [21, 37, 0, 1, 1, 1, 1, 0x05, 0x46, 8, 12, 1, 0x64, 0, 0, 3, 0x32, 0, 1, 0]
-    uc.mem_write(spec.grp_ram, grp_s0)
-    for ga, gv in zip(g_addrs, glob_s0):
-        uc.mem_write(ga, bytes([gv]))
-    r_sv0 = call(lo["preset_commit_slot"], 0, 1)
+    def require(ok, cause):
+        if not ok:
+            ab_det.append(cause)
 
-    # 构造场景 2 (CH=7, ID=12) 存入 Slot 3 -> Sector B (gen=2)
-    uc.mem_write(spec.grp_ram, bytes([0x22] * 96))
-    uc.mem_write(spec.channel_ram, bytes([7]))
-    uc.mem_write(spec.id_ram, bytes([12]))
-    r_sv3 = call(lo["preset_commit_slot"], 3, 1)
+    def commit(slot, save=1):
+        return call(lo["preset_commit_slot"], slot, save)
 
-    # 构造场景 3 (CH=31, ID=88) 存入 Slot 7 -> Sector A (gen=3)
-    uc.mem_write(spec.channel_ram, bytes([31]))
-    uc.mem_write(spec.id_ram, bytes([88]))
-    r_sv7 = call(lo["preset_commit_slot"], 7, 1)
+    def recall(slot):
+        return call(lo["preset_load_slot"], slot)
 
-    sec_now = call(lo["preset_find_active"])
-    gen_now = uc.reg_read(UC_ARM_REG_R1)
-    msk_now = uc.reg_read(UC_ARM_REG_R2)
-    if (r_sv0 != 1 or r_sv3 != 1 or r_sv7 != 1
-            or state["oob"] or state["bank2_src"]
-            or state["erased"] != [PRESET_SECTOR_A, PRESET_SECTOR_B, PRESET_SECTOR_A]
-            or sec_now != PRESET_SECTOR_A or gen_now != 3 or msk_now != 0x89
-            or bytes(uc.mem_read(0x080F7000, 0x1000)) != iap_canary):
-        ab_ok = False
-        ab_det.append("AB pingpong fail sec=0x%X gen=%d mask=0x%X oob=%s b2=%s"
-                      % (sec_now, gen_now, msk_now, state["oob"], state["bank2_src"]))
+    def active():
+        addr = call(lo["preset_find_active"])
+        return addr, uc.reg_read(UC_ARM_REG_R1), uc.reg_read(UC_ARM_REG_R2)
 
-    # 掉电原子回滚：模拟 Sector A 写到一半断电（commit != 0x5A）-> 必须自动回退 Sector B (gen=2, mask=0x09)
-    saved_commit = bytes(uc.mem_read(PRESET_SECTOR_A + 0x40C, 1))
-    uc.mem_write(PRESET_SECTOR_A + 0x40C, b"\xFF")
-    rb_sec = call(lo["preset_find_active"])
-    rb_gen = uc.reg_read(UC_ARM_REG_R1)
-    rb_msk = uc.reg_read(UC_ARM_REG_R2)
-    uc.mem_write(PRESET_SECTOR_A + 0x40C, saved_commit)
-    if rb_sec != PRESET_SECTOR_B or rb_gen != 2 or rb_msk != 0x09:
-        ab_ok = False
-        ab_det.append("powerloss rollback fail sec=0x%X gen=%d msk=0x%X" % (rb_sec, rb_gen, rb_msk))
+    inputs = (0, 1, 2, 3, 4, 5, 7, 8, 9)
+    scene = bytearray(96)
+    for i in inputs:
+        scene[6*i:6*i+6] = bytes([int(i == 0), 23 + i, 30, 0xC0, 0x8A, i % 2])
+    scene[6*6:7*6] = b"\1\x31\x20\xc0\xa0\1"  # numeric 0 is reserved
+    uc.mem_write(spec.grp_ram, bytes(scene))
+    uc.mem_write(spec.min_power_ram, b"\x46")
+    uc.mem_write(0x20000062, bytes([50, 0]))
+    uc.mem_write(spec.channel_ram, b"\x15")
+    uc.mem_write(spec.id_ram, b"\x25")
+    require(crc_ok and not any(active()), "initial CRC and empty journal")
+    detail = 0x2005FDD0
+    has_detail = bytes(uc.mem_read(0x080F5118, 4)) == b"\x01\0\0\0"
+    if has_detail:
+        uc.mem_write(detail + 7, bytes([105]))
+        uc.mem_write(detail + 17, bytes([43]))
+    require(commit(0) == 1 and active() == (PRESET_SECTOR_A, 1, 1), "save P1")
+    raw = bytes(uc.mem_read(PRESET_SECTOR_A, 352))
+    require(raw[0:6] == b"P4\x03\x00\x01\x09" and raw[62:64] == b"\x32\x00"
+            and raw[8:62] == b"".join(scene[6*i:6*i+6] for i in inputs)
+            and raw[336:346] == b"PSR4\x01\x00\x00\x00\x01\x00"
+            and raw[346:348] == struct.pack("<H", crc16_ccitt(raw[:346]))
+            and raw[348:] == b"ZZ\xa5Z", "unexpected scene layout")
+    blocked = bytes(uc.mem_read(PRESET_SECTOR_A, 0x1000))
+    for slot in (4, 5, 6, 7, 255):
+        require(not commit(slot) and not recall(slot), "retired slot")
+    for i in ((3, 4) if spec.device_id == "x3n" else ()) + (5, 7, 8, 9):
+        uc.mem_write(spec.grp_ram + i * 6, b"\1")
+        require(not commit(1), f"TTL allowed on manual group {i}")
+        uc.mem_write(spec.grp_ram + i * 6, b"\0")
+    uc.mem_write(0x20000034, b"\x80")
+    require(not commit(2) and not recall(0), "Multi was overwritten")
+    uc.mem_write(0x20000034, b"\x00")
+    require(blocked == bytes(uc.mem_read(PRESET_SECTOR_A, 0x1000)), "invalid input wrote flash")
+    uc.mem_write(spec.grp_ram, bytes(96))
+    uc.mem_write(spec.grp_ram + 9 * 6, b"\x00\x2b\x1e\xc0\x8a\1")
+    require(commit(3) == 1 and active() == (PRESET_SECTOR_B, 2, 9), "save P4")
+    # A short write at either call must leave B and the active mask intact.
+    for cut in (range(352) if exhaustive else (0, 83, 335, 347, 348, 351)):
+        state["remaining"] = cut
+        require(not commit(2) and active() == (PRESET_SECTOR_B, 2, 9)
+                and not state["unlocked"], f"interruption {cut}")
+    state["remaining"] = None
+    require(commit(2) == 1 and active() == (PRESET_SECTOR_A, 3, 13), "save P3")
+    good = bytes(uc.mem_read(PRESET_SECTOR_A, 352))
+    for offset in (range(352) if exhaustive else (0, 33, 159, 335, 340, 346, 351)):
+        uc.mem_write(PRESET_SECTOR_A + offset, bytes([good[offset] ^ 1]))
+        require(active() == (PRESET_SECTOR_B, 2, 9), f"damaged page {offset}")
+        uc.mem_write(PRESET_SECTOR_A + offset, good[offset:offset+1])
 
-    # 读取 Slot 0 + 系统/加密参数 0 污染验证 + 空槽拒绝验证
-    uc.mem_write(spec.grp_ram, b"\x77" * 96)
-    for ga in g_addrs:
-        uc.mem_write(ga, b"\x02")
-    # 设定受保护的系统与加密参数
-    lang_addr = spec.ui_busy_ram + 3
-    bright_addr = 0x2000006E
-    uc.mem_write(lang_addr, bytes([1]))
-    uc.mem_write(bright_addr, bytes([85]))
-    uc.mem_write(spec.persisted_key_ram, bytes([1]))
-    uc.mem_write(spec.persisted_ar_ram, bytes([1]))
-    uc.mem_write(spec.persisted_epoch_ram, struct.pack("<H", 0x1234))
-
-    # 尝试加载空槽 Slot 2 -> 返回 0 且绝不覆盖 RAM
-    if call(lo["preset_load_slot"], 2) != 0 or uc.mem_read(spec.grp_ram, 1)[0] != 0x77:
-        ab_ok = False
-        ab_det.append("empty slot 2 load not rejected")
-
-    # 加载 Slot 0 -> 返回 1，全部 96B+20B 还原，受保护参数 0 字节被改，save_wrap 调用 1 次
-    state["save_wrap_cnt"] = 0
-    r_ld0 = call(lo["preset_load_slot"], 0)
-    got_grp0 = bytes(uc.mem_read(spec.grp_ram, 96))
-    got_glob0 = [uc.mem_read(ga, 1)[0] for ga in g_addrs]
-    prot_ok = (
-        uc.mem_read(lang_addr, 1)[0] == 1
-        and uc.mem_read(bright_addr, 1)[0] == 85
-        and uc.mem_read(spec.persisted_key_ram, 1)[0] == 1
-        and uc.mem_read(spec.persisted_ar_ram, 1)[0] == 1
-        and struct.unpack_from("<H", uc.mem_read(spec.persisted_epoch_ram, 2), 0)[0] == 0x1234
-    )
-    if r_ld0 != 1 or got_grp0 != grp_s0 or got_glob0 != glob_s0 or not prot_ok or state["save_wrap_cnt"] != 1:
-        ab_ok = False
-        ab_det.append("load0 fail r=%d grp=%s glob=%s prot=%s sw=%d"
-                      % (r_ld0, got_grp0 == grp_s0, got_glob0 == glob_s0, prot_ok, state["save_wrap_cnt"]))
-
-    # 删除 Slot 3 -> mask 0x89 -> 0x81，Slot 0 与 Slot 7 依然完好
-    r_del3 = call(lo["preset_commit_slot"], 3, 0)
-    call(lo["preset_find_active"])
-    if r_del3 != 1 or uc.reg_read(UC_ARM_REG_R2) != 0x81 or call(lo["preset_load_slot"], 3) != 0 or call(lo["preset_load_slot"], 7) != 1:
-        ab_ok = False
-        ab_det.append("delete slot 3 isolation fail")
-
+    # Save is never an implicit load. The new controller keeps its own
+    # contact mode, protocol, power limits, channel, pairing and UI settings.
+    local = (spec.channel_ram, spec.id_ram, spec.id_off_flag_ram, spec.ram_dist,
+             0x20000058, cfg["sync_2nd_bak"], 0x20000059, 0x20000034, spec.multi_power_ram,
+             0x20000066, 0x20000067, cfg["glob_mod"], spec.min_power_ram,
+             spec.step_mode_ram, spec.dec_mode_ram, 0x2000006B, 0x20000032,
+             0x2000005A, spec.persisted_key_ram, spec.save_shadow_ram + 0x6F,
+             spec.save_shadow_ram + 0x6E, spec.save_shadow_ram + 0x70, spec.ui_busy_ram + 3)
+    for addr, value in zip(local, (7, 53, 1, 1, 1, 1, 1, 5, 45, 9, 13, 1, 80,
+                                  1, 1, 2, 1, 1, 1, 1, 1, 43, 0)):
+        uc.mem_write(addr, bytes([value]))
+    expected = [uc.mem_read(addr, 1)[0] for addr in local]
+    uc.mem_write(0x20000062, b"\x55\x01")
+    before = bytes([0x77] * 96)
+    uc.mem_write(spec.grp_ram, before)
+    require(not recall(1) and bytes(uc.mem_read(spec.grp_ram, 96)) == before, "empty recall")
+    uc.mem_write(detail, bytes(48))
+    require(recall(0) == 1, "recall P1")
+    if has_detail:
+        require(uc.mem_read(detail + 7, 1)[0] == 105 and uc.mem_read(detail + 17, 1)[0] == 43
+                and bytes(uc.mem_read(detail + 20, 4)) == b"\x80\0\x80\0", "per-group lens/CCT")
+    got = bytes(uc.mem_read(spec.grp_ram, 96))
+    require(all(got[6*i:6*i+6] == (scene if i in inputs else before)[6*i:6*i+6]
+                for i in range(16)), "visible and reserved groups")
+    require([uc.mem_read(addr, 1)[0] for addr in local] == expected and
+            bytes(uc.mem_read(0x20000062, 2)) == b"\x32\x00", "device preference leak")
+    require(commit(2, 0) and not recall(2) and active() == (PRESET_SECTOR_B, 4, 9)
+            and recall(3) and recall(0), "delete isolation")
+    require(not state["oob"] and not state["bank2_src"] and not state["unlocked"]
+            and bytes(uc.mem_read(0x080F7000, 0x1000)) == iap_canary, "protected storage")
     results.append((
-        ab_ok,
-        "Unicorn X3 8 槽位 A/B 原子预设引擎实测（CRC16/乒乓擦写/掉电回滚/零 Bank2 冲突/96B+20B 精准还原/语言亮度KEY+AR_Epoch 零覆盖/空槽拒绝/删除隔离）%s"
-        % ("" if ab_ok else " 失败: " + "; ".join(ab_det[:3])),
+        not ab_det,
+        "Unicorn X3 P1–P4 双区存取、写后校验、掉电回退、九组与设备设置隔离"
+        + ("" if not ab_det else " 失败 " + ", ".join(ab_det[:4])),
     ))
 
     # 3) UI 路由、下拉快捷胶囊与 Page 16 交互回调实测
@@ -1329,7 +1135,7 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16) -> list[
         ui_ok = False
         ui_det.append("qp_lock_w mismatch @0x%08X=%s" % (cfg["qp_lock_w"], patched[lock_w_off:lock_w_off + 4].hex()))
     state["cards"].clear(); state["lbls"].clear(); state["cbs"].clear(); state["bg_calls"].clear()
-    uc.mem_write(lang_addr, bytes([0]))  # 中文模式
+    uc.mem_write(spec.ui_busy_ram + 3, bytes([0]))  # 中文模式
     uc.reg_write(UC_ARM_REG_R4, 0x2003AAAA)
     uc.reg_write(UC_ARM_REG_R9, 0x20039999)
     uc.reg_write(UC_ARM_REG_R0, 0x2003AAAA)
@@ -1357,22 +1163,51 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16) -> list[
         ui_ok = False
         ui_det.append("qp_cb fail")
 
-    # 3c) build_preset_page：验证 8 槽位标签（P1 CH21 / P2 空 / P8 CH31）、12 按钮 3px 白色滚轮焦点框与按钮回调
+    # Four 166 x 126 cards, two rows and a separate confirmation action.
     state["cards"].clear(); state["lbls"].clear(); state["cbs"].clear(); state["focus_bdr_w"].clear()
     call(lo["build_preset_page"], 0x20038888)
     txts = [x[2] for x in state["lbls"]]
-    if ("预设" not in txts or "读取" not in txts or "保存" not in txts or "删除" not in txts
-            or "P1 CH21" not in txts or "P2 空" not in txts or "P8 CH31" not in txts
-            or len(state["focus_bdr_w"]) != 12 or any(w != 3 for _, w in state["focus_bdr_w"])):
+    boxes = [card[2:4] for card in state["cards"] if card[4:6] == (166, 126)]
+    if (not {"预设", "读取", "保存", "删除", "P1\nABCDEF\n123", "P2 空", "P3 空", "P4\n3"}.issubset(txts)
+            or boxes != [(14, 72), (188, 72), (14, 208), (188, 208)]
+            or len(state["focus_bdr_w"]) != 8 or any(w != 3 for _, w in state["focus_bdr_w"])):
         ui_ok = False
-        ui_det.append("page txts=%r focus_bdr=%d" % (txts, len(state["focus_bdr_w"])))
+        ui_det.append("page txts=%r boxes=%r" % (txts, boxes))
+
+    def click(index):
+        uc.mem_write(ev_a, struct.pack("<IIII", 0, 0, 7, index))
+        call(lo["preset_page_cb"], ev_a)
+
+    last = active()
+    for button, prompt in ((10, b"Save?"), (11, b"Delete?")):
+        click(0)
+        click(button)
+        click(button)
+        if state.get("messages", [])[-2:] != [prompt, b"OK"] or active() != last:
+            ui_ok = False
+            ui_det.append("premature write or missing prompt")
+        click(1)
+        if uc.mem_read(PRESET_STATE_RAM + 3, 1)[0] or active() != last:
+            ui_ok = False
+            ui_det.append("cancel wrote flash")
+    click(1)
+    click(10)
+    click(9)
+    if active()[1:] != (5, 11):
+        ui_ok = False
+        ui_det.append("confirm save")
+    click(11)
+    click(9)
+    if active()[1:] != (6, 9):
+        ui_ok = False
+        ui_det.append("confirm delete")
 
     # 3d) preset_page_cb(LV_EVENT_CLICKED=7)：选中 Slot 0 -> 点 Load -> 恢复并调用 ret_main(0)，且确认 SHORT_CLICKED(4) 不重复触发
     uc.mem_write(spec.ui_busy_ram + 0xB, b"\x00")
-    uc.mem_write(PRESET_STATE_RAM, bytes([5]))
+    uc.mem_write(PRESET_STATE_RAM, bytes([3]))
     uc.mem_write(ev_a, struct.pack("<IIII", 0, 0, 4, 0))  # code=4 不应重复触发
     call(lo["preset_page_cb"], ev_a)
-    if uc.mem_read(PRESET_STATE_RAM, 1)[0] != 5:
+    if uc.mem_read(PRESET_STATE_RAM, 1)[0] != 3:
         ui_ok = False
         ui_det.append("cb double-fire on code=4")
     uc.mem_write(ev_a, struct.pack("<IIII", 0, 0, 7, 0))  # uid=0 (Slot 0, LV_EVENT_CLICKED=7)
@@ -1384,7 +1219,7 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16) -> list[
         ui_ok = False
         ui_det.append("cb load fail sel=%d rm=%d" % (uc.mem_read(PRESET_STATE_RAM, 1)[0], state["ret_main_cnt"]))
 
-    # 3e) hook_preset_enc：验证 Page 5 原样跳回 tbb、Page 16 将 12 按钮全部加入滚轮焦点组并聚焦选中槽
+    # 3e) hook_preset_enc：验证 Page 5 原样跳回 tbb、Page 16 将 8 按钮全部加入滚轮焦点组并聚焦选中槽
     fake_grp = 0x20035555
     uc.mem_write(cfg["enc_grp_ptr"], struct.pack("<I", fake_grp))
     uc.mem_write(PRESET_STATE_RAM, bytes([3]))  # 选中 Slot 3 (P4)
@@ -1399,7 +1234,7 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16) -> list[
     slot3_obj = struct.unpack_from("<I", bytes(uc.mem_read(PRESET_STATE_RAM + 0x0C + 3 * 4, 4)), 0)[0]
     enc_ok = (
         uc.reg_read(UC_ARM_REG_SP) == x3_family.UC_STACK
-        and len(state["enc_added"]) == 12
+        and len(state["enc_added"]) == 8
         and all(g == fake_grp and o != 0 for g, o in state["enc_added"])
         and state["enc_focused"] == [slot3_obj]
     )
@@ -1425,7 +1260,7 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16) -> list[
 
     results.append((
         ui_ok,
-        "Unicorn X3 Page %d 预设触屏/滚轮 12 按钮焦点组 + 下拉快捷胶囊全链路实测（中文字库/P1..P8/滚轮聚焦/加载直返主屏）%s"
+        "Unicorn X3 Page %d 预设触屏/滚轮 8 按钮焦点组 + 下拉快捷胶囊全链路实测（中文字库/P1..P4/滚轮聚焦/加载直返主屏）%s"
         % (preset_page_id, "" if ui_ok else " 失败: " + "; ".join(ui_det[:3])),
     ))
 
