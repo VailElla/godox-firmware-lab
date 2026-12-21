@@ -418,6 +418,39 @@ class G1Controls(unittest.TestCase):
                         self.assertIn((169, 10, 185, 67), frames)
                         self.assertEqual(b.send(80, 185, 255), [(169, 80, 185, 255)])
 
+    def test_s_hss_profile_tail(self):
+        for d in NAMES:
+            for mask in (3, 63):
+                with self.subTest(device=d, mask=mask):
+                    b = Bench(d, mask)
+                    b.r[b.e["wireless_ram"]] = 4
+                    b.r[b.e["gr_ram"]] = b.off
+                    b.r[b.e["ext_gr_ram"]] = 0
+                    profile, base = ev.RX[d]
+                    energy = base + b.off
+                    for frame in (
+                        (80, 0xC0, 3),
+                        (10, 0xB9, 119),
+                        (80, 0xE0, 33),
+                        (80, 0xE1, 37),
+                        (80, 0xB3, 1),
+                        (10, 0xE2, 0),
+                        (10, 0xE3, 0),
+                        (10, 0xE4, 0),
+                        (10, 0xE5, 108),
+                        (14, 0xE5, 95),
+                        (80, 0xC0, 1),
+                    ):
+                        b.receive(*frame)
+                    self.assertEqual((b.r[energy], b.r[profile]), (108, 1))
+                    b.edit(b.first + 1)
+                    self.assertEqual((b.r[energy], b.r[profile]), (119, 1))
+                    b.receive(10, 0xE5, 102)
+                    self.assertEqual(b.r[energy], 119)
+                    b.receive(80, 0xC0, 3)
+                    b.receive(10, 0xB9, 90)
+                    self.assertEqual((b.r[energy], b.r[profile]), (90, 3))
+
     def test_restore_original_slot_after_group_change(self):
         for d in NAMES:
             with self.subTest(device=d):

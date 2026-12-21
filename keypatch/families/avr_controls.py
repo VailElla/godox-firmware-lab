@@ -319,10 +319,11 @@ def receiver(a, ops, rom, spec, mask, site, state):
     a.rjmp("rx_native")
     a.label("rx_main")
     out(v._avr_cpi(22, 0xB9))
-    a.breq("rx_fallback")
-    out(v._avr_cpi(22, 0xC0))
+    # X3 Pro S HSS sends broadcast C0=1 *after* the directed E5.
+    # Let the existing handler switch the profile without restoring
+    # the preceding B9 energy. Only another B9 or an explicit change of
+    # receive mode ends the directed assignment.
     a.brne("rx_manual")
-    a.label("rx_fallback")
     a.rcall("rx_restore")
     a.rjmp("rx_native")
     a.label("rx_manual")
