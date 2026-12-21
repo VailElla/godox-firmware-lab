@@ -33,7 +33,7 @@ STOP = 0x081FF000
 
 
 class Board:
-    def __init__(self, img, *, start_ui=True, role=3, mode=1, language=1):
+    def __init__(self, img, *, start_ui=True, role=3, mode=1, language=1, record=None):
         self.u = u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         for p, n in [
             (0x08000000, 0x200000),
@@ -57,6 +57,9 @@ class Board:
         self.call(0x80081AC, end=0x800827E)
         if not start_ui:
             return
+        if record is not None:
+            self.wr(0x081FF800 + 24 * 80, record)
+            self.call(hw.load_record)
         # Start the native display, input devices, and demo TX Gr screen.
         for x in [hw.lv_init, hw.driver_init, hw.input_init]:
             self.call(x)

@@ -37,7 +37,7 @@ static void measure_frame(unsigned wire, unsigned cmd, unsigned val) {
         }
         return;
     }
-    if (!S->collect || wire < 10 || wire >= 10 + NATIVE_COUNT || (SHOT != 10 && SHOT != 26))
+    if (!S->collect || wire < 10 || wire >= 10 + 5 || (SHOT != 10 && SHOT != 26))
         return;
     unsigned i = wire - 10;
     if (metered(i) && cmd == (TX_LINEAR ? 0xe5u : 0xb9u)) {
@@ -57,7 +57,7 @@ __attribute__((used, noinline)) static void completed(unsigned trigger) {
         forget_meter();
         return;
     }
-    for (unsigned i = 0; i < NATIVE_COUNT; i++) {
+    for (unsigned i = 0; i < 5; i++) {
         if (metered(i) && S->sample_fec[i] == *compensation(i) && S->source[i] == context())
             S->sample[i] = S->stage[i];
         if (S->sample[i] && S->warning == i + 1) S->warning = 0;
@@ -69,7 +69,7 @@ __attribute__((naked)) void gr_main(void) {
                      "push {r0,r1}\n mov r0,r4\n bl completed\n pop {r0,r1}\n pop {r4,pc}\n .ltorg");
 }
 static unsigned consume(unsigned i) {
-    if (i >= NATIVE_COUNT)
+    if (i >= 5)
         return 0;
     unsigned sample = S->sample[i];
     S->sample[i] = S->stage[i] = 0;

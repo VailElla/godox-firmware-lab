@@ -111,7 +111,7 @@ static unsigned scene_check(const volatile struct Scene *p, unsigned index) {
         unsigned i = tile_index[k];
         const volatile struct SceneGroup *g = &p->group[k];
         int fec = (int8_t)g->fec;
-        if (g->mode > OFF || (g->mode == TTL && i >= NATIVE_COUNT) ||
+        if (g->mode > OFF || (g->mode == TTL && i >= 5) ||
             (g->mode != OFF && !(p->mask & BIT(i))) ||
             (g->level > 130 && g->level != BOOST) || g->zoom > 9 ||
             g->lamp > PROP || g->pct > 100 || (g->lamp >= FREE && g->pct < 10) ||
@@ -133,7 +133,7 @@ static void capture_scene(volatile struct Scene *p, unsigned index) {
         volatile struct SceneGroup *g = &p->group[k];
         g->mode = (p->mask & BIT(i)) ? flash_mode(i) : OFF;
         g->level = g->mode == MANUAL ? output(i) : (unsigned)limit(*power(i), 0, 100);
-        g->fec = i < NATIVE_COUNT ? *compensation(i) : 0;
+        g->fec = i < 5 ? *compensation(i) : 0;
         g->zoom = zoom_index(i);
         g->lamp = l->lamp;
         g->pct = l->level;
@@ -161,7 +161,7 @@ static void restore_scene(const volatile struct Scene *p) {
             *power(i) = limit(g->level, 0, remote_max() > 100 ? 100 : remote_max());
             if (g->mode == OFF) changed(i, RETIRE);
         }
-        if (i < NATIVE_COUNT) *compensation(i) = g->fec;
+        if (i < 5) *compensation(i) = g->fec;
         FN(0x080bcda0, int, unsigned, unsigned)(i, g->zoom);
         if (p->mask & BIT(i)) {
             changed(i, ZOOM);

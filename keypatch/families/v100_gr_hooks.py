@@ -2,6 +2,7 @@
 
 HOOKS = {
     "v100s": (
+        (0x080BDE3A, "00f013f8", "bl", "gr_sync_e"),
         (0x08008912, "03f067fe", "bl", "gr_factory"),
         (0x08014F2C, "0af05abe", "b", "gr_main"),
         (0x08082FD0, "0ef0f0ba", "b", "gr_presets"),
@@ -43,6 +44,10 @@ HOOKS = {
         (0x0800BCC2, "25480570", "b", "gr_reset"),
     ),
     "v100n": (
+        (0x080BDE3A, "00f013f8", "bl", "gr_sync_e"),
+        (0x08018508, "581cc3b2", "b", "gr_shoe"),
+        (0x08018AE2, "fbf725fc", "bl", "gr_preflash"),
+        (0x08018D30, "9af80000", "b", "gr_exposure"),
         (0x08008842, "03f037f9", "bl", "gr_factory"),
         (0x0801460C, "0af08cbd", "b", "gr_main"),
         (0x0808254C, "1bf050be", "b", "gr_presets"),
@@ -61,6 +66,10 @@ HOOKS = {
         (0x0800BBC0, "25480570", "b", "gr_reset"),
     ),
     "v100f": (
+        (0x080BDE3A, "00f013f8", "bl", "gr_sync_e"),
+        (0x08019118, "581cc3b2", "b", "gr_shoe"),
+        (0x08019748, "98f80000", "b", "gr_preflash"),
+        (0x08019A24, "98f80000", "b", "gr_exposure"),
         (0x08008A12, "03f01dfb", "bl", "gr_factory"),
         (0x080151B4, "0af094bc", "b", "gr_main"),
         (0x08083040, "0ef0f0ba", "b", "gr_presets"),
@@ -79,6 +88,10 @@ HOOKS = {
         (0x0800C158, "26480570", "b", "gr_reset"),
     ),
     "v100o": (
+        (0x080BDE3A, "00f013f8", "bl", "gr_sync_e"),
+        (0x08018602, "581cc3b2", "b", "gr_shoe"),
+        (0x08018BF6, "98f80000", "b", "gr_preflash"),
+        (0x08018ED4, "98f80000", "b", "gr_exposure"),
         (0x08008A52, "03f0b3f8", "bl", "gr_factory"),
         (0x08014710, "0af0a0bc", "b", "gr_main"),
         (0x080822FC, "0ef0f0ba", "b", "gr_presets"),

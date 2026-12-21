@@ -4,7 +4,9 @@
 from itertools import product
 
 from lvgl import Board, S
-from metering import DIRECT, READINGS, TTL, MANUAL, OFF, addressed, configure, packet, preflash, receive, setup
+from metering import (
+    DIRECT, E_FEC, E_TTL, READINGS, TTL, MANUAL, OFF, addressed, configure, packet, preflash, receive, setup,
+)
 from targets import hw
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1
@@ -141,6 +143,7 @@ def verify_scenes(image, screens=None, cuts=True):
     q = Board(image)
     flash = Flash(q)
     q.enable_low()
+    configure(q, [MANUAL] * 4 + [TTL], [0, 0, 0, 0, 6])
     q.open(2)
     q.drag(310, 45, 159, 45)
     q.tap(435, 315)
@@ -168,6 +171,7 @@ def verify_scenes(image, screens=None, cuts=True):
     q.drag(177, 44, 379, 44)
     q.tap(24, 44)
     toggle(q, 1)
+    configure(q, [MANUAL] * 4 + [OFF], [0] * 5)
     q.wr(DIRECT, 3)
     q.wr(0x1000FFE4, 0x41534F4E, 4)
     bank_open(q)
@@ -176,6 +180,10 @@ def verify_scenes(image, screens=None, cuts=True):
     for _ in range(2):
         press(q, 0)
     assert not q.rd(S + 7, 1)
+    assert q.rd(hw.mode + 4, 1) == TTL
+    assert q.rd(E_FEC if hw.first_row else hw.fec + 4, 1) == 6
+    if hw.first_row:
+        assert q.rd(E_TTL, 1) == 1
     assert q.rd(S + 47 + 12, 1) == 130 and q.rd(S + 46 + 12, 1) == 42
     assert q.rd(S + 156 + 2, 1) == 56
     assert q.rd(POLICY, 1) == q.rd(DIRECT, 1) == 3 and q.rd(0x1000FFE4) == 0x41534F4E
@@ -254,7 +262,7 @@ def verify_tcm(image):
     toggle(q, 2)
     captured = []
     hook(q, hw.short_send, lambda a, b: captured.append(a))
-    modes = [TTL] * hw.native_count + [OFF] * hw.first_row
+    modes = [TTL] * 5
     offsets = [(i * 2 - 4) & 255 for i in range(5)]
     for linear, high, outcome in product((0, 2), (0, 1), ("ok", "cancel", "expired", "changed", "protocol", "sync")):
         q.wr(DIRECT, linear)
@@ -263,10 +271,10 @@ def verify_tcm(image):
         if hw.device == "v100s":
             receive(q, [0xB2, 0x50, 37 | (high << 7)])
         else:
-            preflash(q, {i: i for i in range(hw.native_count)})
+            preflash(q, {i: (i if i < hw.native_count else 1) for i in range(5)})
         fire = receive(q, [0xB6, high, 12, 110, *READINGS, 69])
         commands = addressed(fire, 0xE5 if linear else 0xB9)
-        assert len(commands) == hw.native_count and not any(q.u.mem_read(SAMPLE, 5))
+        assert len(commands) == 5 and not any(q.u.mem_read(SAMPLE, 5))
         for i, value in commands:
             assert q.rd(STAGED + i, 1) == expected_level(value, linear, high) + 1, (i, value, high, linear)
         if outcome == "expired":
@@ -357,6 +365,26 @@ def verify_preferences(image):
             reader.wr(0x081FF800 + 24 * 80, damaged)
             reader.call(hw.load_record)
             assert reader.rd(POLICY, 1) == 0
+    if hw.first_row:
+        writer.wr(hw.mode + 4, TTL)
+        writer.wr(E_TTL, 1)
+        for step in range(-18, 19, 2):
+            writer.wr(E_FEC, step & 255)
+            writer.call(hw.save_record, hw.record)
+            saved = bytes(writer.u.mem_read(hw.record, 80))
+            reader.wr(0x081FF800 + 24 * 80, saved)
+            reader.call(hw.load_record)
+            assert reader.rd(S + 207, 1) == 102 + (step + 18) // 2
+        booted = Board(image, record=saved)
+        assert booted.rd(hw.mode + 4, 1) == TTL and booted.rd(E_TTL, 1) == 1, (
+            booted.rd(hw.mode + 4, 1), booted.rd(E_TTL, 1), booted.rd(S + 207, 1), booted.rd(S, 8),
+            booted.rd(hw.role, 1), booted.rd(hw.configured, 1), booted.rd(hw.blocked, 1), booted.rd(S + 12, 4),
+        )
+        assert booted.rd(E_FEC, 1) == 18 and booted.rd(S + 207, 1) == 0
+        damaged = bytearray(saved)
+        damaged[41] ^= 2
+        booted = Board(image, record=damaged)
+        assert not booted.rd(E_TTL, 1) and booted.rd(hw.mode + 4, 1) != TTL
     # The previous picker stored four six-bit chunks, marker D4.
     legacy = bytearray(raw)
     v1 = 0x400 | 0x1B7
