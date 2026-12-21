@@ -139,6 +139,22 @@ class Bench:
 
 
 class AVRPanel(unittest.TestCase):
+    def test_radio_slot_independence(self):
+        for did in RADIO:
+            with self.subTest(device=did):
+                device = load(did)
+                source = _original(did)
+                for enabled, count in ((False, 1), (True, 4)):
+                    outputs = {
+                        device.apply(
+                            source,
+                            KEY,
+                            options={"anti_replay": enabled, "tx_id": str(slot)},
+                        )[0]
+                        for slot in range(4)
+                    }
+                    self.assertEqual(len(outputs), count)
+
     def test_pinned_fri_roundtrip(self):
         for d in RADIO:
             with self.subTest(d=d):
