@@ -60,6 +60,7 @@ jobs:
           python keypatch/verify_direct_ev.py -v
           python keypatch/verify_touch_power.py -v
           python keypatch/verify_shoot_trigger.py -v
+          python keypatch/verify_xpro_panel.py -v
           python keypatch/verify_shoot.py -v
           python keypatch/verify_shoot_x5.py -v
 

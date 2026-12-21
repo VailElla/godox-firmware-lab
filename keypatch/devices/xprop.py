@@ -136,8 +136,7 @@ DEVICE["options"] = list(DEVICE.get("options", [])) + [native_ttl_mod.NATIVE_TTL
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     norm = common.normalize_options(DEVICE, options)
-    fam_opts = {k: v for k, v in norm.items() if k != "native_ttl"}
-    patched, log = _fam.apply(SPEC, data, key, options=fam_opts)
+    patched, log = _fam.apply(SPEC, data, key, options=norm)
     if bool(norm.get("native_ttl", True)):
         buf = bytearray(patched)
         nttl_regs = native_ttl_mod.build_native_ttl_patches("xprop", norm)
@@ -168,7 +167,6 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
         return [(False, f"XPro-P 镜像长度 {len(patched)} != {SPEC.image_size}")]
     if options is None or "native_ttl" not in options:
         norm["native_ttl"] = native_ttl_mod.detect_native_ttl("xprop", patched)
-    fam_opts = {k: v for k, v in norm.items() if k != "native_ttl"}
     nttl_on = bool(norm.get("native_ttl", True))
 
     base_buf = bytearray(patched)
@@ -181,7 +179,10 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
             base_buf[off:off + len(before)] = before
     base_bytes = bytes(base_buf)
 
-    results = _fam.verify(SPEC, base_bytes, key, options=fam_opts)
+    # Preserve inferred settings when verification has no build request.
+    if options is None:
+        norm.update(_fam._detect_options(SPEC, base_bytes, key) or {})
+    results = _fam.verify(SPEC, base_bytes, key, options=norm)
     if nttl_on:
         results.append((
             nttl_byte_ok,
