@@ -142,6 +142,17 @@ class Program(unittest.TestCase):
         for d in BRAND:
             with self.subTest(device=d):
                 off = image(d, False)
+                self.assertEqual(_image(d), off)
+                exposed = [
+                    o for o in load(d).DEVICE["options"] if o["id"].startswith("led_")
+                ]
+                self.assertEqual(
+                    [(o["id"], o["default"]) for o in exposed], [("led_mgr", False)]
+                )
+                self.assertIn("program", exposed[0]["lighting_features"])
+                for a, _, code in seq.BLOCKS:
+                    pos = a - load(d).DEVICE["base"]
+                    self.assertEqual(off[pos : pos + len(code)], b"\xff" * len(code))
                 spec = load(d).UI_SPEC if d in ("x3s", "x3c") else load(d).SPEC
                 self.assertEqual(seq.transform(spec, off), off)
                 after = image(d)

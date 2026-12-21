@@ -521,7 +521,7 @@ def make_device_dict(spec: X3Spec) -> dict:
             "default": True,
             "filename_tag": {False: "notouch"},
         },
-        lighting.option("control", "hybrid"),
+        lighting.option("control", "hybrid", "program"),
         dict(antireplay.ANTI_REPLAY_OPTION),
         {
             "id": antireplay.TX_ID_OPTION["id"],
