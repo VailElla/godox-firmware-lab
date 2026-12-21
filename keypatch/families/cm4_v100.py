@@ -3633,7 +3633,6 @@ def _build_speedlight_ext(
         a.ldrb_w_i(1, 0, shoot_touch.FLAG)
         a.eor_i(1, 1, 1)
         a.strb_w_i(1, 0, shoot_touch.FLAG)
-        a.str_w_i(1, 0, prefs.TX)
         a.ldr_lit(2, ext.save_flag_addr)
         a.movs_i(1, 1)
         a.strb_i(1, 2, 0)
@@ -7645,9 +7644,9 @@ def _verify_speedlight_ext(
     if not ext.is_v100:
         obj = want_opt_row + 0x100
         for start, label in ((0, "群拍"), (1, "单拍")):
-            row = run_menu_click(obj, init_key=1, init_opt=1, init_ar=int(ar_on), shoot=start)
+            row = run_menu_click(obj, init_key=1, init_opt=1, init_ar=int(ar_on), shoot=start, protocol=b"\x01\x01")
             check(row["pc"] == UC_SENTINEL and row["save"] == row["key"] == row["opt"] == 1
-                  and row["shoot"] == 1 - start and row["ar"] == int(ar_on)
+                  and row["protocol"] == b"\x01\x01" and row["shoot"] == 1 - start and row["ar"] == int(ar_on)
                   and row["texts"].get(obj + 0x40) == label,
                   "Shoot 独立切换 " + label)
         for i, control in enumerate(controls):
