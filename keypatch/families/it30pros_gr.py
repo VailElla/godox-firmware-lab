@@ -33,7 +33,7 @@ OPTION = {
     "单组页轻点上方功率、TTL 补偿或 OFF 切换模式，横滑调节。轻点 LED 开关，横滑调亮度。ZOOM 显示 AUTO，点按锁定当前焦距或恢复自动。"
     "只有 A–E 可用 TTL，同时最多 3 组。F 和 1–3 仅支持 OFF、M。"
     "编入 1/1024 后可在设置中开启低功率扩展，外灯可请求至 1/8192。超频单独开启，1/1 仍可用。两项初始关。新增组默认 OFF。预设需手动应用，恢复出厂时清空。"
-    "设置页增加拍摄模式、单触点、常亮灯管理、TTL 发射和 TTL 接收。初始和复位使用标准原版协议，精准线性需手动选择。单触点限 M，关闭群拍。",
+    "设置页增加拍摄模式、单触点、TTL 发射和 TTL 接收。独立常亮灯管理单独选配，不影响造型灯。初始和复位使用标准原版协议，精准线性需手动选择。单触点限 M，关闭群拍。",
 }
 
 OPTION_C = {**OPTION, "desc": OPTION["desc"].replace("最多 3 组", "最多 4 组")}
@@ -43,8 +43,12 @@ VERSIONS = {
 }
 
 
-def _bind(spec, symbols):
+def _bind(spec, symbols, standalone=False):
     """Select one checked application layout and resolve this build's continuations."""
+    if standalone:
+        from . import it30pros_lamps_code as module
+    else:
+        from . import it30pros_gr_code as module
     device = spec.device_id
     ext = spec.ext
     if device not in VERSIONS or VERSIONS[device] != spec.version or not ext:
@@ -52,11 +56,11 @@ def _bind(spec, symbols):
     if (
         ASSETS != 0x0809BB00
         or OTHER_ASSETS != 0x0809BE00
-        or not 0 < len(ASSET_DATA) <= 0x080A0000 - ASSETS
-        or hashlib.sha256(ASSET_DATA).hexdigest() != ASSET_SHA256
+        or not 0 < len(module.ASSET_DATA) <= 0x080A0000 - ASSETS
+        or hashlib.sha256(module.ASSET_DATA).hexdigest() != module.ASSET_SHA256
         or START != 0x080A1800
-        or not 0 < len(CODE) <= 0x6800
-        or hashlib.sha256(CODE).hexdigest() != CODE_SHA256
+        or not 0 < len(module.CODE) <= 0x6800
+        or hashlib.sha256(module.CODE).hexdigest() != module.CODE_SHA256
     ):
         raise ValueError("Invalid Gr code or flash range")
     # S shares the 32 KiB extension with the overlay. All other images
@@ -66,14 +70,14 @@ def _bind(spec, symbols):
         if ext.ext_cave_va != 0x080A0000 or limit != 0x080A8000:
             raise ValueError("Invalid Gr extension")
         limit = START
-        entries, slots, address, data, raw = ENTRIES, SLOTS, ASSETS, ASSET_DATA, CODE
+        entries, slots, address, data, raw = module.ENTRIES, module.SLOTS, ASSETS, module.ASSET_DATA, module.CODE
     else:
         if ext.ext_cave_va < 0x080A8000 or limit != 0x080B4000:
             raise ValueError("Invalid Gr extension")
-        entries, slots, asset_sha, asset_zip, code_sha, code_zip = VARIANTS[device]
+        entries, slots, asset_sha, asset_zip, code_sha, code_zip = module.VARIANTS[device]
         address = OTHER_ASSETS
-        data = expand(ASSET_DATA, asset_zip, asset_sha, 0x080A0000 - address)
-        raw = expand(CODE, code_zip, code_sha, 0x6800)
+        data = expand(module.ASSET_DATA, asset_zip, asset_sha, 0x080A0000 - address)
+        raw = expand(module.CODE, code_zip, code_sha, 0x6800)
     if set(slots) != {
         "cave_sbar_wrap",
         "cave_eep_pack_tail",
@@ -104,11 +108,11 @@ def bind_code(spec, symbols: dict[str, int]) -> bytes:
     return _bind(spec, symbols)[0]
 
 
-def integrate(spec, patches, symbols):
+def integrate(spec, patches, symbols, standalone=False):
     """Return one non-overlapping plan for both apply() and verify()."""
     from .cm4_proii import BASE, t32_bl, t32_bw
 
-    code, entries, address, data = _bind(spec, symbols)
+    code, entries, address, data = _bind(spec, symbols, standalone)
     # Preserve the normal build's other functions and continuation addresses.
     # Never silently override a hook added by a different feature.
     replaced = {
@@ -176,6 +180,46 @@ def integrate(spec, patches, symbols):
             "iT30Pro TX Gr: list, picker and remote controls",
         )
     )
+    return result
+
+
+def standalone_header(spec, patches, symbols):
+    """Install the lamp controls on the original settings layout, without Gr."""
+    from . import it30pros_header_code as header
+    from .cm4_proii import BASE, t32_bl, t32_bw
+
+    did = spec.device_id
+    if VERSIONS.get(did) != spec.version or not spec.ext:
+        raise ValueError("Unrecognised lamp control layout")
+    entries, digest, raw = header.MODULES[did]
+    if (header.START != 0x080A5000 or not 0 < len(raw) <= 0x2000
+            or hashlib.sha256(raw).hexdigest() != digest):
+        raise ValueError("Lamp control image mismatch")
+    append = symbols["cave_car_after_layout"]
+    code = bytearray(raw)
+    for marker, target in ((0x51AB0001, append | 1),
+                           (0x51AB0003, int("cave_tx16_send_prop" in symbols))):
+        token = struct.pack("<I", marker)
+        if code.count(token) != 1 or code.index(token) % 4:
+            raise ValueError("Lamp control binding lost")
+        struct.pack_into("<I", code, code.index(token), target)
+    result = list(patches)
+    sites = {name: (a, bytes.fromhex(old)) for a, old, name, _ in HOOKS[did]}
+    for hook, name in (("gr_menu_layout", "lamp_header"), ("gr_tx_tail", "lamp_tail")):
+        va, before = sites[hook]
+        dest = entries[name]
+        if dest & 1 or not header.START <= dest < header.START + len(code):
+            raise ValueError("Lamp entry outside header")
+        found = [i for i, p in enumerate(result) if p[0] == va - BASE]
+        if name == "lamp_header":
+            if len(found) != 1 or result[found[0]][1:3] != (before, t32_bl(va, append)):
+                raise ValueError("Settings layout was replaced")
+            result[found[0]] = (va - BASE, before, t32_bl(va, dest), "Independent lamp header")
+        else:
+            if found or before != bytes.fromhex("bde8f087"):
+                raise ValueError("TX poller tail changed")
+            result.append((va - BASE, before, t32_bw(va, dest), "Deferred lamp control"))
+    result.append((header.START - BASE, b"\xff" * len(code), bytes(code), "Settings lamp controls"))
     return result
 
 

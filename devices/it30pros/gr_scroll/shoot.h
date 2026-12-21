@@ -12,7 +12,7 @@ struct options {
 #define SHOE_MODE B(K_SHOE_MODE)
 #define ROLE B(K_ROLE)
 #define LEGACY (PREF->flags & SINGLE_PIN)
-#define LED_FLASH (PREF->flags & FLASH_CCT)
+#define LED_FLASH (STANDALONE && (PREF->flags & FLASH_CCT))
 #define FLASH_K(i) B(0x2001fdc0u + (i))
 #define DIRECT_AVAILABLE (B(0x080a8000) != 0xff)
 #define RX_BRAND B(K_BRAND)
@@ -71,7 +71,7 @@ static int decode_choices(const volatile u8 *p) {
         } else return -1;
     }
     if (flags != clean_flags(flags)) return -1;
-    PREF->flags = flags;
+    PREF->flags = STANDALONE ? flags : flags & ~FLASH_CCT;
     PREF->archived = word & ~AVAILABLE;
     return word & AVAILABLE;
 }

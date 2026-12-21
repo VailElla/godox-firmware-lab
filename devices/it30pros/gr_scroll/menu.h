@@ -47,7 +47,7 @@ void gr_menu_title(void) {
     } else if (id == CONTACT) {
         if (f & SINGLE_PIN) caption("单触点 · 开", "Legacy Hot Shoe: ON");
         else caption("单触点 · 关", "Legacy Hot Shoe: OFF");
-    } else if (id == LAMPS) {
+    } else if (STANDALONE && id == LAMPS) {
         if (f & FLASH_CCT) caption("常亮灯管理 · 闪光灯模式", "LED Lamp Mgr: Flash");
         else caption("常亮灯管理 · LED常亮灯", "LED Lamp Mgr: LED");
     } else if (id == TTL_TX) {
@@ -67,7 +67,7 @@ void gr_menu_title(void) {
     }
 }
 static int missing(unsigned id) {
-    return (id == TTL_TX && !DIRECT_AVAILABLE) || (id == LOW_TILE && !LOW_AVAILABLE) ||
+    return (id == LAMPS && !STANDALONE) || (id == TTL_TX && !DIRECT_AVAILABLE) || (id == LOW_TILE && !LOW_AVAILABLE) ||
            (id == OD_TILE && !OD_AVAILABLE);
 }
 __attribute__((used, noinline)) static void menu_create(void) {

@@ -364,7 +364,8 @@ def main():
     stock = (ROOT / device.DEVICE["image"]).read_bytes()
     original = build_and_check(stock, {})
     check(original == build_and_check(stock, {"tx_gr_scroll": False}), "The default changed")
-    image = build_and_check(stock, {"tx_gr_scroll": True})
+    plain = build_and_check(stock, {"tx_gr_scroll": True})
+    image = build_and_check(stock, {"tx_gr_scroll": True, "led_mgr": True})
     check(len(image) == len(stock) and image != original, "Selector missing")
     for wrong in (image, original, stock[:-1], bytes(len(stock))):
         try:
@@ -375,6 +376,12 @@ def main():
 
     report = dict(device=hw.device, hardware=False, input_rejections=4)
     report["options"] = verify_storage(stock, image)
+    from menu import verify_header, verify_modelling
+    for banked in (False, True):
+        header = build_and_check(stock, {"led_mgr": True, "tx_gr_scroll": False,
+                                         "ui_redesign": banked, "touch_ui": banked})
+        report["header_" + str(banked)] = verify_header(header)
+    report["modelling"] = verify_modelling(image, plain)
     report["menu"] = verify_menu(image, args.screens)
     report["protocols"] = verify_protocols(image)
     report["limits"] = verify_limits(image)
@@ -395,10 +402,10 @@ def main():
     if args.matrix:
         import itertools
 
-        without_linear = build_and_check(stock, {"tx_gr_scroll": True, "native_ttl": False})
+        without_linear = build_and_check(stock, {"tx_gr_scroll": True, "led_mgr": True, "native_ttl": False})
         report["menu_without_linear"] = verify_menu(without_linear, direct=False)
         for low, overdrive in ((False, False), (True, False), (False, True)):
-            ui = Menu(build_and_check(stock, {"tx_gr_scroll": True, "unlock_1024": low, "overdrive_11": overdrive}))
+            ui = Menu(build_and_check(stock, {"tx_gr_scroll": True, "led_mgr": True, "unlock_1024": low, "overdrive_11": overdrive}))
             ui.switch(3)
             ui.check_order(True, low=low, overdrive=overdrive)
         specs = device.DEVICE["options"]

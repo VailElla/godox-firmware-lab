@@ -57,13 +57,13 @@ LINKER = f"""SECTIONS {{
 }}"""
 
 
-def compile_groups(directory: Path, name):
+def compile_groups(directory: Path, name, standalone=False):
     hw = profile(name)
     base = ASSETS if name == "it30pros" else OTHER_ASSETS
     constants = {f"K_{key.upper()}": getattr(hw, key) for key in NATIVE}
     constants.update({f"MOUNT_{dev[-1].upper()}": int(name == dev) for dev in DEVICES})
     constants.update(
-        FIRST=hw.first, NATIVE_TILES=hw.tiles, LAST_NATIVE=hw.tiles - 1,
+        STANDALONE=int(standalone), FIRST=hw.first, NATIVE_TILES=hw.tiles, LAST_NATIVE=hw.tiles - 1,
         TOTAL_TILES=hw.tiles + 9, SHOOT_ID=hw.tiles + 2, SHOE_ID=hw.camera,
         FEC_LIMIT=18 if hw.first else 24,
         K_TCM=hw.other_setting, K_METERED=hw.metered - 6,
@@ -165,11 +165,11 @@ def compile_groups(directory: Path, name):
     return entries, slots, assets, bytes(code)
 
 
-def generate(directory: Path) -> str:
-    entries, slots, assets, code = compile_groups(directory, "it30pros")
+def generate(directory: Path, standalone=False) -> str:
+    entries, slots, assets, code = compile_groups(directory, "it30pros", standalone)
     variants = []
     for name in DEVICES[1:]:
-        symbols, offsets, data, other = compile_groups(directory, name)
+        symbols, offsets, data, other = compile_groups(directory, name, standalone)
         variants.extend([
             f'    "{name}": (',
             "        {",
@@ -218,17 +218,59 @@ def generate(directory: Path) -> str:
     return "\n".join(rows)
 
 
+def build_header(directory):
+    source = HERE / "lamps.c"
+    result = ['"""Generated from the iT30 Pro settings header. Contains no device image."""',
+              '', 'START = 0x080A5000', 'MODULES = {']
+    script, elf, raw = (directory / name for name in ("header.ld", "header.elf", "header.bin"))
+    script.write_text("""SECTIONS {
+        . = 0x080a5000;
+        .text : { *(.text*) *(.rodata*) }
+        .data : { *(.data*) *(.bss*) *(COMMON) }
+        ASSERT(SIZEOF(.data) == 0, "unexpected static RAM allocation")
+        ASSERT(. <= 0x080a7000, "settings header too large")
+        /DISCARD/ : { *(.comment) *(.ARM.exidx*) *(.ARM.extab*) }
+    }""", encoding="ascii")
+    for dev in DEVICES:
+        hw = profile(dev)
+        constants = {f"K_{name.upper()}": getattr(hw, name) for name in (*NATIVE, "channel", "id")}
+        constants["FIRST"] = hw.first
+        (directory / "layout.h").write_text("".join(
+            f"#define {k} {v:#x}\n" for k, v in constants.items()), encoding="ascii")
+        subprocess.run(["arm-none-eabi-gcc", "-std=c11", "-Os", "-Wall", "-Wextra", "-Werror",
+                        "-mcpu=cortex-m4", "-mthumb", "-mfloat-abi=soft", "-ffreestanding",
+                        "-nostdlib", "-Wl,--build-id=none", "-I", directory,
+                        "-T", script, source, "-o", elf], check=True)
+        subprocess.run(["arm-none-eabi-objcopy", "-j", ".text", "-O", "binary", elf, raw], check=True)
+        code = raw.read_bytes()
+        symbols = subprocess.check_output(["arm-none-eabi-nm", "-n", elf], text=True).splitlines()
+        entries = {name: int(addr, 16) for addr, kind, name in map(str.split, symbols)
+                   if kind == "T" and name.startswith("lamp_")}
+        result.extend([f'    "{dev}": (', f'        {entries},',
+                       f'        "{hashlib.sha256(code).hexdigest()}",', '        bytes.fromhex(',
+                       *(f'            "{line}"' for line in textwrap.wrap(code.hex(), 96)),
+                       '        ),', '    ),'])
+    return "\n".join([*result, "}", ""])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true", help="Replace the checked-in Python module")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        result = generate(Path(tmp))
-    if args.write:
-        MODULE.write_text(result, encoding="utf-8", newline="\n")
-    elif result != MODULE.read_text(encoding="utf-8"):
-        raise SystemExit("Gr code differs. Check compiler version or review rebuild.py --write.")
-    print("Gr module matches groups.c")
+        for standalone, module in ((False, MODULE), (True, MODULE.with_name("it30pros_lamps_code.py"))):
+            result = generate(Path(tmp), standalone)
+            if args.write:
+                module.write_text(result, encoding="utf-8", newline="\n")
+            elif result != module.read_text(encoding="utf-8"):
+                raise SystemExit(f"{module.name} differs. Check compiler version or review rebuild.py --write.")
+        header = MODULE.with_name("it30pros_header_code.py")
+        content = build_header(Path(tmp))
+        if args.write:
+            header.write_text(content, encoding="utf-8", newline="\n")
+        elif header.read_text(encoding="utf-8") != content:
+            raise SystemExit("Settings controls differ, review rebuild.py --write")
+    print("Gr module matches groups.c and lamps.c")
 
 
 if __name__ == "__main__":
