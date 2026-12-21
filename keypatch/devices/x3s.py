@@ -747,7 +747,7 @@ def apply_fixed(data: bytes, key: int) -> tuple[bytes, list[dict]]:
 
 
 def apply_core(data: bytes, key: int, flag_ram: int | None = None,
-               led_mgr: bool = True) -> tuple[bytes, list[dict]]:
+               led_mgr: bool = False) -> tuple[bytes, list[dict]]:
     """只打核心双发补丁（不含按键开关；密钥模式可由 KEY_ON 或 ID=99 触发）。"""
     key = common.validate_key(key)
     _check_len(data)
@@ -758,13 +758,13 @@ def apply_core(data: bytes, key: int, flag_ram: int | None = None,
 
 def apply(data: bytes, key: int, mode: str = "keybtn",
           options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """默认 keybtn：核心双发(KEY^eff_id) + 触屏 KEY Mode / 长按拨轮 + PA 满功率 + 常亮灯管理。"""
+    """默认 keybtn：核心双发(KEY^eff_id) + 触屏 KEY Mode / 长按拨轮 + PA 满功率，常亮灯管理默认关闭。"""
     if mode == "fixed":
         return apply_fixed(data, key)
     key = common.validate_key(key)
     norm = x3_family.normalize_x3_options(DEVICE, options)
     touch_ui = bool(norm.get("touch_ui", True))
-    led_mgr = bool(norm.get("led_mgr", True))
+    led_mgr = bool(norm.get("led_mgr", False))
     flag_ram = UI_SPEC.persisted_key_ram if touch_ui else LEGACY_KEY_ON_FLAG_RAM
     if mode == "core":
         _check_len(data)
