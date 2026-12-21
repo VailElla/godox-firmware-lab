@@ -624,7 +624,7 @@ def make_device_dict(spec: X3Spec) -> dict:
         "container_name": spec.container_name,
         "notes": (
             "CH+ID 双区分密钥（SYNC = KEY ^ eff_id）+ 独立新增 KEY 设置页（内置「抗重放」开关）+ 物理长按双模 + "
-            "主屏金色 KEY 徽章 + 九组常亮灯管理/HYBRID 闪光模式 + 4 槽位 A/B 原子预设保存/读取 + 低功率扩展与超频独立记忆 + 版本 v9.1.2："
+            "主屏金色 KEY 徽章 + 九组常亮灯管理/HYBRID 闪光模式 + 4 槽位 A/B 原子预设保存/读取 + 保留 1/512 和 1/1，低功率扩展（按构建最远至 1/8192）与超频独立记忆 + 版本 v9.1.2："
             "100% 保留原版「引闪距离 / Trigger Dist」功能不占用，"
             "触摸「设置 -> KEY模式 (KEY Mode) -> KEY ON / KEY OFF / 抗重放」或长按拨轮/M/C (PA9) ≈1.5s 实时联动；"
             "开启「抗重放」后切换 12 字节 SPECK-64/128 滚动码 + 32-bit MAC + CC2500 白化 + 密钥频偏 + 严格单发；"
