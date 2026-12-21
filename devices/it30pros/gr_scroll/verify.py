@@ -33,7 +33,7 @@ from lvgl import (
     check,
     verify_ui,
 )
-from menu import verify_menu, verify_storage
+from menu import Menu, verify_limits, verify_menu, verify_storage
 from presets import verify_presets
 from radio import verify_radio
 from settings import verify_settings
@@ -372,6 +372,7 @@ def main():
     report["options"] = verify_storage(stock, image)
     report["menu"] = verify_menu(image, args.screens)
     report["protocols"] = verify_protocols(image)
+    report["limits"] = verify_limits(image)
     if args.v100s is not None:
         from devices.v100_thiery_delta import apply_v100_baseline
         from reference_ttl import compare
@@ -391,6 +392,10 @@ def main():
 
         without_linear = build_and_check(stock, {"tx_gr_scroll": True, "native_ttl": False})
         report["menu_without_linear"] = verify_menu(without_linear, direct=False)
+        for low, overdrive in ((False, False), (True, False), (False, True)):
+            ui = Menu(build_and_check(stock, {"tx_gr_scroll": True, "unlock_1024": low, "overdrive_11": overdrive}))
+            ui.switch(3)
+            ui.check_order(True, low=low, overdrive=overdrive)
         specs = device.DEVICE["options"]
         switches = [
             o["id"] for o in specs if o.get("type", "bool") == "bool" and o["id"] != "tx_gr_scroll"

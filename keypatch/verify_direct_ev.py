@@ -707,13 +707,20 @@ class DirectEV(unittest.TestCase):
             "it30prol": (0x1D168, 0x1D14E),
         }
         for name in (*cameras, *loops):
-            for gr in ((False,) if name.startswith("v480") else (False, True)):
-                with self.subTest(model=name, groups=gr):
+            builds = [(False, True)]
+            if not name.startswith("v480"):
+                builds.append((True, True))
+            if name.startswith("it30pro"):
+                builds.append((True, False))
+            for gr, linear in builds:
+                with self.subTest(model=name, groups=gr, linear=linear):
                     source = verify_hss._original(name)
                     opts = {"tx_gr_scroll": True} if gr else None
                     image = load(name).apply(source, 0x5261, options=opts)[0]
                     spec = dual.SPEEDLITE_NATIVE_TTL_SPECS[name]
                     u = _selector_cpu(image, spec.base, {})
+                    if gr and name.startswith("it30pro"):
+                        verify_hss._put(u, 0x2001FF94, int(linear) << 3)
                     frames = []
 
                     def send(cpu, pc, _size, _ctx):
@@ -739,10 +746,7 @@ class DirectEV(unittest.TestCase):
                             verify_hss._put(u, spec.sony_post_mode_ram, third)
                             verify_hss._put(u, cameras[name], cam)
                         offset = {"s": (17, 17), "o": (10, 9), "f": (11, 2), "l": (10, 5)}[name[-1]][hs]
-                        group_tx = gr and name.startswith("it30pro")
-                        for direct in ((False, True) if rc9 or group_tx else (True,)):
-                            if group_tx:
-                                verify_hss._put(u, 0x2001FF94, int(direct) << 3)
+                        for direct in ((True, False) if rc9 else (True,)):
                             if rc9:
                                 verify_hss._put(u, 0x1000FE88, 2 * int(direct))
                             for gain in (*range(32), 42, 64, 80, 90, 120, 127, 215, 216, 225, 226, 240, 255):
@@ -770,7 +774,7 @@ class DirectEV(unittest.TestCase):
                                     b9 = min(255, legacy)
                                     eff = min(255, 112 + round((adjusted - offset) * 4 / 5))
                                     want = [(1, 0xB9, b9)]
-                                    if direct:
+                                    if direct and linear:
                                         want.append((1, 0xE5, eff))
                                     sent = [f for f in frames if f[1] in (0xB9, 0xE5)]
                                     self.assertEqual(sent, want, (hs, third, cam, gain, ev))

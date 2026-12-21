@@ -8,7 +8,7 @@ import struct
 
 from controls import CCT, PLUS, VALUE, command
 from lvgl import GROUPS, STATE, check
-from menu import FLAGS, LAMP, PIN, SHOOT, Menu
+from menu import FLAGS, LAMP, PIN, SHOOT, TX, Menu
 from speedlite_cm4_native_ttl import SPEEDLITE_NATIVE_TTL_SPECS, expected_eff_b0
 from targets import hw
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ
@@ -167,7 +167,7 @@ def verify_contact(image):
     d.byte(hw.sync_type, 1)
     check(d.edge() == ([], [hw.digital] if hw.first else []), "Digital contact route failed to resume")
     if not hw.first:
-        d.byte(FLAGS, CONTACT)
+        d.byte(FLAGS, CONTACT | LOW)
         d.select("BCD")
         d.drain()
         check(d.edge() == ([b"\xd5\x09"], []), "B fired the built-in head")
@@ -187,6 +187,7 @@ def verify_sender_flash(image):
     Run the dedicated dispatch from its prologue up to the pulse routines.
     """
     d = Camera(image)
+    d.byte(FLAGS, LOW)
     manual, mute = 0x0800D8A8, 0x0800DC58
     for addr in (manual, mute, 0x0800D664, 0x0800DA88):
         d.u.hook_add(UC_HOOK_CODE, d.hardware, begin=addr, end=addr)
@@ -293,6 +294,27 @@ def verify_tcm(image):
         convert(group, max(0, min(130, level)), on_list=bool(hs))
         enable(group)
 
+    # Verify cancellation *after* the main edge committed actual data.
+    # Switching either context must lose the old A measurement.
+    for change in ("protocol", "sync"):
+        previous = d.byte(hw.power + hw.first)
+        d.byte(FLAGS, LINEAR | LOW)
+        d.prepare(gains=(128, 40, 24, 14))
+        d.edge()
+        d.byte(SHOT, 0)
+        check(d.byte(STATE + 53), "No sample before " + change)
+        if change == "protocol":
+            d.switch(3)
+            d.goto(TX)
+            d.menu_press()
+            d.switch(1)
+            d.drain()
+            check(d.byte(FLAGS) == LOW, "Protocol toggle missed")
+        else:
+            d.byte(hw.hss, 1)
+        convert("A", previous)
+        check(not d.byte(STATE + 53), "Stale meter after " + change)
+        enable("A")
     # An unfinished preparation, a corrupt meter packet, and preflash
     # data must not replace the old M value when no main edge followed.
     old = d.byte(hw.power + hw.first)
@@ -332,7 +354,7 @@ def verify_tcm(image):
     level = max(0, min(130, ((192 - eff) * 10 + 4) // 8))
     snapped = (0, 0, 3, 3, 3, 7, 7, 7, 7, 10)[level % 10]
     convert("E", 10 * (level // 10) + snapped)
-    return {"converted": 5, "cancelled": True, "disabled": True, "rebound": True}
+    return {"converted": 5, "context_changes": 2, "cancelled": True, "disabled": True, "rebound": True}
 
 
 def verify_shoot(image):
@@ -375,6 +397,7 @@ def verify_shoot(image):
         d.key(VALUE)
         check(d.mode() == "TTL", "Missing metered group")
         d.back()
+    d.byte(FLAGS, ALL | LOW)
     for name in "F3":
         d.detail(name)
         d.manual()

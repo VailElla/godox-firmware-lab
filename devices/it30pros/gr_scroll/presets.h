@@ -158,12 +158,13 @@ static int scene_valid(const Scene *r) {
             if (v->flags || v->power || v->fec || v->pct || v->cct || v->mm) return 0;
             continue;
         }
-        if (mode > OFF || v->power > limit() || f < -FEC_LIMIT || f > FEC_LIMIT ||
+        if (mode > OFF || !allowed(v->power) || f < -FEC_LIMIT || f > FEC_LIMIT ||
             v->mm == 255 || (pct && (pct < 10 || pct > 100)) ||
             (v->cct && (v->cct < 18 || v->cct > 100)) || (lamp == FIXED && !pct))
             return 0;
         if (mode == TTL && (!ttl_group(i) || ++ttl > SLOTS)) return 0;
-        if (mode == MANUAL && !v->power && r->boost != !!B(0x2001ff40)) return 0;
+        if (v->power == BOOST && mode != MANUAL) return 0;
+        if (mode == MANUAL && !v->power && r->boost && !OD_ALLOWED) return 0;
     }
     return r->reserved[0] == marker && r->reserved[1] == 0;
 }
@@ -175,7 +176,7 @@ static void capture_scene(Scene *r, unsigned slot, int remove) {
         save_slots();
         r->mask = S->mask;
         r->mono = D->mono;
-        r->boost = !!B(0x2001ff40);
+        /* New scenes carry FE per group. Old boost metadata is read only. */
         for (unsigned k = 0; k < NROWS; ++k) {
             unsigned i = grid_index(k);
             if (!(r->mask & BIT(i))) continue;
@@ -183,7 +184,7 @@ static void capture_scene(Scene *r, unsigned slot, int remove) {
             struct saved_row *v = r->rows + k;
             v->flags = S->mode[i] | (l->mode << 2);
             v->mm = l->zoom;
-            v->power = output(i);
+            v->power = output(i) == BOOST && S->mode[i] != MANUAL ? 0 : output(i);
             v->fec = S->fec[i];
             v->pct = l->pct;
             v->cct = l->cct;
@@ -249,7 +250,9 @@ static int recall_scene(unsigned s) {
         S->mode[i] = v->flags & 3;
         S->fec[i] = saved_fec(v);
         unsigned p = v->power;
-        S->power[i] = p > 100 ? 91 + (p - 101) % 10 : p;
+        if (r->boost && !p && S->mode[i] == MANUAL) p = BOOST;
+        D->held &= ~BIT(i);
+        S->power[i] = proxy_for(p);
         l->low = p > 100 ? p : 0;
         l->mode = (v->flags >> 2) & 3;
         if (l->mode == UNKNOWN && lit) l->mode = DARK;

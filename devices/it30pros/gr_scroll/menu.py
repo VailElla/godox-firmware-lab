@@ -6,20 +6,22 @@ from pathlib import Path
 import settings
 from targets import hw
 from families import ttl_labels as ttl
-from controls import CCT, PLUS, VALUE, Controller, command
+from controls import CCT, MINUS, PLUS, VALUE, Controller, command
 from lvgl import FOCUS, MASK, TX_SCREEN, check
 
 PAGE, CURRENT, CAPTION, CONTAINER = hw.scene, hw.menu_id, hw.title, hw.menu_cont
 LANG, OPT, OPT_RAM, TCM, HIDDEN = hw.language, hw.optical_setting, hw.optical, hw.other_setting, 0x2001FF59
 FLAGS, DIRTY = 0x2001FF94, hw.dirty
-KEY_TILE, OPT_TILE, SHOOT, PIN, LAMP, TX, RX = range(hw.tiles, hw.tiles + 7)
-IDS = (0, SHOOT, PIN, LAMP, TX, RX, 1, 2, KEY_TILE, OPT_TILE, *range(3, hw.tiles))
+KEY_TILE, OPT_TILE, SHOOT, PIN, LAMP, TX, RX, LOW, OD = range(hw.tiles, hw.tiles + 9)
+IDS = (0, SHOOT, PIN, LAMP, TX, RX, LOW, OD, 1, 2, KEY_TILE, OPT_TILE, *range(3, hw.tiles))
 CN = (
     ("拍摄模式 · 单拍", "拍摄模式 · 群拍"),
     ("单触点 · 关", "单触点 · 开"),
     ("常亮灯管理 · LED常亮灯", "常亮灯管理 · 闪光灯模式"),
     (f"{ttl.TX_CN} · {ttl.STANDARD_CN}", f"{ttl.TX_CN} · {ttl.LINEAR_CN}"),
     (f"{ttl.RX_CN} · {ttl.AUTO_CN}", f"{ttl.RX_CN} · {ttl.STANDARD_ONLY_CN}"),
+    ("低功率扩展 · 关", "低功率扩展 · 开"),
+    ("超频 · 关", "超频 · 开"),
 )
 EN = (
     ("Shoot: One-Shoot", "Shoot: All-Shoot"),
@@ -27,6 +29,8 @@ EN = (
     ("LED Lamp Mgr: LED", "LED Lamp Mgr: Flash"),
     (f"{ttl.TX_EN}: {ttl.STANDARD_EN}", f"{ttl.TX_EN}: {ttl.LINEAR_EN}"),
     (f"{ttl.RX_EN}: {ttl.AUTO_EN}", f"{ttl.RX_EN}: {ttl.STANDARD_ONLY_EN}"),
+    ("Low power: OFF", "Low power: ON"),
+    ("Overdrive: OFF", "Overdrive: ON"),
 )
 
 
@@ -79,9 +83,10 @@ class Menu(Controller):
         x, y, end, bottom = self.rect(self.rd(CAPTION))
         check(0 <= x < end < 320 and 103 < y < bottom < 172, "Title clipped: " + self.caption())
 
-    def check_order(self, show_optical, direct=True):
+    def check_order(self, show_optical, direct=True, low=True, overdrive=True):
         check(self.call(hw.count, self.rd(CONTAINER)) == len(IDS) + 1, "Wrong carousel length")
-        order = [i for i in IDS if (i != hw.optical_id or show_optical) and (i != TX or direct)]
+        order = [i for i in IDS if (i != hw.optical_id or show_optical) and (i != TX or direct)
+                 and (i != LOW or low) and (i != OD or overdrive)]
         for i in IDS:
             o = self.tile(i)
             check(bool(self.byte(o + 0x1C) & 1) == (i not in order), f"Hidden tile {i}")
@@ -186,6 +191,82 @@ def verify_storage(stock, image):
             "interrupted_and_complete": restored}
 
 
+def verify_limits(image):
+    d = Menu(image)
+    d.drain()
+    check(d.byte(FLAGS) == 0, "Fresh power or protocol setting")
+
+    def toggle(tile, expected):
+        d.switch(3)
+        d.goto(tile)
+        d.menu_press()
+        check(d.byte(FLAGS) == expected, "Switch changed its neighbour")
+        check(not d.frames, "A menu event transmitted")
+        d.switch(1)
+        return d.drain()
+
+    def detail():
+        d.detail("A")
+        d.manual()
+        d.drain()
+
+    def sent(code):
+        shots = d.run_tx("test")
+        check(command("A", 0xBC, code) in shots and command("B", 0xBC, 0) in shots,
+              f"Remote group isolation for {code}: {shots!r}")
+
+    detail()
+    d.drag(155, 30, 66, 30, 5)
+    d.key(MINUS)
+    check(d.label(VALUE) == "1/256", "Fresh native lower bound")
+    d.drag(89, 30, 259, 30, 6)
+    d.key(PLUS)
+    check(d.label(VALUE) == "1/1", "OD active without consent")
+    d.back()
+    d.drain()
+    toggle(OD, 64)
+    sent(0)
+    detail()
+    d.key(PLUS)
+    check(d.label(VALUE) == "1.1/1" and not d.byte(0x2001FF40), "OD leaked into local power")
+    d.back()
+    d.drain()
+    sent(254)
+    detail()
+    d.key(MINUS)
+    check(d.label(VALUE) == "1/1", "Skipped full power")
+    d.key(PLUS)
+    d.back()
+    d.drain()
+    check(command("A", 0xBC, 255) in toggle(OD, 0), "Disabling OD brightened group")
+    sent(255)
+    detail()
+    check(d.label(VALUE) == "OFF", "Suspension absent")
+    d.key(MINUS)
+    d.back()
+    d.drain()
+    sent(0)
+    toggle(LOW, 32)
+    detail()
+    d.drag(155, 30, 66, 30, 5)
+    d.back()
+    d.drain()
+    sent(130)
+    toggle(OD, 96)
+    sent(130)
+    check(command("A", 0xBC, 255) in toggle(LOW, 64), "Low power fell back to a brighter command")
+    sent(255)
+    toggle(LOW, 96)
+    sent(255)
+    detail()
+    check(d.label(VALUE) == "OFF", "A switch re-armed a held group")
+    d.key(PLUS)
+    d.back()
+    d.drain()
+    sent(129)
+    return {"normal": 0, "boost": 254, "floor": 130, "held": 255, "neighbour": 0}
+
+
 def verify_menu(image, screens: Path | None = None, direct=True):
     minimum = 65536
     traversed = 0
@@ -213,7 +294,7 @@ def verify_menu(image, screens: Path | None = None, direct=True):
         d.drag(108, 70, 214, 70, steps=10, rest=9)
         d.centered(SHOOT)
         check(not d.byte(FLAGS), "Swipe triggered option")
-        for i, name in enumerate(("shoot", "contact", "lamp", "tx", "rx"), SHOOT):
+        for i, name in enumerate(("shoot", "contact", "lamp", "tx", "rx", "low", "overdrive"), SHOOT):
             if i not in order:
                 continue
             d.goto(i)
@@ -314,7 +395,7 @@ def verify_menu(image, screens: Path | None = None, direct=True):
         "steps": traversed,
         "pitch": 104,
         "languages": 2,
-        "switches": 5 if direct else 4,
+        "switches": 7 if direct else 6,
         "min_free": minimum,
         "camera_required": False,
     }
