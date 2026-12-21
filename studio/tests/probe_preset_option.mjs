@@ -43,13 +43,14 @@ function extractFn(name) {
 
 const HELPERS = [
   'esc', 'riskBadgeHtml', 'formatOptDefault', 'optionIdOf', 'optionDefaultOf',
-  'normalizeDeviceOptions', 'getDeviceOptionValue',
+  'normalizeDeviceOptions', 'getDeviceOptionValue', 'hasStandaloneLights', 'collectNonDefaultOptions',
+  'loadFlasherPrefs', 'saveFlasherPrefs', 'syncStandaloneLights',
 ];
 
 const prelude =
   HELPERS.map(extractFn).join('\n') + '\n' +
   extractFn('renderDeviceOptions') + '\n' +
-  'return { renderDeviceOptions, normalizeDeviceOptions, getDeviceOptionValue };';
+  'return { renderDeviceOptions, normalizeDeviceOptions, getDeviceOptionValue, collectNonDefaultOptions, loadFlasherPrefs, saveFlasherPrefs, syncStandaloneLights, state };';
 
 /* ------------------------------------------------------------------ 断言 */
 let passed = 0;
@@ -80,7 +81,7 @@ import json, sys
 sys.path.insert(0, ${JSON.stringify(KEYPATCH)})
 import devices, x3_preset
 out = {}
-for did in ("x3s", "x3c", "x3pros", "x3n", "x3f", "x3o", "x3l"):
+for did in ("ad200proii_mask", "x3s", "x3c", "x3pros", "x3n", "x3f", "x3o", "x3l"):
     m = devices.load(did)
     spec = getattr(m, "UI_SPEC", None) or getattr(m, "SPEC", None)
     out[did] = {
@@ -88,7 +89,7 @@ for did in ("x3s", "x3c", "x3pros", "x3n", "x3f", "x3o", "x3l"):
         "model": m.DEVICE.get("model") or did,
         "firmware_version": m.DEVICE.get("firmware_version") or "",
         "options": m.DEVICE.get("options") or [],
-        "has_preset_engine": bool(spec is not None and x3_preset.has_preset(spec)),
+        "has_preset_engine": bool(did.startswith("x3") and spec is not None and x3_preset.has_preset(spec)),
     }
 print(json.dumps(out, ensure_ascii=True))
 `;
@@ -119,18 +120,25 @@ function makeRoot() {
 function makeApi(devId, devOptionsMap) {
   const { root, rec } = makeRoot();
   const state = {
-    selected: new Set([devId]),
+    selected: new Set(Array.isArray(devId) ? devId : [devId]),
+    flasher: {unified: {led_suite: false}, queue: []},
     deviceOptions: devOptionsMap || {},
     compactOptions: false,
     devices: [DEVICES[devId]],
     deviceFilter: 'all',
     deviceQuery: '',
   };
+  let cache;
+  const box = {parentNode: {classList: {toggle: (_, flag) => { box.hidden = flag; }}}};
   const api = new Function(
-    'deviceById', 'state', 'els', 'updateOptionSummary', 'ico', 'window',
+    'deviceById', 'state', 'els', 'updateOptionSummary', 'ico', 'window', 'FL_PREFS_KEY', '$', 'flasherSelectedDevice',
     prelude
   )((id) => DEVICES[id] || null, state, { deviceOptionsRoot: root },
-    () => {}, () => '', {});
+    () => {}, () => '', {localStorage: {
+      getItem: () => cache, setItem: (_, v) => { cache = v; }
+    }}, 'studio', () => box, () => null);
+  api.saved = (value) => { cache = JSON.stringify(value); };
+  api.box = box;
   api.getRendered = () => rec.html;
   return api;
 }
@@ -163,7 +171,29 @@ check('其它选项仍正常渲染（min_power 下拉在）', htmlOff.indexOf('d
 console.log('\n[3] X3 Pro（不支持预设）不得凭空出现 preset 控件');
 const htmlPro = run('x3pros');
 check('无 preset 控件', htmlPro.indexOf('data-opt-id="preset"') === -1);
-check('仍渲染 led_prog 开关', htmlPro.indexOf('data-opt-id="led_prog"') !== -1);
+check('编程随独立灯具总开关启用', !htmlPro.includes('data-opt-id="led_prog"'));
+const mixed = makeApi(['x3s', 'x3pros', 'ad200proii_mask']);
+mixed.renderDeviceOptions();
+check('混选只显示一个独立常亮灯管理开关', (mixed.getRendered().match(/id="dev-standalone-lights"/g) || []).length === 1);
+check('默认关闭且不改变造型灯', !/id="dev-standalone-lights" checked/.test(mixed.getRendered()) && mixed.collectNonDefaultOptions() === null);
+check('仅造型灯不显示独立灯具总开关', !run('ad200proii_mask').includes('dev-standalone-lights'));
+mixed.saved({unified: {led_suite: true}});
+mixed.loadFlasherPrefs();
+check('旧缓存不自动启用', mixed.state.flasher.unified.led_suite === false);
+mixed.state.flasher.unified.led_suite = true;
+mixed.saveFlasherPrefs();
+mixed.state.flasher.unified.led_suite = false;
+mixed.loadFlasherPrefs();
+mixed.renderDeviceOptions();
+check('显式选择可恢复', /id="dev-standalone-lights" checked/.test(mixed.getRendered()));
+check('仅支持独立灯具的目标接收增强', JSON.stringify(mixed.collectNonDefaultOptions()) ===
+  JSON.stringify({x3s: {led_mgr: true}, x3pros: {led_mgr: true}}));
+mixed.state.flasher.queue = ['ad200proii_mask'];
+mixed.syncStandaloneLights();
+check('无适用设备的刷写队列隐藏并停用选项', mixed.box.hidden && mixed.box.disabled);
+mixed.state.flasher.queue.push('x3s');
+mixed.syncStandaloneLights();
+check('混合刷写队列使用相同选择', !mixed.box.hidden && !mixed.box.disabled && mixed.box.checked);
 
 console.log('\n[4] 取值读取走 getDeviceOptionValue（面板值优先于默认值）');
 const PRESET_SPEC = { id: 'preset', type: 'bool', default: true };
