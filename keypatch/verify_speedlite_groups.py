@@ -150,11 +150,19 @@ class SpeedlightGroups(unittest.TestCase):
                 dm = family._discover_dotmatrix_sites(original)
                 ext = family._discover_extended_sites(original, mod.SPEC, dm)
                 info = engine.discover_native_ttl_sites(original, mod.SPEC, dm, ext)
-                for direct, high in product((False, True), repeat=2):
-                    image = mod.apply(original, 0x6210, options={"native_ttl": direct})[
+                # Builds with a runtime selector must also prove that the
+                # standard default is clean when linear support is present.
+                flags = getattr(family, "PROTOCOL_FLAGS_OFFSET", None)
+                protocols = [(False, False), (True, True)]
+                if flags is not None:
+                    protocols.append((True, False))
+                for (compiled, direct), high in product(protocols, (False, True)):
+                    image = mod.apply(original, 0x6210, options={"native_ttl": compiled})[
                         0
                     ]
                     q = Master(name, image, info, ext, high)
+                    if flags is not None:
+                        q.u.mem_write(mod.SPEC["settings_base"] + flags, bytes([int(direct)]))
                     v = SAMPLES[q.mount]
                     shared = q.mount in "sfop"
                     source = q.inputs(v)
