@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """Godox X1T-C V27（Godox G1 `.fri` / ATxmega AVR）—— 私有密钥、抗重放与全功能增强补丁模块。
 
-100% 保留原版 C.Fn BEEP（零劫持），C.Fn 项数由 11 项扩展至 13 项：
+保留已有 BEEP，C.Fn 共 16 项，末三项为精准线性发射、低档和 OD。
 新增独立 `C.Fn-11`（KEY：`--`/`On`/`Ar` 抗重放三态，EEPROM Page 1[0]，即时刷新 SYNC 与 CC2500 物理层）
 与 `C.Fn-12`（GR 16 组偏移 `-A..-F, -0..-9`，EEPROM Page 1[1]）；
 集成三层纵深抗重放 TX 引擎（AVR SPECK-64/128 12B 滚动码加密打包 + 32-bit MAC + 4 机位 tx_id + CC2500 白化/8B前导/密钥频偏/PKTLEN=12 锁/SFTX +600µs PA保护）、
 版本显示 `9.1` 与 1/1024..1/1..1.1/1(0xFE) 全功率解锁。
-输入与输出均为原版 Godox G1 `.fri` 容器格式（`container_builtin=True`，原位同长度，自动重算 Intel HEX 行校验和与头部 MD5）。
+输入与输出均为原版 Godox G1 `.fri` 容器格式（`container_builtin=True`，载荷增加 896 字节，自动重算 Intel HEX 行校验和与头部 MD5）。
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 from families import g1_fri as _fam  # noqa: E402
+from families import x1t_avr  # noqa: E402
 
 SPEC = {
     "id": 'x1tc',
@@ -315,13 +316,15 @@ SPEC = {
 }
 
 DEVICE = _fam.make_device_info(SPEC)
+DEVICE["out_size"] = SPEC["fri_size"] + x1t_avr.image.extra_length(x1t_avr.SIZE)
+DEVICE["notes"] += " GR 之后三项为精准线性发射、低档扩展和 OD，默认均关。保留原组偏移。G1 载荷增加 896 字节，升级器与回刷待实测。"
 
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """解包 G1 `.fri` -> 原位打上私有密钥补丁 -> 无损重打包 `.fri`。"""
-    return _fam.apply_spec(SPEC, DEVICE, data, key, options=options)
+    """处理固定版本 G1 镜像，在同一应用地址窗口内添加 C.Fn 设置。"""
+    return x1t_avr.apply(SPEC, DEVICE, data, key, options)
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     """校验 `.fri` 容器完整性、静态字节/差异范围与 ATxmega AVR 真机码全链路执行。"""
-    return _fam.verify_spec(SPEC, DEVICE, patched, key, options=options)
+    return x1t_avr.verify(SPEC, DEVICE, patched, key, options)
