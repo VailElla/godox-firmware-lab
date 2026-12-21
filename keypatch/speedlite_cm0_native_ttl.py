@@ -616,7 +616,7 @@ def _rx_program(base, profile):
     return a.finish()
 
 
-def receiver_patches(rom, ext):
+def receiver_patches(rom, ext, entry=None):
     keep, clone = _profile_space(rom)
     body, labels = _rx_program(clone + 2, ext["nttl_brand_ram"])
     if len(body) + 2 > 168:
@@ -624,7 +624,7 @@ def receiver_patches(rom, ext):
     patch = nttl_rx.t16_b(clone, keep) + body
     yield clone, rom[_off(clone):_off(clone) + len(patch)], patch, "Shared transfer tail and Direct EV receiver"
     hook = ext["rx_a9"] + 2
-    yield hook, rom[_off(hook):_off(hook) + 12], nttl_rx.t16_bl(hook, clone + 2) + b"\x00\xbf" * 3 + b"\x00\x2b", "A9 group filter"
+    yield hook, rom[_off(hook):_off(hook) + 12], nttl_rx.t16_bl(hook, entry or clone + 2) + b"\x00\xbf" * 3 + b"\x00\x2b", "A9 group filter"
 
     if rom.count(_SCALE) != 2:
         raise ValueError("unexpected number of 8-unit selectors")
@@ -1397,9 +1397,10 @@ def verify_native_ttl(
     # =====================================================================
     # 2) Master b9_site[0] (Normal) & b9_site[1] (HSS) 真实线帧发射 + 手动 0xBC 零回归
     # =====================================================================
-    def _run_master_b9_wire(is_hss: int, grp_idx: int, raw_or_b9: int, grp_fec: int = 0, cam_fec: int = 0) -> tuple[list[bytes], int]:
+    def _run_master_b9_wire(is_hss: int, grp_idx: int, raw_or_b9: int, grp_fec: int = 0, cam_fec: int = 0, *, linear=False) -> tuple[list[bytes], int]:
         """从真实 Master b9_site 执行经 patched send_prop 到 rf_tx_4b，抓取完整 4B 线帧！"""
         uc = _mk_uc(patched)
+        uc.mem_write(spec["settings_base"]+15, bytes([int(linear)]))
         rf_tx = info["rf_tx_4b"]
         tx_buf = info["tx_buf_ram"]
         uc.mem_write(rf_tx, b"\x70\x47")
@@ -1468,7 +1469,9 @@ def verify_native_ttl(
 
     for idx_case, (is_hss, raw_v, gf, cf, want_b9) in enumerate(test_vals):
         grp_i = 1  # Group B -> wire 0x0B
-        frames, r4_end = _run_master_b9_wire(is_hss, grp_i, raw_v, gf, cf)
+        standard, std_end = _run_master_b9_wire(is_hss, grp_i, raw_v, gf, cf)
+        frames, r4_end = _run_master_b9_wire(is_hss, grp_i, raw_v, gf, cf,linear=True)
+        master_ok &= len(standard)==1 and standard==frames[:1] and std_end==grp_i
         if len(frames) != 3 or r4_end != grp_i:
             master_ok = False
             continue
