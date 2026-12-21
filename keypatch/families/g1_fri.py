@@ -437,9 +437,7 @@ def make_device_info(spec: dict) -> dict:
         if spec["kind"] == "flash":
             fe = spec.get("flash_ext")
             if fe:
-                n_orig = fe["cfn_count_orig"]
                 has_opt = bool(fe.get("opt_ram"))
-                n_new = n_orig + (2 if has_opt else 1)
                 opt_tip = (
                     "；新增独立 C.Fn OPT 项（OFF/ON），开启后切换无线模式自动跳过光控发射与光控接收，直接循环 普通/2.4G TX/2.4G RX"
                     if has_opt else ""
@@ -452,7 +450,7 @@ def make_device_info(spec: dict) -> dict:
                 usage = {
                     "on": "C.Fn 菜单新增独立 KEY 项设为 ON（私有密钥）或 AR（抗重放保护）",
                     "tip": (
-                        f"原版 C.Fn LIGHT 100% 完整保留不劫持；C.Fn 扩展为 {n_new} 项，"
+                        f"保留 C.Fn LIGHT。实际项数按本版构建功能显示，"
                         f"新增独立 KEY 项（OFF/ON/AR，改值即时重设 SYNC 并写入 EEPROM Page 1[0]）{opt_tip}{ar_tip}；"
                         f"无线 ID (OFF, 01..99) 完整保留；2.4G 群组扩展至 16 组 (A..F, 0..9)；"
                         f"全发火路径（机顶 M + 2.4G RX + S1/S2）支持 1/1024..1/1..1.1/1 及 RF 0xFE；"
@@ -466,7 +464,7 @@ def make_device_info(spec: dict) -> dict:
                     "persistence": "是（独立 EEPROM Page 1 持久化 KEY/16组" + ("/OPT" if has_opt else "") + "，断电保持，恢复出厂同步复位）",
                 }
                 notes = (
-                    f"G1 .fri 容器原位补丁（ATxmega AVR）：100% 保留原版 LIGHT，C.Fn 扩展为 {n_new} 项"
+                    f"G1 .fri（ATxmega AVR）保留原有 LIGHT，扩展 C.Fn 菜单"
                     f"（独立 KEY[OFF/ON/AR] SRAM 0x{flag_addr:04X}"
                     + (f" + 独立 OPT 光控跳过开关 SRAM 0x{fe['opt_ram']:04X}" if has_opt else "")
                     + f"）+ 16 组扩展 (A..F=0x0A..0x0F, 0..9=0x00..0x09, ALL=0x50)"
