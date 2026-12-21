@@ -483,12 +483,26 @@ class G1Controls(unittest.TestCase):
                 for group in (10, 80):
                     for flags in (0, 3, 12, 15):
                         b.r[b.state] = flags
-                        for val in (0, 20, 70, 80, 100, 101, 120, 253, 254, 255):
+                        for val in (
+                            0,
+                            20,
+                            70,
+                            80,
+                            100,
+                            101,
+                            120,
+                            129,
+                            130,
+                            131,
+                            253,
+                            254,
+                            255,
+                        ):
                             b.receive(group, 188, val)
-                            if val <= 100:
+                            if val <= 130:
                                 want = u * min(val, 100 if options & 4 else 70) // 10
                             else:
-                                want = 0 if val == 254 and options & 8 else 255
+                                want = 0 if val == 254 else 255
                             self.assertEqual(
                                 b.r[b.p["pwr_arr"] + b.off], want, (flags, group, val)
                             )
