@@ -50,6 +50,8 @@ from families import studio_direct  # noqa: E402
 from families import hss_cm0  # noqa: E402
 from families import cm0_flash  # noqa: E402
 
+from families import studio_panel  # noqa: E402
+
 DEVICE = {
     "id": "ad400",
     "name": "Godox AD400 Pro",
@@ -1963,9 +1965,23 @@ SPEC = cm0_flash.Cm0FlashSpec(
 )
 
 
-def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+def _apply_base(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     return cm0_flash.apply(SPEC, data, key, options=options)
 
 
-def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+def _verify_base(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     return cm0_flash.verify(SPEC, patched, key, options=options)
+
+
+_PANEL = studio_panel.section(DEVICE["id"], SPEC)
+DEVICE["out_size"] = _PANEL.source_size + _PANEL.size
+DEVICE["notes"] += " C.Fn 第 4 页增加 TTL 接收，默认自动。按本机范围处理手动请求。"
+DEVICE["usage"]["tip"] += " 第 4 页 TTL 的 AUT 按组接收，STD 仅使用标准读数，独立保存。"
+
+
+def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+    return _PANEL.apply(DEVICE, _apply_base, data, key, options)
+
+
+def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+    return _PANEL.verify(DEVICE, _verify_base, patched, key, options)
