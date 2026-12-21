@@ -12,9 +12,9 @@ from .x3pro_layout import LAYOUTS
 
 OPTION = {
     "id": "group_controls",
-    "label": "单组同屏调节（实验）",
-    "default": False,
-    "filename_tag": {True: "group"},
+    "label": "单组同屏调节",
+    "default": True,
+    "filename_tag": {False: "nogroup"},
     "desc": "单组页直接调焦距、造型灯亮度和色温。点亮度开关造型灯，M 档长按切换 PROP。"
             "可横滑、点加减或用拨轮。保留上下切组。独立常亮灯管理开启时另有闪光色温。",
 }

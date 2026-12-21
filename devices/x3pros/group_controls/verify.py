@@ -35,13 +35,14 @@ def static(lighting=False):
     for (a, before, after, _), (b, *_) in pairwise(parts):
         assert layer.BASE <= a < a + len(before) <= b and len(before) == len(after)
     assert parts[-1][0] + len(parts[-1][2]) <= layer.END
-    assert not layer.OPTION["default"]
+    assert layer.OPTION["default"]
     print(f"{len(parts)-1} entry points, {len(parts[-1][2])} bytes, source and code hashes OK")
 
 
 def verify_image(raw, options):
     dev = load(DEVICE)
-    old, _ = dev.apply(raw, KEY, options)
+    off = {**options, "group_controls": False}
+    old, _ = dev.apply(raw, KEY, off)
     on = {**options, "group_controls": True}
     new, _ = dev.apply(raw, KEY, on)
     assert len(new) == len(old) == dev.SPEC.image_size and new == layer.apply(old, [], DEVICE)
@@ -53,7 +54,8 @@ def verify_image(raw, options):
     if options == {"min_power": "8192"}:
         for img, opt in ((old, None), (new, None), (old, {**options, "group_controls": False})):
             assert all(ok for ok, _ in dev.verify(img, KEY, opt))
-        for img, opt in ((new, options), (old, on), (new[:-1], on)):
+        assert new == dev.apply(raw, KEY, options)[0]
+        for img, opt in ((new, off), (old, on), (new[:-1], on)):
             assert not all(ok for ok, _ in dev.verify(img, KEY, opt))
         for a, before, _, _ in layer.patches(DEVICE, lighting=options.get("led_mgr", False)):
             for idx in {a-layer.BASE, a-layer.BASE+len(before)-1}:
