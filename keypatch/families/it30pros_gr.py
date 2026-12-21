@@ -31,12 +31,12 @@ OPTION = {
     "filename_tag": {True: "grscroll"},
     "desc": "主控 Gr 列表底部可选 A–F、1–3，或调用 P1–P4 外灯预设。首次储存、覆盖和删除都需确认。"
     "单组页轻点上方功率、TTL 补偿或 OFF 切换模式，横滑调节。轻点 LED 开关，横滑调亮度。ZOOM 显示 AUTO，点按锁定当前焦距或恢复自动。"
-    "外灯 A–C 可用 TTL，其他组仅支持 OFF、M。"
+    "只有 A–E 可用 TTL，同时最多 3 组。F 和 1–3 仅支持 OFF、M。"
     "编入 1/1024 后可在设置中开启低功率扩展，外灯可请求至 1/8192。超频单独开启，1/1 仍可用。两项初始关。新增组默认 OFF。预设需手动应用，恢复出厂时清空。"
     "设置页增加拍摄模式、单触点、常亮灯管理、TTL 发射和 TTL 接收。初始和复位使用标准原版协议，精准线性需手动选择。单触点限 M，关闭群拍。",
 }
 
-OPTION_C = {**OPTION, "desc": OPTION["desc"].replace("外灯 A–C", "外灯 A–D")}
+OPTION_C = {**OPTION, "desc": OPTION["desc"].replace("最多 3 组", "最多 4 组")}
 VERSIONS = {
     "it30pros": "V1.07", "it30proc": "V1.02", "it30pron": "V1.02",
     "it30prof": "V1.02", "it30proo": "V1.01", "it30prol": "V1.01",

@@ -436,14 +436,11 @@ def verify_power(image):
     check(d.mode() == "OFF" and command("D", 0xBC, 255) in d.drain(), "OFF sent projected power")
     d.key(VALUE)
     d.drain()
-    if "D" in hw.default_groups:
-        check(d.mode() == "TTL" and d.label(VALUE) == "0.0", "TTL compensation initial")
-        d.key(PLUS)
-        check(d.label(VALUE) == "+0.3", f"TTL step {d.label(VALUE)}")
-        check(command("D", 0xBC, 129) not in d.drain(), "Manual code on TTL")
-        d.key(VALUE)
-    else:
-        check(d.mode() == "M", "D cannot borrow a TTL slot on this mount")
+    check(d.mode() == "TTL" and d.label(VALUE) == "0.0", "TTL compensation initial")
+    d.key(PLUS)
+    check(d.label(VALUE) == "+0.3", f"TTL step {d.label(VALUE)}")
+    check(command("D", 0xBC, 129) not in d.drain(), "Manual code on TTL")
+    d.key(VALUE)
     check(d.label(VALUE) == "1/8192+0.1", "Mode cycle lost M")
     d.back()
     d.select("A")
@@ -464,7 +461,7 @@ def verify_power(image):
         thirds=9,
         maximum_denominator=8192,
         off=True,
-        ttl="D" in hw.default_groups,
+        ttl=True,
         decimal=True,
         reboot_off=True,
     )
@@ -535,19 +532,18 @@ def verify_power_tap(image):
     d = Controller(image)
     d.u.mem_write(0x2001FF94, bytes([32]))  # select extended power
     d.select("A")
-    last = hw.default_groups[-1]
-    d.select("A" + last + "1")
+    d.select("AD1")
     d.drain()
-    d.detail(last)
+    d.detail("D")
     check(d.mode() == d.label(VALUE) == "OFF", "New remote must be disarmed")
     d.key(VALUE)
     check(d.mode() == "TTL" and d.label(VALUE) == "0.0", "OFF tap did not enable TTL")
     d.key(VALUE)
     d.drag(150, 26, 65, 26, 5)
     check(d.mode() == "M" and d.label(VALUE) == "1/8192", "Drag toggled flash mode")
-    check(command(last, 0xBC, 130) in d.drain(), "Wrong low power sent")
+    check(command("D", 0xBC, 130) in d.drain(), "Wrong low power sent")
     d.key(VALUE)
-    check(d.mode() == "OFF" and command(last, 0xBC, 255) in d.drain(), "Power tap did not turn off")
+    check(d.mode() == "OFF" and command("D", 0xBC, 255) in d.drain(), "Power tap did not turn off")
     d.key(VALUE)
     d.key(VALUE)
     check(d.mode() == "M" and d.label(VALUE) == "1/8192", "Mode cycle lost low power")
