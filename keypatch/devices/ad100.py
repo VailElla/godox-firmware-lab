@@ -72,6 +72,9 @@ import ext_8192  # noqa: E402
 from families import hss_cm0  # noqa: E402
 import common  # noqa: E402
 import native_ttl_rx  # noqa: E402
+from families import studio_direct  # noqa: E402
+
+from families import ad100_panel  # noqa: E402
 
 DEVICE = {
     "id": "ad100",
@@ -2122,8 +2125,8 @@ def _all_patches(key: int, options: dict | None = None) -> list[tuple[int, bytes
     )
     assert len(gr_hook) == 16
 
-    nttl_blob = native_ttl_rx.build_cm0_nttl_gr16_single(
-        NTTL_CAVE_VA, l3["rf_grp_match16"], NTTL_STATE_RAM, 0x20000185
+    nttl_blob = studio_direct.receive(
+        "ad100", NTTL_CAVE_VA, l3["rf_grp_match16"], NTTL_STATE_RAM, 0x20000185
     )
     assert len(nttl_blob) <= 96, len(nttl_blob)
     rf_nttl_hook = native_ttl_rx.build_cm0_rx_hook12(0x0800AFC8, NTTL_CAVE_VA)
@@ -2156,6 +2159,7 @@ def _all_patches(key: int, options: dict | None = None) -> list[tuple[int, bytes
          "GR 键 16 组循环钩子（A..F -> 0..9 -> A，写 EXT_GRP[0x20000487] 1..16，legacy_grp 钳位 1..5）"),
         (0x0800AFC8, bytes.fromhex("50281e7803d0334609339842"), rf_nttl_hook,
          "2.4G RX 0xA9 统一 16 组 + 多品牌 Native TTL (0xE0..0xE5) 入口钩子"),
+        *studio_direct.patches("ad100"),
         (NTTL_CAVE_VA, (native_ttl_rx.CM0_DELAY_US_ORIG48 * 2)[:len(nttl_blob)], nttl_blob,
          "多品牌 Native TTL RX 引擎 @0x%08X (%d/96 B, 复用 delay_us 副本洞)" % (NTTL_CAVE_VA, len(nttl_blob))),
         (0x08004D18, bytes.fromhex("401e00b5c2b20021022000f0d1f900bd"), draw_grp_hook,
@@ -2473,7 +2477,7 @@ def _all_patches(key: int, options: dict | None = None) -> list[tuple[int, bytes
     return items
 
 
-def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+def _apply_base(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     """把原版镜像 data 打上 AD100 Pro 私有密钥 + 1/512 + OLED UI 重构补丁。"""
     key = common.validate_key(key)
     opts = common.normalize_options(DEVICE, options)
@@ -2769,7 +2773,7 @@ def _check_original(image: bytes, ident: int) -> tuple[bool, str]:
     return ok, msg
 
 
-def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+def _verify_base(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     """离线验证 AD100 Pro 补丁：静态字节 + 边界 + 差异范围 + Unicorn 功能/抗重放/越界/UI 测试。"""
     key = common.validate_key(key)
     if options is not None:
@@ -2800,7 +2804,7 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
     is_od13, patched_chk, od13_res = ext_8192.check_and_revert_ad100_od13(patched)
     if is_od13:
         base_opts = {**opts, "overdrive_level": "1.1"}
-        return verify(patched_chk, key, options=base_opts) + od13_res
+        return _verify_base(patched_chk, key, options=base_opts) + od13_res
     anti_replay = bool(opts["anti_replay"])
     unlock_512 = bool(opts["unlock_512"])
     unlock_1024 = bool(opts["unlock_1024"])
@@ -3866,3 +3870,17 @@ def verify_id0(patched: bytes, key: int) -> list[tuple[bool, str]]:
         ok, msg = _check_original(orig, ident)
         results.append((ok, msg))
     return results
+
+
+_PANEL = ad100_panel.SECTION
+DEVICE["out_size"] = IMAGE_SIZE + _PANEL.size
+DEVICE["notes"] += " C.Fn 第 3 页新增独立 TTL 接收项。初始自动接收。"
+DEVICE["usage"]["tip"] = DEVICE["usage"].get("tip", "") + " 在 TTL 中选择 AUT 或 STD，仅标准只用 B9 读数。"
+
+
+def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+    return _PANEL.apply(DEVICE, _apply_base, data, key, options)
+
+
+def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+    return _PANEL.verify(DEVICE, _verify_base, patched, key, options)

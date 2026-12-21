@@ -69,6 +69,36 @@ def addressed(frames, cmd):
     return [(f[1] - 10, f[3]) for f in frames if f[2] == cmd and f[1] != 0x50]
 
 
+def verify_standard(image, stock):
+    """Compare A and broadcast packets with the pristine sender, before RC9."""
+    control, current = Board(stock), Board(image)
+    for board in (control, current):
+        setup(board)
+    # Selecting Auto on RX must not enable linear TX.
+    current.wr(DIRECT, 1)
+    for hs, fec, gain in product((0, 1), (0, -6, 6, 18), (5, 15, 32, 48, 72, 90)):
+        results = []
+        for q in (control, current):
+            configure(q, [TTL, OFF, OFF, OFF, OFF], [fec & 255, 0, 0, 0, 0], overlay=q is current)
+            packet(q)
+            sample = {
+                "v100s": [0xB2, 80, 37 | hs << 7], "v100c": [0xB1, 80],
+                "v100n": [0xB2, 1, 1], "v100f": [0xB1, 37], "v100o": [0xB1, 37, 1],
+            }[hw.device]
+            pre = receive(q, sample)
+            main = receive(q, [0xB6, hs, 12] + [gain] * 5)
+            assert not any(0xE0 <= f[2] <= 0xE5 for f in pre + main)
+            assert len(addressed(main, 0xB9)) == 1
+            # The stock UI also refreshes unselected manual groups.
+            results.append([f for f in pre + main if f[1] in (10, 80)])
+        expected, actual = results
+        if hw.device == "v100s" and hs and fec > 0 and gain <= fec * 10 // 6:
+            # The S low-end correction is retained even with B9 alone.
+            expected = [f[:3] + b"\x00" if f[1:3] == b"\x0a\xb9" else f for f in expected]
+        assert actual == expected, (hw.device, hs, fec, gain, expected, actual)
+    print(f"{hw.device}: 48 standard TTL shots checked against the stock transmitter")
+
+
 def verify_metering(image, baseline):
     if hw.device != "v100s":
         return verify_mount(image, baseline)
@@ -116,6 +146,21 @@ def verify_metering(image, baseline):
             if unchanged:
                 control.wr(DIRECT, direct)
                 assert (pre, fire) == shot(control, hss), modes
+            shots += 1
+
+    # D and E borrow A and B for their raw readings. Both have the
+    # minimum B9 here, but the original gains differ by a full stop.
+    for hss in (0, 1):
+        for direct in (0, 2):
+            configure(q, [OFF, OFF, OFF, TTL, TTL], [0, 0, 0, 18, 18])
+            q.wr(DIRECT, direct)
+            packet(q)
+            receive(q, [0xB2, 0x50, 37 | hss << 7])
+            fire = receive(q, [0xB6, hss, 0, 16, 10, 20, 56, 69])
+            minimum = 0 if hss else 10
+            assert addressed(fire, 0xB9) == [(3, minimum), (4, minimum)]
+            expected = [(3, 82 if hss else 90), (4, 90 if hss else 98)]
+            assert addressed(fire, 0xE5) == (expected if direct else []), fire
             shots += 1
 
     # A valid E preflash followed by OFF must never get a stale B9.
@@ -189,6 +234,18 @@ def verify_mount(image, baseline):
             assert addressed(fire, 0xB9) == expected, (modes, hss, direct, expected, fire)
             assert [i for i, _ in expected] == list(slots), (modes, expected)
             assert [i for i, _ in addressed(fire, 0xE5)] == (list(slots) if direct else [])
+            shots += 1
+    if hw.device in ("v100o", "v100f"):
+        # E and A share a reading. Preserve a three-stop difference
+        # even where the lower B9 would discard the last few detents.
+        for hss in (0, 1):
+            configure(q, [TTL, OFF, OFF, OFF, TTL], [0, 0, 0, 0, 18])
+            q.wr(DIRECT, 2)
+            packet(q)
+            preflash(q, {0: 0, 4: 1})
+            fire = receive(q, [0xB6, hss, 12, 0, *READINGS, 69])
+            a, e = addressed(fire, 0xE5)
+            assert (a[0], e[0], a[1] - e[1]) == (0, 4, 24), fire
             shots += 1
     if hw.first_row:
         configure(q, [OFF, OFF, OFF, OFF, TTL], [0] * 5)

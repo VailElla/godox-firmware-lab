@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """Godox V480 O V1.03 —— 私有密钥（CC2500 16 位硬件同步字）与全功能增强补丁模块。
 
-独立设置菜单行 **KEY（OFF / ON）** 与 **No Optical / 关闭光控（OFF / ON）**（绝不占用原厂 Units 单位菜单）：
+独立设置菜单行 **KEY（OFF / ON）** 与 **No Optical / 关闭光控（OFF / ON）**（绝不占用原版 Units 单位菜单）：
 * ``KEY ON``（RAM ``0x2005D1F0 = 1``）-> CC2500 同步字 = 私有 ``KEY ^ (ID & 0x7F)``；
-* ``KEY OFF``（RAM ``0x2005D1F0 = 0``，出厂默认）-> 原厂 ``50024 // (ID + 1)``；
-* ``No Optical / 关闭光控 ON`` -> 自动隐藏下拉快捷面板光控磁贴并将光控引闪（S1/S2）强制关闭；``OFF`` 恢复原厂光控。
-原厂 **Units（单位 m/ft）** 100% 保留原始功能；点击即时置 ``prev_id`` @ ``0x200003AA`` = 0xFF 刷新同步字并通过 Flash 持久化。
+* ``KEY OFF``（RAM ``0x2005D1F0 = 0``，出厂默认）-> 原版 ``50024 // (ID + 1)``；
+* ``No Optical / 关闭光控 ON`` -> 自动隐藏下拉快捷面板光控磁贴并将光控引闪（S1/S2）强制关闭；``OFF`` 恢复原版光控。
+原版 **Units（单位 m/ft）** 100% 保留原始功能；点击即时置 ``prev_id`` @ ``0x200003AA`` = 0xFF 刷新同步字并通过 Flash 持久化。
 
 常开核心增强：本机版本号更新为 **``V9.1.2``**；2.4G 组别拓展至 **16 组（A..F, 0..9，4x4 网格，完整字库零豆腐块）**；
 机顶 M / 2.4G 从灯接收 RX / 光控 S1/S2 / 主控发射 TX 全链路支持 ``1/1024..1/1..1.1/1``（含无线协议码 ``0xFE``）。
@@ -22,6 +22,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
+from families import lighting  # noqa: E402
 from families.cm4_v100 import (  # noqa: E402
     BASE,
     ORIG_S1_10,
@@ -50,17 +51,17 @@ DEVICE = {
     "sha256": '8363b98b347953716bbdaf331ec6873111012082139eee78f443708222ce358d',
     "out_name": "V480O_V1.03_key{key:04X}.bin",
     "container_builtin": True,
-    "notes": '设置菜单末尾新增独立 KEY(OFF/ON/ON+AR) 开关(RAM 0x2005D1F0)、抗重放 Anti-Replay(OFF/ON，重放告警红底 ATK) 与 No Optical/关闭光控 开关，100% 保留原厂 Units(m/ft)：KEY ON -> SYNC=KEY^(ID&0x7F)；KEY OFF -> 原厂 50024/(ID+1)。双同步字点(S1+S2)保留原厂 SCAL/延时 + Flash 持久化 + 本机版本 V9.1.2 + 16 组(A..F, 0..9) + 机顶/2.4G 接收引闪/主控全支持 1/1024..1.1/1(0xFE)。原厂文件为 G3 V2.0 容器，输出等长容器并自动重算 MD5。',
-    "options": make_speedlight_options(),
+    "notes": '设置菜单末尾新增独立 KEY(OFF/ON/ON+AR) 开关(RAM 0x2005D1F0)、抗重放 Anti-Replay(OFF/ON，重放告警红底 ATK) 与 No Optical/关闭光控 开关，100% 保留原版 Units(m/ft)：KEY ON -> SYNC=KEY^(ID&0x7F)；KEY OFF -> 原版 50024/(ID+1)。双同步字点(S1+S2)保留原版 SCAL/延时 + Flash 持久化 + 本机版本 V9.1.2 + 16 组(A..F, 0..9) + 机顶/2.4G 接收引闪/主控全支持 1/1024..1.1/1(0xFE)。原版文件为 G3 V2.0 容器，输出等长容器并自动重算 MD5。',
+    "options": make_speedlight_options() + [lighting.option("control", "dual")],
     "usage": {
         "on": '设置菜单末尾 -> 点击 KEY 开启密钥模式，点击紧邻的 Anti-Replay 开启抗重放（机内显示 AR，重放告警显示红底 ATK；也可点按顶栏 KEY/AR/ATK 胶囊直控或消警）',
-        "tip": '再次点击 KEY 切回 OFF 恢复原厂同步字；同菜单末尾提供 No Optical/关闭光控 开关，开启后隐藏光控引闪（S1/S2）；原厂 Units(m/ft) 100% 保留',
+        "tip": '再次点击 KEY 切回 OFF 恢复原版同步字；同菜单末尾提供 No Optical/关闭光控 开关，开启后隐藏光控引闪（S1/S2）；原版 Units(m/ft) 100% 保留',
         "toggle": '设置菜单 -> KEY (OFF/ON/ON+AR)、Anti-Replay 抗重放 (OFF/ON) 与 No Optical/关闭光控 (OFF/ON)，支持顶栏直点（即时生效）',
         "on_state": 'CC2500 同步字切换为私有 KEY^(ID&0x7F)（S1/S2 双路径）；开启 Anti-Replay 后升级 12B SPECK-64/128 滚动码+32位MAC+白化+8B前导+密钥频偏+重放拦截(收发全支持)，支持 16 组与 1/1024..1.1/1(含 0xFE)',
-        "off_state": '恢复原厂公式 50024/(ID+1)，正常配合原厂引闪器与无线同步',
+        "off_state": '恢复原版公式 50024/(ID+1)，正常配合原版引闪器与无线同步',
         "indicator": '设置菜单显示 KEY=ON/ON+AR、Anti-Replay=ON，主屏顶栏显示翠绿 KEY / 青底 AR / 红底 ATK 告警胶囊（点击消警；版本显示 V9.1.2）',
-        "side_effect": '无（原厂 Units 单位 m/ft、CH、ID、C.Fn 同步均 100% 保持原厂功能）',
-        "persistence": '是（随原厂参数页自动 Flash 持久化保存，恢复出厂设置自动复位为 KEY OFF、Anti-Replay OFF 与光控可见）',
+        "side_effect": '无（原版 Units 单位 m/ft、CH、ID、C.Fn 同步均 100% 保持原版功能）',
+        "persistence": '是（随原版参数页自动 Flash 持久化保存，恢复出厂设置自动复位为 KEY OFF、Anti-Replay OFF 与光控可见）',
     },
 }
 
@@ -377,7 +378,7 @@ SPEC = FamilySpec(
 
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """对原厂 V480 O V1.03 固件打私有密钥补丁（原位等长）。"""
+    """对原版 V480 O V1.03 固件打私有密钥补丁（原位等长）。"""
     return apply_spec(SPEC, DEVICE, data, key, options=options)
 
 

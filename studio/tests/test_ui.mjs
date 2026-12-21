@@ -75,7 +75,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function cleanup() {
   try { if (ws && ws.readyState === 1) ws.close(); } catch { /* ignore */ }
   if (edge && edge.pid) {
-    try { spawnSync('taskkill', ['/PID', String(edge.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* ignore */ }
+    try {
+      if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(edge.pid), '/T', '/F'], { stdio: 'ignore' });
+      else edge.kill('SIGTERM');
+    } catch { /* ignore */ }
   }
   if (userDataDir) {
     try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
@@ -218,7 +221,7 @@ async function main() {
 
   // 4) 断言
   const title = await evalJs('document.title + " | " + (document.querySelector("h1")?.textContent || "")');
-  check('页面标题包含品牌名', String(title || '').includes('神牛密钥工坊'), String(title));
+  check('页面标题包含品牌名', String(title || '').includes('Godox 密钥工坊'), String(title));
 
   await waitFor('后端/模拟数据就绪（设备卡片渲染）',
     'document.querySelectorAll("[data-testid=\\"device-card\\"]").length >= 1');
@@ -271,6 +274,41 @@ async function main() {
     return !!s1 && !!s2 && s1.hidden === true && s2.hidden === false;
   })()`);
   check('一次只显示当前步骤', step2Shown);
+
+  const ttlHelp = await evalJs(`(() => {
+    const hint = document.getElementById('ttl-switch-hint');
+    const toggle = hint?.querySelector('summary');
+    if (!toggle || !hint.getClientRects().length) return false;
+    const initial = hint.innerText;
+    toggle.click();
+    const expanded = hint.innerText;
+    toggle.click();
+    return initial.includes('TTL 发射 → 标准原版协议') && initial.includes('KEY OFF')
+      && ['X3 Pro', 'iT30 Pro', 'V100', 'TTL 发射 → 精准线性协议', 'TTL 接收 → 自动', '仅标准']
+        .every(s => expanded.includes(s))
+      && hint.innerText === initial;
+  })()`);
+  check('TTL 混用提示常显，机型说明可以展开和收起', ttlHelp);
+  try {
+    for (const width of [320, 390]) {
+      await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      const fits = await evalJs(`(() => {
+        const details = document.querySelector('#ttl-switch-hint details');
+        const toggleOptions = () => document.getElementById('dev-opt-mode-toggle')?.click();
+        details.open = true;
+        const fitsWidth = () => document.documentElement.scrollWidth <= window.innerWidth;
+        const initial = fitsWidth();
+        toggleOptions();
+        const toggled = fitsWidth();
+        toggleOptions();
+        details.open = false;
+        return initial && toggled;
+      })()`);
+      check(`${width}px 下 TTL 提示和设备选项不产生横向滚动`, fits);
+    }
+  } finally {
+    await cdp('Emulation.clearDeviceMetricsOverride');
+  }
 
   // 输入密钥（走原生 setter + input 事件）
   await evalJs(`(() => {

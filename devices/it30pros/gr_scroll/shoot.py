@@ -8,10 +8,10 @@ import struct
 
 from controls import CCT, PLUS, VALUE, command
 from lvgl import GROUPS, STATE, check
-from menu import FLAGS, LAMP, PIN, SHOOT, Menu
+from menu import FLAGS, LAMP, PIN, SHOOT, TX, Menu
 from speedlite_cm4_native_ttl import SPEEDLITE_NATIVE_TTL_SPECS, expected_eff_b0
 from targets import hw
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ
 from unicorn.arm_const import (
     UC_ARM_REG_LR,
     UC_ARM_REG_PC,
@@ -30,7 +30,7 @@ SHOE = hw.shoe
 SHOT = hw.shot
 READY = hw.ready
 RX_STATE = 0x2001FF90
-ALL, CONTACT, FLASH, STANDARD, OEM_ONLY = (1, 2, 4, 8, 16)
+ALL, CONTACT, FLASH, LINEAR, OEM_ONLY, LOW, OD = (1, 2, 4, 8, 16, 32, 64)
 SPI = hw.spi
 RX_ENTRY = hw.receive
 CONTACT_IRQ = hw.interrupt
@@ -96,10 +96,6 @@ class Camera(Menu):
         self.local.clear()
         self.call(CONTACT_IRQ)
         return self.result(), self.local[:]
-
-    def arm(self):
-        for idx in range(hw.first, 4):
-            self.byte(hw.metered + 6 * (idx - 1), 0x80)
 
     def preflash(self, sample):
         # N addresses three separate slots. C, F, O and L use B1, with
@@ -171,7 +167,7 @@ def verify_contact(image):
     d.byte(hw.sync_type, 1)
     check(d.edge() == ([], [hw.digital] if hw.first else []), "Digital contact route failed to resume")
     if not hw.first:
-        d.byte(FLAGS, CONTACT)
+        d.byte(FLAGS, CONTACT | LOW)
         d.select("BCD")
         d.drain()
         check(d.edge() == ([b"\xd5\x09"], []), "B fired the built-in head")
@@ -191,6 +187,7 @@ def verify_sender_flash(image):
     Run the dedicated dispatch from its prologue up to the pulse routines.
     """
     d = Camera(image)
+    d.byte(FLAGS, LOW)
     manual, mute = 0x0800D8A8, 0x0800DC58
     for addr in (manual, mute, 0x0800D664, 0x0800DA88):
         d.u.hook_add(UC_HOOK_CODE, d.hardware, begin=addr, end=addr)
@@ -224,6 +221,140 @@ def verify_sender_flash(image):
     d.drain()
     check_route(True)
     return {"dispatches": 8}
+
+
+def verify_tcm(image):
+    """A real B6 and contact edge, then a TTL -> M tap on a remapped group."""
+    d = Camera(image)
+    # Let native delay loops observe SysTick COUNTFLAG without a real clock.
+    d.u.mem_map(0xE000E000, 0x1000)
+
+    def tick(u, access, addr, size, value, data):
+        u.mem_write(addr, struct.pack("<I", 0x10001))
+
+    d.u.hook_add(UC_HOOK_MEM_READ, tick, begin=0xE000E010, end=0xE000E010)
+    d.select("AE")
+    d.drain()
+
+    def enable(name):
+        d.detail(name)
+        if d.mode() == "M":
+            d.key(VALUE)
+        if d.mode() == "OFF":
+            d.key(VALUE)
+        check(d.mode() == "TTL", f"Cannot meter {name}")
+        d.back()
+        d.drain()
+
+    def convert(name, expected, *, on_list=False):
+        if on_list:
+            slot, y = d.named(name)
+            check(d.byte(STATE + 0x60 + slot) == 0, f"Lost TTL row for {name}")
+            d.press(160, y, True)
+            check(d.byte(STATE + 0x60 + slot) == 1, f"Lost M row for {name}")
+        else:
+            d.detail(name)
+            check(d.mode() == "TTL", f"Lost TTL before conversion of {name}")
+            d.manual()
+            d.back()
+        frames = d.drain()
+        want = command(name, 0xBC, expected)
+        sent = [p for p in frames if p[:3] == want[:3]]
+        check(sent and all(p == want for p in sent), f"TCM {name} expected {expected}, got {frames}")
+
+    for name in "AE":
+        enable(name)
+    d.byte(hw.other_setting, 1)
+    d.byte(hw.thirds, 0)
+    # Binding a newly selected TTL group must set up its
+    # own records, even if a different logical group used this slot before.
+    for direct, hs, group in ((True, 0, "E"), (True, 1, "A"), (False, 1, "E"), (False, 0, "A")):
+        d.byte(FLAGS, LOW | (LINEAR if direct else 0))
+        d.preflash(32)
+        d.edge()
+        values = (160, 144, 128, 120) if not hw.first else (48, 64, 80, 96)
+        frames = d.prepare(hs, gains=values)
+        wire = command(group, 0, 0)[1]
+        b9, = [p[3] for p in frames if p[1:3] == bytes((wire, 0xB9))]
+        if direct:
+            eff, = [p[3] for p in frames if p[1:3] == bytes((wire, 0xE5))]
+            level = ((192 - eff) * 10 + 4) // 8
+        else:
+            check(not any(p[2] == 0xE5 for p in frames), "Extended frame in standard mode")
+            if hw.camera == 1:
+                level = ((192 - b9) * 10 + 4) // 8
+            elif hw.camera == 2:
+                delta = ((b9 + 128) % 256 - 75) if hs else b9 - 59
+                level = (1200 - delta * 10 + 6) // 12
+            else:
+                base = {3: (17, 17), 4: (10, 9), 5: (11, 2), 7: (10, 5)}[hw.camera][hs]
+                level = 100 + base - b9
+        d.edge()
+        d.byte(SHOT, 0)
+        convert(group, max(0, min(130, level)), on_list=bool(hs))
+        enable(group)
+
+    # Verify cancellation *after* the main edge committed actual data.
+    # Switching either context must lose the old A measurement.
+    for change in ("protocol", "sync"):
+        previous = d.byte(hw.power + hw.first)
+        d.byte(FLAGS, LINEAR | LOW)
+        d.prepare(gains=(128, 40, 24, 14))
+        d.edge()
+        d.byte(SHOT, 0)
+        check(d.byte(STATE + 53), "No sample before " + change)
+        if change == "protocol":
+            d.switch(3)
+            d.goto(TX)
+            d.menu_press()
+            d.switch(1)
+            d.drain()
+            check(d.byte(FLAGS) == LOW, "Protocol toggle missed")
+        else:
+            d.byte(hw.hss, 1)
+        convert("A", previous)
+        check(not d.byte(STATE + 53), "Stale meter after " + change)
+        enable("A")
+    # An unfinished preparation, a corrupt meter packet, and preflash
+    # data must not replace the old M value when no main edge followed.
+    old = d.byte(hw.power + hw.first)
+    d.byte(FLAGS, LINEAR | LOW)
+    d.preflash(64)
+    d.prepare(gains=(128, 40, 24, 14))
+    d.byte(SHOT, 0)
+    d.prepare(good=False)
+    d.byte(SHOT, 0)
+    convert("A", old)
+    enable("A")
+    for guard, rejected in ((READY, 0), (hw.signal, 1)):
+        d.prepare(gains=(128, 40, 24, 14))
+        before = d.byte(guard)
+        d.byte(guard, rejected)
+        d.edge()
+        d.byte(guard, before)
+        d.byte(SHOT, 0)
+        convert("A", old)
+        enable("A")
+    d.byte(hw.other_setting, 0)
+    d.prepare(gains=(128, 40, 24, 14))
+    d.edge()
+    d.byte(SHOT, 0)
+    convert("A", old)
+    # Save two different groups, retire A, then convert E after it has
+    # moved to the first native slot. Exercise the one-third-stop grid.
+    enable("A")
+    d.byte(hw.other_setting, 1)
+    d.byte(hw.thirds, 1)
+    frames = d.prepare(gains=values)
+    eff, = [p[3] for p in frames if p[1:3] == b"\x0e\xe5"]
+    d.edge()
+    d.byte(SHOT, 0)
+    d.select("E")
+    d.drain()
+    level = max(0, min(130, ((192 - eff) * 10 + 4) // 8))
+    snapped = (0, 0, 3, 3, 3, 7, 7, 7, 7, 10)[level % 10]
+    convert("E", 10 * (level // 10) + snapped)
+    return {"converted": 5, "context_changes": 2, "cancelled": True, "disabled": True, "rebound": True}
 
 
 def verify_shoot(image):
@@ -266,17 +397,17 @@ def verify_shoot(image):
         d.key(VALUE)
         check(d.mode() == "TTL", "Missing metered group")
         d.back()
+    d.byte(FLAGS, ALL | LOW)
     for name in "F3":
         d.detail(name)
         d.manual()
         d.drag(155, 30, 66, 30, 5)
         d.back()
     d.drain()
-    d.arm()
     mask = sum(1 << GROUPS.index(name) for name in metered)
     check(d.rd(STATE + 0x5C, 2) == mask, "Metered groups lack native slots")
     shots = 0
-    for tx in (ALL, ALL | STANDARD):
+    for tx in (ALL | LOW, ALL | LOW | LINEAR):
         for rx in (0, OEM_ONLY):
             d.byte(FLAGS, tx | rx)
             for hss in (0, 1):
@@ -289,7 +420,7 @@ def verify_shoot(image):
                         check([f[1] for f in prep if f[2:] == b"\xb1\0"]
                               == [command(m, 0, 0)[1] for m in metered], "Preflash groups")
                     direct = hw.camera not in (1, 2) and (hw.camera != 3 or sample < 128)
-                    check(sum(f[2] == 0xE0 for f in prep) == int(direct and not tx & STANDARD),
+                    check(sum(f[2] == 0xE0 for f in prep) == int(direct and bool(tx & LINEAR)),
                           "Wrong preflash header")
                     frames = d.prepare(hss, gains=(48, sample, 80, 96), third=12)
                     check(frames[-1] == off, "Mixed exposure missing sync")
@@ -299,11 +430,11 @@ def verify_shoot(image):
                         subset = [f[2:] for f in frames if f[1] == group]
                         keys = [f[0] for f in subset]
                         check(
-                            keys == ([0xB1, 0xB9] if tx & STANDARD else [0xB1, 0xB9, 0xE5]),
+                            keys == ([0xB1, 0xB9] if not tx & LINEAR else [0xB1, 0xB9, 0xE5]),
                             f"Wrong TTL keys: {name} {subset}",
                         )
                         check(subset[0] == b"\xb1\x00", "TTL set to manual")
-                        if not tx & STANDARD:
+                        if tx & LINEAR:
                             check(subset[-1][1] == expected_eff_b0(TTL_SPEC.brand, subset[1][1], hss), "Linear TTL rounding")
                     for name in (set(GROUPS) - set(metered)):
                         idx = command(name, 0, 0)[1]
@@ -321,7 +452,7 @@ def verify_shoot(image):
                             )
                     check(
                         [f[3] for f in frames if f[2] == 0xE0]
-                        == ([] if tx & STANDARD else [TTL_SPEC.proto_hi + hss] * hw.slots),
+                        == ([] if not tx & LINEAR else [TTL_SPEC.proto_hi + hss] * hw.slots),
                         "Protocol header count or HSS bit",
                     )
                     check(not d.local, "Preparation fired the local head")
@@ -373,7 +504,7 @@ def verify_rx(image):
         d.byte(SLOT, slot)
         for auto in (False, True):
             for standard_tx in (False, True):
-                d.byte(FLAGS, (0 if auto else OEM_ONLY) | (STANDARD if standard_tx else 0))
+                d.byte(FLAGS, (0 if auto else OEM_ONLY) | (0 if standard_tx else LINEAR))
                 d.byte(BRAND, 3)
                 d.byte(TTL_VALUE + slot, 0x77)
                 d.u.mem_write(RX_STATE, b"\0" * 4)
@@ -441,6 +572,7 @@ def verify_flash_cct(image):
 def verify_protocols(image):
     report = {
         "shoot": verify_shoot(image),
+        "tcm": verify_tcm(image),
         "pin": verify_contact(image),
         "rx": verify_rx(image),
         "flash_cct": verify_flash_cct(image),

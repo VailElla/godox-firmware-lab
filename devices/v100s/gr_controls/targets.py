@@ -4,6 +4,10 @@ from types import SimpleNamespace
 
 DEVICES = ("v100s", "v100c", "v100n", "v100f", "v100o")
 SYMBOLS = {
+    "flash_lock":          (0x0802B098, 0x0802AECC, 0x0802A6FC, 0x0802B030, 0x0802A534),
+    "short_send":          (0x0801FBE4, 0x0801F9C8, 0x0801F128, 0x0801FAE0, 0x0801F054),
+    "short_cmd":           (0x08014F18, 0x080143CC, 0x080145F8, 0x080151A0, 0x080146FC),
+    "clock":               (0x20000AE4, 0x20000AE0, 0x20000AA4, 0x20000A94, 0x20000AE0),
     "screen":              (0x20000650, 0x2000064C, 0x20000610, 0x20000600, 0x2000064C),
     "list_view":           (0x20001604, 0x20001600, 0x200015C4, 0x200015B4, 0x20001600),
     "group":               (0x20000A38, 0x20000A34, 0x200009F8, 0x200009E8, 0x20000A34),
@@ -83,6 +87,8 @@ SYMBOLS = {
 
 # Original entry points and globals used only by the offline board.
 BOARD = {
+    "proto_boot":          (0x0809F084, 0x0809F108, 0x0809E600, 0x0809F0F4, 0x0809E3B0),
+    "preset_open":         (0x08082FD0, 0x08083054, 0x0808254C, 0x08083040, 0x080822FC),
     "lcd":                 (0x0802517C, 0x08024FA4, 0x080247C8, 0x080250FC, 0x080245D4),
     "sample":              (0x080509A0, 0x080507DC, 0x0804FF1C, 0x080509F0, 0x0804FCAC),
     "fifo":                (0x0801FAD8, 0x0801F8BC, 0x0801EF90, 0x0801F948, 0x0801EEBC),

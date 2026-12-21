@@ -15,12 +15,13 @@ ROOT = HERE.parents[2]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "keypatch")]
 from control_build import variant
 from families.v100_gr_hooks import HOOKS
+from speedlite_cm4_native_ttl import V100_GROUP_METER, V100_HSS_METER
 from targets import DEVICES, SYMBOLS, profile
 
 SOURCE = HERE / "groups.c"
 MODULE = HERE.parents[2] / "keypatch/families/v100s_gr_code.py"
-START = 0x080C2000
-END = 0x080C6000
+START = 0x080E0000
+END = 0x080E8000
 
 LINKER = f"""SECTIONS {{
   . = {START:#x};
@@ -32,11 +33,13 @@ LINKER = f"""SECTIONS {{
 }}"""
 
 
-def compile_groups(directory: Path, name):
+def compile_groups(directory: Path, name, standalone=False, strip=False):
     hw = profile(name)
     constants = {f"K_{key.upper()}": getattr(hw, key) for key in SYMBOLS}
     constants.update({f"MOUNT_{d[-1].upper()}": int(d == name) for d in DEVICES})
-    constants.update(FIRST_ROW=hw.first_row, NATIVE_COUNT=hw.native_count,
+    constants.update(STANDALONE=int(standalone), STRIP=int(strip))
+    constants.update(K_SHOT=hw.flash_state, K_RESET=hw.reset, K_GROUP_METER=V100_GROUP_METER, K_HIGH_METER=V100_HSS_METER,
+                     FIRST_ROW=hw.first_row, NATIVE_COUNT=hw.native_count,
                      SHOE_ID={"v100n": 2, "v100f": 5, "v100o": 4}.get(name, 0))
     (directory / "layout.h").write_text(
         "".join(f"#define {key} {value:#x}\n" for key, value in constants.items()), encoding="ascii"
@@ -60,6 +63,8 @@ def compile_groups(directory: Path, name):
             "-fno-builtin",
             "-fno-stack-protector",
             "-nostdlib",
+            *(["-ffunction-sections", "-fdata-sections",
+               "-Wl,--gc-sections,-u,gr_mount,-u,gr_deferred"] if strip else []),
             "-Wl,--build-id=none",
             "-I",
             directory,
@@ -81,20 +86,20 @@ def compile_groups(directory: Path, name):
     code = binary.read_bytes()
     if not entries or not 0 < len(code) <= END - START:
         raise ValueError("Invalid overlay")
-    if set(entries) != {row[-1] for row in HOOKS[name]}:
+    if set(entries) != ({"gr_mount", "gr_deferred"} if strip else {row[-1] for row in HOOKS[name]}):
         raise ValueError(f"Wrong {name} entry set: {entries.keys()}")
     return entries, code
 
 
-def generate(directory: Path) -> str:
-    entries, code = compile_groups(directory, "v100s")
+def generate(directory: Path, standalone=False, strip=False) -> str:
+    entries, code = compile_groups(directory, "v100s", standalone, strip)
     variants = []
     for name in DEVICES:
         if name != "v100s":
-            symbols, other = compile_groups(directory, name)
+            symbols, other = compile_groups(directory, name, standalone, strip)
             variants.extend(variant(name, symbols, code, other))
     source = b"".join((HERE / filename).read_text(encoding="utf-8").encode("utf-8")
-                      for filename in ("groups.c", "metering.h", "targets.py"))
+                      for filename in ("groups.c", "metering.h", "extra_meter.h", "scenes.h", "targets.py", "lamps.h"))
     rows = [
         '"""Thumb code generated from devices/v100s/gr_controls/groups.c with rebuild.py.',
         "",
@@ -125,11 +130,13 @@ def main():
     parser.add_argument("--write", action="store_true", help="Replace the checked-in Python module")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        result = generate(Path(tmp))
-    if args.write:
-        MODULE.write_text(result, encoding="utf-8", newline="\n")
-    elif result != MODULE.read_text(encoding="utf-8"):
-        raise SystemExit("Gr code differs. Check compiler version or review rebuild.py --write.")
+        for name, standalone, strip in (("gr", False, False), ("lamps", True, False), ("strip", True, True)):
+            result = generate(Path(tmp), standalone, strip)
+            module = MODULE.with_name(f"v100s_{name}_code.py")
+            if args.write:
+                module.write_text(result, encoding="utf-8", newline="\n")
+            elif result != module.read_text(encoding="utf-8"):
+                raise SystemExit(f"{module.name} differs. Check the compiler or review --write.")
     print("Gr module matches groups.c")
 
 

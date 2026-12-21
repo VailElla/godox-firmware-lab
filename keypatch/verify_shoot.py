@@ -95,6 +95,9 @@ class _Radio:
         if d in h.PRO:
             self.tx = h._Transmitter(d, image, direct, ttl=1)
             self.u = self.tx.u
+            # Groups in this fixture extend down to 1/1024.
+            h._put(self.u, self.tx.native.g_sys_cfg + 1, 100)
+            self.tx.allow_low()
             return
         self.u = u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         u.mem_map(F, 0x100000)
@@ -103,6 +106,7 @@ class _Radio:
         self.raw = []
         self.prepared = 0
         u.mem_write(s.base, image)
+        self.call(s.reset_settings, 0)
         if d == "x3c":
             self.rx = F + 0x12D8C
             cam, protocol = 1, canon.CTTL_PROTO_RAM
@@ -210,6 +214,10 @@ class _Radio:
     def groups(self):
         base = shoot_x3._config(self.s)[3]
         want = []
+        if not self.tx:
+            # Explicit low-power choice for the 1/512..1/1024 test entries.
+            h._put(self.u, self.s.save_shadow_ram + 0x37, 0xB4)
+            h._put(self.u, self.s.min_power_ram, 100)
         for i in range(16):
             flags = 0x80 if i in (2, 6) else 0xC0
             if i == 7:
@@ -217,7 +225,7 @@ class _Radio:
             self.u.mem_write(
                 base + i * (10 if self.tx else 6), bytes([int(i == 0), 85 + i, 30, flags])
             )
-            if i not in (0, 7):
+            if i not in (0, 7) and (self.tx or i in (1, 2, 3, 4, 5, 8, 9)):
                 want.append(((i + 10) % 16, 255 if flags == 0x80 else 85 + i))
         return sorted(want)
 
@@ -553,7 +561,7 @@ class _Touch:
 
 
 class TouchMenus(unittest.TestCase):
-    def snapshot(self, frames, active, ttl=True):
+    def snapshot(self, frames, active, ttl=True, *, low=True):
         want = []
         if active:
             for i in range(16):
@@ -561,7 +569,7 @@ class TouchMenus(unittest.TestCase):
                 metered = ttl and i == 0
                 want.append((group, 0xB1, int(not metered)))
                 if not metered:
-                    want.append((group, 0xBC, 255 if i == 2 else 85 + i))
+                    want.append((group, 0xBC, 255 if i == 2 or not low else 85 + i))
         self.assertCountEqual([p for p in frames if p[1] in (0xB1, 0xBC)], want)
 
     def test_it32(self):
@@ -591,6 +599,12 @@ class TouchMenus(unittest.TestCase):
                         a.run(a.click, a.event)
                         self.assertEqual(a.titles[-1], b"ON" if active else b"OFF")
                         h._put(a.u, a.modes, 0)
+                        if scroll:
+                            # Values 85..100 in this fixture exceed the native 1/256.
+                            # An unconfigured controller must suspend those rows.
+                            h._put(a.u, 0x1000FD18 + 154, 0)
+                            self.snapshot(a.run(a.test), active, low=False)
+                            h._put(a.u, 0x1000FD18 + 154, 1)
                         self.snapshot(a.run(a.test), active)
                         if active and sites.force:
                             h._put(a.u, sites.zoom, 28)

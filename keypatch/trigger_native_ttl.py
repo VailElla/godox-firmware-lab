@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Godox 单 MCU 引闪器（X2T×10 + XProII×6）多品牌原厂 TTL 协议升级引擎。
+"""Godox 单 MCU 引闪器（X2T×10 + XProII×6）多品牌原版 TTL 协议升级引擎。
 
 覆盖全部 16 款单 MCU 引闪器：
 - XProII × 6（Cortex-M0，基址 0x08003000）：xpro2c / xpro2s / xpro2n / xpro2f / xpro2o / xpro2l
 - X2T × 10（3×CM4 Z01 + 7×CM0 Z02/V1）：x2tc / x2ts / x2tc_z01 / x2tn_z01 / x2tc_v1 / x2tn / x2ts_v1 / x2tf / x2to / x2tp
 
 核心能力（全 16 款实机反汇编核实 + Unicorn 机器码实证）：
-1. 逐品牌根治原厂 TTL 缺陷（零空桩）：
+1. 逐品牌根治原版 TTL 缺陷（零空桩）：
    - Canon  (Proto 0x10): 绕过 cam_id==9 (-0x0B) 与 cam_id==0x21/0x11 (-5) 机身偏置；Path 1/2/1B 改 32-bit 有符号饱和钳位，彻底防低能下溢爆闪与高能上溢黑片；
    - Sony   (Proto 0x20): 根治 Normal 助手 <=0x1E 负 FEC 下溢残留 +3 EV 爆闪 Bug（清零返回 0）；
    - Nikon  (Proto 0x30): 根治 ISO>0x60 强制归零/黑片 Bug（支持 Z6III/Z8/Z9 高感）与 HSS 8-bit 回绕/无符号移位 Bug，原位 32-bit 有符号重写；
@@ -14,11 +14,11 @@
    - OM     (Proto 0x50): 根治 P0 <=0x1E +3 EV 下溢爆闪，并根治 Normal (+0x16/+0x0F) 与 HSS (+0x16) 全部 uxtb 8-bit 上溢黑片 Bug；
    - Leica  (Proto 0x60): 根治全部 6 个 TTL 助手中的 4 处 <=0x1E +3 EV 下溢爆闪、2 处 0x6F-val 16-bit 下溢爆闪及 2 处 uxtb 回绕；
    - Pentax (Proto 0x60): 根治 (sync&0xF)!=0xA、mode==2 与 sync==8 静默丢弃组 FEC 缺陷。
-2. 2.4G RF Native TTL v1 (0xE0..0xE5) 与原厂神牛灯无缝双兼容：
+2. 2.4G RF Native TTL v1 (0xE0..0xE5) 与原版Godox灯无缝双兼容：
    - 经各机型原生 send_prop 链路发射（天然继承私有 KEY 与 12B SPECK-64/128 抗重放）：
      * 组模式 (grp!=0x50): 依次发射 (0x50, 0xE0, proto_hi|is_hss) -> (grp, 0xB9, fixed_b9) -> (grp, 0xE5, eff_b0)；
        已改机灯具直吃统一 8 units/EV 的 0xE5（0xC0=1/1..0x70=1/1024..0x58=1/8192）并置 brand_ram=1；
-       未改机原厂灯具忽略 0xE0/0xE5，直吃修复去偏置后的 0xB9，一机双全且双端曝光 0.0 EV 对齐。
+       未改机原版灯具忽略 0xE0/0xE5，直吃修复去偏置后的 0xB9，一机双全且双端曝光 0.0 EV 对齐。
      * ALL 全组模式 (grp==0x50): 发射 (0x50, 0xE0, proto_hi|is_hss) -> (0x50, 0xC0, stock_brand) -> (0x50, 0xB9, fixed_b9)，
        确保不污染接收端 (0x50, 0xE5) 预闪掩码槽且双端曝光完全一致。
 3. 零洞冲突与 100% 可逆：
@@ -272,7 +272,7 @@ class TriggerNativeTTLSpec:
     brand: str                    # canon | sony | nikon | fuji | om | leica | pentax
     brand_cn: str                 # 品牌协议中文名（用于选项文案，0 Emoji）
     proto_hi: int                 # 0xE0 高 4 位：0x10..0x60
-    stock_brand: int              # 原厂 0xC0 品牌值（1=Canon,2=Nikon,3=Sony,4=OM,5=Fuji,6=Pentax,7=Leica）
+    stock_brand: int              # 原版 0xC0 品牌值（1=Canon,2=Nikon,3=Sony,4=OM,5=Fuji,6=Pentax,7=Leica）
     send_prop: int                # void send_prop(u8 grp, u8 key, u8 val) 地址
     # 0xB9 发射挂钩点：((bl_va, mode), ...) mode in ("norm", "hss", "dyn")
     b9_hooks: tuple[tuple[int, str], ...]
@@ -294,10 +294,10 @@ class TriggerNativeTTLSpec:
     leica_hooks: tuple[tuple[int, str, str, str], ...] = ()
     # XProII 专用 pack_fn 压缩规格（X2T 为 None，使用 Cave 5 尾部净空）
     xpro2_pack: XPro2PackSpec | None = None
-    # 验证/探测用首条稳定特征位（保证 native_ttl=True 必改、False 必为原厂字节）
+    # 验证/探测用首条稳定特征位（保证 native_ttl=True 必改、False 必为原版字节）
     detect_addr: int = 0
     detect_orig_hex: str = ""
-    # Unicorn 验证用原厂 TTL 计算助手入口及关联 RAM 地址
+    # Unicorn 验证用原版 TTL 计算助手入口及关联 RAM 地址
     verify_meta: tuple = ()
 
 
@@ -750,7 +750,7 @@ def _build_nikon_helper(
         a.subs_imm8(0, 0x38)
         a.cmp_imm(0, 0xA0)
         a.bcc("bge", "lo_ok")
-        a.movs(0, 0xA0)               # 下限 0xA0：原厂 V1-C 安全钳位至 1/1024，改机 0xE5 可达 1/8192(0x58)
+        a.movs(0, 0xA0)               # 下限 0xA0：原版 V1-C 安全钳位至 1/1024，改机 0xE5 可达 1/8192(0x58)
         a.label("lo_ok")
         a.movs(1, 0xFF)
         a.adds_imm8(1, 0x80)          # r1 = 0x17F（绝不越过 0x180 回绕至黑片！）
@@ -769,7 +769,7 @@ def _build_nikon_helper(
 
 
 def _emit_xpro2_pack_tail(a: _T1Asm, pk: XPro2PackSpec) -> None:
-    """在 pack_fn+6 发射表驱动无损压缩版 pack_fn 主体（100% 比特等价于原厂 184B 输出 + 4B scratch）。
+    """在 pack_fn+6 发射表驱动无损压缩版 pack_fn 主体（100% 比特等价于原版 184B 输出 + 4B scratch）。
 
     入口寄存器状态（已由 pack_fn+0..+6 的 push + BL spec.hook_addr 建立）：
     - r0 = out_buf (4B 对齐)
@@ -827,7 +827,7 @@ def _emit_xpro2_pack_tail(a: _T1Asm, pk: XPro2PackSpec) -> None:
     a.bcc("bne", "pk_zlp")
     a.b("pk_run")
     a.label("pk_done")
-    # 3) 同步 scratch[0..3] = out[180..183]，与原厂尾态 100% 比特等价
+    # 3) 同步 scratch[0..3] = out[180..183]，与原版尾态 100% 比特等价
     a.subs_imm3(4, 4, 4)
     a.ldr_imm(0, 4, 0)
     a.str_imm(0, 3, 0)
@@ -882,7 +882,7 @@ def _emit_native_ttl_engine(a: _T1Asm, sp: TriggerNativeTTLSpec) -> None:
         a.movs(3, 1)
         a.b("nttl_tx_common")
 
-    # 非 0xB9 键直接透明调用原厂 send_prop
+    # 非 0xB9 键直接透明调用原版 send_prop
     a.label("nttl_passthru")
     a.push(0x110)                     # push {r4, lr}（8B 栈对齐）
     a.bl(sp.send_prop)
@@ -894,6 +894,25 @@ def _emit_native_ttl_engine(a: _T1Asm, sp: TriggerNativeTTLSpec) -> None:
     a.mov(4, 0)                       # r4 = grp
     a.uxtb(5, 2)                      # r5 = fixed_b9 (0..255)
     a.mov(6, 3)                       # r6 = is_hss (0/1)
+
+    if sp.device_id.startswith("x2t"):
+        # A standard emitter retains the calibrated B9 path. Do not emit
+        # even a global extension header until the user selects Linear.
+        ram = 0x20020000 if sp.device_id in ("x2ts", "x2tc_z01", "x2tn_z01") else 0x20000000
+        a.ldr_lit(0, ram + 0x3000)
+        a.ldrb_imm(1, 0)
+        a.cmp_imm(1, 0x3D)
+        a.bcc("bne", "panel_standard")
+        a.ldrb_imm(0, 0, 1)
+        a.lsls(0, 0, 31)
+        a.bcc("bne", "panel_linear")
+        a.label("panel_standard")
+        a.mov(0, 4)
+        a.movs(1, 0xB9)
+        a.mov(2, 5)
+        a.bl(sp.send_prop)
+        a.pop(0x170)
+        a.label("panel_linear")
 
     # (a) 先发品牌会话头：(0x50, 0xE0, proto_hi | is_hss)
     a.movs(0, _nttl_rx.GRP_ALL)
@@ -916,7 +935,7 @@ def _emit_native_ttl_engine(a: _T1Asm, sp: TriggerNativeTTLSpec) -> None:
     a.bl(sp.send_prop)
     a.pop(0x170)
 
-    # (c) 单组/多组 (grp!=0x50)：先发修复版原厂 (grp, 0xB9, fixed_b9)，再发统一 8 u/EV (grp, 0xE5, eff_b0)
+    # (c) 单组/多组 (grp!=0x50)：先发修复版原版 (grp, 0xB9, fixed_b9)，再发统一 8 u/EV (grp, 0xE5, eff_b0)
     a.label("nttl_grp_tx")
     a.mov(0, 4)
     a.movs(1, _nttl_rx.KEY_STOCK_TTL)
@@ -1262,7 +1281,7 @@ def verify_trigger_native_ttl(
     key: int,
     options: dict | None = None,
 ) -> list[tuple[bool, str]]:
-    """在 Unicorn 中为当前单 MCU 引闪器实证原厂缺陷修复、0xE0/0xB9/0xE5 序列及 pack_fn 等价性。"""
+    """在 Unicorn 中为当前单 MCU 引闪器实证原版缺陷修复、0xE0/0xB9/0xE5 序列及 pack_fn 等价性。"""
     if not parse_native_ttl_option(spec.device_id, options):
         return []
 
@@ -1285,6 +1304,8 @@ def verify_trigger_native_ttl(
         mu.mem_map(flash_base, flash_sz)
         mu.mem_map(ram_base, 0x10000)
         mu.mem_write(spec.base, img)
+        if spec.x2t_enabled:
+            mu.mem_write(ram_base + 0x3000, bytes((0x3D, 1)))
         mu.reg_write(UC_ARM_REG_SP, ram_base + 0xF000)
         mu.reg_write(UC_ARM_REG_LR, sentinel)
         return mu
@@ -1314,7 +1335,7 @@ def verify_trigger_native_ttl(
         return out_regs[0], out_regs
 
     # =========================================================================
-    # 1) 逐品牌真实原厂缺陷触发输入 -> 修复后安全输出实证
+    # 1) 逐品牌真实原版缺陷触发输入 -> 修复后安全输出实证
     # =========================================================================
     if sp.brand == "sony":
         fn_va, sync_ram, mode_ram = sp.verify_meta
@@ -1326,7 +1347,7 @@ def verify_trigger_native_ttl(
         if orig_payload is not None:
             got_o, _ = call_fn(orig_payload, fn_va, r0=0x0A, r1=0x12, ram_writes=rw)
             got_ok = got_ok and (got_o == 0x1E)
-            orig_info = f"原厂爆闪=0x{got_o:02X}(+3EV) -> "
+            orig_info = f"原版爆闪=0x{got_o:02X}(+3EV) -> "
         # 正常高能用例：sync=0x1A, raw=0x19 ((24*10)//3=80), fec=0 (0EV -> tbl=0x1E -> 80+30-30=80)
         norm_p, _ = call_fn(payload, fn_va, r0=0x19, r1=0x00, ram_writes=rw)
         got_ok = got_ok and (norm_p == 80)
@@ -1338,15 +1359,15 @@ def verify_trigger_native_ttl(
     elif sp.brand == "om":
         norm_fn, hss_fn, sync_ram, iso_ram, rom_tbl = sp.verify_meta
         # (a) P0 +3EV 下溢：sync=0x1A, iso=0x15, raw=0x00 -> (0x00+0x16-tbl[3]+6)=0x15 -> base=(21*10)>>3=0x1A (<=0x1E), fec=0x12 (-3EV)
-        #     原厂误跳 pop 返回残留高能 0x1A (+2.6 EV 爆闪)，修补版清零返回 0x00！
+        #     原版误跳 pop 返回残留高能 0x1A (+2.6 EV 爆闪)，修补版清零返回 0x00！
         rw_1a = {sync_ram: bytes([0x1A]), iso_ram: bytes([0x15])}
         p0_p, _ = call_fn(payload, norm_fn, r0=0x00, r1=0x12, ram_writes=rw_1a)
-        # (b) Normal 0x1A +0x16 上溢黑片：raw=0xEA (0xEA+0x16=0x100 -> 原厂 uxtb=0x00 < tbl[3] -> 0 黑片! 修补饱和 0x64)
+        # (b) Normal 0x1A +0x16 上溢黑片：raw=0xEA (0xEA+0x16=0x100 -> 原版 uxtb=0x00 < tbl[3] -> 0 黑片! 修补饱和 0x64)
         ov1a_p, _ = call_fn(payload, norm_fn, r0=0xEA, r1=0x00, ram_writes=rw_1a)
-        # (c) Normal 0x0A +0x0F 上溢黑片：raw=0xF1 (0xF1+0x0F=0x100 -> 原厂 uxtb=0x00 < tbl[3] -> 0 黑片! 修补饱和 0x6E)
+        # (c) Normal 0x0A +0x0F 上溢黑片：raw=0xF1 (0xF1+0x0F=0x100 -> 原版 uxtb=0x00 < tbl[3] -> 0 黑片! 修补饱和 0x6E)
         rw_0a = {sync_ram: bytes([0x0A]), iso_ram: bytes([0x15])}
         ov0a_p, _ = call_fn(payload, norm_fn, r0=0xF1, r1=0x00, ram_writes=rw_0a)
-        # (d) HSS +0x16 上溢黑片：raw=0xEA (0xEA+0x16=0x100 -> 原厂 uxtb=0x00 -> 0 黑片! 修补饱和 0x64)
+        # (d) HSS +0x16 上溢黑片：raw=0xEA (0xEA+0x16=0x100 -> 原版 uxtb=0x00 -> 0 黑片! 修补饱和 0x64)
         ovh_p, _ = call_fn(payload, hss_fn, r0=0xEA, r1=0x00, ram_writes=rw_1a)
         ok = (p0_p == 0) and (ov1a_p == 0x64) and (ov0a_p == 0x6E) and (ovh_p == 0x64)
         extra = ""
@@ -1356,7 +1377,7 @@ def verify_trigger_native_ttl(
             ov0a_o, _ = call_fn(orig_payload, norm_fn, r0=0xF1, r1=0x00, ram_writes=rw_0a)
             ovh_o, _ = call_fn(orig_payload, hss_fn, r0=0xEA, r1=0x00, ram_writes=rw_1a)
             ok = ok and (p0_o == 0x1A) and (ov1a_o == 0) and (ov0a_o == 0) and (ovh_o == 0)
-            extra = f"原厂(P0=0x{p0_o:02X},+16=0x{ov1a_o:02X},+0F=0x{ov0a_o:02X},HSS=0x{ovh_o:02X}) -> "
+            extra = f"原版(P0=0x{p0_o:02X},+16=0x{ov1a_o:02X},+0F=0x{ov0a_o:02X},HSS=0x{ovh_o:02X}) -> "
         results.append((
             ok,
             f"Unicorn Native TTL (OM P0+双重uxtb全修复): {extra}修补(P0=0x{p0_p:02X},+16=0x{ov1a_p:02X},+0F=0x{ov0a_p:02X},HSS=0x{ovh_p:02X})",
@@ -1389,7 +1410,7 @@ def verify_trigger_native_ttl(
             f6_ov_o, _ = call_fn(orig_payload, f6, r0=0xF0, r1=0x00, ram_writes={off_ram: bytes([0x20])})
             ok = ok and (f3_6f_o > 0xFF) and (f3_p0_o == 0x0B) and (f5_p0_o == 0x0B) and (f6_p0_o == 0x0A) and (f6_ov_o > 0)
             extra = (
-                f"原厂(6F下溢=0x{f3_6f_o:04X},f3_P0=0x{f3_p0_o:02X},f5_P0=0x{f5_p0_o:02X},"
+                f"原版(6F下溢=0x{f3_6f_o:04X},f3_P0=0x{f3_p0_o:02X},f5_P0=0x{f5_p0_o:02X},"
                 f"f6_P0=0x{f6_p0_o:02X},f6_wrap=0x{f6_ov_o:02X}) -> "
             )
         results.append((
@@ -1408,13 +1429,13 @@ def verify_trigger_native_ttl(
         p2_mode = sp.canon_p2_hook[2]
         p2_flag = sp.canon_p2_hook[4]
 
-        # Path 1: raw=0xA0, fec=0 -> 应为 0xA0（原厂 0x95）；raw=0x60, fec=0x70 (-14EV) -> 应为 0x00（原厂下溢 0xE5）
+        # Path 1: raw=0xA0, fec=0 -> 应为 0xA0（原版 0x95）；raw=0x60, fec=0x70 (-14EV) -> 应为 0x00（原版下溢 0xE5）
         r_p1_norm = {UC_ARM_REG_R0: 0xA0, (UC_ARM_REG_R3 if p1_fec_reg == 3 else UC_ARM_REG_R1): 0x00}
         _, reg_p1_n = call_fn(payload, p1_va, regs_extra=r_p1_norm, stop_va=p1_end)
         r_p1_und = {UC_ARM_REG_R0: 0x60, (UC_ARM_REG_R3 if p1_fec_reg == 3 else UC_ARM_REG_R1): 0x70}
         _, reg_p1_u = call_fn(payload, p1_va, regs_extra=r_p1_und, stop_va=p1_end)
 
-        # Path 2: 下溢 (raw=0x10, pre=0xC0, fec=0 -> 应 0x00，原厂 0xF0 爆闪) + 上溢 (raw=0xF0, pre=0x80, fec=0 -> 应 0xFF，原厂 0x10 黑片)
+        # Path 2: 下溢 (raw=0x10, pre=0xC0, fec=0 -> 应 0x00，原版 0xF0 爆闪) + 上溢 (raw=0xF0, pre=0x80, fec=0 -> 应 0xFF，原版 0x10 黑片)
         #         + 负 FEC (+1EV = 0xF8 -> +8: raw=0xA0, pre=0xA0, fec=0xF8 -> 0xA8)
         def run_p2(img: bytes, raw_v: int, pre_v: int, fec_v: int) -> int:
             rw = {fec_arr + 0x0A: bytes([fec_v & 0xFF])}
@@ -1440,7 +1461,7 @@ def verify_trigger_native_ttl(
             p2_und_o = run_p2(orig_payload, 0x10, 0xC0, 0x00)
             p2_ovf_o = run_p2(orig_payload, 0xF0, 0x80, 0x00)
             ok = ok and (reg_p1_no[2] == 0x95) and (p2_und_o == 0xF0) and (p2_ovf_o == 0x10)
-            extra = f"原厂(P1=0x{reg_p1_no[2]:02X},下溢=0x{p2_und_o:02X},上溢=0x{p2_ovf_o:02X}) -> "
+            extra = f"原版(P1=0x{reg_p1_no[2]:02X},下溢=0x{p2_und_o:02X},上溢=0x{p2_ovf_o:02X}) -> "
         results.append((
             ok,
             f"Unicorn Native TTL (Canon 去偏置+32-bit饱和): {extra}修补(P1=0x{reg_p1_n[2]:02X},下溢=0x{p2_und_p:02X},上溢=0x{p2_ovf_p:02X},+1EV=0x{p2_fec_p:02X})",
@@ -1448,13 +1469,13 @@ def verify_trigger_native_ttl(
 
     elif sp.brand == "nikon":
         norm_fn, hss_fn, cf_ram, iso_ram = sp.verify_meta
-        # (a) 高感 ISO=0x70 (>0x60)：raw=0xB0, cam_fec=0, grp_fec=0 -> E12=0xB0+0x40=0xF0 -> Normal=0x28 (原厂 0x00 黑片!)
+        # (a) 高感 ISO=0x70 (>0x60)：raw=0xB0, cam_fec=0, grp_fec=0 -> E12=0xB0+0x40=0xF0 -> Normal=0x28 (原版 0x00 黑片!)
         rw_hi = {cf_ram: bytes([0]), iso_ram: bytes([0x70])}
         n_hi_p, _ = call_fn(payload, norm_fn, r0=0xB0, r1=0, ram_writes=rw_hi)
-        # (b) 常规 ISO=0x30：raw=0x50 -> E12=0x50+0xC0=0x110 -> Normal=0x48（与原厂 0-LSB 对齐）
+        # (b) 常规 ISO=0x30：raw=0x50 -> E12=0x50+0xC0=0x110 -> Normal=0x48（与原版 0-LSB 对齐）
         rw_std = {cf_ram: bytes([0]), iso_ram: bytes([0x30])}
         n_std_p, _ = call_fn(payload, norm_fn, r0=0x50, r1=0, ram_writes=rw_std)
-        # (c) HSS 高感 ISO=0x70：raw=0xD0 -> E12=0x110 -> 0x110-0x38=0xD8 (原厂强制 0xC0!)
+        # (c) HSS 高感 ISO=0x70：raw=0xD0 -> E12=0x110 -> 0x110-0x38=0xD8 (原版强制 0xC0!)
         h_hi_p, _ = call_fn(payload, hss_fn, r0=0xD0, r1=0, ram_writes=rw_hi)
         # (d) HSS 极高能防 8-bit 回绕：raw=0xFF, cam_fec=0xEE(-18), grp_fec=0xEE(-18), iso=0x18 -> 应钳位 0x7F (0x17F)
         rw_ext = {cf_ram: bytes([0xEE]), iso_ram: bytes([0x18])}
@@ -1468,7 +1489,7 @@ def verify_trigger_native_ttl(
             n_std_o, _ = call_fn(orig_payload, norm_fn, r0=0x50, r1=0, ram_writes=rw_std)
             h_hi_o, _ = call_fn(orig_payload, hss_fn, r0=0xD0, r1=0, ram_writes=rw_hi)
             ok = ok and (n_hi_o == 0x00) and (n_std_o == 0x48) and (h_hi_o == 0xC0)
-            extra = f"原厂(ISO70_N=0x{n_hi_o:02X},ISO70_H=0x{h_hi_o:02X}) -> "
+            extra = f"原版(ISO70_N=0x{n_hi_o:02X},ISO70_H=0x{h_hi_o:02X}) -> "
         results.append((
             ok,
             f"Unicorn Native TTL (Nikon 高感+HSS修复): {extra}修补(ISO70_N=0x{n_hi_p:02X},ISO70_H=0x{h_hi_p:02X},std=0x{n_std_p:02X},极高=0x{h_ext_p:02X},极低=0x{h_low_p:02X})",
@@ -1481,7 +1502,7 @@ def verify_trigger_native_ttl(
         rw_g1 = {gen_ram: bytes([1]), sync_ram: bytes([0x0A]), mode_ram: bytes([0])}
         g1_0, _ = call_fn(payload, norm_fn, r0=tbl_off + 0x10, r1=0, ram_writes=rw_g1)
         g1_1, _ = call_fn(payload, norm_fn, r0=tbl_off + 0x11, r1=0, ram_writes=rw_g1)
-        # Gen0 高能防 uxtb 回绕：gen_ram=0, raw=0xFA -> +0x0A = 0x104 -> 应饱和至 0x6E(110)，原厂回绕黑片！
+        # Gen0 高能防 uxtb 回绕：gen_ram=0, raw=0xFA -> +0x0A = 0x104 -> 应饱和至 0x6E(110)，原版回绕黑片！
         rw_g0 = {gen_ram: bytes([0]), sync_ram: bytes([0x0A]), mode_ram: bytes([0])}
         g0_ov_p, _ = call_fn(payload, norm_fn, r0=0xFA, r1=0, ram_writes=rw_g0)
         ok = (g1_0 == 0) and (g1_1 == 1) and (g0_ov_p == 0x6E)
@@ -1489,7 +1510,7 @@ def verify_trigger_native_ttl(
         if orig_payload is not None:
             g1_1o, _ = call_fn(orig_payload, norm_fn, r0=tbl_off + 0x11, r1=0, ram_writes=rw_g1)
             ok = ok and (g1_1o == 8)
-            extra = f"原厂暗部跳变(0->0x{g1_1o:02X},+0.8EV) -> "
+            extra = f"原版暗部跳变(0->0x{g1_1o:02X},+0.8EV) -> "
         results.append((
             ok,
             f"Unicorn Native TTL (Fuji Gen1 阶跃+Gen0 上溢修复): {extra}修补平滑(0->{g1_1}), Gen0高能=0x{g0_ov_p:02X}",
@@ -1509,7 +1530,7 @@ def verify_trigger_native_ttl(
             o_sync9, _ = call_fn(orig_payload, norm_fn, r0=0x50, r1=0xFA, ram_writes={sync_ram: bytes([0x09]), mode_ram: bytes([0])})
             o_mode2, _ = call_fn(orig_payload, norm_fn, r0=0x50, r1=0x06, ram_writes={sync_ram: bytes([0x0A]), mode_ram: bytes([2])})
             ok = ok and (o_sync9 == 50) and (o_mode2 == 50)
-            extra = f"原厂丢FEC(sync9={o_sync9},mode2={o_mode2}) -> "
+            extra = f"原版丢FEC(sync9={o_sync9},mode2={o_mode2}) -> "
         results.append((
             ok,
             f"Unicorn Native TTL (Pentax FEC 丢弃全修复): {extra}修补(sync9={p_sync9},mode2={p_mode2},sync8={p_sync8})",
@@ -1613,7 +1634,7 @@ def verify_trigger_native_ttl(
     ))
 
     # =========================================================================
-    # 3) XProII 压缩 pack_fn 与原厂 pack_fn 100% 逐字节等价性实证
+    # 3) XProII 压缩 pack_fn 与原版 pack_fn 100% 逐字节等价性实证
     # =========================================================================
     if sp.xpro2_pack is not None and orig_payload is not None:
         import random

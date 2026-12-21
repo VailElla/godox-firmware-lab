@@ -12,11 +12,12 @@ from pathlib import Path
 
 from unicorn.arm_const import (
     UC_ARM_REG_CPSR, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1,
-    UC_ARM_REG_R2, UC_ARM_REG_R6, UC_ARM_REG_R10, UC_ARM_REG_SP,
+    UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R6, UC_ARM_REG_R10, UC_ARM_REG_SP,
 )
 
 from devices import load
 from families import x3pro_family as family
+from families.x3pro_layout import LAYOUTS
 from verify_x3pro_led_prog import make_uc, UC_SENTINEL, UC_STACK_TOP
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,6 +83,36 @@ class Instructions(unittest.TestCase):
                     self.assertEqual(cpu.mem_read(item + 0x7C, 8), struct.pack("<4h", x, 13, 29, 36))
                     self.assertEqual(cpu.mem_read(item + 0x30, 8), struct.pack("<4h", 11, 5, 160, 47))
 
+    def test_ttl_entry_restores_font_and_preserves_fec(self):
+        for name, layout in LAYOUTS.items():
+            spec, image = fixture(name)
+            ex = spec.extras
+            args = (ex, image, spec.base, spec.tgfx_get_text)
+            blob, info = family.build_extras_blob(*args, 0, spec.inj_base, touch_ui=False)
+            site = ex.gc_fn + 0xD8
+            cpu = make_uc(bytes(image))
+            cpu.mem_write(spec.inj_base, blob)
+            patches = family.build_extras_regions(*args, info, touch_ui=False)
+            cpu.mem_write(site, next(new for pc, _, new, _ in patches if pc == site))
+            card = 0x20004000
+            tid = card + 0x22C + ex.gc_shift
+            for old in (layout.small_tid, layout.large_tid):
+                for fec in (0, 29, 30, 60):
+                    with self.subTest(model=name, old=old, fec=fec):
+                        cpu.mem_write(tid, struct.pack("<H", old))
+                        cpu.mem_write(card + 0x305 + ex.gc_shift, b"\0")
+                        cpu.reg_write(UC_ARM_REG_R1, 1)
+                        cpu.reg_write(UC_ARM_REG_R3, fec)
+                        cpu.reg_write(UC_ARM_REG_R4, card)
+                        flags = (0x2 if fec > 29 else 0x6 if fec == 29 else 0x8) << 28
+                        cpu.reg_write(UC_ARM_REG_CPSR, 0x01000000 | flags)
+                        cpu.emu_start(site | 1, site + 4, count=12)
+                        self.assertEqual(cpu.reg_read(UC_ARM_REG_PC), site + 4)
+                        self.assertEqual(cpu.reg_read(UC_ARM_REG_CPSR) & 0xF0000000, flags)
+                        self.assertEqual(cpu.reg_read(UC_ARM_REG_R3), fec)
+                        self.assertEqual(cpu.mem_read(card + 0x305 + ex.gc_shift, 1), b"\x01")
+                        self.assertEqual(cpu.mem_read(tid, 2), struct.pack("<H", ex.gc_orig_tid))
+
     def test_unknown_list_layout_is_rejected(self):
         spec, image = fixture("x3pros")
         image[LIST["x3pros"][1] - spec.base + 4] ^= 1
@@ -106,18 +137,57 @@ def runs(image):
 
 
 class LCD(unittest.TestCase):
-    def test_firmware(self):
-        available = {name: ROOT / load(name).SPEC.image for name in LIST}
-        if not any(path.is_file() for path in available.values()):
-            self.skipTest("Local X3 Pro images unavailable")
+    @classmethod
+    def setUpClass(cls):
+        if not any((ROOT / load(name).SPEC.image).is_file() for name in LIST):
+            raise unittest.SkipTest("Local X3 Pro images unavailable")
         previous = sys.path[:]
         sys.path.insert(0, str(ROOT / "devices/x3pros/group_controls"))
         try:
             from board import Board
         finally:
             sys.path[:] = previous
+        cls.board = Board
 
-        class Screen(Board):
+    def test_manual_to_ttl(self):
+        # The sign, digits and meter are separate widgets. Compare against
+        # a clean TTL card, not just the text buffer (a missing dot draws '?').
+        for name, layout in LAYOUTS.items():
+            mod = load(name)
+            path = ROOT / mod.SPEC.image
+            if not path.is_file():
+                continue
+            for controls in (False, True):
+                with self.subTest(device=name, controls=controls):
+                    opts = {"min_power": "8192", "group_controls": controls}
+                    q = self.board(mod.apply(path.read_bytes(), 0x5261, opts)[0], device=name)
+                    q.tick(16)
+                    ex = q.spec.extras
+
+                    def render(panel, mode, power, fec):
+                        group = bytes([mode, power, fec]) + q.group(1)[3:]
+                        q.set_group(1, group)
+                        q.view_call(0x80, panel, 1)
+                        self.assertEqual(q.group(1), group)
+                        if mode == 1:
+                            tid = q.VIEW + layout.power[panel] + 0x22C + ex.gc_shift
+                            self.assertEqual(q.read(tid, 2), ex.gc_orig_tid)
+
+                    for decimal, power, fec in ((0, 100, 30), (0, 127, 33), (1, 130, 27)):
+                        q.write(ex.g_sys_cfg, decimal, 1)
+                        render(0, 0, 90, fec)
+                        render(0, 1, 90, fec)
+                        expected = q.frame().crop((0, 50, 480, 210)).tobytes()
+                        for panel in (1, 0):
+                            render(panel, 0, power, fec)
+                            render(panel, 1, power, fec)
+                        self.assertTrue(q.frame().crop((0, 50, 480, 210)).tobytes() == expected,
+                                        f"TTL pixels changed after M={power}, FEC={fec}")
+
+    def test_firmware(self):
+        available = {name: ROOT / load(name).SPEC.image for name in LIST}
+
+        class Screen(self.board):
             def __init__(self, image, device, *, page="list", level=0xFE, decimal=False, focus=0):
                 self.page, self.level, self.decimal = page, level, decimal
                 super().__init__(image, device=device, focus=focus, power=130)

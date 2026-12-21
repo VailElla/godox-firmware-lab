@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Android Chaquopy 端完整神牛固件定制引擎（与桌面端 studio/server.py 100% 共用同一份 keypatch 源码）。"""
+"""Android Chaquopy 端完整Godox固件定制引擎（与桌面端 studio/server.py 100% 共用同一份 keypatch 源码）。"""
 from __future__ import annotations
 
 import hashlib
@@ -20,7 +20,7 @@ for _p in (str(_HERE), str(_KP_DIR)):
 import antireplay  # noqa: E402
 import common  # noqa: E402
 import container as g3_container  # noqa: E402
-from flasher.auto_match import map_unified_options  # noqa: E402
+import feature_config  # noqa: E402
 
 _OFFICIAL_CACHE: dict[str, Any] | None = None
 _MOD_CACHE: dict[str, Any] = {}
@@ -56,7 +56,7 @@ def _serialize_option(opt: dict[str, Any]) -> dict[str, Any]:
         "type": str(opt.get("type", "bool")),
         "default": opt.get("default"),
         "label": str(opt.get("label", opt.get("id", ""))),
-        "description": str(opt.get("description", "")),
+        "description": str(opt.get("description") or opt.get("desc") or opt.get("help") or ""),
         "risk": str(opt.get("risk", "")),
     }
     if "choices" in opt and opt["choices"]:
@@ -86,7 +86,7 @@ def list_devices_json() -> str:
     for did in ids:
         try:
             mod = _load_device(did)
-            info = dict(getattr(mod, "DEVICE", {}) or {})
+            info = feature_config.project(dict(mod.DEVICE, id=did))
         except Exception:
             continue
         img = str(info.get("image", ""))
@@ -100,7 +100,10 @@ def list_devices_json() -> str:
             "id": did,
             "name": str(info.get("name", info.get("model", did))),
             "model": str(info.get("model", info.get("name", did))),
-            "role": str(info.get("role", "flash")),
+            "role": info["kind"],
+            "kind": info["kind"],
+            "capabilities": info["capabilities"],
+            "power": info["power"],
             "protocol": _infer_protocol(info, ext),
             "ext": ext,
             "version": str(src.get("version") or info.get("firmware_version") or ""),
@@ -113,17 +116,11 @@ def list_devices_json() -> str:
     return json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
 
 
-def map_unified_power_json(device_id: str, min_power: str, max_power: str) -> str:
-    """将统一功率范围 (min_power / max_power) 映射为指定机型的实际 options 字段（与桌面版 100% 一致）。"""
-    mod = _load_device(device_id)
-    info = dict(getattr(mod, "DEVICE", {}) or {})
-    raw_opts = list(info.get("options") or [])
-    row = {"id": device_id, "options": raw_opts}
-    mapped = map_unified_options(
-        row,
-        {"min_power": str(min_power or "1024"), "max_power": str(max_power or "1.1")},
-    )
-    return json.dumps(mapped, ensure_ascii=False, separators=(",", ":"))
+def map_unified_power_json(device_id: str, min_power=None, max_power=None) -> str:
+    """Compatibility bridge returning only the requested power fields."""
+    info = _load_device(device_id).DEVICE
+    patch = feature_config.power_change(info, min_power, max_power)["patch"]
+    return json.dumps(patch, ensure_ascii=False, separators=(",", ":"))
 
 
 def validate_key_json(text: str) -> str:
@@ -179,7 +176,7 @@ def generate_firmware(
     if expected_sha and actual_sha != expected_sha:
         return {
             "ok": False,
-            "error": f"{device_id} 原厂固件 SHA-256 不匹配（期望 {expected_sha[:12]}，实际 {actual_sha[:12]}）",
+            "error": f"{device_id} 原版固件 SHA-256 不匹配（期望 {expected_sha[:12]}，实际 {actual_sha[:12]}）",
         }
 
     try:
@@ -210,6 +207,8 @@ def generate_firmware(
     return {
         "ok": True,
         "device_id": device_id,
+        "applied_options": norm,
+        "source_sha256": expected_sha,
         "model": str(info.get("model", info.get("name", device_id))),
         "filename": out_fname,
         "bytes": out_bytes,

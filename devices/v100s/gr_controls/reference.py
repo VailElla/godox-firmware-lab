@@ -95,6 +95,7 @@ def lcd_color(argb):
 def compare(x3_image, image, tiles):
     ref = Reference(x3_image)
     q = Board(image)
+    q.enable_low()
     q.pick()
     all_groups = sum(1 << i for i in tiles)
     for mask, colorful in ((63, True), (all_groups, True), (all_groups, False), (0, False)):
@@ -115,6 +116,7 @@ def compare(x3_image, image, tiles):
             if mask == 0:
                 # Commit the empty selection, so that every re-added group
                 # starts OFF and must transmit a mode change as well.
+                q.tap(420, 300)
                 q.tap(420, 300)
                 q.sync(20)
                 q.pick()

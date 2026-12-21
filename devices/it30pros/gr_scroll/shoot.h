@@ -1,24 +1,30 @@
 /* iT30Pro. The 12 bytes immediately after the existing four
  * telemetry bytes are cleared by the shared reset handler. No settings
  * write, serial handshake or I/O in a menu event. */
-enum { ALL_SHOOT = 1, SINGLE_PIN = 2, FLASH_CCT = 4, TX_STANDARD = 8, RX_STANDARD = 16 };
-enum { OPTIONS_MASK = 31, FLAGS_TAG = 0x49, LEGACY_TAG = 0x56 };
+enum { ALL_SHOOT = 1, SINGLE_PIN = 2, FLASH_CCT = 4, TX_LINEAR = 8, RX_STANDARD = 16,
+       LOW_POWER = 32, OVERDRIVE = 64 };
+enum { OPTIONS_MASK = 127, MENU_TAG = 0x20, FLAGS_TAG = 0x49, LEGACY_TAG = 0x56 };
 struct options {
-    u8 flags, borrowed, brand, font_changed, last_visibility;
+    u8 flags, borrowed, brand, font_changed, last_visibility, meter_context;
+    u16 archived;
 };
 #define PREF ((volatile struct options *)0x2001ff94u)
 #define SHOE_MODE B(K_SHOE_MODE)
 #define ROLE B(K_ROLE)
 #define LEGACY (PREF->flags & SINGLE_PIN)
-#define LED_FLASH (PREF->flags & FLASH_CCT)
+#define LED_FLASH (STANDALONE && (PREF->flags & FLASH_CCT))
 #define FLASH_K(i) B(0x2001fdc0u + (i))
 #define DIRECT_AVAILABLE (B(0x080a8000) != 0xff)
 #define RX_BRAND B(K_BRAND)
+#define LOW_AVAILABLE (B(K_MAX_LEVEL) == 101)
+/* The OD build replaces MOV.W ip,#0xA9 at the checked A9 entry. */
+#define OD_AVAILABLE ((H(K_SEND + 12) & 0xf800u) == 0xf000u && (H(K_SEND + 14) & 0xd000u) == 0x9000u)
+#define LINEAR (DIRECT_AVAILABLE && (PREF->flags & TX_LINEAR))
+#define OD_ALLOWED ((PREF->flags & OVERDRIVE) && OD_AVAILABLE)
 _Static_assert(sizeof(*PREF) <= 12, "settings cross the cleared extension");
 static unsigned clean_flags(unsigned v) {
     v &= OPTIONS_MASK;
     if (v & SINGLE_PIN) v &= ~ALL_SHOOT;
-    if (!DIRECT_AVAILABLE) v &= ~TX_STANDARD;
     return v;
 }
 static void restore_rx_brand(void) {
@@ -29,24 +35,45 @@ static void clear_options(void) {
     restore_rx_brand();
     for (unsigned j = 0; j < sizeof(*PREF); ++j) B(0x2001ff94u + j) = 0;
 }
-/* Preserve all five low enable bits. V1 used 16 group bits. Only nine
- * are selectable now. Store flags in five unselectable positions of a
- * separately tagged record and continue protecting the entire word by
- * the existing CRC-8. V1 must never turn on Legacy or group shooting. */
-static unsigned pack_choices(u16 mask) {
-    unsigned flags = clean_flags(PREF->flags);
-    return flags ? (mask & AVAILABLE) | (flags << 10) : mask;
-}
-static unsigned load_choices(unsigned tag, unsigned word, int good) {
-    clear_options();
-    if (good && tag == LEGACY_TAG) return word & AVAILABLE;
-    if (good && tag == FLAGS_TAG && !(word & ~(AVAILABLE | (OPTIONS_MASK << 10)))) {
-        unsigned flags = word >> 10;
-        if ((flags & (SINGLE_PIN | ALL_SHOOT)) == (SINGLE_PIN | ALL_SHOOT)) return NATIVE_MASK;
-        PREF->flags = clean_flags(flags);
-        return word & AVAILABLE;
+/* Stock consumes only bit zero of the five enable bytes. V1 stored
+ * sixteen group bits and V2 reused some of them for options. V3 keeps
+ * the entire selector, with the seven options in the four unused high
+ * bits plus three bits of the tag. CRC covers both mask and options. */
+static u8 crc(unsigned bits, unsigned count) {
+    u8 c = 0x63;
+    while (count--) {
+        unsigned mix = (c ^ bits) & 1;
+        c = (c >> 1) ^ (mix ? 0x8c : 0);
+        bits >>= 1;
     }
-    return NATIVE_MASK;
+    return c;
+}
+static int decode_choices(const volatile u8 *p) {
+    /* The last native byte holds the step and radio choices. Even with
+     * every option set it cannot be FF. Do not accept a torn page. */
+    if (p[79 - 41] == 0xff) return -1;
+    unsigned word = 0, check = 0, tag = p[4] >> 1;
+    unsigned flags = (tag & 7) << 4;
+    for (unsigned i = 0; i < 4; ++i) {
+        word |= ((p[i] >> 1) & 15) << (4 * i);
+        check |= ((p[i] >> 5) & 3) << (2 * i);
+        flags |= (p[i] >> 7) << i;
+    }
+    if ((tag & ~7u) == MENU_TAG) {
+        if (crc(word | ((flags | 128) << 16), 24) != check) return -1;
+    } else {
+        if (crc(word, 16) != check) return -1;
+        if (tag == LEGACY_TAG) flags = 0;
+        else if (tag == FLAGS_TAG && !(word & ~(AVAILABLE | (31 << 10))) && (word >> 10)) {
+            /* Earlier records with a saved protocol bit used the opposite polarity. */
+            flags = (word >> 10) ^ TX_LINEAR;
+            word &= AVAILABLE;
+        } else return -1;
+    }
+    if (flags != clean_flags(flags)) return -1;
+    PREF->flags = STANDALONE ? flags : flags & ~FLASH_CCT;
+    PREF->archived = word & ~AVAILABLE;
+    return word & AVAILABLE;
 }
 
 /* The stock group compare has already discarded packets
@@ -54,7 +81,10 @@ static unsigned load_choices(unsigned tag, unsigned word, int good) {
  * preflash mask. A group's E5 can borrow the 8-unit scale until the next
  * ordinary B9/C0. No 8-unit interpretation leaks into a standard frame. */
 __attribute__((used, noinline)) static unsigned rx_skip(unsigned wire, unsigned key, unsigned val) {
-    if (key == 0xb9 || key == 0xc0) restore_rx_brand();
+    if (key == 0xc0 && val == 1 && PREF->borrowed) {
+        /* X3 sends this sync profile after the last HSS group energy. */
+        PREF->brand = 1;
+    } else if (key == 0xb9 || key == 0xc0) restore_rx_brand();
     unsigned my_wire = B(K_WIRE);
     if (ROLE == 4 && (my_wire < 10 || my_wire > 14) &&
         (key == 0xb9 || (key == 0xb1 && val == TTL))) return 1;
@@ -71,6 +101,43 @@ __attribute__((naked)) void gr_rx_policy(void) {
         "push {r0-r2,lr}\n bl rx_skip\n cmp r0,#0\n pop.w {r0-r2,lr}\n"
         "bne 1f\n ldr r3,=" STR(GR_RX) "\n bx r3\n"
         "1: pop {r4,pc}\n .ltorg");
+}
+
+/* External groups never pass through the local head's TTL-to-M routine.
+ * Capture only a checked B6's per-group meter value. For a standard-only
+ * sender convert the native B9 scale; on Direct EV use the final E5. */
+static void clear_tcm(void) {
+    for (unsigned i = 0; i < 5; ++i) S->tcm[i] = S->staged[i] = 0;
+}
+static unsigned meter_context(void) {
+    return (PREF->flags & TX_LINEAR) | !!B(K_HSS);
+}
+static void check_meter(void) {
+    unsigned now = meter_context();
+    if (now != PREF->meter_context) {
+        clear_tcm();
+        PREF->meter_context = now;
+    }
+}
+static void stage_tcm(unsigned i, unsigned key, int value) {
+    check_meter();
+    int level;
+    if (key == 0xe5) {
+        level = ((192 - value) * 10 + 4) / 8;
+    } else {
+        if (LINEAR) return;
+#if MOUNT_C
+        level = ((192 - value) * 10 + 4) / 8;
+#elif MOUNT_N
+        int delta = B(K_HSS) ? ((value + 128) & 255) - 0x4b : value - 0x3b;
+        level = (1200 - delta * 10 + 6) / 12;
+#else
+        int base = MOUNT_S ? 17 : MOUNT_O ? (B(K_SHOT) == 26 ? 9 : 10) :
+                   MOUNT_F ? (B(K_HSS) ? 2 : 11) : (B(K_HSS) ? 5 : 10);
+        level = 100 + base - value;
+#endif
+    }
+    S->staged[i] = 1 + (level < 0 ? 0 : level > 130 ? 130 : level);
 }
 
 /* The camera's PA10 falling edge is already debounced by the legacy
@@ -90,7 +157,20 @@ static int manual_ready(void) {
 }
 static int contact_active(void) { return LEGACY && (TX || ROLE == 0); }
 __attribute__((used, noinline)) static unsigned contact_gate(void) {
-    if (!contact_active()) return B(K_SIGNAL);
+    if (!contact_active()) {
+        /* Ignore the preflash edge. A cancelled preparation alone must
+         * never replace the last exposure used by TCM. */
+        unsigned signal = B(K_SIGNAL);
+        if (TX && !IS_MULTI && B(K_TCM) && (B(K_SHOT) == 10 || B(K_SHOT) == 26)) {
+            check_meter();
+            int digital = !signal && B(K_READY) == 1;
+            for (unsigned i = 0; i < 5; ++i) {
+                if (digital && S->staged[i]) S->tcm[i] = S->staged[i];
+                S->staged[i] = 0;
+            }
+        }
+        return signal;
+    }
     if (!manual_ready() || B(K_READY) != 1 || B(K_SHOT) || (B(0x20000079) & 0x80)) return 256;
     return 1;
 }
@@ -121,6 +201,8 @@ __attribute__((naked)) void gr_contact(void) {
  * second digital shot/TTL/Multi command must not arm another trigger. */
 __attribute__((used, noinline)) static unsigned skip_packet(void) {
     unsigned op = B(K_PACKET);
+    if (op == 0xb6 && TX)
+        for (unsigned i = 0; i < 5; ++i) S->staged[i] = 0;
     return contact_active() && ((op >= 0xb0 && op <= 0xb7) || op == 0xb9);
 }
 __attribute__((naked)) void gr_camera(void) {

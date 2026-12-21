@@ -56,8 +56,11 @@ import antireplay  # noqa: E402
 import ext_8192  # noqa: E402
 from families import hss_cm0  # noqa: E402
 import native_ttl_rx  # noqa: E402
+from families import studio_direct  # noqa: E402
 
 # ---------------------------------------------------------------- 设备描述
+from families import strobe_segment  # noqa: E402
+
 DEVICE = {
     "id": "ad200",
     "name": "Godox AD200 Pro",
@@ -1662,8 +1665,8 @@ def _extra_patch_list(key: int, full: bool, unlock_512: bool, ui_redesign: bool,
     )
     assert len(gr_hook) == 16
 
-    nttl_blob = native_ttl_rx.build_cm0_nttl_gr16_single(
-        NTTL_CAVE_VA, lbl2["rf_grp_match16"], NTTL_STATE_RAM, 0x2000016E
+    nttl_blob = studio_direct.receive(
+        "ad200", NTTL_CAVE_VA, lbl2["rf_grp_match16"], NTTL_STATE_RAM, 0x2000016E
     )
     assert len(nttl_blob) <= 96, len(nttl_blob)
     rf_nttl_hook = native_ttl_rx.build_cm0_rx_hook12(0x0800B174, NTTL_CAVE_VA)
@@ -1706,6 +1709,7 @@ def _extra_patch_list(key: int, full: bool, unlock_512: bool, ui_redesign: bool,
          "10 段 VA 组别显示映射钩子（原生查表 0x0800D03C 显示 A..F 与 0..9）"),
         (0x0800B174, bytes.fromhex("50281e7803d0334609339842"), rf_nttl_hook,
          "2.4G RX 0xA9 统一 16 组 + 多品牌 Native TTL (0xE0..0xE5) 入口钩子"),
+        *studio_direct.patches("ad200"),
         (NTTL_CAVE_VA, (native_ttl_rx.CM0_DELAY_US_ORIG48 * 2)[:len(nttl_blob)], nttl_blob,
          "多品牌 Native TTL RX 引擎 @0x%08X (%d/96 B, 复用 delay_us 副本洞)" % (NTTL_CAVE_VA, len(nttl_blob))),
         # 固件版本号 U - 1 . 6 -> U - 9 . 1
@@ -1831,7 +1835,7 @@ def _extra_patch_list(key: int, full: bool, unlock_512: bool, ui_redesign: bool,
 
 
 # ---------------------------------------------------------------- apply
-def apply(data: bytes, key: int, full: bool = True,
+def _apply_base(data: bytes, key: int, full: bool = True,
           options: dict | None = None) -> tuple[bytes, list[dict]]:
     """按所选的密钥、抗重放、功率范围和段码屏选项生成 AD200 Pro 补丁。"""
     key = common.validate_key(key)
@@ -2282,7 +2286,7 @@ def _seg_is_lit(lcd_buf: bytes, seg: int, com: int) -> bool:
     return bool(lcd_buf[seg >> 1] & bit)
 
 
-def verify(patched: bytes, key: int, full: bool = True,
+def _verify_base(patched: bytes, key: int, full: bool = True,
            options: dict | None = None) -> list[tuple[bool, str]]:
     """离线验证 AD200 Pro 补丁：静态字节 + 色温表/.data保护 + Unicorn 全量功能/F8恢复/F9(OFF/On/Ar)/抗重放/16组/版本/越界/段码测试。"""
     key = common.validate_key(key)
@@ -2324,7 +2328,7 @@ def verify(patched: bytes, key: int, full: bool = True,
                 "anti_replay": anti_replay,
                 "overdrive_level": "1.1",
             }
-            results = verify(patched_chk, key, full=True, options=base_opts) + od13_res
+            results = _verify_base(patched_chk, key, full=True, options=base_opts) + od13_res
             if unlock_8192 and all(ok for ok, _ in results):
                 results.extend(ext_8192.verify_ad200_8192(patched, overdrive_11=True))
             return results
@@ -3250,3 +3254,21 @@ def verify(patched: bytes, key: int, full: bool = True,
                     % (res["settings"][7] if len(res["settings"]) > 7 else "?",
                        _format_calls(res["calls"]))))
     return results
+
+
+_PANEL = strobe_segment.section(DEVICE["id"], 46380)
+DEVICE["out_size"] = _PANEL.source_size + _PANEL.size
+DEVICE["notes"] += " 末项 F0 单独控制 TTL 接收。AU 自动，St 仅标准。"
+DEVICE["usage"]["tip"] = "F0 选择 TTL 接收方式，首次和复位默认为 AU。"
+
+
+def apply(data: bytes, key: int, full: bool = True, options: dict | None = None) -> tuple[bytes, list[dict]]:
+    if not full:
+        return _apply_base(data, key, full=False, options=options)
+    return _PANEL.apply(DEVICE, _apply_base, data, key, options)
+
+
+def verify(patched: bytes, key: int, full: bool = True, options: dict | None = None) -> list[tuple[bool, str]]:
+    if not full:
+        return _verify_base(patched, key, full=False, options=options)
+    return _PANEL.verify(DEVICE, _verify_base, patched, key, options)

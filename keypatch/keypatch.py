@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""keypatch.py —— 神牛固件"私有密钥(16 位同步字)"补丁工具。
+"""keypatch.py —— Godox固件"私有密钥(16 位同步字)"补丁工具。
 
 用法示例（在 <repo> 根目录下运行）::
 
-    # 列出支持的设备 / 原厂固件是否就位
+    # 列出支持的设备 / 原版固件是否就位
     tools\\python\\python.exe keypatch\\keypatch.py list
 
     # 生成一把随机密钥（或由口令派生）
@@ -14,7 +14,7 @@
     tools\\python\\python.exe keypatch\\keypatch.py patch --device ad100 --key 6B21 --verify
     tools\\python\\python.exe keypatch\\keypatch.py patch --device x3pros --key 6B21 --opt mode=id99 --verify
 
-    # 给全部已放置原厂固件的设备打同一把密钥（灯 + 引闪器必须一致！）
+    # 给全部已放置原版固件的设备打同一把密钥（灯 + 引闪器必须一致！）
     tools\\python\\python.exe keypatch\\keypatch.py patch-all --key 6B21 --verify
     tools\\python\\python.exe keypatch\\keypatch.py patch-all --key 6B21 --opt x3pros:mode=id99 --verify
 
@@ -29,12 +29,13 @@
     # 查看补丁清单
     tools\\python\\python.exe keypatch\\keypatch.py info --device x3c
 
-打补丁后的 bin 与原厂 bin 长度完全一致（原位补丁），可直接用官方 G3 升级软件刷入。
-原厂固件不会被修改。
+打补丁后的 bin 与原版 bin 长度完全一致（原位补丁），可直接用官方 G3 升级软件刷入。
+原版固件不会被修改。
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 
@@ -44,6 +45,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import antireplay  # noqa: E402
+import feature_config
 import common  # noqa: E402
 import container as container_lib  # noqa: E402
 import devices as devs  # noqa: E402
@@ -71,12 +73,12 @@ def _load(device_id: str):
 def _read_original(mod) -> bytes:
     path = _resolve(mod.DEVICE["image"])
     if not os.path.isfile(path):
-        raise common.PatchError("找不到原厂固件: %s" % path)
+        raise common.PatchError("找不到原版固件: %s" % path)
     data = common.read_file(path)
     want = mod.DEVICE.get("sha256")
     got = common.sha256_hex(data)
     if want and got != want:
-        raise common.PatchError("原厂固件 sha256 不匹配，拒绝打补丁\n  期望 %s\n  实际 %s" % (want, got))
+        raise common.PatchError("原版固件 sha256 不匹配，拒绝打补丁\n  期望 %s\n  实际 %s" % (want, got))
     return data
 
 
@@ -143,14 +145,14 @@ def _patch_one(device_id: str, key_text: str, out_dir: str,
     sec_meta = antireplay.classify_ar_secret(sec_norm)
     with antireplay.ar_secret_context(sec_norm):
         patched, log = common.call_with_options(mod.apply, src, key, options=norm_opts or None)
-    # 输出长度以 DEVICE["out_size"] 声明为准：未声明时默认 = 原厂长度（强制等长）；
+    # 输出长度以 DEVICE["out_size"] 声明为准：未声明时默认 = 原版长度（强制等长）；
     # 声明了 out_size 的设备（如 AD100 Pro II）允许按声明值延长镜像（尾部 0xFF，
-    # 已真机验证可刷、可回刷原厂）。
+    # 已真机验证可刷、可回刷原版）。
     common.validate_patch_output(info, src, patched)
     name, cname = common.format_output_names(info, key, norm_opts, sec_meta["fingerprint"])
     if not quiet:
         print("\n== %s (%s)" % (info.get("name", device_id), device_id))
-        print("   原厂固件 : %s  (%d 字节, sha256 %s)" % (_rel(_resolve(info["image"])),
+        print("   原版固件 : %s  (%d 字节, sha256 %s)" % (_rel(_resolve(info["image"])),
                                                        len(src), common.sha256_hex(src)[:16] + "…"))
         print("   私有密钥 : 0x%04X  ->  SYNC1=0x%02X SYNC0=0x%02X"
               % (key, key >> 8, key & 0xFF))
@@ -243,7 +245,7 @@ def cmd_patch_all(args) -> int:
         img_path = _resolve(mod.DEVICE["image"])
         if not os.path.isfile(img_path):
             skipped.append((d, _rel(img_path)))
-            print("\n== %s (%s)  [跳过：未放置原厂固件 %s]"
+            print("\n== %s (%s)  [跳过：未放置原版固件 %s]"
                   % (mod.DEVICE.get("name", d), d, _rel(img_path)))
             continue
         declared = {str(s["id"]) for s in (mod.DEVICE.get("options") or [])}
@@ -277,7 +279,7 @@ def cmd_verify(args) -> int:
         print("AR 加密  : %s (指纹 s%s)" % (sm["label"], sm["fingerprint"]))
     if norm_opts:
         print("选项     : %s" % ", ".join("%s=%s" % (k, v) for k, v in norm_opts.items()))
-    # 1) 与原厂比较：差异必须只出现在补丁点内
+    # 1) 与原版比较：差异必须只出现在补丁点内
     diffs = [i for i in range(min(len(data), len(orig))) if data[i] != orig[i]]
     print("差异字节 : %d 个, offset=%s" % (len(diffs), [hex(x) for x in diffs[:16]]))
     ver = getattr(mod, "verify", None)
@@ -295,9 +297,9 @@ def cmd_verify(args) -> int:
 
 def cmd_info(args) -> int:
     mod = _load(args.device)
-    info = dict(mod.DEVICE)
+    info = feature_config.project(mod.DEVICE)
     print("设备     : %s (%s)" % (info.get("name"), info.get("id")))
-    print("原厂固件 : %s" % info.get("image"))
+    print("原版固件 : %s" % info.get("image"))
     print("基址     : 0x%08X" % info.get("base", 0))
     print("sha256   : %s" % info.get("sha256"))
     if info.get("notes"):
@@ -319,7 +321,7 @@ def cmd_info(args) -> int:
             default = spec.get("default")
             risk = spec.get("risk", "low")
             label = spec.get("label") or oid
-            desc = spec.get("desc") or ""
+            desc = spec["description"]
             if otype == "enum":
                 ch = []
                 for c in (spec.get("choices") or []):
@@ -333,14 +335,23 @@ def cmd_info(args) -> int:
     return 0
 
 
+def cmd_preview(args) -> int:
+    info = _load(args.device).DEVICE
+    current, _ = common.parse_opt_specs(args.opt, allow_device_prefix=False)
+    record = feature_config.preview(info, current, minimum=args.minimum, maximum=args.maximum)
+    caps = feature_config.catalog.capabilities(args.device, record["after"])
+    print(json.dumps(dict(record, device=args.device, capabilities=caps), ensure_ascii=False))
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
-        description="神牛固件私有密钥(CC2500 16 位同步字)补丁工具",
+        description="Godox固件私有密钥(CC2500 16 位同步字)补丁工具",
         formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     ap.add_argument("--version", action="version", version="%(prog)s " + common.TOOL_VERSION)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("list", help="列出支持的设备与原厂固件状态")
+    p = sub.add_parser("list", help="列出支持的设备与原版固件状态")
     p.set_defaults(fn=cmd_list)
 
     p = sub.add_parser("keygen", help="生成/派生私有密钥")
@@ -378,6 +389,13 @@ def main(argv=None) -> int:
     p.add_argument("--opt", action="append", default=[], metavar="KEY[=VAL]",
                    help="与打补丁时一致的可选开关（可重复传入）")
     p.set_defaults(fn=cmd_verify)
+
+    p = sub.add_parser("preview", help="只读预览逐机型功率映射与机内入口")
+    p.add_argument("--device", required=True)
+    p.add_argument("--opt", action="append", help="当前构建设置 KEY=VALUE，可重复")
+    p.add_argument("--minimum", choices=feature_config.MINIMUM)
+    p.add_argument("--maximum", choices=feature_config.MAXIMUM)
+    p.set_defaults(fn=cmd_preview)
 
     p = sub.add_parser("info", help="显示设备信息")
     p.add_argument("--device", required=True)

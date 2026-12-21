@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Godox 全系 ARM 闪光灯与外拍灯「多品牌原厂 TTL 2.4G RF v1 (0xE0..0xE5)」统一接收引擎公共定义。
+"""Godox 全系 ARM 闪光灯与外拍灯「多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5)」统一接收引擎公共定义。
 
 协议规范（与 ``keypatch/x3c_canon_ttl.py`` 完全一致，并扩展多品牌高 4 位标识）
 ----------------------------------------------------------------------------
@@ -12,23 +12,23 @@
   - ``bit 2``: ``2nd_curtain``
   - ``bit 1``: ``gr_mode``
   - ``bit 0``: ``is_hss``
-* ``0xE1`` (``group=0x50``): 原厂同步/预闪线码（Normal ``0x3D``, 2nd ``0x2D``, HSS ``0x25``,
+* ``0xE1`` (``group=0x50``): 原版同步/预闪线码（Normal ``0x3D``, 2nd ``0x2D``, HSS ``0x25``,
   Pre ``0x23/0x63/0xA3/0xE3/0x05``）
-* ``0xE2`` / ``0xE3`` / ``0xE4`` (``group=0x0A..0x0E``): 原厂 ``pre_ref`` / ``raw_b0`` / ``fec`` 遥测字节
+* ``0xE2`` / ``0xE3`` / ``0xE4`` (``group=0x0A..0x0E``): 原版 ``pre_ref`` / ``raw_b0`` / ``fec`` 遥测字节
 * ``0xE5``:
   - 当 ``group == 0x50``: 活跃预闪组掩码（记录 ``mask`` 状态，**绝不覆盖** TTL 功率）；
-  - 当 ``group != 0x50`` (已通过原厂/16 组过滤，匹配本灯组 ``0x0A..0x0F`` / ``0x00..0x09``):
+  - 当 ``group != 0x50`` (已通过原版/16 组过滤，匹配本灯组 ``0x0A..0x0F`` / ``0x00..0x09``):
     经 32-bit 有符号饱和运算、零机身偏置的统一 8 units/EV 有效能量 ``eff_b0``
     (``0x00..0xFF``，``0xC0``=1/1, ``0xA0``=1/16, ``0x80``=1/256, ``0x70``=1/1024, ``0x58``=1/8192)。
-    接收端将 ``eff_b0`` 无截断路由至原厂 ``case 0xB9`` TTL 功率路径，并将灯端品牌解码路径
+    接收端将 ``eff_b0`` 无截断路由至原版 ``case 0xB9`` TTL 功率路径，并将灯端品牌解码路径
     同步至 8 units/EV（``brand_ram = 1``），确保 Canon / Sony / Nikon / Fuji / OM / Leica
     任意卡口引闪器发来的 ``0xE5`` 均按统一 8 units/EV 精准执行；切回标准原版协议时，
-    原厂 ``0xC0`` + ``0xB9`` 100% 保持原厂行为零回归。
+    原版 ``0xC0`` + ``0xB9`` 100% 保持原版行为零回归。
 
 紧凑 4 字节 RAM 状态块布局（``nttl_state_ram``，所有支持记录状态的家族共用）
 ----------------------------------------------------------------------------
 * ``+0x00`` (``u8``): ``NTTL_HDR``  —— 最近一帧 ``0xE0`` 品牌会话头（含高 4 位品牌 ID 与 bit0 HSS）
-* ``+0x01`` (``u8``): ``NTTL_WIRE`` —— 最近一帧 ``0xE1`` 原厂线码
+* ``+0x01`` (``u8``): ``NTTL_WIRE`` —— 最近一帧 ``0xE1`` 原版线码
 * ``+0x02`` (``u8``): ``NTTL_MASK`` —— 最近一帧 ``0xE5`` (``group=0x50``) 活跃预闪组掩码
 * ``+0x03`` (``u8``): ``NTTL_EFF``  —— 最近一帧 ``0xE5`` (``group!=0x50``) 有效能量 ``eff_b0``
 
@@ -50,7 +50,7 @@ KEY_RAW_B0 = 0xE3    # group=0x0A..0x0E: raw_b0 telemetry
 KEY_FEC = 0xE4       # group=0x0A..0x0E: fec telemetry
 KEY_EFF = 0xE5       # group=0x50: preflash active mask; group!=0x50: unified 8 units/EV eff_b0
 
-# 原厂兼容键
+# 原版兼容键
 KEY_STOCK_HSS = 0xB3
 KEY_STOCK_SYNC = 0xB4
 KEY_STOCK_TTL = 0xB9
@@ -66,7 +66,7 @@ BRAND_FUJI = 4
 BRAND_OM = 5
 BRAND_LEICA = 6
 
-# 原厂灯端 brand_ram 中 8 units/EV (0x70..0xC0) 解码路径 ID
+# 原版灯端 brand_ram 中 8 units/EV (0x70..0xC0) 解码路径 ID
 STOCK_BRAND_8EV = 1
 
 # 紧凑 4 字节 RAM 状态块偏移
@@ -75,6 +75,57 @@ NTTL_OFF_WIRE = 1
 NTTL_OFF_MASK = 2
 NTTL_OFF_EFF = 3
 NTTL_STATE_SIZE = 4
+
+
+def emit_borrow(a, cache, profile, branch, movs):
+    """After group filtering, save the profile once across repeated E5s.
+
+    Both M4 assemblers enter the native B9 case with r1=1. The cache
+    occupies two boot-cleared bytes (active, saved profile).
+    """
+    a.ldr_lit(0, profile)
+    a.ldr_lit(3, cache)
+    a.ldrb_i(1, 3)
+    a.cmp_i(1, 0)
+    branch("ne", "nttl_borrowed")
+    a.ldrb_i(1, 0)
+    a.strb_i(1, 3, 1)
+    a.label("nttl_borrowed")
+    movs(1, STOCK_BRAND_8EV)
+    a.strb_i(1, 3)
+    a.strb_i(1, 0)
+
+
+def emit_release(a, cache, profile, branch, movs):
+    """Release only for an accepted B9/C0. Preserve the stock dispatch ABI."""
+    a.cmp_i(1, KEY_STOCK_TTL)
+    branch("eq", "nttl_release")
+    a.cmp_i(1, KEY_STOCK_BRAND)
+    branch("ne", "nttl_original")
+    # An X3 HSS tail refreshes profile 1 without replacing the meter byte.
+    a.cmp_i(2, 1)
+    branch("ne", "nttl_release")
+    a.ldr_lit(0, cache)
+    a.strb_i(2, 0, 1)
+    a.b("nttl_original")
+    a.label("nttl_release")
+    a.push([3, 4])
+    a.ldr_lit(3, cache)
+    a.ldrb_i(0, 3)
+    a.cmp_i(0, 0)
+    branch("eq", "nttl_resume")
+    a.ldr_lit(4, profile)
+    a.ldrb_i(0, 4)
+    a.cmp_i(0, STOCK_BRAND_8EV)
+    branch("ne", "nttl_clear")
+    a.ldrb_i(0, 3, 1)
+    a.strb_i(0, 4)
+    a.label("nttl_clear")
+    movs(0, 0)
+    a.strb_i(0, 3)
+    a.label("nttl_resume")
+    a.pop([3, 4])
+    a.label("nttl_original")
 
 # 统一 Unicorn 验证测试向量（覆盖全部 6 大品牌 + HSS 标志 + 遥测键 + 全范围 eff_b0 至 1/8192）
 TEST_BRAND_HDRS: tuple[int, ...] = (0x10, 0x20, 0x30, 0x40, 0x50, 0x60)
@@ -146,7 +197,7 @@ def cm0_dup_redirect_patches(
     free_callers: tuple[tuple[int, tuple[int, ...]], ...],
     desc_prefix: str = "Native TTL 代码洞复用",
 ) -> list[tuple[int, bytes, bytes, str]]:
-    """将重复函数（如 48B delay_us）的全部原厂 BL 调用点无损重定向至 keep_va。"""
+    """将重复函数（如 48B delay_us）的全部原版 BL 调用点无损重定向至 keep_va。"""
     out: list[tuple[int, bytes, bytes, str]] = []
     for free_va, callers in free_callers:
         for cva in callers:
@@ -161,7 +212,7 @@ def cm0_dup_redirect_patches(
 
 def build_cm0_rx_hook12(hook_va: int, target_va: int) -> bytes:
     """Variant 1 (ad100/ad200/ad200a/ad200_v1/ad1200) 12B 钩子：
-    ldrb r6,[r3]; bl target_va; nop; nop; cmp r3,#0（紧邻原厂未动 bne exit）。"""
+    ldrb r6,[r3]; bl target_va; nop; nop; cmp r3,#0（紧邻原版未动 bne exit）。"""
     out = _u16(0x781E) + t16_bl(hook_va + 2, target_va) + _u16(0xBF00) + _u16(0xBF00) + _u16(0x2B00)
     assert len(out) == 12
     return out
@@ -169,231 +220,10 @@ def build_cm0_rx_hook12(hook_va: int, target_va: int) -> bytes:
 
 def build_cm0_rx_hook10(hook_va: int, target_va: int) -> bytes:
     """Variant 3/4 (ad400/ad600pro/p2400) 10B 钩子：
-    bl target_va; nop; nop; cmp r3,#0（紧邻原厂未动 bne exit）。"""
+    bl target_va; nop; nop; cmp r3,#0（紧邻原版未动 bne exit）。"""
     out = t16_bl(hook_va, target_va) + _u16(0xBF00) + _u16(0xBF00) + _u16(0x2B00)
     assert len(out) == 10
     return out
-
-
-def _build_cm0_nttl_body_c2(
-    c2_va: int,
-    nttl_ram: int,
-    brand_ram: int,
-    ret_insn: int,
-) -> bytes:
-    """Part 2 (<= 48 B)：处理 r3 = key - 0xE0 in 0..5，r0 = group，r2 = val。"""
-    c = bytearray()
-    ldr_nttl = len(c); c += b"\x00\x00"              # +00 ldr r4, =nttl_ram
-    c += _u16(0x2B01)                                # +02 cmp r3, #1
-    bhi_e5 = len(c); c += b"\x00\x00"                # +04 bhi .chk_e5
-    c += _u16(0x54E2)                                # +06 strb r2, [r4, r3] (0xE0->+0, 0xE1->+1)
-    exit_va = c2_va + len(c)
-    c += _u16(0x2301)                                # +08 movs r3, #1 (exit)
-    c += _u16(ret_insn)                              # +0A bx r5 / bx lr
-    chk_e5_va = c2_va + len(c)
-    c += _u16(0x2B05)                                # +0C cmp r3, #5
-    c += t16_bcond(c2_va + len(c), exit_va, 0x1)     # +0E bne .exit (0xE2..0xE4 telemetry)
-    c += _u16(0x2850)                                # +10 cmp r0, #0x50
-    bne_pwr = len(c); c += b"\x00\x00"               # +12 bne .e5_pwr
-    c += _u16(0x70A2)                                # +14 strb r2, [r4, #2] (preflash mask)
-    c += t16_b(c2_va + len(c), exit_va)              # +16 b .exit
-    e5_pwr_va = c2_va + len(c)
-    c += _u16(0x70E2)                                # +18 strb r2, [r4, #3] (eff_b0)
-    ldr_brand = len(c); c += b"\x00\x00"             # +1A ldr r4, =brand_ram
-    c += _u16(0x2301)                                # +1C movs r3, #1 (STOCK_BRAND_8EV)
-    c += _u16(0x7023)                                # +1E strb r3, [r4, #0]
-    c += _u16(0x2100 | KEY_STOCK_TTL)                # +20 movs r1, #0xB9
-    c += _u16(0x2300)                                # +22 movs r3, #0 (continue -> case 0xB9)
-    c += _u16(ret_insn)                              # +24 bx r5 / bx lr
-    if (c2_va + len(c)) & 3:
-        c += _u16(0xBF00)                            # nop align4
-    lit_nttl = c2_va + len(c); c += struct.pack("<I", nttl_ram)
-    lit_brand = c2_va + len(c); c += struct.pack("<I", brand_ram)
-
-    c[ldr_nttl:ldr_nttl + 2] = t16_ldr_pc(4, c2_va + ldr_nttl, lit_nttl)
-    c[ldr_brand:ldr_brand + 2] = t16_ldr_pc(4, c2_va + ldr_brand, lit_brand)
-    c[bhi_e5:bhi_e5 + 2] = t16_bcond(c2_va + bhi_e5, chk_e5_va, 0x8)
-    c[bne_pwr:bne_pwr + 2] = t16_bcond(c2_va + bne_pwr, e5_pwr_va, 0x1)
-    assert len(c) <= 48, f"nttl c2 overflow: {len(c)} > 48"
-    return bytes(c)
-
-
-def build_cm0_nttl_gr16_single(
-    cave_va: int, gr16_va: int, nttl_ram: int, brand_ram: int
-) -> bytes:
-    """Variant 1 单洞版 (ad100/ad200/ad200a/ad200_v1，70..72 B)：
-    调用原厂/补丁 16 组滤波器 gr16_va（输入 r6，返回 r3），处理 0xE0..0xE5；
-    使用死寄存器 r4/r5（零压栈、保 r6），返回 r3=0 继续 / r3=1 退出。"""
-    c = bytearray()
-    c += _u16(0x4675)                                # +00 mov r5, lr
-    c += _u16(0x2850)                                # +02 cmp r0, #0x50
-    beq_ok = len(c); c += b"\x00\x00"                # +04 beq .grp_ok
-    c += t16_bl(cave_va + len(c), gr16_va)           # +06 bl gr16_va
-    c += _u16(0x4298)                                # +0A cmp r0, r3
-    bne_exit = len(c); c += b"\x00\x00"              # +0C bne .exit
-    grp_ok_va = cave_va + len(c)
-    c += _u16(0x460B)                                # +0E mov r3, r1
-    c += _u16(0x3B00 | KEY_MIN)                      # +10 subs r3, #0xE0
-    c += _u16(0x2B05)                                # +12 cmp r3, #5
-    bhi_cont = len(c); c += b"\x00\x00"              # +14 bhi .cont
-    ldr_nttl = len(c); c += b"\x00\x00"              # +16 ldr r4, =nttl_ram
-    c += _u16(0x2B01)                                # +18 cmp r3, #1
-    bhi_e5 = len(c); c += b"\x00\x00"                # +1A bhi .chk_e5
-    c += _u16(0x54E2)                                # +1C strb r2, [r4, r3]
-    exit_va = cave_va + len(c)
-    c += _u16(0x2301)                                # +1E movs r3, #1
-    c += _u16(0x4728)                                # +20 bx r5
-    chk_e5_va = cave_va + len(c)
-    c += _u16(0x2B05)                                # +22 cmp r3, #5
-    c += t16_bcond(cave_va + len(c), exit_va, 0x1)   # +24 bne .exit
-    c += _u16(0x2850)                                # +26 cmp r0, #0x50
-    bne_pwr = len(c); c += b"\x00\x00"               # +28 bne .e5_pwr
-    c += _u16(0x70A2)                                # +2A strb r2, [r4, #2]
-    c += t16_b(cave_va + len(c), exit_va)            # +2C b .exit
-    e5_pwr_va = cave_va + len(c)
-    c += _u16(0x70E2)                                # +2E strb r2, [r4, #3]
-    ldr_brand = len(c); c += b"\x00\x00"             # +30 ldr r4, =brand_ram
-    c += _u16(0x2301)                                # +32 movs r3, #1
-    c += _u16(0x7023)                                # +34 strb r3, [r4, #0]
-    c += _u16(0x2100 | KEY_STOCK_TTL)                # +36 movs r1, #0xB9
-    cont_va = cave_va + len(c)
-    c += _u16(0x2300)                                # +38 movs r3, #0
-    c += _u16(0x4728)                                # +3A bx r5
-    if (cave_va + len(c)) & 3:
-        c += _u16(0xBF00)
-    lit_nttl = cave_va + len(c); c += struct.pack("<I", nttl_ram)
-    lit_brand = cave_va + len(c); c += struct.pack("<I", brand_ram)
-
-    c[beq_ok:beq_ok + 2] = t16_bcond(cave_va + beq_ok, grp_ok_va, 0x0)
-    c[bne_exit:bne_exit + 2] = t16_bcond(cave_va + bne_exit, exit_va, 0x1)
-    c[bhi_cont:bhi_cont + 2] = t16_bcond(cave_va + bhi_cont, cont_va, 0x8)
-    c[bhi_e5:bhi_e5 + 2] = t16_bcond(cave_va + bhi_e5, chk_e5_va, 0x8)
-    c[bne_pwr:bne_pwr + 2] = t16_bcond(cave_va + bne_pwr, e5_pwr_va, 0x1)
-    c[ldr_nttl:ldr_nttl + 2] = t16_ldr_pc(4, cave_va + ldr_nttl, lit_nttl)
-    c[ldr_brand:ldr_brand + 2] = t16_ldr_pc(4, cave_va + ldr_brand, lit_brand)
-    return bytes(c)
-
-
-def build_cm0_nttl_gr16_split(
-    c1_va: int, c2_va: int, gr16_va: int, nttl_ram: int, brand_ram: int
-) -> tuple[bytes, bytes]:
-    """Variant 1 双 48B 洞版 (ad1200)：c1=32 B, c2<=48 B（B.N 跨度 <=2046 B）。"""
-    c1 = bytearray()
-    c1 += _u16(0x4675)                               # +00 mov r5, lr
-    c1 += _u16(0x2850)                               # +02 cmp r0, #0x50
-    beq_ok = len(c1); c1 += b"\x00\x00"              # +04 beq .grp_ok
-    c1 += t16_bl(c1_va + len(c1), gr16_va)           # +06 bl gr16_va
-    c1 += _u16(0x4298)                               # +0A cmp r0, r3
-    bne_exit = len(c1); c1 += b"\x00\x00"            # +0C bne .exit
-    grp_ok_va = c1_va + len(c1)
-    c1 += _u16(0x460B)                               # +0E mov r3, r1
-    c1 += _u16(0x3B00 | KEY_MIN)                     # +10 subs r3, #0xE0
-    c1 += _u16(0x2B05)                               # +12 cmp r3, #5
-    bls_c2 = len(c1); c1 += b"\x00\x00"              # +14 bls .go_c2
-    c1 += _u16(0x2300)                               # +16 movs r3, #0
-    c1 += _u16(0x4728)                               # +18 bx r5
-    exit_va = c1_va + len(c1)
-    c1 += _u16(0x2301)                               # +1A movs r3, #1
-    c1 += _u16(0x4728)                               # +1C bx r5
-    go_c2_va = c1_va + len(c1)
-    c1 += t16_b(go_c2_va, c2_va)                     # +1E b c2_va
-    c1[beq_ok:beq_ok + 2] = t16_bcond(c1_va + beq_ok, grp_ok_va, 0x0)
-    c1[bne_exit:bne_exit + 2] = t16_bcond(c1_va + bne_exit, exit_va, 0x1)
-    c1[bls_c2:bls_c2 + 2] = t16_bcond(c1_va + bls_c2, go_c2_va, 0x9)
-    assert len(c1) == 32, len(c1)
-    c2 = _build_cm0_nttl_body_c2(c2_va, nttl_ram, brand_ram, ret_insn=0x4728)
-    return bytes(c1), c2
-
-
-def build_cm0_nttl_ad300_single(
-    cave_va: int, gr16_va: int, nttl_ram: int, brand_ram: int
-) -> bytes:
-    """Variant 2 单洞版 (ad300，68 B)：仅需在 0x0800ADF4 替换 4B BL。
-    输入 r3=group, r1=key, r2=val, [sp]=cur_grp；使用死寄存器 r4/r5（零 sp 偏移！）。
-    返回 r0==r3 继续 / r0==r3^1 退出（对接未动 cmp r3,r0; bne exit）。"""
-    c = bytearray()
-    c += _u16(0x4675)                                # +00 mov r5, lr
-    c += t16_bl(cave_va + len(c), gr16_va)           # +02 bl gr16_va -> r0=expected grp
-    c += _u16(0x4283)                                # +06 cmp r3, r0
-    bne_ret = len(c); c += b"\x00\x00"               # +08 bne .ret (r0!=r3 already!)
-    c += _u16(0x460C)                                # +0A mov r4, r1
-    c += _u16(0x3C00 | KEY_MIN)                      # +0C subs r4, #0xE0
-    c += _u16(0x2C05)                                # +0E cmp r4, #5
-    bhi_ret = len(c); c += b"\x00\x00"               # +10 bhi .ret (r0==r3 -> stock!)
-    ldr_nttl = len(c); c += b"\x00\x00"              # +12 ldr r0, =nttl_ram
-    c += _u16(0x2C01)                                # +14 cmp r4, #1
-    bhi_e5 = len(c); c += b"\x00\x00"                # +16 bhi .chk_e5
-    c += _u16(0x5502)                                # +18 strb r2, [r0, r4]
-    exit_va = cave_va + len(c)
-    c += _u16(0x2401)                                # +1A movs r4, #1
-    c += _u16(0x4618)                                # +1C mov r0, r3
-    c += _u16(0x4060)                                # +1E eors r0, r4 (r0 = r3 ^ 1 != r3)
-    ret_va = cave_va + len(c)
-    c += _u16(0x4728)                                # +20 bx r5
-    chk_e5_va = cave_va + len(c)
-    c += _u16(0x2C05)                                # +22 cmp r4, #5
-    c += t16_bcond(cave_va + len(c), exit_va, 0x1)   # +24 bne .exit
-    c += _u16(0x2B50)                                # +26 cmp r3, #0x50
-    bne_pwr = len(c); c += b"\x00\x00"               # +28 bne .e5_pwr
-    c += _u16(0x7082)                                # +2A strb r2, [r0, #2]
-    c += t16_b(cave_va + len(c), exit_va)            # +2C b .exit
-    e5_pwr_va = cave_va + len(c)
-    c += _u16(0x70C2)                                # +2E strb r2, [r0, #3]
-    ldr_brand = len(c); c += b"\x00\x00"             # +30 ldr r4, =brand_ram
-    c += _u16(0x2001)                                # +32 movs r0, #1
-    c += _u16(0x7020)                                # +34 strb r0, [r4, #0]
-    c += _u16(0x2100 | KEY_STOCK_TTL)                # +36 movs r1, #0xB9
-    c += _u16(0x4618)                                # +38 mov r0, r3 (r0==r3 -> case 0xB9)
-    c += _u16(0x4728)                                # +3A bx r5
-    if (cave_va + len(c)) & 3:
-        c += _u16(0xBF00)
-    lit_nttl = cave_va + len(c); c += struct.pack("<I", nttl_ram)
-    lit_brand = cave_va + len(c); c += struct.pack("<I", brand_ram)
-
-    c[bne_ret:bne_ret + 2] = t16_bcond(cave_va + bne_ret, ret_va, 0x1)
-    c[bhi_ret:bhi_ret + 2] = t16_bcond(cave_va + bhi_ret, ret_va, 0x8)
-    c[bhi_e5:bhi_e5 + 2] = t16_bcond(cave_va + bhi_e5, chk_e5_va, 0x8)
-    c[bne_pwr:bne_pwr + 2] = t16_bcond(cave_va + bne_pwr, e5_pwr_va, 0x1)
-    c[ldr_nttl:ldr_nttl + 2] = t16_ldr_pc(0, cave_va + ldr_nttl, lit_nttl)
-    c[ldr_brand:ldr_brand + 2] = t16_ldr_pc(4, cave_va + ldr_brand, lit_brand)
-    return bytes(c)
-
-
-def build_cm0_nttl_grpram_split(
-    c1_va: int, c2_va: int, grp_ram: int, nttl_ram: int, brand_ram: int
-) -> tuple[bytes, bytes]:
-    """Variant 3 双 48B 洞版 (ad400/ad600pro 原生 16 组)：c1=34..36 B, c2<=48 B。
-    输入 r0=group, r1=key, r2=val；死寄存器 r3/r4，零压栈 bx lr。"""
-    c1 = bytearray()
-    c1 += _u16(0x2850)                               # +00 cmp r0, #0x50
-    beq_ok = len(c1); c1 += b"\x00\x00"              # +02 beq .grp_ok
-    ldr_grp = len(c1); c1 += b"\x00\x00"             # +04 ldr r3, =grp_ram
-    c1 += _u16(0x781B)                               # +06 ldrb r3, [r3, #0]
-    c1 += _u16(0x4298)                               # +08 cmp r0, r3
-    bne_exit = len(c1); c1 += b"\x00\x00"            # +0A bne .exit
-    grp_ok_va = c1_va + len(c1)
-    c1 += _u16(0x460B)                               # +0C mov r3, r1
-    c1 += _u16(0x3B00 | KEY_MIN)                     # +0E subs r3, #0xE0
-    c1 += _u16(0x2B05)                               # +10 cmp r3, #5
-    bls_c2 = len(c1); c1 += b"\x00\x00"              # +12 bls .go_c2
-    c1 += _u16(0x2300)                               # +14 movs r3, #0
-    c1 += _u16(0x4770)                               # +16 bx lr
-    exit_va = c1_va + len(c1)
-    c1 += _u16(0x2301)                               # +18 movs r3, #1
-    c1 += _u16(0x4770)                               # +1A bx lr
-    go_c2_va = c1_va + len(c1)
-    c1 += t16_b(go_c2_va, c2_va)                     # +1C b c2_va
-    if (c1_va + len(c1)) & 3:
-        c1 += _u16(0xBF00)
-    lit_grp = c1_va + len(c1); c1 += struct.pack("<I", grp_ram)
-
-    c1[beq_ok:beq_ok + 2] = t16_bcond(c1_va + beq_ok, grp_ok_va, 0x0)
-    c1[bne_exit:bne_exit + 2] = t16_bcond(c1_va + bne_exit, exit_va, 0x1)
-    c1[bls_c2:bls_c2 + 2] = t16_bcond(c1_va + bls_c2, go_c2_va, 0x9)
-    c1[ldr_grp:ldr_grp + 2] = t16_ldr_pc(3, c1_va + ldr_grp, lit_grp)
-    assert len(c1) <= 48, len(c1)
-    c2 = _build_cm0_nttl_body_c2(c2_va, nttl_ram, brand_ram, ret_insn=0x4770)
-    return bytes(c1), c2
 
 
 def build_cm0_nttl_p2400_split(

@@ -120,11 +120,11 @@ def _verify_record(u, stock, mask, page):
     expected = _seed(u, mask, page)
     raw = _pack(u, RX_BUFFER)
     record = _pack(u)
-    _check(record[0x2D] >> 1 == 0x56, f"{ctx} missing settings marker")
+    _check(record[0x2D] >> 1 == 0x20, f"{ctx} missing settings marker")
     encoded = sum(((record[0x29 + i] >> 1) & 15) << (4 * i) for i in range(4))
     _check(encoded == mask, f"{ctx} encoded {encoded:04x}")
     crc = 0x63
-    for byte in mask.to_bytes(2, "little"):
+    for byte in mask.to_bytes(2, "little") + bytes([0x80]):
         crc ^= byte
         for _ in range(8):
             crc = (crc >> 1) ^ (0x8C if crc & 1 else 0)
@@ -192,6 +192,8 @@ def _verify_record(u, stock, mask, page):
         # A valid record written by the former 16-key version must be
         # checked with its original CRC before filtering unused groups.
         new_record = _pack(u)
+        archived = sum(((new_record[0x29 + i] >> 1) & 15) << (4 * i) for i in range(4))
+        _check(archived == mask, f"{ctx} invisible groups silently erased")
         _boot(u, new_record)
         _check(_mask(u) == active, f"{ctx} obsolete groups revived on second boot")
         record = new_record

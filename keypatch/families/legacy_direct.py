@@ -12,101 +12,59 @@ from trigger_native_ttl import _T1Asm
 class Receiver:
     call: int
     handler: int
+    # First shared code after the stock match, displaced instructions.
+    accepted: int
+    old: str
     duplicate: int
     keep: int
-    users: tuple[int, ...]
-    # RAM offsets for group selection, current TTL slot and radio profile.
+    # RAM offsets of the group, current TTL slot, profile and a byte
+    # of zero-initialized padding (outside the persistent settings).
     group: int
     energy: int
     profile: int
-    tail_calls: tuple[int, ...] = ()
+    saved: int
 
 
-# The last delay copy is reclaimed only after all callers, including tail
-# branches, have been redirected to a byte-identical routine. Each firmware
-# is pinned by SHA-256 and the old instructions are checked during apply.
 RECEIVERS = {
-    "x1rc": Receiver(
-        0x08006576, 0x08006CF8, 0x0800852C, 0x080084EC, (0x0800638C,), 0x116, 0x123, 0x134
-    ),
-    "x1rn": Receiver(
-        0x08006904, 0x08006D94, 0x080087C8, 0x08008788, (0x080065A6,), 0x119, 0x128, 0x133
-    ),
-    "x1rs": Receiver(
-        0x08006766, 0x08006BD4, 0x08008124, 0x08008104, (0x08006570,), 0x11B, 0x132, 0x136
-    ),
-    "xr": Receiver(
-        0x080098F2,
-        0x0800A1FC,
-        0x0800E038,
-        0x0800E058,
-        (
-            0x080095AA,
-            0x080095CA,
-            0x0800977A,
-            0x080097F8,
-            0x0800C884,
-            0x0800C8E4,
-            0x0800C91E,
-            0x0800CB78,
-        ),
-        0xC5,
-        0x99,
-        0xAA,
-    ),
-    "xrs": Receiver(
-        0x08008E8C,
-        0x08009328,
-        0x08009B84,
-        0x0800BEAC,
-        (
-            0x08009ABC,
-            0x08009AD8,
-            0x08009B5C,
-            0x08009B6A,
-            0x08009C22,
-            0x08009D1E,
-            0x08009D4C,
-            0x08009E94,
-            0x08009FC0,
-            0x0800A046,
-            0x0800A050,
-            0x0800A0EC,
-            0x0800A1F2,
-        ),
-        0xBA,
-        0x8F,
-        0xA0,
-        (0x0800A05A,),
-    ),
-    "v860iin_g3": Receiver(
-        0x0800E6AC, 0x0800F35C, 0x08013E54, 0x08013DA0, (0x08008326,), 0x434, 0x456, 0x4A0
-    ),
+    "x1rc": Receiver(0x08006576, 0x08006CF8, 0x08006D1C, "934d0223",
+                     0x0800850C, 0x080084EC, 0x116, 0x123, 0x134, 0x135),
+    "x1rn": Receiver(0x08006904, 0x08006D94, 0x08006DB2, "1846c04b",
+                     0x080087A8, 0x08008788, 0x119, 0x128, 0x133, 0x121),
+    "x1rs": Receiver(0x08006766, 0x08006BD4, 0x08006BF2, "01260220",
+                     0x08008124, 0x08008104, 0x11B, 0x132, 0x136, 0x11D),
+    "xr": Receiver(0x080098F2, 0x0800A1FC, 0x0800A224, "f84cfa48",
+                   0x0800FC52, 0x0800FBBE, 0xC5, 0x99, 0xAA, 0xAB),
+    "xrs": Receiver(0x08008E8C, 0x08009328, 0x08009348, "c14dbd4c",
+                    0x0800D8BE, 0x0800D82A, 0xBA, 0x8F, 0xA0, 0xA1),
+    "v860iin_g3": Receiver(0x0800E6AC, 0x0800F35C, 0x0800F36E, "bd4fb039",
+                           0x0800691E, 0x08006864, 0x434, 0x456, 0x4A0, 0x10BF),
 }
 
 DELAY32 = bytes.fromhex("401e80b2" + "00bf" * 11 + "0028f0d17047")
-DELAY48 = bytes.fromhex("401e80b20021" + "00bf" * 14 + "491c89b20229edd30028e8d17047")
 
 
-def _rx_adapter(rx):
-    """A9(group, E5, energy) -> C0=1 then B9 through the same group filter."""
-    a = _T1Asm(rx.duplicate)
-    a.push(0x108)  # preserve LR and keep SP aligned
-    a.cmp_imm(1, 0xE5)
-    a.bcc("bne", "dispatch")
-    a.cmp_imm(0, 0x50)
-    a.bcc("beq", "done")  # broadcast mask, never energy
-    a.push(0x05)
-    a.movs(1, 0xC0)
-    a.movs(2, 1)
-    a.bl(rx.handler)
-    a.pop(0x05)
-    a.movs(1, 0xB9)
-    a.label("dispatch")
-    a.bl(rx.handler)
-    a.label("done")
-    a.pop(0x108)
-    return a.finish()[0]
+def _shared_tail(device, start):
+    # Match each BL target as well as the instructions between calls.
+    if device.startswith("x1r"):
+        return DELAY32 * 2
+    code = bytearray()
+    if device == "v860iin_g3":
+        for i in range(7):
+            if i:
+                code.extend((63, 0x22, 0x97 - 28 * (i - 1), 0x21, 3, 0x20))
+            else:
+                code.extend(bytes.fromhex("06210220"))
+            code.extend(t16_bl(start + len(code), 0x0800640C))
+        code.extend(bytes.fromhex("0020211a4919ff31e1310a78401c3243c0b20a708d28f4d370bd"))
+    else:
+        base = 0x0800DA16 if device == "xr" else 0x0800B8E6
+        for data, off in (("012209212046", 58), ("012207212046", 180),
+                          ("00212046", 220), ("01212046", 48), ("2046", 0),
+                          ("2046", 10), ("0028fad12046", 24), ("2046", 34)):
+            code.extend(bytes.fromhex(data))
+            code.extend(t16_bl(start + len(code), base + off))
+        code.extend(bytes.fromhex("0028fad13ebd"))
+    return bytes(code)
 
 
 def _tail(src, dst):
@@ -116,31 +74,98 @@ def _tail(src, dst):
     return bytes(encoded)
 
 
+def _rx_adapter(device, rx):
+    # Run after the native group comparison. At this point the key is
+    # already relative to B0 on X1R-S. XR still needs the group in LR.
+    from native_ttl_rx import t16_b
+
+    key = 3 if device == "x1rn" else 1
+    group = 3 if device == "x1rc" else 4 if device == "xr" else 0
+    adj = 0xB0 if device == "x1rs" else 0
+    ptr, tmp, one = {
+        "x1rc": (5, 4, 3), "x1rn": (4, 6, 0), "x1rs": (4, 6, 0),
+        "xr": (5, 7, 0), "xrs": (4, 7, 6), "v860iin_g3": (4, 5, 7),
+    }[device]
+    a = _T1Asm(rx.duplicate)
+    a.raw(t16_b(a.pc(), rx.keep))
+    base = {"x1rc": 0x132, "xr": 0xA8, "xrs": 0x8A}.get(device, min(rx.profile, rx.saved))
+    a.ldr_lit(ptr, 0x20000000 + base)
+    backup, off = ptr, rx.saved - base
+    if device == "v860iin_g3":
+        backup, off = 6, 0
+        a.ldr_lit(backup, 0x20000000 + rx.saved)
+    a.cmp_imm(key, 0xC0 - adj)
+    a.bcc("beq", "clear")
+    a.cmp_imm(key, 0xB9 - adj)
+    a.bcc("bne", "check")
+    a.ldrb_imm(tmp, backup, off)
+    a.cmp_imm(tmp, 0)
+    a.bcc("beq", "done")
+    a.adds_imm8(tmp, 1)
+    a.strb_imm(tmp, ptr, rx.profile - base)
+    a.label("clear")
+    a.movs(tmp, 0)
+    a.strb_imm(tmp, backup, off)
+    a.label("check")
+    a.cmp_imm(key, 0xE5 - adj)
+    if device.startswith("x1r"):
+        # Two adjacent delay loops. Keep both entry points callable.
+        a.bcc("beq", "direct")
+        a.b("done")
+        assert a.pc() == rx.duplicate + 32
+        a.raw(t16_b(a.pc(), rx.keep))
+        a.label("direct")
+    else:
+        a.bcc("bne", "done")
+    a.cmp_imm(group, 80)
+    a.bcc("beq", "done")
+    # Encode the old profile minus one. Zero means no restoration is
+    # needed, including a native profile of 1. Repeated E5s preserve it.
+    a.ldrb_imm(tmp, ptr, rx.profile - base)
+    a.subs_imm8(tmp, 1)
+    a.bcc("beq", "keep")
+    a.strb_imm(tmp, backup, off)
+    a.label("keep")
+    a.movs(one, 1)
+    a.strb_imm(one, ptr, rx.profile - base)
+    a.movs(key, 0xB9 - adj)
+    a.label("done")
+    if device == "x1rc":
+        a.movs(3, 2)  # r5 already points to the displaced literal
+    elif device == "x1rn":
+        a.mov(0, 3)
+        a.mov(3, 4)
+        a.adds_imm8(3, 8)
+    elif device == "x1rs":
+        a.raw(bytes.fromhex(rx.old))
+    elif device == "v860iin_g3":
+        a.ldr_lit(7, 0x20000402)
+        a.subs_imm8(1, 0xB0)
+    elif device == "xr":
+        a.mov(4, ptr)
+        a.ldr_lit(0, 0x200001E8)
+    else:
+        a.mov(5, ptr)
+        a.ldr_lit(4, 0x200000E2)
+    if device == "xr":
+        a.raw(_tail(a.pc(), rx.accepted + 4))
+    else:
+        a.bx_lr()
+    return a.finish()[0]
+
+
 def receiver_patches(device):
     rx = RECEIVERS[device]
-    for callers, encode in ((rx.users, t16_bl), (rx.tail_calls, _tail)):
-        for va in callers:
-            yield va, encode(va, rx.duplicate), encode(va, rx.keep), "合并重复等待函数"
-    blob = _rx_adapter(rx)
-    space = DELAY48 if device == "v860iin_g3" else DELAY32
+    space = _shared_tail(device, rx.duplicate)
+    blob = _rx_adapter(device, rx)
     if len(blob) > len(space):
-        raise ValueError(f"{device} Direct EV adapter too large")
-    yield (
-        rx.duplicate,
-        space,
-        blob + b"\x00\xbf" * ((len(space) - len(blob)) // 2),
-        "Direct EV 线性接收",
-    )
-    yield (
-        rx.call,
-        t16_bl(rx.call, rx.handler),
-        t16_bl(rx.call, rx.duplicate),
-        "E5 使用分组过滤后的 C0/B9，排除广播掩码",
-    )
+        raise ValueError(f"{device} Direct EV adapter too large: {len(blob)}/{len(space)}")
+    yield rx.duplicate, space, blob.ljust(len(space), b"\x00"), "Restore native profile on the next B9"
+    branch = _tail if device == "xr" else t16_bl
+    yield (rx.accepted, bytes.fromhex(rx.old), branch(rx.accepted, rx.duplicate + 2),
+           "Decode a directed E5 after the radio group check")
     if device == "xr":
-        # The BL used for the 16-group map at A212 clobbers LR, which
-        # previously held the packet group. Save it in r4 over the call
-        # and restore LR before both the broadcast and group comparisons.
+        # Keep the actual group over the BL at A212.
         yield 0x0800A202, bytes.fromhex("8646"), bytes.fromhex("0446"), "XR 保存 A9 分组"
         yield 0x0800A218, bytes.fromhex("bef1500f"), bytes.fromhex("a646502c"), "XR 恢复 A9 分组"
 
@@ -189,6 +214,10 @@ def verify_receiver(device, base, data):
         for value in (0, 0x58, 0x70, 0xA0, 0xC0, 0xFF):
             prop(g, 0xE5, value)
             status.append(u.mem_read(e, 1)[0] == value and u.mem_read(ram + rx.profile, 1)[0] == 1)
+        prop((g + 1) % 16, 0xC0, 1)
+        prop(0x50, 0xE5, 31)
+        prop(g, 0xB9, 0x47)
+        status.append(u.mem_read(e, 1)[0] == 0x47 and u.mem_read(ram + rx.profile, 1)[0] == 3)
     return (all(status), f"{device} Direct EV 分组、预闪掩码、全字节能量和标准 C0/B9")
 
 

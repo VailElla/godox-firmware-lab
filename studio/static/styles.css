@@ -1,5 +1,5 @@
 /* ==========================================================================
-   神牛密钥工坊 · Godox Key Studio
+   Godox 密钥工坊 · Godox Key Studio
    视觉主题：暗房工作台（Darkroom Workbench）
    - 近黑底色 + 暖琥珀主色（闪光灯意象）+ 冷灰信息色
    - 纯离线：无外部字体 / 图标库 / 图片，全部本地 CSS 与内联 SVG
@@ -2350,7 +2350,7 @@ details.detail[open] > summary svg { transform: rotate(180deg); }
   :root { --pad: 20px; }
   .brand-name { display: none; }
   .flow { max-width: none; }
-  .workbench-side { grid-template-columns: 1fr; }
+  .workbench-side { grid-template-columns: minmax(0, 1fr); }
   .devices-grid { gap: 18px; }
   .device-group-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
   .toast-root { top: 70px; }
@@ -3075,6 +3075,7 @@ details.detail[open] > summary svg { transform: rotate(180deg); }
   display: flex;
   flex-direction: column;
   gap: 12px;
+  overflow-wrap: anywhere;
 }
 .dev-options-head {
   display: flex;
@@ -3091,6 +3092,7 @@ details.detail[open] > summary svg { transform: rotate(180deg); }
 .dev-options-title { font-size: 12.5px; font-weight: 600; color: var(--ink); }
 .dev-options-hint { font-size: 11px; color: var(--ink-3); }
 .dev-options-mode-btn {
+  flex-shrink: 0;
   padding: 3px 10px;
   border-radius: 999px;
   border: 1px solid var(--line-2);
@@ -3164,7 +3166,7 @@ details.detail[open] > summary svg { transform: rotate(180deg); }
 }
 .dev-options-root.is-compact .switch-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
   gap: 6px 8px;
 }
 .dev-options-root.is-compact .dev-opt-row {
@@ -4819,6 +4821,18 @@ select,
   .syn-light-card { padding: 12px; }
   .syn-slider-row { grid-template-columns: 34px minmax(0, 1fr) 48px; gap: 6px; }
 }
+@media (max-width: 480px) {
+  .mode-nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .mode-tab { justify-content: center; padding-inline: 2px; font-size: 12px; }
+  .mode-tab .nav-ico { display: none; }
+  .dev-opt-row-choice { flex-direction: column; }
+  .dev-opt-row-choice .switch-copy { align-self: stretch; }
+  .dev-options-root .dev-opt-row-choice .dev-opt-select { width: 100%; max-width: 100%; }
+  .dev-opt-row .switch-title { flex-wrap: wrap; }
+}
 
 /* ---------- 社区开发者署名徽标 & 独立 128-bit AR 安全密钥 ---------- */
 .dev-contrib-badge {
@@ -4994,6 +5008,29 @@ select,
   font-size: 11px;
   line-height: 1.45;
   color: var(--ink-3);
+}
+.ttl-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.ttl-hint p {
+  margin: 0;
+}
+.ttl-hint strong {
+  color: var(--ink);
+}
+.ttl-hint strong, .ttl-hint span {
+  white-space: nowrap;
+}
+.ttl-hint details, .ttl-hint details p {
+  margin-top: 6px;
+}
+.ttl-hint summary {
+  cursor: pointer;
+  font-weight: 600;
 }
 .fl-ar-secret-wrap {
   flex: 1 1 140px;

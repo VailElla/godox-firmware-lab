@@ -19,6 +19,7 @@ def hold(q, x, y):
 
 def verify_tracking(image, screens):
     q = Board(image)
+    q.enable_low()
     q.sync(4)
     q.open(1)
     q.wr(0x2000005A, 0)  # 0.1 EV
@@ -78,6 +79,12 @@ def verify_tracking(image, screens):
     assert values()[2:] == (35, 60)
     q.drag(231, 356, 223, 22)  # Bottom margin accepts a CCT drag
     q.tap(322, 317)
+    # Selecting a target alone sends nothing and cancels queued temperature.
+    assert not q.sync(3)
+    q.tap(440, 310)
+    assert set(q.sync(3)) == {"a90bc338"}
+    q.tap(322, 317)
+    assert not q.sync(3)
     assert values()[2:] == (35, 42)
     q.drag(289, 144, 271, 56)
     q.drag(300, 48, 260, 223)
@@ -115,6 +122,7 @@ def verify_tracking(image, screens):
 
 def verify_modes(image, tiles, screens):
     q = Board(image)
+    q.enable_low()
     q.pick()
     for x in (60, 180, 300):
         q.tap(x, 300)

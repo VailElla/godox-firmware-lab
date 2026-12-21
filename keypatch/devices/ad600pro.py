@@ -46,8 +46,11 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 import native_ttl_rx  # noqa: E402
+from families import studio_direct  # noqa: E402
 from families import hss_cm0  # noqa: E402
 from families import cm0_dfuse as fam  # noqa: E402
+
+from families import studio_panel  # noqa: E402
 
 DEVICE = {
     "id": "ad600pro",
@@ -65,9 +68,9 @@ DEVICE = {
              "KEY=ON/AR 时 CC2500 同步字=KEY^(ID&0x7F)（支持 Wireless ID OFF/01..99 双隔离），AR 模式额外启用 12B SPECK-64/128 滚动码 + 32-bit MAC + 硬件白化 + 8B 前导 + 密钥频偏 + 0x1A 盲闪封堵。"
              "机内版本显示 Ver 9.1.2，C.Fn 菜单 SLAVE 改为 RX，默认 16 组（0..9=0x00..0x09, A..F=0x0A..0x0F, ALL=0x50）；"
              "默认解锁原版 101 档 1/1024 + 独立 1.1/1（含 RF 0xFE 接收与全部 7 条引闪路径）及点阵主屏 [KEY] 胶囊。"
-             "ST DfuSe .dfu 原位重封 + CRC32 重算，可直接用官方 G2 刷写。",
+             "ST DfuSe .dfu 重新封装并核对长度及 CRC。G2 刷写与回退待实测。",
     "usage": {
-        "on": "进入 C.Fn 菜单翻至最后一项（第 13 项 KEY）：ON(1) 开启私有密钥，AR(2) 开启 12B SPECK 抗重放，OFF(0) 关闭",
+        "on": "进入 C.Fn 菜单翻至第 13 项 KEY：ON(1) 开启私有密钥，AR(2) 开启 12B SPECK 抗重放，OFF(0) 关闭",
         "tip": "改动 KEY 或 ID 立即生效（AR 模式同步刷新白化/8B前导/密钥频偏）；原版 LIGHT 背光 100% 保留；默认 16 组、1/1024 与独立 1.1/1",
         "toggle": "C.Fn 菜单新增独立项 KEY（OFF / ON / AR 三态循环，改值即时生效）",
         "on_state": "ON: SYNC = KEY ^ (ID & 0x7F)；AR: 额外启用 12B SPECK-64/128 滚动码 + 32-bit MAC + 白化 + 8B 前导 + 密钥频偏；主屏顶部点亮反白 [KEY] 徽章",
@@ -1513,9 +1516,10 @@ def _ad600pro_extra_patches(spec: fam.ModelSpec, norm_opts: dict) -> list[tuple[
         out.extend(_build_ui_redesign_patches())
 
     # 7) 多品牌原版 TTL 2.4G RF v1 (0xE0..0xE5) 统一接收引擎（常驻）
-    nttl_c1, nttl_c2 = native_ttl_rx.build_cm0_nttl_grpram_split(
-        _NTTL_C1_VA, _NTTL_C2_VA, 0x2000012F, _NTTL_STATE_RAM, 0x20000150
+    nttl_c1, nttl_c2 = studio_direct.receive(
+        "ad600pro", _NTTL_C1_VA, 0x2000012F, _NTTL_STATE_RAM, 0x20000150, second=_NTTL_C2_VA
     )
+    out.extend(studio_direct.patches("ad600pro"))
     out.append((
         0x0800C106, bytes.fromhex("502803d0ce4b1b789842"),
         native_ttl_rx.build_cm0_rx_hook10(0x0800C106, _NTTL_C1_VA),
@@ -2258,12 +2262,26 @@ def _ensure_ar_spec() -> None:
         SPEC = replace(SPEC, ar_spec=AR_SPEC)
 
 
-def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+def _apply_base(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     _ad600_orig_bytes.load(data)
     _ensure_ar_spec()
     return fam.apply_model(SPEC, data, key, options=options)
 
 
-def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+def _verify_base(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     _ensure_ar_spec()
     return fam.verify_model(SPEC, patched, key, options=options)
+
+
+_PANEL = studio_panel.section(DEVICE["id"], SPEC)
+DEVICE["out_size"] = _PANEL.source_size + _PANEL.size
+DEVICE["notes"] += " C.Fn 第 4 页增加 TTL 接收，默认自动。按本机范围处理手动请求。"
+DEVICE["usage"]["tip"] += " 第 4 页 TTL 的 AUT 按组接收，STD 仅使用标准读数，独立保存。"
+
+
+def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+    return _PANEL.apply(DEVICE, _apply_base, data, key, options)
+
+
+def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+    return _PANEL.verify(DEVICE, _verify_base, patched, key, options)

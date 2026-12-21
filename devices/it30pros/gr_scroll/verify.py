@@ -33,7 +33,7 @@ from lvgl import (
     check,
     verify_ui,
 )
-from menu import verify_menu, verify_storage
+from menu import Menu, verify_limits, verify_menu, verify_storage
 from presets import verify_presets
 from radio import verify_radio
 from settings import verify_settings
@@ -299,11 +299,16 @@ def capture(im, output):
     d.turn(1)
     snapshot("tx-focus.png")
     a, b = frames["tx-select.png"], frames["tx-no-d.png"]
-    check(a.getpixel((8, 68)) == b.getpixel((8, 68)) == (32, 32, 32), "D background")
+    # D starts selected only on C. An explicit pending removal is
+    # highlighted, undoing a new addition simply returns to charcoal.
+    removing = bool(hw.initial & 8)
+    base = (139, 24, 24) if removing else (32, 32, 32)
+    ink = (255, 255, 255) if removing else (82, 80, 82)
+    check(a.getpixel((8, 68)) == (32, 32, 32) and b.getpixel((8, 68)) == base, "D background")
     check(
         a.crop((12, 61, 70, 100)).getextrema() == ((32, 255),) * 3
-        and b.crop((12, 61, 70, 100)).getextrema() == ((32, 82), (32, 80), (32, 82)),
-        "X3 Pro group glyphs",
+        and b.crop((12, 61, 70, 100)).getextrema() == tuple(zip(base, ink)),
+        "Group removal preview",
     )
     mono = frames["tx-mono.png"]
     check(
@@ -357,9 +362,10 @@ def main():
     )
     args = parser.parse_args()
     stock = (ROOT / device.DEVICE["image"]).read_bytes()
-    original = build_and_check(stock, {})
-    check(original == build_and_check(stock, {"tx_gr_scroll": False}), "The default changed")
-    image = build_and_check(stock, {"tx_gr_scroll": True})
+    original = build_and_check(stock, {"tx_gr_scroll": False})
+    plain = build_and_check(stock, {"tx_gr_scroll": True})
+    check(plain == build_and_check(stock, {}), "Default lacks modelling controls")
+    image = build_and_check(stock, {"tx_gr_scroll": True, "led_mgr": True})
     check(len(image) == len(stock) and image != original, "Selector missing")
     for wrong in (image, original, stock[:-1], bytes(len(stock))):
         try:
@@ -370,8 +376,15 @@ def main():
 
     report = dict(device=hw.device, hardware=False, input_rejections=4)
     report["options"] = verify_storage(stock, image)
+    from menu import verify_header, verify_modelling
+    for banked in (False, True):
+        header = build_and_check(stock, {"led_mgr": True, "tx_gr_scroll": False,
+                                         "ui_redesign": banked, "touch_ui": banked})
+        report["header_" + str(banked)] = verify_header(header)
+    report["modelling"] = verify_modelling(image, plain)
     report["menu"] = verify_menu(image, args.screens)
     report["protocols"] = verify_protocols(image)
+    report["limits"] = verify_limits(image)
     if args.v100s is not None:
         from devices.v100_thiery_delta import apply_v100_baseline
         from reference_ttl import compare
@@ -389,8 +402,12 @@ def main():
     if args.matrix:
         import itertools
 
-        without_linear = build_and_check(stock, {"tx_gr_scroll": True, "native_ttl": False})
+        without_linear = build_and_check(stock, {"tx_gr_scroll": True, "led_mgr": True, "native_ttl": False})
         report["menu_without_linear"] = verify_menu(without_linear, direct=False)
+        for low, overdrive in ((False, False), (True, False), (False, True)):
+            ui = Menu(build_and_check(stock, {"tx_gr_scroll": True, "led_mgr": True, "unlock_1024": low, "overdrive_11": overdrive}))
+            ui.switch(3)
+            ui.check_order(True, low=low, overdrive=overdrive)
         specs = device.DEVICE["options"]
         switches = [
             o["id"] for o in specs if o.get("type", "bool") == "bool" and o["id"] != "tx_gr_scroll"

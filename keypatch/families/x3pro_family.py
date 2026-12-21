@@ -12,7 +12,7 @@
 2. **触摸屏 KEY 开关（默认 `touch_ui=True`，掉电记忆）与长按 PA6 ≈1.5s 实时同步**：
    - 将设置菜单「引闪距离 / Trigger Dist」改名为 **「锁频模式 / KEY Mode」**，列表页 `KEY ON / KEY OFF`；
    - 旁路 `PA_POWER_FN` 衰减分支，锁定 CC2500 `PATABLE = 0xFF`（1-100m 满发射功率）。
-3. **常亮灯灯具管理优化（默认 `led_mgr=True`，`--opt led_mgr=false` 可关闭）**：
+3. **常亮灯灯具管理优化（默认关闭，开启后含机内编程）**：
    - 重构易误导的「闪光灯模式 / FlashLight Mode」与「LED 闪光灯 / Xenon FlashLight」标签为
      **「常亮灯管理 / LED Lamp Mgr」** 及 **「LED常亮灯 / 闪光灯模式」/「LED Lamp / Flash Mode」**；
    - 在代码洞向 TouchGFX `Font[33]` 与 `Font[43]` 注入校准的 4bpp A4 缺失字形（常/亮/管/理），
@@ -37,6 +37,7 @@ if _KEYPATCH_DIR not in sys.path:
 
 import antireplay  # noqa: E402
 import common  # noqa: E402
+from families import lighting  # noqa: E402
 import ext_8192  # noqa: E402
 import x3pro_led_prog as _led_prog  # noqa: E402
 import x3pro_native_ttl as _native_ttl  # noqa: E402
@@ -404,29 +405,7 @@ def make_device_dict(spec: X3ProSpec) -> dict:
         },
         make_ar_option(),
         make_tx_id_option(),
-        {
-            "id": "led_mgr",
-            "type": "bool",
-            "default": True,
-            "label": "常亮灯灯具管理优化（菜单重构 + 字形补全）",
-            "desc": "开启（默认）：将「闪光灯模式 / FlashLight Mode」与选项改名为直观的「常亮灯管理 / LED Lamp Mgr」及「LED常亮灯 / 闪光灯模式」，"
-                    "并在代码洞向 Font[33/43] 零拷贝注入缺失字形（常/亮/管/理）确保零豆腐块；"
-                    "关闭：保留原版「闪光灯模式」菜单文本与字体表（同时跳过 led_prog 叠加，RF 队列仍保持 KEY^ID / 抗重放）",
-            "risk": "low",
-            "filename_tag": {False: "noled"},
-        },
-        {
-            "id": "led_prog",
-            "type": "bool",
-            "default": True,
-            "label": "常亮灯编程+闪光同步四合一引擎（HYBRID/1800-10000K/16步/三品牌BLE）",
-            "desc": "开启（默认，需同时开启 led_mgr）：在 0x081D0000 无冲突叠加 x3pro_led_prog 引擎，"
-                    "获得 HYBRID 闪光+常亮灯闪光同步（空闲 0% <-> 拍摄恢复）、1800K-10000K 全色温、"
-                    "16 步灯光编程、三品牌 0xF0 0xB0..0xBA 蓝牙协议与实体快捷键，且所有 2.4G 帧自动复用 KEY^ID / 抗重放；"
-                    "关闭：仅保留常亮灯菜单重构与字形补全，不注入灯光编程引擎",
-            "risk": "low",
-            "filename_tag": {False: "nolp"},
-        },
+        lighting.option("control", "hybrid", "dual", "program"),
         dict(ext_8192.X3_MIN_POWER_OPTION),
         dict(ext_8192.OVERDRIVE_LEVEL_OPTION),
     ]
@@ -1992,6 +1971,16 @@ def build_extras_blob(ex: X3ProExtras, orig_image: bytes, base: int,
     a.strb_w_imm12(8, 1, 2)                  # [2] 步进
     a.b_w(ex.preset_apply + 0x8E)
 
+    if power_ext and ex.gc_orig_tid and ex.gc_small_tid:
+        # TTL bypasses the M formatter. Both the four-digit wildcard and
+        # the optional single-group overlay can leave a different font on
+        # this recycled card. Preserve CMP flags and the FEC value in r3.
+        info["inj_gc_ttl"] = a.here()
+        a.strb_w_imm12(1, 4, 0x305 + ex.gc_shift)
+        a.movw(2, ex.gc_orig_tid)
+        a.strh_w_imm12(2, 4, 0x22C + ex.gc_shift)
+        a.b_w(ex.gc_fn + 0xDC)
+
     blob = a.build()
     for k in (
         "inj_tg_get", "inj_topbar_key", "inj_tick_key_badge",
@@ -2115,6 +2104,11 @@ def build_extras_regions(ex: X3ProExtras, orig_image: bytes, base: int,
             (ex.fmt_fn + 0x14, bytes.fromhex("c0b288b9"), _bw(ex.fmt_fn + 0x14, extra_info["inj_fmt_pwr"]),
              "Screen1_1View 功率格式化支持 1/1024..1/8192、小数 -0.1..-3.0 与 %s" % od_tag),
         ]
+        if ex.gc_orig_tid and ex.gc_small_tid:
+            site = ex.gc_fn + 0xD8
+            before = struct.pack("<HH", 0xF884, 0x1305 + ex.gc_shift)  # strb.w r1, [r4, ...]
+            regions.append((site, before, _bw(site, extra_info["inj_gc_ttl"]),
+                            "GroupCard 切回 TTL 时恢复曝光补偿数字和小数点字形"))
         if n_stops >= 4:
             str_mp_u16 = (("%8s\x00" % mp_str).encode("utf-16le"))
             regions.append((
@@ -2297,7 +2291,7 @@ def build_led_mgr_strings(str_patches: tuple[tuple[int, str, str], ...],
 # 注入代码生成（含独立 KEY Mode 第 15 项 + 三层抗重放 SPECK-64/128 + Font 补全 + 1/1024 动态缩放）
 # ===========================================================================
 def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
-                    led_mgr: bool = True, base_image: bytes | None = None,
+                    led_mgr: bool = False, base_image: bytes | None = None,
                     anti_replay: bool = True, tx_id: int = 0,
                     min_power: str = "1024",
                     overdrive_level: str = "1.1",
@@ -3023,7 +3017,7 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
         a.mov(1, 5)
         a.bl(ex.sv_scroll_add)
         if eff_nttl_ui:
-            # 构造独立第 16 项 SetView_Item「TTL协议 / TTL Protocol」@ TTL_ITEM_RAM (0x20182400, x=10, y=1522)
+            # 构造独立第 16 项 SetView_Item「TTL 发射 / TTL TX」@ TTL_ITEM_RAM (0x20182400, x=10, y=1522)
             _emit_addr(5, _native_ttl.TTL_ITEM_RAM)
             a.mov(0, 5)
             a.bl(ex.sv_item_ctor)
@@ -3106,7 +3100,7 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
         a.add_w_imm12(0, 6, 0x1D8)
         a.bl(ex.inv_fn)
         if eff_nttl_ui:
-            # 配置独立第 16 项「TTL协议 / TTL Protocol」(icon=1 热靴图标, cid=18)
+            # 配置独立第 16 项「TTL 发射 / TTL TX」(icon=1 热靴图标, cid=18)
             _emit_addr(6, _native_ttl.TTL_ITEM_RAM)
             a.mov(0, 6)
             a.movs(1, 1)             # icon 1 (原生热靴图标)
@@ -4313,7 +4307,7 @@ def _off(spec: X3ProSpec, addr: int) -> int:
 
 
 def _patched_regions(spec: X3ProSpec, key: int, touch_ui: bool = True,
-                     led_mgr: bool = True, base_image: bytes | None = None,
+                     led_mgr: bool = False, base_image: bytes | None = None,
                      anti_replay: bool = True, tx_id: int = 0,
                      min_power: str = "1024",
                      overdrive_level: str = "1.1",
@@ -4440,6 +4434,8 @@ def _patched_regions(spec: X3ProSpec, key: int, touch_ui: bool = True,
             (spec.menu_en_addr, spec.menu_en_orig, spec.menu_en_after,
              "设置菜单英文标题 'Trigger Dist' -> 'KEY Mode'"),
         ]
+    if not led_mgr and spec.extras is not None:
+        regions += _led_prog.modeling_regions(spec.extras.ver_id)
     if led_mgr:
         regions += build_led_mgr_strings(
             spec.fm_str_patches,
@@ -4525,14 +4521,13 @@ def _patched_regions(spec: X3ProSpec, key: int, touch_ui: bool = True,
 # ===========================================================================
 def apply(spec: X3ProSpec, data: bytes, key: int,
           options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """对 X3 Pro 系列原版镜像执行原位补丁（输出长度不变）。支持 touch_ui / anti_replay / tx_id / led_mgr / led_prog / min_power / overdrive_level / native_ttl。"""
+    """对 X3 Pro 系列原版镜像执行原位补丁（输出长度不变）。支持 touch_ui / anti_replay / tx_id / led_mgr / min_power / overdrive_level / native_ttl。"""
     key = common.validate_key(key)
     opts = common.normalize_options(make_device_dict(spec), options)
     touch_ui = bool(opts.get("touch_ui", True))
     anti_replay = bool(opts.get("anti_replay", True))
     tx_id = int(opts.get("tx_id", "0")) & 0x03
-    led_mgr = bool(opts.get("led_mgr", True))
-    led_prog = bool(opts.get("led_prog", True))
+    led_mgr = bool(opts.get("led_mgr", False))
     min_power = str(opts.get("min_power", "1024"))
     overdrive_level = str(opts.get("overdrive_level", "1.1"))
     native_ttl = bool(opts.get("native_ttl", _native_ttl.is_enabled_device(spec.device_id))) and _native_ttl.is_enabled_device(spec.device_id)
@@ -4571,7 +4566,7 @@ def apply(spec: X3ProSpec, data: bytes, key: int,
             "desc": desc,
         })
     patched = bytes(buf)
-    eff_lp = bool(led_mgr and led_prog and spec.extras is not None)
+    eff_lp = bool(led_mgr and spec.extras is not None)
     if eff_lp:
         patched = overlay_led_prog(patched, spec.extras.ver_id, log, kp_regions, base=spec.base)
     if native_ttl:
@@ -4695,7 +4690,7 @@ def _unpatch(spec: X3ProSpec, patched: bytes, key: int, touch_ui: bool | None = 
 
 
 def _expected_diff_offsets(spec: X3ProSpec, key: int, touch_ui: bool = True,
-                           led_mgr: bool = True, led_prog: bool = False,
+                           led_mgr: bool = False, led_prog: bool = False,
                            base_image: bytes | None = None,
                            anti_replay: bool = True, tx_id: int = 0,
                            min_power: str = "1024",
@@ -5325,7 +5320,7 @@ def _measure_font_string_px(patched: bytes, base: int, tgfx_get_text: int,
 
 
 def _check_tgfx_glyphs(spec: X3ProSpec, patched: bytes,
-                       touch_ui: bool = True, led_mgr: bool = True,
+                       touch_ui: bool = True, led_mgr: bool = False,
                        anti_replay: bool = True,
                        native_ttl: bool = False) -> list[tuple[bool, str]]:
     ex = spec.extras
@@ -5356,9 +5351,9 @@ def _check_tgfx_glyphs(spec: X3ProSpec, patched: bytes,
                 (43, nttl_spec.menu_cn, "独立第16项TTL协议中文标题"),
                 (42, nttl_spec.menu_en, "独立第16项TTL协议英文标题"),
                 (43, nttl_spec.stock_cn, "TTL协议标准原版中文"),
-                (43, nttl_spec.native_cn, "TTL协议原版中文"),
+                (43, nttl_spec.native_cn, "TTL 发射精准线性中文"),
                 (27, nttl_spec.stock_en, "TTL协议标准原版英文"),
-                (27, nttl_spec.native_en, "TTL协议原版英文"),
+                (27, nttl_spec.native_en, "TTL 发射精准线性英文"),
             ]
             added_pix[43] = added_pix.get(43, "") + nttl_spec.extra_cn_chars
         if ex is not None:
@@ -7350,8 +7345,8 @@ def verify(spec: X3ProSpec, patched: bytes, key: int,
         touch_ui = bool(norm.get("touch_ui", True))
         anti_replay = bool(norm.get("anti_replay", True))
         tx_id = int(norm.get("tx_id", "0")) & 0x03
-        led_mgr = bool(norm.get("led_mgr", True))
-        led_prog = bool(norm.get("led_prog", True))
+        led_mgr = bool(norm.get("led_mgr", False))
+        led_prog = led_mgr
         min_power = str(norm.get("min_power", "1024"))
         overdrive_level = str(norm.get("overdrive_level", "1.1"))
         native_ttl = bool(norm.get("native_ttl", _native_ttl.is_enabled_device(spec.device_id)))

@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """Godox V860IIC V1.8（Godox G1 `.fri` / ATxmega AVR）—— 私有密钥、抗重放与全功能扩展补丁模块。
 
-100% 保留原厂 C.Fn `LIGHT` 不劫持；扩展 C.Fn 菜单新增独立 `KEY` 项（SRAM `0x3BAB`，`OFF`/`ON`/`AR` 抗重放三态，
+100% 保留原版 C.Fn `LIGHT` 不劫持；扩展 C.Fn 菜单新增独立 `KEY` 项（SRAM `0x3BAB`，`OFF`/`ON`/`AR` 抗重放三态，
 EEPROM Page 1 持久化） + 独立 C.Fn OPT 光控跳过开关，集成三层纵深抗重放（AVR SPECK-64/128 12B 滚动码 + 32-bit MAC + 4096 窗口 + KeeLoq
 双帧重同步 + CC2500 白化/8B前导/密钥频偏/PKTLEN=12 锁）、全发火路径 1/1024..1/1..1.1/1、16 组扩展、Ver 9.1.2 与 TX/RX。
-输入与输出均为原厂 Godox G1 `.fri` 容器格式（`container_builtin=True`，原位同长度，自动重算 Intel HEX 校验和与头部 MD5）。
+输入与输出均为原版 Godox G1 `.fri` 容器格式（`container_builtin=True`，载荷增加 2304 字节，自动重算 Intel HEX 校验和与头部 MD5）。
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 from families import g1_fri as _fam  # noqa: E402
+from families import avr_controls  # noqa: E402
 
 SPEC = {
     "id": 'v860iic',
@@ -415,13 +416,16 @@ SPEC = {
 }
 
 DEVICE = _fam.make_device_info(SPEC)
+DEVICE["out_size"] = SPEC["fri_size"] + avr_controls.container.extra_length(avr_controls.SIZE)
+DEVICE["notes"] += " SHT 后新增 TX / RX / LOW / OD。默认标准发射、自动接收，两项功率扩展默认关。G1 载荷增加 2304 字节，升级器与回刷待实测。"
+DEVICE["usage"]["tip"] += " TX 与 RX 各自记忆。LOW 和 OD 只影响外灯，关闭后超范围请求暂停并提示 HLD。"
 
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """解包 G1 `.fri` -> 原位打上全功能补丁 -> 无损重打包 `.fri`。"""
-    return _fam.apply_spec(SPEC, DEVICE, data, key, options=options)
+    """解包 G1 `.fri` -> 生成基础镜像并追加机内设置 -> 无损重打包 `.fri`。"""
+    return avr_controls.apply(SPEC, DEVICE, data, key, options)
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     """校验 `.fri` 容器完整性、静态字节/差异范围与 ATxmega AVR 真机码全链路执行。"""
-    return _fam.verify_spec(SPEC, DEVICE, patched, key, options=options)
+    return avr_controls.verify(SPEC, DEVICE, patched, key, options)

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""studio/server.py — 神牛密钥工坊（Godox Key Studio）本地服务。
+"""studio/server.py — Godox 密钥工坊（Godox Key Studio）本地服务。
 
 浏览器里勾选设备、自定义 16 位私有密钥，一键生成并导出可刷入的固件。
 纯标准库实现（生成/验证会复用 keypatch 与设备模块，验证步骤依赖 unicorn 时自动降级）。
@@ -50,6 +50,8 @@ if KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, KEYPATCH_DIR)
 
 import antireplay  # noqa: E402  (keypatch/antireplay.py)
+import feature_config
+import feature_catalog as catalog
 import common  # noqa: E402  (keypatch/common.py)
 import devices as dev_registry  # noqa: E402  (keypatch/devices/__init__.py)
 import fw_fetcher  # noqa: E402  (studio/fw_fetcher.py)
@@ -169,127 +171,63 @@ def _cached_file_sha256(abs_path: str) -> tuple[bool, int | None, str | None]:
     return True, size, digest
 
 
+def _loaded_content_version() -> str:
+    """Identify the engine in use even if the installed version has changed."""
+    module = getattr(common, "__file__", None)
+    if module:
+        engine = os.path.dirname(os.path.realpath(module))
+        content = os.path.dirname(engine)
+        store = os.path.realpath(os.path.join(REPO, "openflash", "content"))
+        if os.path.basename(engine) == "keypatch" and os.path.dirname(content) == store:
+            return os.path.basename(content)
+    return "bundled"
+
+
+def _studio_ttl_info(device_id: str, info: dict) -> dict:
+    return catalog.describe(dict(info, id=device_id))
+
+
 def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
-    """从 DEVICE 元数据提炼结构化的「新增功能 / 作用 / 原始功能影响」供界面与文档统一展示。"""
-    notes = str(info.get("notes") or "")
-    usage = info.get("usage") if isinstance(info.get("usage"), dict) else {}
-    opts = info.get("options") if isinstance(info.get("options"), list) else []
-    opt_ids = {str(o.get("id") or "") for o in opts if isinstance(o, dict)}
-    text = notes + " " + " ".join(str(v) for v in usage.values())
-    low = text.lower()
+    """Describe declared controls only. Free-form notes are never capability flags."""
+    opts = {o["id"]: o for o in info.get("options", ()) if isinstance(o, dict) and o.get("id")}
+    usage = info.get("usage") or {}
+    caps = info.get("capabilities") or catalog.capabilities(
+        device_id, {k: v.get("default") for k, v in opts.items()})
+    features = []
 
-    features: list[dict[str, str]] = [
-        {
-            "name": "独立 KEY 私有同步字 (KEY^ID)",
-            "effect": "防漫展/活动现场陌生引闪器误触，并保留原厂 CH+ID(00-99) 双维度隔离，随时一键切回原厂公式。",
-        }
-    ]
+    def add(name, effect):
+        features.append({"name": name, "effect": effect})
 
-    if "anti_replay" in opt_ids or "抗重放" in text or "speck" in low:
-        if "物理层" in text and "speck" not in low:
-            features.append({
-                "name": "物理层抗重放 (白化+8B前导+频偏)",
-                "effect": "开启 CC2500 硬件白化、8 字节前导(>403.2us 击穿 ESP32-S3 发射缓冲)与密钥频偏，抵御常规扫描与录制重放。",
-            })
-        else:
-            features.append({
-                "name": "三层纵深抗重放 (AR 独立开关)",
-                "effect": "12B SPECK-64/128 滚动码 + 32-bit MAC + CC2500 硬件白化 + 密钥频偏(>403.2us 物理阻断 ESP32-S3 重放)，支持 W=4096 滑动窗与 KeeLoq 重同步。",
-            })
-
-    if "unlock_1024" in opt_ids or "min_power_level" in opt_ids or "1/8192" in text or "1/1024" in text or "1/512" in text:
-        features.append({
-            "name": "超低功率解锁 (至 1/8192)",
-            "effect": (
-                "解锁 1/1024 及自定义 1/2048..1/8192 超微弱功率档位，避免高感/大光圈过曝；"
-                "原厂下限随机型不同（X3 系 / X3 Pro 为 1/512，X2T / XProII 为 1/256，"
-                "部分灯体为 1/1024），补丁只允许在各自原厂下限之下继续下探，不改动原厂档语义。"
-            ),
-        })
-
-    if "overdrive_11" in opt_ids or "overdrive_level" in opt_ids or "1.3/1" in text or "1.1/1" in text:
-        features.append({
-            "name": "1.1/1..1.3/1 安全超频满放 (途径 A)",
-            "effect": "不改动高压电容目标电压（零过压风险），仅安全延长 IGBT 放动脉宽，在 1/1 之上多出 1.1/1..1.3/1 强力输出且绝不跳过 1/1。",
-        })
-
-    if "预设" in text or "preset" in low:
-        features.append({
-            "name": "多槽位预设保存/读取 (Flash 掉电持久)",
-            "effect": "支持保存并一键恢复多组完整布光预设（分组模式、功率、缩放与频道），切换预设时自动保护 KEY 与抗重放状态。",
-        })
-
-    if "16 组" in text or "16组" in text or "0..9" in text or "0-9" in text:
-        features.append({
-            "name": "16 分组全互通 (A-F / 0-9)",
-            "effect": "遵循 AD200ProII 线协议 (0..9=0x00..0x09, A..F=0x0A..0x0F, ALL=0x50)，多灯多组布光无缝互联。",
-        })
-
-    if "关闭光控" in text or "隐藏光控" in text or "no-opt" in low or "op=" in low or "光控开关" in text:
-        features.append({
-            "name": "独立光控屏蔽开关 (NO-OPT)",
-            "effect": "热靴机顶闪模式切换时可一键跳过/隐藏 S1/S2 光敏与光学主从，防止现场他人闪光误触发。",
-        })
-
-    if "tx" in low and "rx" in low and ("master" in low or "slave" in low or "术语" in text):
-        features.append({
-            "name": "无线术语现代化 (TX / RX)",
-            "effect": "将旧版 MASTER / SLAVE 显示统一更新为更直观的 TX / RX，与新一代神牛界面一致。",
-        })
-
-    if "led_flash_mode" in opt_ids or "led_prog" in opt_ids or "led_mgr" in opt_ids:
-        features.append({
-            "name": "LED 造型灯闪光/常亮灯管理增强",
-            "effect": "支持造型灯/常亮灯闪光同步（空闲自动压至 0%，曝光瞬间恢复目标亮度）或四合一常亮灯编程管理。",
-        })
-
-    if "usb_trigger" in opt_ids:
-        features.append({
-            "name": "Type-C 手机悬浮引闪支持 (USB HID 亚毫秒触发)",
-            "effect": "支持 Android 悬浮窗 App 通过 Type-C OTG 线亚毫秒级引闪、调功率与开关造型灯；非自定义魔术头包 100% 透传，完全保留官方 G3 固件升级。",
-        })
-
-    if "canon_ttl" in opt_ids:
-        features.append({
-            "name": "精准线性 TTL 双 MCU 引擎 · Direct EV TTL（机内双协议热切）",
-            "effect": "设置页新增「TTL协议 / TTL Proto」，支持标准原版协议(0xB9)与精准线性协议(0xE0..0xE5)掉电持久热切换；线性模式下零机身经验偏置、32-bit 饱和防爆闪、多组顺序预闪/Gr 混合/HSS 标定与 1/1..1/8192 无损线性 TCM。",
-        })
-    elif "native_ttl" in opt_ids:
-        ttl_opt = next((o for o in opts if isinstance(o, dict) and o.get("id") == "native_ttl"), {})
-        ttl_label = str(ttl_opt.get("label") or "精准线性 TTL 协议引擎 · Direct EV TTL (0xE0..0xE5)").strip()
-        ttl_desc = str(ttl_opt.get("description") or "基于热靴通信实测与通用 APEX-8 线性曝光模型，消除经验偏置与溢出爆闪缺陷，并以统一 0xE0..0xE5 帧跨卡口互通且向下兼容 0xB9。").strip()
-        features.append({
-            "name": ttl_label,
-            "effect": ttl_desc,
-        })
-    elif "0xe0..0xe5" in low or "native ttl" in low:
-        features.append({
-            "name": "Direct EV TTL 2.4G 接收兼容 (0xE0..0xE5)",
-            "effect": "无损兼容全系 Direct EV TTL 引闪器/主控灯发出的 0xE0..0xE5 统一 8 units/EV 线性功率帧，同时 100% 向下兼容原版 0xB9 帧。",
-        })
-
-    if "ui_redesign" in opt_ids or "touch_ui" in opt_ids:
-        features.append({
-            "name": "界面与字库优化 (V9.1.2)",
-            "effect": "新增独立 KEY/AR 状态徽标与防溢屏动态字号（1/1024..1/8192、1.1/1..1.3/1 完整显示零豆腐块），固件版本统一升级为 V9.1.2。",
-        })
-
-    side_effect = str(usage.get("side_effect") or "").strip()
-    if not side_effect:
-        side_effect = "无（采用独立新增菜单槽位，原厂全部功能 100% 保留）"
-
-    zero_impact = (
-        side_effect.startswith("无")
-        or ("100% 保留" in side_effect and "禁用" not in side_effect and "限制" not in side_effect and "无法" not in side_effect)
-        or ("零占用" in side_effect and "禁用" not in side_effect and "限制" not in side_effect)
-    )
-    return {
-        "added_features": features,
-        "original_impact": side_effect,
-        "zero_impact": zero_impact,
-        "toggle": str(usage.get("toggle") or ""),
-        "persistence": str(usage.get("persistence") or ""),
-    }
+    if caps["registered"]:
+        add("KEY ON/OFF", "配对、频道、无线 ID 与机位编号分别设置。")
+    if "anti_replay" in opts:
+        add("抗重放", "两端选择相同的无线模式。普通模式混用时关闭抗重放。")
+    if set(opts) & feature_config.POWER_FIELDS:
+        add("手动功率范围", "原生下限随机型不同。主控显示分组请求值，各灯按自身范围和保护条件执行。")
+    if caps["presets"]:
+        add("布光预设", f'本机提供 {caps["presets"]} 个预设槽。槽号与组地址相互独立。')
+    if caps["shoot"]:
+        add("单拍与群拍", caps["shoot"])
+    if caps["optical_skip"]:
+        add("光控屏蔽", "可跳过光控模式，保留无线收发设置。")
+    tx, rx = catalog.ttl_help(device_id, set(opts))
+    if tx:
+        add(catalog.TX_LABEL, tx)
+    elif "native_ttl" in opts:
+        add(catalog.BUILD_LABEL, catalog.BUILD_HELP)
+    if rx:
+        add(catalog.RX_LABEL, rx)
+    elif caps["ttl_rx"]:
+        add("TTL 指令兼容", "支持标准和线性接收路径。接收行为取决于当前构建。")
+    for key in ("tx_id", "tx_gr_scroll", "group_controls", "led_mgr",
+                "led_flash_mode", "usb_trigger", "devinfo_batt", "touch_ui", "ui_redesign"):
+        if key in opts:
+            o = opts[key]
+            add(o.get("label") or catalog.OPTIONS[key][1], o.get("description") or o.get("desc") or "")
+    impact = str(usage.get("side_effect") or "").strip()
+    return {"added_features": features, "original_impact": impact or "未单独记录，请核对机型说明。",
+            "zero_impact": impact in ("无", "无。"), "toggle": str(usage.get("toggle") or ""),
+            "persistence": str(usage.get("persistence") or "")}
 
 
 def _device_rows() -> list[dict]:
@@ -302,7 +240,7 @@ def _device_rows() -> list[dict]:
             mod = None
         if mod is None:
             continue
-        info = dict(getattr(mod, "DEVICE", {}) or {})
+        info = feature_config.project(dict(mod.DEVICE, id=device_id))
         fb = _FALLBACK_META.get(device_id, {})
         image = info.get("image", "")
         abs_path = _resolve(image)
@@ -338,12 +276,14 @@ def _device_rows() -> list[dict]:
                 "fetchable": fetchable,
                 "official_url": official_url,
             },
-            # 原厂文件即 G3 V2.0 容器（如 X2T-C）：输出已内嵌容器，不再二次打包
+            # 原版文件即 G3 V2.0 容器（如 X2T-C）：输出已内嵌容器，不再二次打包
             "container_builtin": container_builtin,
             "features": {
                 "verify": hasattr(mod, "verify"),
                 "container": (g3_container is not None) and (not container_builtin),
             },
+            "power": info["power"],
+            "capabilities": info["capabilities"],
             "feature_summary": _build_feature_summary(device_id, kind, info),
         }
         if "options" in info:
@@ -362,7 +302,7 @@ def _key_rules() -> dict:
         "width": 4,
         "forbidden": ["0x%04X" % v for v in sorted(common.EXTRA_FORBIDDEN)],
         "public_sync_values": ["0x%04X" % v for v in public],
-        "note": "密钥必须是 16 位值（0x0001-0xFFFE），且不能等于原厂 ID 能产生的 100 个同步字或保留值。",
+        "note": "密钥必须是 16 位值（0x0001-0xFFFE），且不能等于原版 ID 能产生的 100 个同步字或保留值。",
     }
 
 
@@ -646,8 +586,8 @@ def _validate_unified_config(cfg: dict) -> None:
         if name in cfg and not isinstance(cfg[name], bool):
             raise ApiError(f"unified_config.{name} 必须是 JSON 布尔值")
     for name, allowed in (
-        ("min_power", ("stock", "512", "1024", "2048", "4096", "8192")),
-        ("max_power", ("stock", "1.1", "1.3")),
+        ("min_power", feature_config.MINIMUM),
+        ("max_power", feature_config.MAXIMUM),
         ("tx_id", ("0", "1", "2", "3")),
     ):
         if name in cfg and str(cfg[name]).strip().lower() not in allowed:
@@ -710,13 +650,13 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
                         parts.append("%s(缺失)" % d)
                     else:
                         parts.append("%s(sha256 不匹配)" % d)
-                raise ApiError("原厂固件未就绪: %s —— 请先放入/上传原厂固件" % ", ".join(parts), devices=missing)
+                raise ApiError("原版固件未就绪: %s —— 请先放入/上传原版固件" % ", ".join(parts), devices=missing)
 
     if missing:
         detail = ", ".join(
             "%s(%s)" % (d, "缺失" if not known[d]["firmware"]["present"] else "sha256 不匹配")
             for d in missing)
-        raise ApiError("原厂固件未就绪: %s —— 请先放入/上传原厂固件" % detail, devices=missing)
+        raise ApiError("原版固件未就绪: %s —— 请先放入/上传原版固件" % detail, devices=missing)
 
     with _gen_lock:
         build_id = _new_build_id(key, builds_dir)
@@ -731,7 +671,7 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
                 src = common.read_file(src_path)
                 expected = info.get("sha256")
                 if expected and _sha256(src) != expected:
-                    raise ApiError("%s 的原厂固件 sha256 不匹配，拒绝打补丁" % device_id)
+                    raise ApiError("%s 的原版固件 sha256 不匹配，拒绝打补丁" % device_id)
                 patched, patch_log, norm_opts = _apply_patch(
                     mod, src, key, (options_map or {}).get(device_id), ar_secret
                 )
@@ -774,6 +714,7 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
                     "size": len(patched),
                     "sha256": _sha256(patched),
                     "original_sha256": expected,
+                    "applied_options": norm_opts,
                     "patch_count": len(patch_log or []),
                     "patch_log": _normalize_patch_log(patch_log),
                     "verify_results": verify_results,
@@ -789,6 +730,7 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
         manifest = {
             "id": build_id,
             "studio_version": VERSION,
+            "content_version": _loaded_content_version(),
             "created": created,
             "key": _key_obj(key),
             "ar_security": ar_security,
@@ -893,7 +835,7 @@ def api_upload(device_id: str, body: bytes, filename: str = "") -> dict:
     expected = info.get("sha256")
     actual = _sha256(body)
     if expected and actual != expected:
-        raise ApiError("固件 sha256 与原厂不匹配，已拒绝保存",
+        raise ApiError("固件 sha256 与原版不匹配，已拒绝保存",
                        expected=expected, actual=actual, status=400)
     dst = _resolve(info.get("image", ""))
     if not dst:
@@ -1289,7 +1231,7 @@ class Handler(BaseHTTPRequestHandler):
                     info = dict(getattr(mod, "DEVICE", {}) or {})
                     src_path = _resolve(info.get("image", ""))
                     if not os.path.isfile(src_path):
-                        raise ApiError(f"{stock_dev} 原厂固件尚未就绪", status=404)
+                        raise ApiError(f"{stock_dev} 原版固件尚未就绪", status=404)
                     with open(src_path, "rb") as fh:
                         raw = fh.read()
                     fname = os.path.basename(src_path)
@@ -1506,7 +1448,7 @@ class Handler(BaseHTTPRequestHandler):
                     known = {row["id"]: row for row in catalog_rows}
                 if not known[device_id]["firmware"]["matches"]:
                     raise ApiError(
-                        f"{known[device_id]['name']} 原厂固件未就绪（请联网自动拉取或在界面上传原厂固件）",
+                        f"{known[device_id]['name']} 原版固件未就绪（请联网自动拉取或在界面上传原版固件）",
                         status=400,
                     )
 
@@ -1522,7 +1464,7 @@ class Handler(BaseHTTPRequestHandler):
             src = common.read_file(src_path)
             expected = info.get("sha256")
             if expected and _sha256(src) != expected:
-                raise ApiError(f"{device_id} 原厂固件 SHA-256 不匹配，已中止刷写")
+                raise ApiError(f"{device_id} 原版固件 SHA-256 不匹配，已中止刷写")
 
             src_probe = inspect_firmware(src, filename=os.path.basename(src_path))
             expected_g3_v2: bool | None = (
@@ -1763,7 +1705,7 @@ class Handler(BaseHTTPRequestHandler):
                 "supports": [
                     "X3 / X2T / XProII 全系共 22 款 (Type-C USB HID 亚毫秒直连手机引闪)",
                     "X3 Pro 全系 (BLE 蓝牙直连引闪)",
-                    "神牛 BLE Mesh / 智云 ZYBL / 斯丹德 SIS & Nor_Photo / 爱图仕 Amaran Mesh / 影器 INKEE 金乌",
+                    "Godox BLE Mesh / 智云 ZYBL / 斯丹德 SIS & Nor_Photo / 爱图仕 Amaran Mesh / 影器 INKEE 金乌",
                     "Group A-F 绑定 + 闪光同步 + 16 步编程",
                 ],
             })
@@ -2126,7 +2068,7 @@ def make_server(host: str = "127.0.0.1", port: int = 18780,
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="神牛密钥工坊本地服务")
+    parser = argparse.ArgumentParser(description="Godox 密钥工坊本地服务")
     parser.add_argument("--host", default="127.0.0.1", help="监听地址（默认仅本机）")
     parser.add_argument("--port", type=int, default=18780, help="监听端口")
     parser.add_argument("--open", action="store_true", help="启动后自动打开浏览器")
@@ -2148,7 +2090,7 @@ def main(argv=None) -> int:
     print("  密钥工坊 / Godox Key Studio  v" + VERSION)
     print("=" * 62)
     print("  地址     : %s" % url)
-    print("  设备     : %d 台（原厂固件就绪 %d 台）" % (len(devices), ready))
+    print("  设备     : %d 台（原版固件就绪 %d 台）" % (len(devices), ready))
     print("  生成目录 : %s" % httpd.builds_dir)
     print("  停止     : Ctrl+C")
     missing = [r for r in devices if not r["firmware"]["matches"]]

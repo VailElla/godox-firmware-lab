@@ -1,0 +1,162 @@
+device,model,input,sha256,mount,component,component_sha256,tx_std,tx_linear,simultaneous,meter_std,meter_linear,camera_independent,fec_std,fec_linear,local,rx_addresses,rx_ttl,evidence,conditions
+x3pros,X3 Pro S,X3pro_S_v1.11_app.bin,4b3465cab7975749dd3d109aa1b6f60ee065402869aa88d7b007325def90e103,S,主机,—,A–E,A–E,5,MI[9] 共用 1 项,MI[9] 共用 1 项,待实机,5,5,无,—,—,PRO-S,D/E 沿用同一参考，各叠加本组补偿。27 种 A–C 状态及 D/E 单开均未借位。普通及高速一致。
+it30pros,iT30 Pro S,iT30ProS_V1.07.bin,f54deb64665cadb4927bfdf74553402cd33b6f392c3e74a5129bc2377fd16f55,S,主机,—,A–E,A–E,3,3 个映射位置,3 个映射位置,待实机,3,3,M 另列,A–F/0–9,A–E 作为有效 TTL 组,IT30-Gr/RX,扩展 Gr 从 A–E 自选最多 3 组。满员需先释放一个位置。无额外测光承诺。
+ad200proii_mask,AD200 Pro II,AD200ProII_V1.05.bin,30783860ede87b4bd30678cf820a8f2f6e0d8bc505344d42de1d3561c69f400b,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,未配置主控路径。接收地址不限制上游主控选择。
+v100s,V100 S,V100S_V1.06.bin,f11908d90e71f53fa5cf19329d27b330bffbe12ed5172376b5f82a1b977ecd02,S,主机,—,A–E,A–E,5,3 个位置,3 个位置,待实机,5,5,M 另列,A–F/0–9,A–E,V100-Gr/RX,扩展 Gr。D/E 先用关闭位置，再用手动位置。满员分别沿用 A/B。接收端 F 与数字地址只处理手动功率。
+ad100,AD100 Pro,AD100pro_V1.2.bin,3a3d3b917615bb20339f6c355ebe66d8d94e8199509c1e820007542c1ebf4e7c,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,未配置主控路径。接收地址不限制上游主控选择。
+ad100proii,AD100 Pro II,AD100ProII_RF433V1_07.bin,5dd2dd434e0ca531a57fd5ad397a9de1cf4e8acf2374aa6bfc5d7fed17c135dc,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,未配置主控路径。接收地址不限制上游主控选择。
+ad200,AD200 Pro,AD200pro_V1.60.bin,fc0f77f1eb1c9f9d6f1f96d15daa5722ae33a57fceffe1da02739530dd798bd0,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,未配置主控路径。接收地址不限制上游主控选择。
+ad200a,AD200 Pro VerA,AD200pro_V1.60_VerA.bin,7cf66503f996e45348538b43aacb081bf2448d34e5cb02e8086c5cdfba7b7b2a,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,未配置主控路径。接收地址不限制上游主控选择。
+ad200_v1,AD200 初代,AD200 V2.6.dfu,aafad9dc8fc739c1681ad473366bdd10b36ffa1fac91737218f0cf133a1b4af2,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,未配置主控路径。接收地址不限制上游主控选择。
+ad300,AD300 Pro,AD300pro_V1.30.bin,e3be6a63581adb2b3d3225286706ee14d185f8a8ddd18c50ea50069a98765932,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,未配置主控路径。接收地址不限制上游主控选择。
+ad300proii,AD300 Pro II,AD300ProII_App_V1_05.bin,04ce6640f12da299bb205165900fa09228f5352e26184bef778b267fa5a718b3,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,未配置主控路径。接收地址不限制上游主控选择。
+ad400,AD400 Pro,AD400pro_V1.50.bin,7eea75d17dea9d0ab8345ea4410148305ffb755b241132e3c5facd936a429dcb,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,未配置主控路径。接收地址不限制上游主控选择。
+ad400proii,AD400 Pro II,AD400ProII_APP_v1.21.bin,627081f7e06caa2a66120f9f0628823779b3197beb33c6118ca295f22f129112,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,未配置主控路径。接收地址不限制上游主控选择。
+ad600pro,AD600 Pro,AD600pro_V1.90.dfu,c5ee8043cb2dc86ae2c54558820f21cc44d4b80067bd462a22e72687e72649ac,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,未配置主控路径。接收地址不限制上游主控选择。
+ad600proii,AD600 Pro II,AD600PROII_v1.13.bin,388518e9d8ef666dde5d36d8a70aa2038ee50ba535705c0390284a6fd3868c0e,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,未配置主控路径。接收地址不限制上游主控选择。
+ad600bmii,AD600BM II,AD600BMII_v1.06_App.bin,3ef3f07671c04d146811e4366a9d52df0587607b08c1febd9ea610e2048233e0,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,—,M,仅手动调光。无 TTL 主控或接收能力。
+ad600,AD600/AD600B,AD600_V2.6.fri,2fc705b51231f3d3305272c7c5c4defefe2eebcf111c4a1afb015dd776571f47,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,未配置主控路径。接收地址不限制上游主控选择。
+ad600m,AD600M/AD600BM,AD600M_V1.9.fri,1676a2008487bd7260e7eb728087982a698911c6f2a806c7249d984fd0c2daba,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,—,M,仅手动调光。无 TTL 主控或接收能力。
+ad600bm_g3,AD600BM (G3),AD600BM_V1.3.bin,f7c3927c439a17238a560b593dfff70f91ca80ef919a913de77a6f06e01ab5d7,—,主机,—,—,—,—,—,—,—,—,—,—,待核,—,M,仅手动调光。无 TTL 主控或接收能力。
+ad1200,AD1200 Pro,AD1200pro_V1.2.bin,10568f9f98dbfc638e5bbcd916a31cb24edea0664e80c1e0c6ee4e0df5c44d98,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,未配置主控路径。接收地址不限制上游主控选择。
+p2400,P2400,P2400_GODOX_V2.7.bin,fab545092583fc6bcd3ac5f5cb7436c9baf94b5a84d4654073477d89d387f4b3,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,—,M,仅手动调光。无 TTL 主控或接收能力。
+ad360iic,AD360II-C,AD360IIC_V2.8.fri,a40b992962207b1e6d80ede3b38e2e6df62ed6e88b148400f45c4c219893763a,C,主机,—,A–E,A–E,5,Gr 5 个功率字段,Gr 5 个功率字段,待实机,5,5,本机另计,A–F/0–9,A–F/0–9,G1/RX,Gr 使用 A–E。比例模式 A–C 单独处理，不从 Gr 推断测光路数。
+ad360iin,AD360II-N,AD360IIN_V2.7.fri,ae5c07cf2b49d259793d620ca7accfeb8a9703d906826a85347966b1e22e56ad,N,主机,—,A–C,A–C,3,复杂报文 3 项,复杂报文 3 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,G1/RX,A–C 三个外灯输入。机身 M 行另计。
+x3c,X3-C,X3_C_v1.38_app.bin,45fdd9522c432f4be60a470741d3e5c12a7ee629eb2b277aed5187639f85ef62,C,主机,—,A–E,A–E,5,5 个可寻址位置,5 个可寻址位置,待实机,5,5,无,—,—,X3-IO,C 的组模式样本用机身标记 0x27。其他机身和全局补偿另测。三组限制位有效时仅 A–C，补偿 3 组。
+x3s,X3-S,X3_S_v1.25_app.bin,3cd40ef3f91369d3147c538cf6745f9308d82e14ad94c9bad9c8f129e0753e4d,S,主机,—,A–E,A–E,5,MI[9] 共用 1 项,MI[9] 共用 1 项,待实机,5,5,无,—,—,X3-S,三组限制位有效时仅 A–C，补偿 3 组。五组路径保留。实机何时置位待核。
+x3n,X3-N,X3_N_v1.27_app.bin,7bb6f844e2e4bfe2730f8d94c4a23ae56cd21767ad6b16cf2bee36311eb2bc5c,N,主机,—,A–C,A–E,3/5,常规 3 项，存在共用分支,A–C，D/E 取 A,待实机,3,5,无,—,—,X3-N,标准 D/E 为占位。线性未受限时可附加 D/E，沿用 A 后分别补偿。A 关闭时的读数有效性待实机。
+x3f,X3-F,X3_F_v1.21_app.bin,b6ae2e80a1ac053414f27eb77965661f8fdf8781b01922260e19c2dbe28c8889,F,主机,—,A–E,A–E,5,共用 1 项,共用 1 项,待实机,5,5,无,—,—,X3-IO,共享输入，每组分别补偿。三组限制位有效时仅 A–C，补偿 3 组。
+x3o,X3-O,X3_O_v1.09_APP.bin,bf75182a1525695797ef405c35efa1a492af156d4a87e6a9f87773599e938396,O,主机,—,A–E,A–E,5,共用 1 项,共用 1 项,待实机,5,5,无,—,—,X3-IO,共享输入，每组分别补偿。三组限制位有效时仅 A–C，补偿 3 组。
+x3l,X3-L,X3_L_v1.12_app.bin,c8b248f5ff5495c8c522908ebcea4d57fef8ac473e2b9989fdf41bde86ddfc2a,L,主机,—,A–E,A–E,5,共用 1 项,共用 1 项,待实机,5,5,无,—,—,X3-IO,共享输入，每组分别补偿。三组限制位有效时仅 A–C，补偿 3 组。
+x3pro,X3 Pro C,X3pro_C_v1.22_app.bin,2e2b8a3b5ff70e62c4acddc406b055ea2625e4833a213e81863f96c0da5a911b,C,主机,—,A–E,A–E,5,5 个可寻址位置,5 个可寻址位置,待实机,5,5,无,—,—,X3-IO,C 的组模式样本用机身标记 0x27。其他机身和全局补偿另测。
+x3pron,X3 Pro N,X3pro_N_v1.14_app.bin,3ecbd50941f218c28969904ad587616ad99e7d0386b7b2feeb0c138be29ba0e5,N,主机,—,A–C,A–C,3,复杂报文 3 项，简式共用 1 项,同标准。强设 D/E 的计算引用 A,待实机,3,3,无,—,—,PRO-N,D0 强设 D/E 后热靴仍转 M。标准为占位。线性计算可引用 A，但未形成 D/E 可选且可补偿的完整路径。
+x3prof,X3 Pro F,X3pro_F_v1.08_app.bin,182ddff907ed7554492b477da10beb97616ec4d319b4ffe3d0b2de6a5d7cafa8,F,主机,—,A–E,A–E,5,共用 1 项,共用 1 项,待实机,5,5,无,—,—,X3-IO,共享输入，每组分别补偿。
+x3proo,X3 Pro O,X3pro_O_v1.08_app.bin,875206b6716e1c3f81b4d6306a3433c4efcea9834b78ca97dd48784e2da1606d,O,主机,—,A–E,A–E,5,共用 1 项,共用 1 项,待实机,5,5,无,—,—,X3-IO,共享输入，每组分别补偿。
+xpro2c,XPro II C,XProIIC_V1.52.bin,b21988ee0325a14b515acbba7171a08ee1fe507a6835800d2ae19a86f48b2f5d,C,主机,—,A–E,A–E,5,Gr 5 个位置,Gr 5 个位置,待实机,5,5,无,—,—,PRO-KEY,五组视图的选择范围。十六组编辑不扩大 TTL。
+xpro2n,XPro II N,XProIIN_V1.56.bin,2b2e1174573f0cfa6fae8659aff7707ee833f87cdada0c47032660835908a6bc,N,主机,—,A–C,A–C,3,复杂报文 A–C，简式共用,复杂报文 A–C，简式共用,待实机,3,3,无,—,—,PRO-KEY,五组视图的选择范围。十六组编辑不扩大 TTL。
+xpro2s,XPro II S,XProIIS_V1.39.bin,f82e1943e18a7b5cc99484bd05ba2476da0db399659af4db668bd9c3426d4dc2,S,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,无,—,—,PRO-KEY,五组视图的选择范围。十六组编辑不扩大 TTL。
+xpro2f,XPro II F,XProIIF_V1.48.bin,e06c0bef8478c2831b81a3984015178994a433fba91db3571cd2dc7e38eb9258,F,主机,—,A–E,A–E,5,共用 1 项,共用 1 项,待实机,5,5,无,—,—,PRO-KEY,五组视图的选择范围。十六组编辑不扩大 TTL。
+xpro2o,XPro II O,XProIIO_V1.48.bin,ca420d386c0e52972f2da0e858f5fbefa12b7adb673a0601c27acfe124efde7a,O,主机,—,A–E,A–E,5,共用 1 项,共用 1 项,待实机,5,5,无,—,—,PRO-KEY,五组视图的选择范围。十六组编辑不扩大 TTL。
+xpro2l,XPro II L,XProIIL_V1.51.bin,58c3b4c43dc0070e9406f05a8973302d57d3f828839a49537684dc6958f6aa85,L,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,无,—,—,PRO-KEY,五组视图的选择范围。十六组编辑不扩大 TTL。
+xproc,XPro-C,Xpro-C V2.0.dfu,acdc5215076dde18bd245b13934c58b737f42ece7f2e20cc184329b38a4408ea,C,主机,—,A–E,A–E,5,Gr 5 个位置,Gr 5 个位置,待实机,5,5,无,—,—,PRO-KEY,五组视图的选择范围。十六组编辑不扩大 TTL。
+xpron,XPro-N,Xpro-N V1.7.dfu,f5e163b2abe5ed33eb8faeb3e2e99d44ff492111bec7f8c2a13ba4b5a324737c,N,主机,—,A–E,A–E,3+2待核,复杂报文 A–C，简式共用,复杂报文 A–C，简式共用,待实机,5,5,无,—,—,PRO-KEY,五组视图和 FEC 循环均有 D/E。但相机字段只确认 A–C 被刷新，D/E 有效性待核。
+xpros,XPro-S,Xpro-S V1.3.dfu,67317bc335b66333e466a87cb4b3a01640a1a938ef58409cba8f67e3884e03f7,S,主机,—,A–E,A–E,5,共用 1 项,共用 1 项,待实机,5,5,无,—,—,PRO-KEY,五组视图的选择范围。十六组编辑不扩大 TTL。
+xprof,XPro-F,XproF V1.3.dfu,152c655cd02088fe40d2077cd2fc8972864dc474af943043f080e62efeff5f9f,F,主机,—,A–E,A–E,5,共用 1 项,共用 1 项,待实机,5,5,无,—,—,PRO-KEY,五组视图的选择范围。十六组编辑不扩大 TTL。
+xproo,XPro-O,XproO V1.3.dfu,33b08ed78dbd937680dbc6477c387c07653361c3148bfbef0984931c759d3d3a,O,主机,—,A–E,A–E,5,共用 1 项,共用 1 项,待实机,5,5,无,—,—,PRO-KEY,五组视图的选择范围。十六组编辑不扩大 TTL。
+xprop,XPro-P,XproP_V1.2.bin,771f2fa6ee2ee073caf34f4b192deee2992bb6f3420800f82ee41ebd62dd0922,P,主机,—,A–E,A–E,3,共用 1 项,共用 1 项,待实机,3,3,无,—,—,PRO-KEY,界面允许 A–E，当前组循环仅见 A–C。不得按五组可用宣传。
+x2tc,X2T-C Z02,X2TC_Z02_V1.01.bin,d185e4101ad61422f2ac2bc9ee7ade1e6c245c6002361dfd50ed5f9e7b90210b,C,主机,—,A–E,A–E,5,Gr 5 个位置,Gr 5 个位置,待实机,5,5,无,—,—,X2,五组视图的选择范围。十六组编辑不扩大 TTL。
+x2ts,X2T-S Z01,X2T-S_V1.4.bin,478476447ff8d55496180facf578662dcbf9a1af0cf21f79df048b7df0a76efc,S,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,无,—,—,X2,五组视图的选择范围。十六组编辑不扩大 TTL。
+x2tc_z01,X2T-C Z01,X2T-C_V1.4.bin,98b7c58ec4ccefdfd179e1ed18b9a622517ec8c4ca875a3f382ea71145b0d2eb,C,主机,—,A–E,A–E,5,Gr 5 个位置,Gr 5 个位置,待实机,5,5,无,—,—,X2,五组视图的选择范围。十六组编辑不扩大 TTL。
+x2tn_z01,X2T-N Z01,X2TN_Z01_V1.33.bin,55b8f3562de277cdf91fa398b0bcb3a5f5b5d59265d2e6041d8891304baa7b7d,N,主机,—,A–C,A–C,3,复杂报文 A–C，简式共用,复杂报文 A–C，简式共用,待实机,3,3,无,—,—,X2,五组视图的选择范围。十六组编辑不扩大 TTL。
+x2tc_v1,X2T-C 标准 V1,X2T-C_V1.4.bin,81fe5ad50d9d97c1948c91c9b1037cf0d5fb68b0cd61a2c64eb84c426f2c8378,C,主机,—,A–E,A–E,5,Gr 5 个位置,Gr 5 个位置,待实机,5,5,无,—,—,X2,五组视图的选择范围。十六组编辑不扩大 TTL。
+x2tn,X2T-N 标准版,X2TN_V1.43.bin,8c8b4832ca24a5fe4198fa30246c40cab6439d000ad3c6801c97dfb8778e72ed,N,主机,—,A–C,A–C,3,复杂报文 A–C，简式共用,复杂报文 A–C，简式共用,待实机,3,3,无,—,—,X2,五组视图的选择范围。十六组编辑不扩大 TTL。
+x2ts_v1,X2T-S 标准版,X2T-S_V1.4.bin,5ef99293fb2182bd2b686e49b767b96384935efbd7a5a0323eae293d85f35c98,S,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,无,—,—,X2,五组视图的选择范围。十六组编辑不扩大 TTL。
+x2tf,X2T-F,X2_Fuji_V1.40.bin,b9db231c8d11a35ea6c26c3ca51b3c77fa62e5dd4b432edb4d421c6c95f8cecf,F,主机,—,A–E,A–E,5,共用 1 项,共用 1 项,待实机,5,5,无,—,—,X2,五组视图的选择范围。十六组编辑不扩大 TTL。
+x2to,X2T-O,X2T-O_V1.3.bin,ef518d14eff1870c3f88d8ea2fa7430a23813ec95537edb7c2dc44e948d32142,O,主机,—,A–E,A–E,5,共用 1 项,共用 1 项,待实机,5,5,无,—,—,X2,五组视图的选择范围。十六组编辑不扩大 TTL。
+x2tp,X2T-P,X2T-P_V1.3.bin,02a95365858abe80072639e4113b910b0c4e56bf94cb8a33f085627c2c9c55d1,P,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,无,—,—,X2,五组视图的选择范围。十六组编辑不扩大 TTL。
+x1tc,X1T-C,X1T-C_V27.fri,a7cc725f0348a013b4255d6e89c6732076720f747b468e93a01958361547c21b,C,主机,—,A–E（GR 偏移）,A–E（GR 偏移）,5,Gr 5 个位置,Gr 5 个位置,待实机,5,5,无,—,—,X1,五组发送循环。三组模式另计。实际可选项待面板确认。 已测 16 种 GR 地址偏移，不扩大同时测光或可独立补偿的位置。
+x1tn,X1T-N,X1T-N_V25.fri,e158589b9d21e832ba90ee9a6f83bcd17b5a8558f5cc04181295da9d4636aba8,N,主机,—,A–E（GR 偏移）,A–E（GR 偏移）,3+2待核,A–C 三个字段,A–C 三个字段,待实机,5,5,无,—,—,X1,固件发送循环有 D/E 补偿，但本次相机输入只更新 A–C。D/E 保留哨兵，不能当作有效外灯测光。界面待测。 已测 16 种 GR 地址偏移，不扩大同时测光或可独立补偿的位置。
+x1ts,X1T-S,X1T-S_V19.fri,133ae9603a415bfd85f312c22636fd513c5b689a5406618921795edfd733d0de,S,主机,—,A–E（GR 偏移）,A–E（GR 偏移）,5,MI 共用 1 项,MI 共用 1 项,待实机,5,5,无,—,—,X1,五组发送循环。三组模式另计。实际可选项待面板确认。 已测 16 种 GR 地址偏移，不扩大同时测光或可独立补偿的位置。
+x1tf,X1T-F,X1T-F_V07.dfu,d86a43c563d9601d274018973dc958f720ea63f52bfcdb20fe794b49a8fde8b7,F,主机,—,A–C / A–E / B–F,A–C / A–E / B–F,5,共用 1 项,共用 1 项,待实机,5,5,无,—,—,X1,固定版本增强组页。相同五个位置平移一位，末端实际发往 F。普通与高速发送同样映射，面板与接收端效果待实机。
+x1to,X1T-O,X1T-O_V06.dfu,c435539eca682f2ebfcc59cea08c34be07724fad0933604f2a86913167dbc0e1,O,主机,—,A–C / A–E / B–F,A–C / A–E / B–F,5,共用 1 项,共用 1 项,待实机,5,5,无,—,—,X1,固定版本增强组页。相同五个位置平移一位，末端实际发往 F。普通与高速发送同样映射，面板与接收端效果待实机。
+x1rc,X1R-C,X1R-C_V26.bin,caceafa3695ecb6ca02743c80350d5d852974fde5c0556ef4985a9f89bc95559,C,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,按接收地址过滤。下游灯的实际闪光效果待核。
+x1rn,X1R-N,X1R-N_V22.bin,7acda1a174715e2d04ccd3eacf6c26eac6857e811865bfdf08edc2c929833c82,N,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,按接收地址过滤。下游灯的实际闪光效果待核。
+x1rs,X1R-S,X1R-S_V05.bin,fd9a48f69b6df59f99df97c803e767b6101a57ebb2856394e54d1c677bf913f3,S,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,按接收地址过滤。下游灯的实际闪光效果待核。
+x1rc_g1,X1R-C (G1),X1R-C_V18.fri,3ee7b9e7d5468dfe3f3622e86d688012f5d4df963250508172306502829179a6,C,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,按接收地址过滤。下游灯的实际闪光效果待核。
+x1rn_g1,X1R-N (G1),X1R_Nikon_V22.fri,d57b9ac277fd1767edbbfa59ac1455c4ec4804eddc9b7bbe5b33915cc1bc86ec,N,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,按接收地址过滤。下游灯的实际闪光效果待核。
+x1rs_g1,X1R-S (G1),X1R_S_V05.fri,140da97b37c5c18380bddf50510c6fab235fa191a95cbb7b6b818d83383b76d0,S,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,按接收地址过滤。下游灯的实际闪光效果待核。
+xr,XR,XR_V1.04.bin,53e3ba0abbc9e6229dfb9221236831d0a11685a637744690a8af1239de750a58,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,按接收地址过滤。下游灯的实际闪光效果待核。
+xrs,XRS,XRS_V1.04.bin,e941eec0106db5a35865d3809c402310eb37de60dd8d42758be85efea8c53422,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,按接收地址过滤。下游灯的实际闪光效果待核。
+v1c,V1C,V1C_V2.0.bin,4435dda84903cb97cfaf34f7eeb15ecb6168771d60b57da1c346e6a9ca36edfb,C,主机,—,A–D,A–D,4/3,普通独立位置，高速共用 A,普通独立位置，高速共用 A,待实机,4/3,4/3,本机另计,A–F/0–9,A–F/0–9,DOT/RX,普通 A–D。高速只发送 A–C。高速测光来源共用，补偿逐组。
+v1s,V1S,V1S_V1.8.bin,87a0600046e1b7c2198a7ac8fac15959bb3a5d582edf44d8e0df38706dcb917a,S,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,DOT/RX,普通与高速发送 A–C。所测解析分支。
+v1n,V1N,V1N_V1.6.bin,496a4b867e2e455ae228874229e45d6fa7b6478d0cd4ebaa7040f77ba2f0365b,N,主机,—,A–C,A–C,3,A–C 三个输入字段,A–C 三个输入字段,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,DOT/RX,普通与高速发送 A–C。所测解析分支。
+v1f,V1F,V1F_V1.3.bin,8b84e5b631df274f7314271cf82419aabd8524e073a031bc1d94c2b32e76fe22,F,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,DOT/RX,普通与高速发送 A–C。所测解析分支。
+v1o,V1O,V1O_V1.3.bin,9ed1c310f4f398a5bd55e9a0832f3e75fc84bc206eb8ea6f2cb80093c2acd2fe,O,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,DOT/RX,普通与高速发送 A–C。所测解析分支。
+v1p,V1P,V1P_V1.2.bin,d2a1604af8125606d7cff46a4b6775be6263ef036e02f295ea562e4d957fe3e4,P,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,DOT/RX,普通与高速发送 A–C。所测解析分支。
+v1proc,V1 Pro C,V1Cpro_V1.2.bin,613ab0834694c34cd0802a12e11c9885be0d69df4b96006a5a9487f8e02c110c,C,主机,—,A–D,A–D,4/3,普通独立位置，高速共用 A,普通独立位置，高速共用 A,待实机,4/3,4/3,本机另计,A–F/0–9,A–F/0–9,DOT/RX,普通 A–D。高速只发送 A–C。高速测光来源共用，补偿逐组。
+v1pron,V1 Pro N,V1Npro_V1.2.bin,00cf8eb8e143bd594aed736428ba3bdc80d0488c5d2f04c08b86c714a9f8b024,N,主机,—,A–C,A–C,3,A–C 三个输入字段,A–C 三个输入字段,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,DOT/RX,普通与高速发送 A–C。所测解析分支。
+v1pros,V1 Pro S,V1Spro_V1.2.bin,c655d98f744b362841219841fff869f2ff57053be6ff721c7298da0c7f7ce92a,S,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,DOT/RX,普通与高速发送 A–C。所测解析分支。
+v1prof,V1 Pro F,V1Fpro_V1.1.bin,7fed345cacb3767304f99e1cce362cabf7c48f4ee8349ebbf2e5592b8bd32aee,F,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,DOT/RX,普通与高速发送 A–C。所测解析分支。
+v1proo,V1 Pro O,V1Opro_V1.1.bin,dbb35727149594c62957659e3d423aa5689eb3517e3b4a2a4d4e5305f9d90e67,O,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,DOT/RX,普通与高速发送 A–C。所测解析分支。
+v100c,V100 C,V100C_V1.11.bin,a3a3107a7198eca7a5b642b299f27e99ccb7f002c29e19f21b48f1b22def75cd,C,主机,—,A–E,A–E,5,5 个位置,5 个位置,待实机,5,5,跟随 A,A–F/0–9,A–E,V100-Gr/RX,扩展 Gr。本机跟随 A。接收端 F 与数字地址只处理手动功率。
+v100n,V100 N,V100N_V1.05.bin,f0c033412ac92a062c59f664fb933203c93386da3c80f405988ff4d421ee7b00,N,主机,—,A–E,A–E,5,4 个位置,4 个位置,待实机,5,5,M 另列,A–F/0–9,A–E,V100-Gr/RX,扩展 Gr。E 优先借位，满员沿用 B。接收端 F 与数字地址只处理手动功率。
+v100f,V100 F,V100F_V1.03.bin,fe92fbacce29e2ec22784371900f73bbe3e5052c49cc7e66845c276ab5fc7787,F,主机,—,A–E,A–E,5,公共输入,公共输入,待实机,5,5,M 另列,A–F/0–9,A–E,V100-Gr/RX,扩展 Gr。同一输入，分别补偿。接收端 F 与数字地址只处理手动功率。
+v100o,V100 O,V100O_V1.04.bin,ed75d761ba9ddc52f9bbc8855480a75298de539f2f48582d0157390e85c3b732,O,主机,—,A–E,A–E,5,公共输入,公共输入,待实机,5,5,M 另列,A–F/0–9,A–E,V100-Gr/RX,扩展 Gr。同一输入，分别补偿。接收端 F 与数字地址只处理手动功率。
+v480c,V480 C,V480C_V1.03.bin,eb699a6e9b91036d2f28fcf7d45581d9f404d4a2025b274384f5ecb55eb47618,C,主机,—,A–E,A–E,5,5 个发送位置,5 个发送位置,待实机,5,5,本机另计,A–F/0–9,A–F/0–9,TOUCH/RX,改变各组补偿的回放已通过。相机端输入来源待确认。
+v480n,V480 N,V480N_V1.04.bin,05c99d39df6b06c7f3918e2ce8be678ed4525069e38ccca29375050e8a4c2e37,N,主机,—,A–D,A–D,4,4 个发送位置,4 个发送位置,待实机,4,4,M 另列,A–F/0–9,A–F/0–9,TOUCH/RX,改变各组补偿的回放已通过。相机端输入来源待确认。
+v480s,V480 S,V480S_V1.03.bin,5697f2778c237750ba16f6c5020090ceda26f31c859f133f900abdc52ce727ae,S,主机,—,A–D,A–D,4,4 个发送位置,4 个发送位置,待实机,4,4,M 另列,A–F/0–9,A–F/0–9,TOUCH/RX,改变各组补偿的回放已通过。相机端输入来源待确认。
+v480f,V480 F,V480F_V1.03.bin,84ca232f50a62ceb2d9b24017a3b447a7154bf63f6461ef546a30a6b29077ebf,F,主机,—,A–D,A–D,4,4 个发送位置,4 个发送位置,待实机,4,4,M 另列,A–F/0–9,A–F/0–9,TOUCH/RX,改变各组补偿的回放已通过。相机端输入来源待确认。
+v480o,V480 O,V480O_V1.03.bin,8363b98b347953716bbdaf331ec6873111012082139eee78f443708222ce358d,O,主机,—,A–D,A–D,4,4 个发送位置,4 个发送位置,待实机,4,4,M 另列,A–F/0–9,A–F/0–9,TOUCH/RX,改变各组补偿的回放已通过。相机端输入来源待确认。
+v1midn,V1 mid N,V1midN_V1.01.bin,438f775317fb48c194eba8f2d572f62df660b23ecef0ce7bd56a032e0375a074,N,主机,—,A–D,A–D,4,4 个发送位置,4 个发送位置,待实机,4,4,M 另列,A–F/0–9,A–F/0–9,TOUCH/RX,改变各组补偿的回放已通过。相机端输入来源待确认。
+luxmaster,Lux Master,Lux_Master_V1.02.bin,79e6e1ceb482b26a8aba1b4ccce64890ad7d7ab22fee403455c8103795cd3130,—,主机,—,—,—,—,—,—,—,—,—,—,A–F/0–9,A–F/0–9,RX,未配置主控路径。接收地址不限制上游主控选择。
+it30proc,iT30 Pro C,iT30ProC_V1.02.bin,2d52743d84fe6f23eb4fefae8a426e56eeee9b1ec02ce28e84df06da26e36bed,C,主机,—,A–E,A–E,4,4 个映射位置,4 个映射位置,待实机,4,4,跟随 A,A–F/0–9,A–E 作为有效 TTL 组,IT30-Gr/RX,扩展 Gr 从 A–E 自选最多 4 组。满员需先释放一个位置。无额外测光承诺。
+it30pron,iT30 Pro N,iT30ProN_V1.02.bin,a6920833d267834e7ff41f537ce8b897bab47234013731ae79b4affcbf41847e,N,主机,—,A–E,A–E,3,3 个映射位置,3 个映射位置,待实机,3,3,M 另列,A–F/0–9,A–E 作为有效 TTL 组,IT30-Gr/RX,扩展 Gr 从 A–E 自选最多 3 组。满员需先释放一个位置。无额外测光承诺。
+it30prof,iT30 Pro F,iT30ProF_V1.02.bin,ab5ff861068a9e12b114a1c8bfac944b582773305b32876a3970fc883385525a,F,主机,—,A–E,A–E,3,3 个映射位置,3 个映射位置,待实机,3,3,M 另列,A–F/0–9,A–E 作为有效 TTL 组,IT30-Gr/RX,扩展 Gr 从 A–E 自选最多 3 组。满员需先释放一个位置。无额外测光承诺。
+it30proo,iT30 Pro O,iT30ProO_V1.01.bin,e79a76931020e9ac15b10fe73706ff32571db577d284ad2bc08e2ca25347e8d1,O,主机,—,A–E,A–E,3,3 个映射位置,3 个映射位置,待实机,3,3,M 另列,A–F/0–9,A–E 作为有效 TTL 组,IT30-Gr/RX,扩展 Gr 从 A–E 自选最多 3 组。满员需先释放一个位置。无额外测光承诺。
+it30prol,iT30 Pro L,iT30ProL_V1.01.bin,c2ff69653a063d888b77bea478fd56461832b020e82600b18c6c935224d06820,L,主机,—,A–E,A–E,3,3 个映射位置,3 个映射位置,待实机,3,3,M 另列,A–F/0–9,A–E 作为有效 TTL 组,IT30-Gr/RX,扩展 Gr 从 A–E 自选最多 3 组。满员需先释放一个位置。无额外测光承诺。
+it32,iT32,iT32_V1.18.bin,34667d1b2b9dabad7b368cd8c711ad56520b327eddf34e76273cef9985705dc2,C,主机,—,A–D,A–D,4,4 个发送位置,4 个发送位置,待实机,4,4,本机另计,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。非 C 的 D 位置被发送保护跳过。
+it32,iT32,iT32_V1.18.bin,34667d1b2b9dabad7b368cd8c711ad56520b327eddf34e76273cef9985705dc2,N,主机,—,A–C,A–C,3,3 个发送位置,3 个发送位置,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。非 C 的 D 位置被发送保护跳过。
+it32,iT32,iT32_V1.18.bin,34667d1b2b9dabad7b368cd8c711ad56520b327eddf34e76273cef9985705dc2,S,主机,—,A–C,A–C,3,3 个发送位置,3 个发送位置,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。非 C 的 D 位置被发送保护跳过。
+it32,iT32,iT32_V1.18.bin,34667d1b2b9dabad7b368cd8c711ad56520b327eddf34e76273cef9985705dc2,O,主机,—,A–C,A–C,3,3 个发送位置,3 个发送位置,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。非 C 的 D 位置被发送保护跳过。
+it32,iT32,iT32_V1.18.bin,34667d1b2b9dabad7b368cd8c711ad56520b327eddf34e76273cef9985705dc2,F,主机,—,A–C,A–C,3,3 个发送位置,3 个发送位置,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。非 C 的 D 位置被发送保护跳过。
+it32,iT32,iT32_V1.18.bin,34667d1b2b9dabad7b368cd8c711ad56520b327eddf34e76273cef9985705dc2,L,主机,—,A–C,A–C,3,3 个发送位置,3 个发送位置,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。非 C 的 D 位置被发送保护跳过。
+it32,iT32,iT32_V1.18.bin,34667d1b2b9dabad7b368cd8c711ad56520b327eddf34e76273cef9985705dc2,N,X5-0,e455149bd90a228e091c10e150c781dc9e9e323a9413eb75ede8d5e67ea533a3,A,A,1,单组入口,单组入口,待实机,1,1,无,—,—,X5,拆下使用，只确认 A 的 TTL 发送入口，其他手动地址另计。
+it32,iT32,iT32_V1.18.bin,34667d1b2b9dabad7b368cd8c711ad56520b327eddf34e76273cef9985705dc2,F,X5-1,b095e24f735c8f8b89d2c04ab620d0d6fada5dc070146704664543339beb4a73,A,A,1,单组入口,单组入口,待实机,1,1,无,—,—,X5,拆下使用，只确认 A 的 TTL 发送入口，其他手动地址另计。
+it32,iT32,iT32_V1.18.bin,34667d1b2b9dabad7b368cd8c711ad56520b327eddf34e76273cef9985705dc2,O,X5-2,35ece1d7d87811f2a91370fd91becaade4d557d5459c0f40dc36349ed3d7ec38,A,A,1,单组入口,单组入口,待实机,1,1,无,—,—,X5,拆下使用，只确认 A 的 TTL 发送入口，其他手动地址另计。
+it32,iT32,iT32_V1.18.bin,34667d1b2b9dabad7b368cd8c711ad56520b327eddf34e76273cef9985705dc2,C,X5-3,65fbacc1bc58411dffdfac3f6de6cb5e99c1b42c363e6954e1ae9f830ced9a6c,A–D,A–D,4/3,普通 4 个位置，高速共用 A,普通 4 个位置，高速共用 A,待实机,4/3,4/3,无,—,—,X5,拆下使用，普通 A–D，高速仅 A–C 且共用 A。
+it32,iT32,iT32_V1.18.bin,34667d1b2b9dabad7b368cd8c711ad56520b327eddf34e76273cef9985705dc2,S,X5-4,8bb4223397994a387b56a1ed34a32f8b6ea2fb893d285ac1c0928228a93fd858,A,A,1,单组入口,单组入口,待实机,1,1,无,—,—,X5,拆下使用，只确认 A 的 TTL 发送入口，其他手动地址另计。
+it32,iT32,iT32_V1.18.bin,34667d1b2b9dabad7b368cd8c711ad56520b327eddf34e76273cef9985705dc2,L,X5-5,1f2879ade6fb4c91a6e79b957a40888d0b3e19dc8a73dd1d1a78fd88254039e8,A,A,1,单组入口,单组入口,待实机,1,1,无,—,—,X5,拆下使用，只确认 A 的 TTL 发送入口，其他手动地址另计。
+it32,iT32,iT32_V1.18.bin,34667d1b2b9dabad7b368cd8c711ad56520b327eddf34e76273cef9985705dc2,C,X5-6,6ed4695e0abb605517892ffc2379bd6818ec5be368b78732b77486194bed3684,A–D,A–D,4/3,普通 4 个位置，高速共用 A,普通 4 个位置，高速共用 A,待实机,4/3,4/3,无,—,—,X5,拆下使用，普通 A–D，高速仅 A–C 且共用 A。
+it32_wz,iT32 WZ,iT32_V1.18_WZ.bin,7b8aad5e5b997dddbe1d8e50d4d76f2351cedbacb483a1ac6f78f8535d8143ea,C,主机,—,A–D,A–D,4,4 个发送位置,4 个发送位置,待实机,4,4,本机另计,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。WZ 仅使用前四个位置。
+it32_wz,iT32 WZ,iT32_V1.18_WZ.bin,7b8aad5e5b997dddbe1d8e50d4d76f2351cedbacb483a1ac6f78f8535d8143ea,N,主机,—,A–C,A–C,3,3 个发送位置,3 个发送位置,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。WZ 仅使用前四个位置。
+it32_wz,iT32 WZ,iT32_V1.18_WZ.bin,7b8aad5e5b997dddbe1d8e50d4d76f2351cedbacb483a1ac6f78f8535d8143ea,S,主机,—,A–C,A–C,3,3 个发送位置,3 个发送位置,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。WZ 仅使用前四个位置。
+it32_wz,iT32 WZ,iT32_V1.18_WZ.bin,7b8aad5e5b997dddbe1d8e50d4d76f2351cedbacb483a1ac6f78f8535d8143ea,O,主机,—,A–C,A–C,3,3 个发送位置,3 个发送位置,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。WZ 仅使用前四个位置。
+it32_wz,iT32 WZ,iT32_V1.18_WZ.bin,7b8aad5e5b997dddbe1d8e50d4d76f2351cedbacb483a1ac6f78f8535d8143ea,F,主机,—,A–C,A–C,3,3 个发送位置,3 个发送位置,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。WZ 仅使用前四个位置。
+it32_wz,iT32 WZ,iT32_V1.18_WZ.bin,7b8aad5e5b997dddbe1d8e50d4d76f2351cedbacb483a1ac6f78f8535d8143ea,L,主机,—,A–C,A–C,3,3 个发送位置,3 个发送位置,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。WZ 仅使用前四个位置。
+it32_wz,iT32 WZ,iT32_V1.18_WZ.bin,7b8aad5e5b997dddbe1d8e50d4d76f2351cedbacb483a1ac6f78f8535d8143ea,N,X5-0,e455149bd90a228e091c10e150c781dc9e9e323a9413eb75ede8d5e67ea533a3,A,A,1,单组入口,单组入口,待实机,1,1,无,—,—,X5,拆下使用，只确认 A 的 TTL 发送入口，其他手动地址另计。
+it32_wz,iT32 WZ,iT32_V1.18_WZ.bin,7b8aad5e5b997dddbe1d8e50d4d76f2351cedbacb483a1ac6f78f8535d8143ea,F,X5-1,b095e24f735c8f8b89d2c04ab620d0d6fada5dc070146704664543339beb4a73,A,A,1,单组入口,单组入口,待实机,1,1,无,—,—,X5,拆下使用，只确认 A 的 TTL 发送入口，其他手动地址另计。
+it32_wz,iT32 WZ,iT32_V1.18_WZ.bin,7b8aad5e5b997dddbe1d8e50d4d76f2351cedbacb483a1ac6f78f8535d8143ea,O,X5-2,35ece1d7d87811f2a91370fd91becaade4d557d5459c0f40dc36349ed3d7ec38,A,A,1,单组入口,单组入口,待实机,1,1,无,—,—,X5,拆下使用，只确认 A 的 TTL 发送入口，其他手动地址另计。
+it32_wz,iT32 WZ,iT32_V1.18_WZ.bin,7b8aad5e5b997dddbe1d8e50d4d76f2351cedbacb483a1ac6f78f8535d8143ea,C,X5-3,65fbacc1bc58411dffdfac3f6de6cb5e99c1b42c363e6954e1ae9f830ced9a6c,A–D,A–D,4/3,普通 4 个位置，高速共用 A,普通 4 个位置，高速共用 A,待实机,4/3,4/3,无,—,—,X5,拆下使用，普通 A–D，高速仅 A–C 且共用 A。
+it32_wz,iT32 WZ,iT32_V1.18_WZ.bin,7b8aad5e5b997dddbe1d8e50d4d76f2351cedbacb483a1ac6f78f8535d8143ea,S,X5-4,8bb4223397994a387b56a1ed34a32f8b6ea2fb893d285ac1c0928228a93fd858,A,A,1,单组入口,单组入口,待实机,1,1,无,—,—,X5,拆下使用，只确认 A 的 TTL 发送入口，其他手动地址另计。
+it32_wz,iT32 WZ,iT32_V1.18_WZ.bin,7b8aad5e5b997dddbe1d8e50d4d76f2351cedbacb483a1ac6f78f8535d8143ea,L,X5-5,1f2879ade6fb4c91a6e79b957a40888d0b3e19dc8a73dd1d1a78fd88254039e8,A,A,1,单组入口,单组入口,待实机,1,1,无,—,—,X5,拆下使用，只确认 A 的 TTL 发送入口，其他手动地址另计。
+it32_wz,iT32 WZ,iT32_V1.18_WZ.bin,7b8aad5e5b997dddbe1d8e50d4d76f2351cedbacb483a1ac6f78f8535d8143ea,C,X5-6,6ed4695e0abb605517892ffc2379bd6818ec5be368b78732b77486194bed3684,A–D,A–D,4/3,普通 4 个位置，高速共用 A,普通 4 个位置，高速共用 A,待实机,4/3,4/3,无,—,—,X5,拆下使用，普通 A–D，高速仅 A–C 且共用 A。
+it32r,iT32R,iT32R_V1.02.bin,f5588eb1e835592c3bb5a7fbd596b5dacbb1b2859b55942c1d4aca3a2cdc0213,C,主机,—,A–D,A–D,4,4 个发送位置,4 个发送位置,待实机,4,4,本机另计,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。非 C 的 D 位置被发送保护跳过。
+it32r,iT32R,iT32R_V1.02.bin,f5588eb1e835592c3bb5a7fbd596b5dacbb1b2859b55942c1d4aca3a2cdc0213,N,主机,—,A–C,A–C,3,3 个发送位置,3 个发送位置,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。非 C 的 D 位置被发送保护跳过。
+it32r,iT32R,iT32R_V1.02.bin,f5588eb1e835592c3bb5a7fbd596b5dacbb1b2859b55942c1d4aca3a2cdc0213,S,主机,—,A–C,A–C,3,3 个发送位置,3 个发送位置,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。非 C 的 D 位置被发送保护跳过。
+it32r,iT32R,iT32R_V1.02.bin,f5588eb1e835592c3bb5a7fbd596b5dacbb1b2859b55942c1d4aca3a2cdc0213,O,主机,—,A–C,A–C,3,3 个发送位置,3 个发送位置,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。非 C 的 D 位置被发送保护跳过。
+it32r,iT32R,iT32R_V1.02.bin,f5588eb1e835592c3bb5a7fbd596b5dacbb1b2859b55942c1d4aca3a2cdc0213,F,主机,—,A–C,A–C,3,3 个发送位置,3 个发送位置,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。非 C 的 D 位置被发送保护跳过。
+it32r,iT32R,iT32R_V1.02.bin,f5588eb1e835592c3bb5a7fbd596b5dacbb1b2859b55942c1d4aca3a2cdc0213,L,主机,—,A–C,A–C,3,3 个发送位置,3 个发送位置,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,HOST/RX,灯体主控，按当前 X5 卡口逐组补偿。非 C 的 D 位置被发送保护跳过。
+it32r,iT32R,iT32R_V1.02.bin,f5588eb1e835592c3bb5a7fbd596b5dacbb1b2859b55942c1d4aca3a2cdc0213,N,X5-0,398b690963f09bd4f668ab0fa32afcf1f7d0fdf10501036925a5531896181419,A,A,1,单组入口,单组入口,待实机,1,1,无,—,—,X5,拆下使用，只确认 A 的 TTL 发送入口，其他手动地址另计。
+it32r,iT32R,iT32R_V1.02.bin,f5588eb1e835592c3bb5a7fbd596b5dacbb1b2859b55942c1d4aca3a2cdc0213,F,X5-1,31b69e6fc557226f193ac4f605b29ccfcb7ce1e7f4cb5c3c7aef2f182e0694c8,A,A,1,单组入口,单组入口,待实机,1,1,无,—,—,X5,拆下使用，只确认 A 的 TTL 发送入口，其他手动地址另计。
+it32r,iT32R,iT32R_V1.02.bin,f5588eb1e835592c3bb5a7fbd596b5dacbb1b2859b55942c1d4aca3a2cdc0213,O,X5-2,39974ef7f121315102a4d0a2f8627a63db1889c32682555518db90eae987847c,A,A,1,单组入口,单组入口,待实机,1,1,无,—,—,X5,拆下使用，只确认 A 的 TTL 发送入口，其他手动地址另计。
+it32r,iT32R,iT32R_V1.02.bin,f5588eb1e835592c3bb5a7fbd596b5dacbb1b2859b55942c1d4aca3a2cdc0213,C,X5-3,2b8ca00ec23ba32d5d20ca5fe9852fbb165e271538984b7f44def8140e77244d,A–D,A–D,4/3,普通 4 个位置，高速共用 A,普通 4 个位置，高速共用 A,待实机,4/3,4/3,无,—,—,X5,拆下使用，普通 A–D，高速仅 A–C 且共用 A。
+it32r,iT32R,iT32R_V1.02.bin,f5588eb1e835592c3bb5a7fbd596b5dacbb1b2859b55942c1d4aca3a2cdc0213,S,X5-4,4fc876dee9ddaf55a8c24b14f2aba348ffc0c908303298682f355586ad9a159f,A,A,1,单组入口,单组入口,待实机,1,1,无,—,—,X5,拆下使用，只确认 A 的 TTL 发送入口，其他手动地址另计。
+it32r,iT32R,iT32R_V1.02.bin,f5588eb1e835592c3bb5a7fbd596b5dacbb1b2859b55942c1d4aca3a2cdc0213,L,X5-5,a278c8e3183202b35e3884357e9b950f59e11fcf4cf3c00ade4adbcfdc10cbf0,A,A,1,单组入口,单组入口,待实机,1,1,无,—,—,X5,拆下使用，只确认 A 的 TTL 发送入口，其他手动地址另计。
+it32r,iT32R,iT32R_V1.02.bin,f5588eb1e835592c3bb5a7fbd596b5dacbb1b2859b55942c1d4aca3a2cdc0213,C,X5-6,5e286ea80137efeabff88da98455f8199ad03ce4356987e17715dac59792894a,A–D,A–D,4/3,普通 4 个位置，高速共用 A,普通 4 个位置，高速共用 A,待实机,4/3,4/3,无,—,—,X5,拆下使用，普通 A–D，高速仅 A–C 且共用 A。
+v860iiic,V860 III C,V860IIIC_V1.3.bin,8530a7e85ce1098d64d72d7ea4a28f3fdfb489e3d39da49be1ffa166f6ba270d,C,主机,—,A–D,A–D,4/3,普通独立位置，高速共用 A,普通独立位置，高速共用 A,待实机,4/3,4/3,本机另计,A–F/0–9,A–F/0–9,DOT/RX,普通 A–D。高速只发送 A–C。高速测光来源共用，补偿逐组。
+v860iiis,V860 III S,V860IIIS_V1.1.bin,bdc8f3547808d121f15a6c58b9363c5792c957c2dce2a16b203276ab078d0b20,S,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,DOT/RX,普通与高速发送 A–C。所测解析分支。
+v860iiin,V860 III N,V860IIIN_V1.1.bin,8237c55dc83153085c1d7090caf840ec744372807d52245a2362f88522974586,N,主机,—,A–C,A–C,3,A–C 三个输入字段,A–C 三个输入字段,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,DOT/RX,普通与高速发送 A–C。所测解析分支。
+v860iiif,V860 III F,V860IIIF_V1.1.bin,7f83b9dac413f8d16b4838aff079ffb10b5056718b5c86482c3097ef227d5308,F,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,DOT/RX,普通与高速发送 A–C。所测解析分支。
+v860iiio,V860 III O,V860IIIO_V1.1.bin,ee0fc201ef0b22a106ad6ecc86d36abc91743932beaa64a6fa672a9e45afafed,O,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,DOT/RX,普通与高速发送 A–C。所测解析分支。
+v860iic,V860IIC,V860IIC_V1.8.fri,9fcf897f1ccf924438ad17d79d6f636bc07e05c1243e1c69d5c444c9d36c96df,C,主机,—,A–E,A–E,5,Gr 5 个功率字段,Gr 5 个功率字段,待实机,5,5,本机另计,A–F/0–9,A–F/0–9,G1/RX,Gr 使用 A–E。比例模式 A–C 单独处理，不从 Gr 推断测光路数。
+v860iin,V860IIN,V860IIN V1.9.fri,3e96019c8292ad4be09d8532572899f617dc2eed2625f742b34b6d9d4077f643,N,主机,—,A–C,A–C,3,复杂报文 3 项,复杂报文 3 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,G1/RX,A–C 三个外灯输入。机身 M 行另计。
+v860iin_g3,V860II-N (G3),V860N2_V2.0.bin,a77016486670a3c49361c131dae2826c17406404445de2f3e0d009da9ea6ede7,N,主机,—,A–C,A–C,3,复杂报文 3 项,复杂报文 3 项,待实机,3,3,M 另列,A–C,A–C,G3/RX,A–C 三个外灯输入。机身 M 行另计。G3 拨轮 C 后回绕。增加 TX 控制时另验普通和高速的 STD 与 LIN。
+v860iis,V860IIS,V860IIS_V1.7.fri,4d09e5ec63d3e9789b2bbb26ba250bafd4fffe9018d11dcfd92f4293d14c598c,S,主机,—,A–C,A–C,3,MI 共享参考，比例模式另核,MI 共享参考，比例模式另核,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,G1/RX,A–C 各自补偿。比例模式可覆盖部分字段。
+v860iif,V860IIF,V860IIF_V1.2.fri,7c3555a002d66e93f90d38a31f794dba2e41719ab5c9801aa1f2e95efe1d0ea4,F,主机,—,A–C,A–C,3,3 个输出位置，来源待核,3 个输出位置，来源待核,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,G1/RX,A–C 各自补偿。
+v860iio,V860IIO,V860IIO_V1.4.fri,bacbbb78674d3a697032bdca11fa5be3e0c68eaea0bfdedcd98772c86e91f385,O,主机,—,A–C,A–C,3,3 个输出位置，来源待核,3 个输出位置，来源待核,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,G1/RX,A–C 各自补偿。
+tt685c,TT685C,TT685C_V3.4.fri,6da886c6fe899771b8f71ea44620a633fe2ed2542be7106cd98c5aa9e987c65b,C,主机,—,A–E,A–E,5,Gr 5 个功率字段,Gr 5 个功率字段,待实机,5,5,本机另计,A–F/0–9,A–F/0–9,G1/RX,Gr 使用 A–E。比例模式 A–C 单独处理，不从 Gr 推断测光路数。
+tt685n,TT685N,TT685N V3.3.fri,b8e6d90d535f1fbc4c0b4e7bc70ffbe867b0bf6fa0d39d240d90e6cdc1345fb6,N,主机,—,A–C,A–C,3,复杂报文 3 项,复杂报文 3 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,G1/RX,A–C 三个外灯输入。机身 M 行另计。
+tt685s,TT685S,TT685S_V2.1.fri,95e51a6c4ab2a784ba249caceace20ad869b090a590047f84c28e7c890dcda89,S,主机,—,A–C,A–C,3,MI 共享参考，比例模式另核,MI 共享参考，比例模式另核,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,G1/RX,A–C 各自补偿。比例模式可覆盖部分字段。
+tt685f,TT685F,TT685F_V1.1.fri,1d996d7ad35ae6ae90211f1c7c46cb763a1812fd0d72594e5a718e692d9c3a2f,F,主机,—,A–C,A–C,3,3 个输出位置，来源待核,3 个输出位置，来源待核,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,G1/RX,A–C 各自补偿。
+tt685o,TT685O,TT685O_V1.2.fri,693cb81108f0c695c2255c25922f5d1f937e9ca39e011f03f02ac2b7c427622a,O,主机,—,A–C,A–C,3,3 个输出位置，来源待核,3 个输出位置，来源待核,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,G1/RX,A–C 各自补偿。
+tt350c,TT350C,TT350C_V1.7.dfu,ddc838dd34aecccd45c2717bc89196c03757fedfdfce29c3150b832703bc8d14,C,主机,—,A–C,A–C,3,普通独立位置，高速共用 A,普通独立位置，高速共用 A,待实机,3,3,本机另计,A–F/0–9,A–F/0–9,MINI/RX,普通与高速发送 A–C。高速测光来源共用，补偿逐组。
+tt350n,TT350N,TT350N V1.4.dfu,c76f630eb92b39329cf0a3c279ffe1779a541488de968a2385ad8c1286b1ff8f,N,主机,—,A–C,A–C,3,A–C 三个输入字段,A–C 三个输入字段,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,MINI/RX,普通与高速发送 A–C。所测解析分支。
+tt350s,TT350S,TT350S_V1.8.dfu,961bb38e6231d5ec9d38ea9bc30af29b4432f07b15fd4c9046a4fffe03d44316,S,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,MINI/RX,普通与高速发送 A–C。所测解析分支。
+tt350f,TT350F,TT350F_V1.2.dfu,aeaf546b52d34f0b0396be267da9327e9e170a2b1885dddf046d79e4b8123f8d,F,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,MINI/RX,普通与高速发送 A–C。所测解析分支。
+tt350o,TT350O,TT350O_V1.2.dfu,68a44fbe215b155c5733b57c8a9c3934df9f65abe5664faa70852e8573b0df44,O,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,MINI/RX,普通与高速发送 A–C。所测解析分支。
+tt350p,TT350P,TT350P_V1.2.bin,6bbab90f9808fd0cfb18b650c888459af46c94c25b0242eb9c5d871c84965658,P,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,MINI/RX,普通与高速发送 A–C。所测解析分支。
+v350c,V350C,V350C_V1.1.dfu,f0b9bb709e501d4f0048bd0f80e2abcd6f0804f164e7102bd11a5a0796ee318c,C,主机,—,A–C,A–C,3,普通独立位置，高速共用 A,普通独立位置，高速共用 A,待实机,3,3,本机另计,A–F/0–9,A–F/0–9,MINI/RX,普通与高速发送 A–C。高速测光来源共用，补偿逐组。
+v350n,V350N,V350N_V1.1.dfu,2a63146d766a401b46b8601dd14248c7dbd48ee16bd3e86de2baa6cac3e18b2f,N,主机,—,A–C,A–C,3,A–C 三个输入字段,A–C 三个输入字段,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,MINI/RX,普通与高速发送 A–C。所测解析分支。
+v350s,V350S,V350S_V1.0.dfu,a5675da2bc429e725ea012b0ad8ffafbecd4b6fee6859f93e35df64541ca6d0b,S,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,MINI/RX,普通与高速发送 A–C。所测解析分支。
+v350f,V350F,V350F_V1.0.dfu,4849573fa9d7386cb2706ad2b606c771e1ce87bdab1268a12b362b53e2ccb97a,F,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,MINI/RX,普通与高速发送 A–C。所测解析分支。
+v350o,V350O,V350O_V1.0.dfu,a44e8836e4342a5da915be4fe215c24fb67f23aac42372b62626134af7c7d383,O,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,MINI/RX,普通与高速发送 A–C。所测解析分支。

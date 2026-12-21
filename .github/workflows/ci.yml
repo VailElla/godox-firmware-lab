@@ -29,23 +29,34 @@ jobs:
           done
           python -m compileall -q flasher studio ble_bridge
 
-      - name: Device registry
-        run: python keypatch/keypatch.py list
+      - name: Device registry and cross-client feature contract
+        run: |
+          python keypatch/keypatch.py list
+          python keypatch/verify_feature_contract.py -v
+          python keypatch/verify_exposure.py -v
+          python keypatch/verify_lighting_options.py -v
+          (cd keypatch && python -m unittest -v verify_ttl_matrix.Inventory)
 
       - name: Menu transitions, C.Fn branches and LCD layout
         run: python keypatch/verify_panel_ui.py -v
+      - name: Compact touch panel and lighting
+        run: python keypatch/verify_compact_panel.py -v
 
       - name: iT32 settings tiles and font records
         run: python keypatch/verify_it32_ui.py -v
 
       - name: X3 Pro list, group card and minimum power display
-        run: python keypatch/verify_x3pro_display.py -v
+        run: |
+          python keypatch/verify_x3pro_display.py -v
+          python keypatch/verify_x3_controls.py -v
 
       - name: V100 RC9 manual power sliders
         run: python keypatch/verify_v100_slider.py -v
 
       - name: AD200 Pro II and X3 Pro S modeling lamp color temperature
         run: |
+          python keypatch/verify_transmitter_number.py -v
+          python keypatch/verify_studio_cct.py -v
           python keypatch/verify_ad200proii_cct.py -v
           python keypatch/verify_x3pro_cct.py -v
 
@@ -55,7 +66,9 @@ jobs:
           python keypatch/verify_direct_ev.py -v
           python keypatch/verify_touch_power.py -v
           python keypatch/verify_shoot_trigger.py -v
+          python keypatch/verify_xpro_panel.py -v
           python keypatch/verify_shoot.py -v
+          python keypatch/verify_speedlite_menu.py -v
           python keypatch/verify_shoot_x5.py -v
 
       - name: Anti-replay core selftest
@@ -79,6 +92,16 @@ jobs:
         # 原版固件不在仓库里，涉及固件/生成的用例会自动 skip；
         # 这里覆盖设备注册、密钥校验、静态资源、路径穿越防护等逻辑。
         run: python studio/tests/test_api.py -v
+
+      - name: Studio configuration and simulator checks without device images
+        env:
+          PYTHON: python
+        run: |
+          python studio/tests/test_sim_api.py -v SimRadioModeTest SimLazyInitTest
+          node --check studio/static/app.js
+          node studio/tests/probe_min_power_ui.mjs
+          node studio/tests/probe_preset_option.mjs
+          node studio/tests/probe_usb_reliability.mjs
 
       - name: Studio front-end smoke (server + static)
         run: |

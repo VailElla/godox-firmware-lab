@@ -54,7 +54,7 @@ class FlashStudioActivity : AppCompatActivity() {
         private const val ACTION_USB_PERMISSION = "io.github.shengmojiaogexing.openflashtrigger.FLASH_USB_PERM"
 
         private val MIN_POWER_CHOICES = listOf(
-            "stock" to "原厂默认",
+            "stock" to "原版默认",
             "256" to "1/256",
             "512" to "1/512",
             "1024" to "1/1024（推荐）",
@@ -63,7 +63,7 @@ class FlashStudioActivity : AppCompatActivity() {
             "8192" to "1/8192（高风险）"
         )
         private val MAX_POWER_CHOICES = listOf(
-            "stock" to "1/1（原厂）",
+            "stock" to "1/1（原版）",
             "1.1" to "1.1/1（推荐）",
             "1.3" to "1.3/1（高风险）"
         )
@@ -82,6 +82,7 @@ class FlashStudioActivity : AppCompatActivity() {
     private val selectedDeviceIds = mutableListOf<String>()
     private var importStockTarget: MobileKeypatchBridge.FullDeviceMeta? = null
 
+    private val appliedPower = mutableMapOf<String, String>()
     private var globalMinPower: String = "1024"
     private var globalMaxPower: String = "1.1"
     private var makeG3Container: Boolean = false
@@ -227,7 +228,7 @@ class FlashStudioActivity : AppCompatActivity() {
                     renderDeviceGrid()
                     renderDeviceOptionsPanel()
                     refreshAllUi()
-                    appendLog("就绪：已加载 ${devs.size} 款神牛设备")
+                    appendLog("就绪：已加载 ${devs.size} 款Godox设备")
                     scanUsbDevices(requestPermissionIfMissing = true)
                 }
             } catch (e: Throwable) {
@@ -435,7 +436,7 @@ class FlashStudioActivity : AppCompatActivity() {
         renderFilterChips()
 
         col.addView(TextView(this).apply {
-            text = "轻点卡片勾选设备（可多选）；长按卡片可导入离线原厂固件"
+            text = "轻点卡片勾选设备（可多选）；长按卡片可导入离线原版固件"
             textSize = 11f
             setTextColor(Color.parseColor(CyberUi.MUTED))
             setPadding(CyberUi.dp(2), 0, 0, CyberUi.dp(8))
@@ -565,15 +566,13 @@ class FlashStudioActivity : AppCompatActivity() {
         val (minBox, minTv) = makeSelectorTile("最低功率", "1/1024") {
             val labels = MIN_POWER_CHOICES.map { it.second }.toTypedArray()
             AlertDialog.Builder(this).setTitle("选择最低功率").setItems(labels) { _, idx ->
-                globalMinPower = MIN_POWER_CHOICES[idx].first
-                applyUnifiedPowerToAllSelected()
+                previewPower("min_power", MIN_POWER_CHOICES[idx].first)
             }.show()
         }
         val (maxBox, maxTv) = makeSelectorTile("最高功率", "1.1/1") {
             val labels = MAX_POWER_CHOICES.map { it.second }.toTypedArray()
             AlertDialog.Builder(this).setTitle("选择最高功率").setItems(labels) { _, idx ->
-                globalMaxPower = MAX_POWER_CHOICES[idx].first
-                applyUnifiedPowerToAllSelected()
+                previewPower("max_power", MAX_POWER_CHOICES[idx].first)
             }.show()
         }
         tvMinPowerVal = minTv; tvMaxPowerVal = maxTv
@@ -894,8 +893,8 @@ class FlashStudioActivity : AppCompatActivity() {
                 val defaults = LinkedHashMap<String, Any>()
                 meta.options.forEach { o -> if (o.defaultVal != null) defaults[o.id] = o.defaultVal }
                 perDeviceOptions[deviceId] = defaults
-                runCatching {
-                    defaults.putAll(MobileKeypatchBridge.mapUnifiedPower(this, deviceId, globalMinPower, globalMaxPower))
+                for ((axis, value) in appliedPower) {
+                    defaults.putAll(MobileKeypatchBridge.powerChange(meta, axis, value).patch)
                 }
             }
         } else {
@@ -965,7 +964,7 @@ class FlashStudioActivity : AppCompatActivity() {
                 }
                 setOnLongClickListener {
                     importStockTarget = meta
-                    Toast.makeText(this@FlashStudioActivity, "选择 ${meta.model} 原厂固件文件", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@FlashStudioActivity, "选择 ${meta.model} 原版固件文件", Toast.LENGTH_SHORT).show()
                     pickStockFwLauncher.launch(arrayOf("*/*"))
                     true
                 }
@@ -1125,22 +1124,28 @@ class FlashStudioActivity : AppCompatActivity() {
         }
     }
 
-    private fun applyUnifiedPowerToAllSelected() {
-        val minLbl = if (globalMinPower == "stock") "原厂" else "1/$globalMinPower"
-        val maxLbl = if (globalMaxPower == "stock") "1/1" else "$globalMaxPower/1"
-        tvMinPowerVal.text = minLbl
-        tvMaxPowerVal.text = maxLbl
-        tvPowerRangeBadge.text = "$minLbl ~ $maxLbl"
-        if (allDevices.isEmpty()) return
-        worker.execute {
-            for (did in selectedDeviceIds.toList()) {
-                val mapped = runCatching {
-                    MobileKeypatchBridge.mapUnifiedPower(this, did, globalMinPower, globalMaxPower)
-                }.getOrDefault(emptyMap())
-                perDeviceOptions.getOrPut(did) { LinkedHashMap() }.putAll(mapped)
-            }
-            runOnUiThread { renderDeviceOptionsPanel() }
+    private fun previewPower(axis: String, value: String) {
+        val changes = allDevices.filter { it.id in selectedDeviceIds }.associateWith {
+            MobileKeypatchBridge.powerChange(it, axis, value)
         }
+        val lines = changes.map { (device, change) -> "${device.name} · ${change.summary}" }
+        val title = if (axis == "min_power") "最低功率" else "最高功率"
+        AlertDialog.Builder(this).setTitle("预览$title")
+            .setMessage(lines.joinToString("\n").ifEmpty { "应用于随后选择的设备" })
+            .setNegativeButton("取消", null)
+            .setPositiveButton("应用") { _, _ ->
+                appliedPower[axis] = value
+                if (axis == "min_power") globalMinPower = value else globalMaxPower = value
+                for ((device, change) in changes) {
+                    perDeviceOptions[device.id]?.putAll(change.patch)
+                }
+                val minLbl = if (globalMinPower == "stock") "原生" else "1/$globalMinPower"
+                val maxLbl = if (globalMaxPower == "stock") "1/1" else "$globalMaxPower/1"
+                tvMinPowerVal.text = minLbl
+                tvMaxPowerVal.text = maxLbl
+                tvPowerRangeBadge.text = "$minLbl ~ $maxLbl"
+                renderDeviceOptionsPanel()
+            }.show()
     }
 
     private fun renderDeviceOptionsPanel() {
@@ -1281,15 +1286,15 @@ class FlashStudioActivity : AppCompatActivity() {
     private fun importStockFirmware(uri: Uri) {
         val item = importStockTarget ?: return
         val fname = queryDisplayName(uri)
-        appendLog("导入 ${item.model} 原厂固件: $fname")
+        appendLog("导入 ${item.model} 原版固件: $fname")
         worker.execute {
             try {
                 val raw = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("无法读取文件")
                 FirmwarePatcher.saveImportedStock(this, item.toCatalogItem(), raw, fname)
-                appendLog("${item.model} 原厂固件校验通过并已缓存")
-                runOnUiThread { renderDeviceGrid(); Toast.makeText(this, "${item.model} 原厂固件已缓存", Toast.LENGTH_SHORT).show() }
+                appendLog("${item.model} 原版固件校验通过并已缓存")
+                runOnUiThread { renderDeviceGrid(); Toast.makeText(this, "${item.model} 原版固件已缓存", Toast.LENGTH_SHORT).show() }
             } catch (e: Throwable) {
-                appendLog("导入原厂失败: ${e.message}")
+                appendLog("导入原版失败: ${e.message}")
                 runOnUiThread { Toast.makeText(this, "校验失败: ${e.message}", Toast.LENGTH_LONG).show() }
             }
         }
@@ -1552,7 +1557,7 @@ class FlashStudioActivity : AppCompatActivity() {
                 btnBottomPrimary.background = CyberUi.gradientBox(this, CyberUi.CYAN, CyberUi.ACCENT, 12)
             }
             1 -> {
-                val minLbl = if (globalMinPower == "stock") "原厂" else "1/$globalMinPower"
+                val minLbl = if (globalMinPower == "stock") "原版" else "1/$globalMinPower"
                 val maxLbl = if (globalMaxPower == "stock") "1/1" else "$globalMaxPower/1"
                 tvBottomHint.text = "将用真 Python keypatch 为 ${selectedDeviceIds.size} 台设备生成固件 · 功率 $minLbl~$maxLbl"
                 btnBottomPrimary.text = if (busy) "正在生成定制固件..." else "生成定制固件 (${selectedDeviceIds.size} 台) →"

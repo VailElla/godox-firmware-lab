@@ -1858,6 +1858,10 @@ def verify_model(spec: ModelSpec, patched: bytes, key: int,
         and (options is None or "native_ttl" not in options)
     ):
         norm_opts["native_ttl"] = native_ttl_mod.detect_native_ttl(dev_id, payload)
+    if options is None:
+        from families import xpro_panel
+        if dev_id in xpro_panel.STEPPERS:
+            norm_opts.update(xpro_panel.recorded(dev_id, payload))
     regions = collect_regions(spec, key, norm_opts)
 
     # 2) 逐区域静态字节比对 + 边界 + 字面量池校验
@@ -3691,6 +3695,7 @@ def tt350_extra_verify(tspec: Tt350Spec, spec: ModelSpec,
 
     results.append(hss_speedlite.verify_compact(
         spec.device["id"], patched_pay, BASE, make_uc, tspec.hw_mp, u1024,
+        stock=orig_pay if not (u1024 or od11) else None,
     ))
 
     def eval_segs(pay: bytes, calls: list[tuple[str, int, int]]) -> bytes:
@@ -4558,7 +4563,7 @@ def _build_xpro_ver912(xspec: XproSpec, tail_hook: bytes = b"") -> bytes:
 def _build_xpro_step_disp(
     spec: ModelSpec, xspec: XproSpec, u1024: bool, od_on: bool, ar_on: bool,
 ) -> tuple[bytes, dict]:
-    """202 B @ xspec.step_disp_va: C.Fn STEP 渲染 (u1024=True 画 1/1024, False 保持原版 1/256)
+    """202 B @ xspec.step_disp_va: C.Fn STEP 保留当前基础范围，扩展下限由 LOW 显示
     + 尾部 98 B 共享洞存放 ee_mp_chk / cfn_rst [以及 XPro-S 的 ee_load / ee_save]。"""
     a = xspec.step_disp_va
     end_va = a + 202                                      # 原版 cmp r0, #4 (4/5 分支)
@@ -4572,8 +4577,7 @@ def _build_xpro_step_disp(
         0x4D, 1, 0x53, 0x44, 0x59, 1, 0x60, 2, 0x67, 8,
         0x6F, 0x48, 0x74, 0, 0x7B, 0x40, 0x7E, 0xFF, 0,
     ])
-    from .step_display import XPRO_1024
-    t_min = XPRO_1024 + bytes((0x7B, 0x40, 0x7E, 0xFF, 0)) if u1024 else bytes([
+    t_min = bytes([
         0x4D, 1, 0x53, 0x44, 0x59, 2, 0x60, 5, 0x67, 6,
         0x6F, 0x48, 0x74, 0, 0x7B, 0x40, 0x7E, 0xFF, 0,
     ])
@@ -5405,7 +5409,9 @@ def build_xpro_patches(spec: ModelSpec, xspec: XproSpec, norm_opts: dict) -> lis
                 "brand: C.Fn 顶栏版本号 -> Ver 9.1.2"))
 
     # 2) Step_Power 压缩前 144 B (0x00..0x90; 0x90..0x154 = 196 B 留作抗重放 Cave 2; 0x154..0x1A4 = 80 B 尾洞)
+    from families import xpro_panel
     step_blob = _build_xpro_step_power(spec, xspec, u1024, od_on)
+    step_blob = xpro_panel.describe(spec.device["id"], xspec.step_pwr_va, step_blob, norm_opts)
     out.append((xspec.step_pwr_va, _xpro_orig_bytes(spec, xspec.step_pwr_va, 144), step_blob,
                 "power: 压缩 Step_Power (1/3 & 1/10 档, max=0x%02X, 1.1/1=%s，释放后 276 B 洞)"
                 % (0x64 if u1024 else 0x50, od_on)))
@@ -5423,11 +5429,10 @@ def build_xpro_patches(spec: ModelSpec, xspec: XproSpec, norm_opts: dict) -> lis
     out.append((xspec.big_pwr_va, _xpro_orig_bytes(spec, xspec.big_pwr_va, 332), bp_blob,
                 "disp+cfn: 重写 Draw_Big_Power (1/1024 + 1.1/1 + 0.0..10.1) + 滚动条钳位钩子"))
 
-    # 4b) Step_disp 压缩 (202 B, 始终启用: u1024 画 1/1024 否则保持原版 1/256) + 尾部共享 EE/Reset 钩子
+    # 4b) STEP 保留基础档与粒度，LOW 独立显示扩展档。
     st_blob, st_meta = _build_xpro_step_disp(spec, xspec, u1024, od_on, ar_on)
     out.append((xspec.step_disp_va, _xpro_orig_bytes(spec, xspec.step_disp_va, 202), st_blob,
-                "cfn_step: 压缩 C.Fn STEP 文案 (%s) + 尾部 EE/Reset 共享钩子"
-                % ("1/1024" if u1024 else "1/256")))
+                "cfn_step: 保留 C.Fn STEP 基础范围 + 尾部 EE/Reset 共享钩子"))
 
     # 5) C.Fn 导航扩展 + 持久化 + 渲染 + 滚动条钳位 + C.Fn RESET 清零
     if xspec.has_af_item:
@@ -5489,8 +5494,6 @@ def build_xpro_patches(spec: ModelSpec, xspec: XproSpec, norm_opts: dict) -> lis
     if u1024:
         out.append((xspec.kd_all_va, bytes.fromhex("00d05027"), bytes.fromhex("00bf6427"),
                     "unlock_1024: KeyDown ALL 最低功率解锁至 1/1024 (0x64)"))
-        out.append((xspec.step_disp_v20_va, bytes([0x02, 0x22]), bytes([0x00, 0x22]),
-                    "unlock_1024: C.Fn STEP 小数档文案 2.0 -> 0.0"))
         out.extend(_build_xpro_multi_patches(spec, xspec, u1024, sp_meta["sp_tbl"]))
     if od_on:
         new_cmp = bytes([0xFE, xspec.ku_all_cmp0_orig[1]])
@@ -5518,6 +5521,7 @@ def build_xpro_patches(spec: ModelSpec, xspec: XproSpec, norm_opts: dict) -> lis
 
     from families import shoot_trigger
     shoot_trigger.install(spec, out, xspec)
+    xpro_panel.install(spec,xspec,out,norm_opts,_original_payload(spec))
     return out
 
 
@@ -5797,12 +5801,10 @@ def verify_xpro_model(
         exp_sd = 3 if mode_v < 2 else 1
         if mode_v % 2 == 0:
             exp_seq = [1, 0x44, 1, 2, 8, 0x48, 0, 0x40, exp_sd]
-        elif u1024:
-            exp_seq = [1, 0x44, 1, 0, 2, 4, 0x48, 0, 0x40, exp_sd]
         else:
             exp_seq = [1, 0x44, 2, 5, 6, 0x48, 0, 0x40, exp_sd]
         st_ok &= (sc == exp_seq)
-    checks.append((st_ok, f"C.Fn STEP 文案实跑 (mode 0..3 -> 1/128 & {'1/1024' if u1024 else '1/256'})"))
+    checks.append((st_ok, "C.Fn STEP 文案实跑 (mode 0..3 -> 1/128 & 1/256)"))
 
     # Multi 1/1024 实跑
     if u1024:

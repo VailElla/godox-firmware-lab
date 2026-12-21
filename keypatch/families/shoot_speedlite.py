@@ -33,7 +33,7 @@ def _fields(rom, site, writing, pro):
     return fields, site + size
 
 
-def _copy(a, fields, writing, packed, end):
+def _copy(a, fields, writing, policy, end):
     # No word accesses to the settings arrays. Several are unaligned.
     a.emit(m.t_push(0xFB))  # r0,r1,r3-r7
     a.emit(m.t_mov(4, 0 if writing else 1))
@@ -58,26 +58,11 @@ def _copy(a, fields, writing, packed, end):
     a.emit(m.t_movs_imm(7, 14))
     a.branch("b", "array")
     a.label("done")
-    if packed:
-        # On C the last two bytes already contain KEY and NO-OPT. Encode
-        # ALL as a tagged pair A4/A5, and map every legacy value to ONE.
-        if writing:
-            a.emit(m.t_ldrb_imm(1, 2, 14))
-            a.emit(m.t_cmp_imm(1, 1))
-            a.branch("bne", "old")
-            a.emit(m.t_adds_imm8(0, 0xA4))
-            a.emit(m.t_subs_imm8(4, 1))
-            a.emit(m.t_strb_imm(0, 4))
-        else:
-            a.emit(m.t_movs_imm(1, 0))
-            a.emit(m.t_strb_imm(1, 2, 14))
-            a.emit(m.t_subs_imm8(0, 0xA4))
-            a.emit(m.t_cmp_imm(0, 1))
-            a.branch("bhi", "old")
-            a.emit(m.t_strb_imm(0, 2, 13))
-            a.emit(m.t_movs_imm(1, 1))
-            a.emit(m.t_strb_imm(1, 2, 14))
-        a.label("old")
+    # Keep the stock leaf return address. Policy updates only the record's
+    # NO-OPT byte and restores the C-specific SHOOT legacy representation.
+    a.emit(m.t_mov(6, 14))
+    a.bl(policy)
+    a.emit(m.t_mov(14, 6))
     a.emit(m.t_pop(0xFB))
     a.branch("b", end)
     a.align4()
@@ -122,7 +107,7 @@ def _row(a, idx, draw, off):
     line(90, "ALL")
 
 
-def build(rom, spec, ext, header):
+def build(rom, spec, ext, header, controls):
     pro = ext["fs0f_kind"] == "pro"
     save = ext["fs0f_hook_site"] + (8 if pro else 6)
     load = ext["fl_entry"] + 0x74
@@ -142,7 +127,7 @@ def build(rom, spec, ext, header):
     out = []
     write, read = m.Asm(save), m.Asm(load)
     for asm, end in ((write, end_save), (read, end_load)):
-        _copy(asm, fields, asm is write, idx == 14, end)
+        _copy(asm, fields, asm is write, controls["save" if asm is write else "load"], end)
     _row(write, idx, header["draw_str_r"], header["tbl_ext_off"])
     ext["shoot_row"] = write.labels["row"]
     ext["shoot_storage"] = (save, end_save, load, end_load, fields)

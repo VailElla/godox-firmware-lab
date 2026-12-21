@@ -2,8 +2,8 @@
 
 B3 (N) and B8 may already have requested a snapshot. Consume that request
 once, whether the following main-frame handler is B6 or BA. The stock
-routine owns A..E and Multi. The extension only visits configured F,0..9
-records, using the same A9 driver and delays as the rest of preparation.
+routine owns A..E and Multi. The extension visits configured F and numeric
+records (1..3 on X3, 0..9 on Pro), using the same A9 driver and delays as the rest of preparation.
 """
 
 from __future__ import annotations
@@ -154,9 +154,15 @@ def _snapshot(spec):
     a.adds_imm8(4, 1)
     a.cmp_imm(4, 16)
     a.bcc("bne", "digits")
-    a.movs(4, 0)
+    if base == X3:
+        # The compact panel retains native address 1 immediately after F.
+        # Do not rely on the retired addresses already having been cleared.
+        a.adds_imm8(5, stride)
+        a.movs(4, 1)
+    else:
+        a.movs(4, 0)
     a.label("digits")
-    a.cmp_imm(4, 10)
+    a.cmp_imm(4, 4 if base == X3 else 10)
     a.bcc("blo", "group")
     a.label("done")
     a.pop(0x1F8)
