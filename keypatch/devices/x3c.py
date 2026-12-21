@@ -2182,7 +2182,7 @@ def apply_keys(data: bytes, key: int, mode: str = "keybtn2",
     key = common.validate_key(key)
     norm = x3_family.normalize_x3_options(DEVICE, options)
     touch_ui = bool(norm.get("touch_ui", True))
-    led_mgr = bool(norm.get("led_mgr", True))
+    led_mgr = bool(norm.get("led_mgr", False))
     anti_replay = bool(norm.get("anti_replay", True) and UI_SPEC.has_anti_replay)
     tx_id = int(norm.get("tx_id", 0)) & 0x03
     usb_trigger = bool(norm.get("usb_trigger", True))
@@ -2227,10 +2227,10 @@ def apply_keys(data: bytes, key: int, mode: str = "keybtn2",
     preset_regions: list = []
     if use_preset:
         pr_pg_id = x3_family.LED_PAGE_ID + int(led_mgr) + int(touch_ui)
-        _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id)
+        _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id, led_mgr=led_mgr)
         preset_page_addr = pr_lo["build_preset_page"]
         preset_font_addr = pr_lo["font_preset_cn"]
-        preset_regions = x3_preset.preset_patched_regions(UI_SPEC, preset_page_id=pr_pg_id)
+        preset_regions = x3_preset.preset_patched_regions(UI_SPEC, preset_page_id=pr_pg_id, led_mgr=led_mgr)
     cttl_page_addr = 0
     cttl_font_addr = 0
     cttl_regions: list = []
@@ -2352,10 +2352,10 @@ def _unpatch_keys(patched: bytes, key: int, mode: str = "keybtn2",
     if preset:
         x3_preset = x3_family._load_x3_preset()
         pr_pg_id = x3_family.LED_PAGE_ID + int(led_mgr) + int(touch_ui)
-        _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id)
+        _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id, led_mgr=led_mgr)
         preset_page_addr = pr_lo["build_preset_page"]
         preset_font_addr = pr_lo["font_preset_cn"]
-        for addr, before, _after, _desc in x3_preset.preset_patched_regions(UI_SPEC, preset_page_id=pr_pg_id):
+        for addr, before, _after, _desc in x3_preset.preset_patched_regions(UI_SPEC, preset_page_id=pr_pg_id, led_mgr=led_mgr):
             o = _off(addr)
             buf[o:o + len(before)] = before
     cttl_page_addr = 0
@@ -2431,10 +2431,10 @@ def _key_expected_diff_offsets(key: int, mode: str = "keybtn2",
     if preset:
         x3_preset = x3_family._load_x3_preset()
         pr_pg_id = x3_family.LED_PAGE_ID + int(led_mgr) + int(touch_ui)
-        _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id)
+        _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id, led_mgr=led_mgr)
         preset_page_addr = pr_lo["build_preset_page"]
         preset_font_addr = pr_lo["font_preset_cn"]
-        regions = regions + x3_preset.preset_patched_regions(UI_SPEC, preset_page_id=pr_pg_id)
+        regions = regions + x3_preset.preset_patched_regions(UI_SPEC, preset_page_id=pr_pg_id, led_mgr=led_mgr)
     cttl_page_addr = 0
     cttl_font_addr = 0
     if canon_ttl:
@@ -3234,7 +3234,7 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
     else:
         norm = x3_family.normalize_x3_options(DEVICE, options)
         touch_ui = bool(norm.get("touch_ui", True))
-        led_mgr = bool(norm.get("led_mgr", True))
+        led_mgr = bool(norm.get("led_mgr", False))
         anti_replay = bool(norm.get("anti_replay", True) and UI_SPEC.has_anti_replay)
         tx_id = int(norm.get("tx_id", 0)) & 0x03
         usb_trigger = bool(norm.get("usb_trigger", True))
@@ -3288,7 +3288,7 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
         pr_pg_a, pr_fnt_a = 0, 0
         if has_pr:
             pr_pg_id = x3_family.LED_PAGE_ID + int(led_mgr) + int(touch_ui)
-            _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id)
+            _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id, led_mgr=led_mgr)
             pr_pg_a, pr_fnt_a = pr_lo["build_preset_page"], pr_lo["font_preset_cn"]
         cttl_pg_a, cttl_fnt_a = 0, 0
         if canon_ttl:
@@ -3434,7 +3434,7 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
             anti_replay=anti_replay, tx_id=tx_id))
     if has_pr:
         pr_pg_id = x3_family.LED_PAGE_ID + int(led_mgr) + int(touch_ui)
-        results.extend(x3_preset.verify_preset_suite(UI_SPEC, patched, preset_page_id=pr_pg_id))
+        results.extend(x3_preset.verify_preset_suite(UI_SPEC, patched, preset_page_id=pr_pg_id, led_mgr=led_mgr))
     if canon_ttl:
         cttl_pg_id = x3_family.LED_PAGE_ID + int(led_mgr) + int(touch_ui) + int(has_pr)
         results.extend(x3c_canon_ttl.verify_canon_ttl_suite(

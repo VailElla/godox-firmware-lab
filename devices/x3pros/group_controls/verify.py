@@ -27,11 +27,11 @@ def board(image, **kwargs):
     return Board(image, device=DEVICE, **kwargs)
 
 
-def static():
+def static(lighting=False):
     files = (HERE / "controls.c", ROOT / "keypatch/families/x3pro_layout.py")
     source = b"".join(p.read_text(encoding="utf-8").encode("utf-8") for p in files)
     assert hashlib.sha256(source).hexdigest() == code.SOURCE_SHA256
-    parts = sorted(layer.patches(DEVICE))
+    parts = sorted(layer.patches(DEVICE, lighting=lighting))
     for (a, before, after, _), (b, *_) in pairwise(parts):
         assert layer.BASE <= a < a + len(before) <= b and len(before) == len(after)
     assert parts[-1][0] + len(parts[-1][2]) <= layer.END
@@ -55,7 +55,7 @@ def verify_image(raw, options):
             assert all(ok for ok, _ in dev.verify(img, KEY, opt))
         for img, opt in ((new, options), (old, on), (new[:-1], on)):
             assert not all(ok for ok, _ in dev.verify(img, KEY, opt))
-        for a, before, _, _ in layer.patches(DEVICE):
+        for a, before, _, _ in layer.patches(DEVICE, lighting=options.get("led_mgr", False)):
             for idx in {a-layer.BASE, a-layer.BASE+len(before)-1}:
                 damaged = bytearray(new)
                 damaged[idx] ^= 1
@@ -74,15 +74,15 @@ def verify_image(raw, options):
 
 def matrix(raw):
     count = 0
-    for touch, ar, manager, timeline, ttl in product((False, True), repeat=5):
+    for touch, ar, manager, ttl in product((False, True), repeat=4):
         options = {"touch_ui": touch, "anti_replay": ar, "led_mgr": manager,
-                   "led_prog": timeline, "native_ttl": ttl, "min_power": "8192"}
+                   "native_ttl": ttl, "min_power": "8192"}
         _, image = verify_image(raw, options)
-        limits(image, 18 if manager and timeline else 28, 100 if manager and timeline else 60)
+        limits(image, 18, 100)
         count += 1
-    for manager, timeline in product((False, True), repeat=2) if DEVICE == "x3pros" else ():
-        _, image = verify_image(raw, {"mode": "id99", "led_mgr": manager, "led_prog": timeline})
-        limits(image, 18 if manager and timeline else 28, 100 if manager and timeline else 60)
+    for manager in (False, True) if DEVICE == "x3pros" else ():
+        _, image = verify_image(raw, {"mode": "id99", "led_mgr": manager})
+        limits(image, 18, 100)
         count += 1
     print(f"{count} option combinations verified")
 
@@ -225,10 +225,11 @@ def settle_radio(q):
     assert not radio_cycle(q)
 
 
-def groups(image):
+def groups(image, lighting=True):
     counts = Counter()
     for i, extra in product(range(16), (False, True)):
         q = board(image, focus=i+1, extra=extra)
+        extra = extra and lighting
         q.tick(5)
         original = [q.group(n) for n in range(16)]
         y_zoom, y_lamp, y_temp = (435, 502, 569) if extra else (380, 469, 558)
@@ -277,6 +278,8 @@ def groups(image):
             q.tap(430, 368)
             check([(0xC3, 57)])
             assert q.group()[8] == 42
+        else:
+            assert q.group()[9] == DEFAULT[9]
         q.tap(52, y_zoom)
         assert q.group()[0] == (i < (3 if DEVICE == "x3pron" else 5))
         assert q.group()[1:4] == bytes(DEFAULT[1:4])
@@ -535,10 +538,14 @@ def main():
     args = parser.parse_args()
     DEVICE = args.device
     static()
+    static(True)
     if args.static:
         return
     raw = (ROOT / load(DEVICE).SPEC.image).read_bytes()
-    before, image = verify_image(raw, {"min_power": "8192"})
+    _, plain = verify_image(raw, {"min_power": "8192"})
+    limits(plain, 18, 100)
+    groups(plain, lighting=False)
+    before, image = verify_image(raw, {"min_power": "8192", "led_mgr": True})
     limits(image, 18, 100)
     release_and_guard(image)
     groups(image)

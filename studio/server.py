@@ -314,10 +314,15 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
             "effect": "将旧版 MASTER / SLAVE 显示统一更新为更直观的 TX / RX，与新一代 Godox 界面一致。",
         })
 
-    if "led_flash_mode" in opt_ids or "led_prog" in opt_ids or "led_mgr" in opt_ids:
+    if "led_flash_mode" in opt_ids:
         features.append({
-            "name": "LED 造型灯闪光/常亮灯管理增强",
-            "effect": "支持造型灯/常亮灯闪光同步（空闲自动压至 0%，曝光瞬间恢复目标亮度）或四合一常亮灯编程管理。",
+            "name": "闪光灯内置造型灯增强",
+            "effect": "默认开启，支持按设备能力进行造型灯闪光联动。独立常亮灯管理不会关闭此功能。",
+        })
+    if "led_mgr" in opt_ids:
+        features.append({
+            "name": "独立常亮灯管理",
+            "effect": "默认关闭。开启后随设备能力提供独立灯具管理、调色或编程功能。",
         })
 
     if "usb_trigger" in opt_ids:
