@@ -53,6 +53,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
+from families.transmitter import number_option
 import antireplay  # noqa: E402
 import common  # noqa: E402
 import fri  # noqa: E402
@@ -661,6 +662,8 @@ def make_device_info(spec: dict) -> dict:
             },
             dict(antireplay.ANTI_REPLAY_OPTION),
         ]
+        if (spec.get("ar_ext") or {}).get("tx_fifo_addr"):
+            info["options"].append(number_option())
     elif spec.get("x1t_ext"):
         tx_opt = {
             "id": antireplay.TX_ID_OPTION["id"],

@@ -53,6 +53,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
+from families.transmitter import number_option
 import antireplay  # noqa: E402
 import common  # noqa: E402
 import native_ttl_rx as nttl_rx  # noqa: E402
@@ -378,6 +379,7 @@ def make_device_info(spec: dict) -> dict:
             dict(DOTMATRIX_1024_OPTION),
             dict(DOTMATRIX_OVERDRIVE_OPTION),
             dict(speedlite_nttl.NATIVE_TTL_OPTION),
+            number_option(),
         ],
     }
 
@@ -2255,6 +2257,7 @@ def _build_p1_ar_cave(
     ar: dict,
     hdr_lbl: dict[str, int],
     init_lbl: dict[str, int],
+    tx_id: int = 0,
 ) -> tuple[bytes, dict[str, int]]:
     """在 C.Fn Page 1 (CH/ID/BEEP, 392..394 B) 内安置：100% 像素一致压缩 + ar_unpack_verify + ar_pack_tx + ar_sync_phy。"""
     a = _ThumbAsm(ar["ch_s"])
@@ -2374,6 +2377,9 @@ def _build_p1_ar_cave(
     a.emit16(0x2201)
     a.label("pt_ok")
     a.emit16(0x601A, 0x6062)         # _AR_TX_CTR=ctr24; buf12[4..7]=ctr24 (tx_id=0, meta=0)
+    if tx_id:
+        # Only the message's existing slot byte changes. Keep the counter in RAM intact.
+        a.emit16(0x2200 | tx_id, 0x71E2)  # movs r2,#id ; strb r2,[r4,#7]
     a.emit16(0x2001, 0x4622)         # r0=1(TX), r2=buf12
     a.bl(init_lbl["ar_speck_pair"])  # 加密写入 buf12[0..3], 返回 r0=tag
     a.emit16(0x60A0, 0xBD10)         # buf12[8..11]=tag; pop {r4, pc}
@@ -3152,6 +3158,7 @@ def build_all_patches(
     overdrive_11: bool,
     anti_replay: bool = True,
     native_ttl: bool = True,
+    tx_id: int = 0,
 ) -> tuple[list[tuple[int, bytes, bytes, str]], dict, dict]:
     """构造全部原位补丁列表 (addr, orig_bytes, new_bytes, desc) 并返回 (patches, dm_sites, ext_sites)。"""
     dm = _discover_dotmatrix_sites(orig_rom)
@@ -3171,7 +3178,7 @@ def build_all_patches(
     lcd_p3_blob = None
     if anti_replay and ar is not None:
         init_blob, init_lbl = _build_init_ar_cave(spec, ext, ar, key)
-        p1_blob, p1_lbl = _build_p1_ar_cave(spec, ext, ar, hdr_lbl, init_lbl)
+        p1_blob, p1_lbl = _build_p1_ar_cave(spec, ext, ar, hdr_lbl, init_lbl, tx_id)
         p0_blob, p0_lbl = _build_cfn_p0_code(
             spec, ext, hdr_lbl["draw_str_r"], dm=dm, anti_replay=True, ar=ar, p1_lbl=p1_lbl,
         )
@@ -3703,6 +3710,7 @@ def apply_spec(
         overdrive_11=bool(norm_opts.get("overdrive_11", True)),
         anti_replay=bool(norm_opts.get("anti_replay", True)),
         native_ttl=bool(norm_opts.get("native_ttl", True)),
+        tx_id=int(norm_opts["tx_id"]),
     )
 
     buf = bytearray(data)
@@ -4074,6 +4082,7 @@ def verify_dotmatrix_and_extended(
     od_on: bool,
     ar_on: bool = False,
     key: int = 0,
+    tx_id: int = 0,
 ) -> list[tuple[bool, str]]:
     """Unicorn 2.1.4 全链路验证 C.Fn 新增页渲染 / 16 分组 / 光控 NO-OPT / UI / 全模式 1/1024 & 1.1/1 / 三层抗重放。"""
     from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE  # noqa: PLC0415
@@ -5206,6 +5215,7 @@ def verify_dotmatrix_and_extended(
         ar_tx_ok = (
             len(tx_c1) == 1 and tx_c1[0][0] == 0x7F and u1["ok"] and u1["payload4"] == b"\xA9\x0A\xBC\xFE" and u1["ctr"] == 1
             and len(tx_c2) == 1 and tx_c2[0][0] == 0x7F and u2["ok"] and u2["payload4"] == b"\xA9\x0A\xBC\xFE" and u2["ctr"] == 2
+            and u1["tx_id"] == u2["tx_id"] == tx_id
             and tx_c1[0][1] != tx_c2[0][1]
             and len(tx_blind) == 0
         )
@@ -5439,7 +5449,7 @@ def verify_spec(
     ))
 
     # Suite E..L: C.Fn 渲染 / 16 分组 / 光控 NO-OPT / CLEAR / UI / 全模式 1/1024 & 1.1/1 / 三层抗重放
-    results.extend(verify_dotmatrix_and_extended(spec, patched, orig, dm_sites, ext, ui_on, p1024_on, od_on, ar_on=ar_on, key=key))
+    results.extend(verify_dotmatrix_and_extended(spec, patched, orig, dm_sites, ext, ui_on, p1024_on, od_on, ar_on=ar_on, key=key, tx_id=int(norm_opts["tx_id"])))
 
     # Suite M: 机顶原版热靴 TTL 缺陷修复 + Master 0xB9/0xE0/0xE5 双兼容发射 + 从灯环回 + 可逆 SHA-256 还原
     results.extend(speedlite_nttl.verify_native_ttl(spec, patched, orig, dm_sites, ext, nttl_on, patch_log=rebuilt_log))
