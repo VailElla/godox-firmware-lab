@@ -256,6 +256,9 @@ def _controls(d, labels):
     )
     redirect(0xA15FC if r else 0x9F2F0, "822a27d8", "v2")
     change(0xA1842 if r else 0x9F4FC, "642b88bf6423", "00bf" * 3)
+    redirect(0x8C48C if r else 0xAB17C, "1bf042f8" if r else "f7f760ff", "range", True)
+    redirect(0x8C49A if r else 0xAB18A, "17f010fc" if r else "f8f7b3f8", "touch", True)
+    redirect(0x1FE14 if r else 0x1FDF4, "05f800e0", "periodic")
     # Replace (focus + direction) % 5 with a seven-position loop.
     rd = "20" if r else "21"
     before = bytes.fromhex("04" + rd + "084443f234314143090c01eb8101401a")

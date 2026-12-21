@@ -295,6 +295,44 @@ class Panel(unittest.TestCase):
                         offset = img.start - B + y * w + x
                         self.assertEqual(prior[2::3], before[offset : offset + n])
 
+    def test_slider_extremes_and_next_frame(self):
+        from verify_touch_power import _Slider
+
+        for d in panel.IMAGES:
+            for step in (0, 1):
+                for high in (0, 1):
+                    for low, od in ((0, 0), (0, 1), (1, 0), (1, 1)):
+                        slider = _Slider(d, "T", high, step, pair(d)[1], False)
+                        slider.set(R + 0x1FD80, 0x96 if low else 0x68)
+                        slider.set(R + 0x1FD81, 0x4A if od else 0xB4)
+                        limit = 130 if low else 80
+                        values = [
+                            v
+                            for v in reversed(range(limit + 1))
+                            if not step or v % 10 in (0, 3, 7)
+                        ]
+                        if od:
+                            values.append(254)
+                        slider.set(slider.pow, 40)
+                        end = len(values) - 1
+                        width = limit + 1 + od
+                        slider.refresh()
+                        for i in (end, 0, *range(end + 1), *range(end, -1, -1)):
+                            target = values[i]
+                            mark = width if target == 254 else limit + 1 - target
+                            self.assertEqual(
+                                slider.event(i),
+                                (target, mark, i),
+                                (d, step, low, od, i),
+                            )
+                            self.assertEqual(slider.event(i, 8), (target, mark, i))
+                            self.assertEqual(
+                                slider.refresh(),
+                                (end, width, mark, i),
+                                (d, step, low, od, i),
+                            )
+                            self.assertEqual(get(slider.u, slider.pow), target)
+
     def test_cold_settings(self):
         for d in panel.IMAGES:
             r = d == "it32r"
