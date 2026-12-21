@@ -169,16 +169,22 @@ class Panel:
             "digit": (e._DIGIT_DRAW_ADDR if p else e.digit_draw) | 1,
             "index": 0x2000014C if p else e.cfn_idx_addr,
             "blink": 0x20000118 if p else e.cfn_blink_addr,
-            "first": first,
-            "count": len(table) // 8,
             "policy": RAM,
             "telemetry": NTTL_RAM_ADDR,
             "buffer": buffer,
             "radio": call("wire"),
-            "available": value & 15,
             "slave": e._SLAVE_GRP_ADDR if p else e.slave_grp_addr,
             "reset": call("reset"),
         }
+        # These literal bytes fit in MOVS. Use the twelve bytes saved
+        # for the extended receive interval on the smallest C board.
+        for key, immediate, regs in (
+            ("first", first, (1, 2)),
+            ("count", len(table) // 8, (1, 1)),
+            ("available", value & 15, (2, 3, 3)),
+        ):
+            for j, reg in enumerate(regs):
+                put(f"op_{key}{j}", struct.pack("<H", 0x2000 | reg << 8 | immediate))
         put("op_n", struct.pack("<H", 0x2300 | int(n)))
         for name in ("dec", "inc"):
             expect(name + "_wrap", bytes([first - 1]))

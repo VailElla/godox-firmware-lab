@@ -28,11 +28,11 @@ entry render
     blx r3
     ldr r3,cfg_index
     ldrb r0,[r3]
-    ldr r1,cfg_first
+    halfslot first0
     subs r0,r1
     bhs 1f
     pop {r3,pc}
-1:  ldr r1,cfg_count
+1:  halfslot count0
     cmp r0,r1
     bhs done
     lsls r0,#3
@@ -94,11 +94,11 @@ entry inc
 toggle:
     ldr r0,cfg_index
     ldrb r0,[r0]
-    ldr r2,cfg_first
+    halfslot first1
     subs r0,r2
     bhs 1f
     bx lr
-1:  ldr r1,cfg_count
+1:  halfslot count1
     cmp r0,r1
     bhs 2f
     adr r1,cfg_rows
@@ -133,8 +133,6 @@ toggle:
 wordslot segment
 wordslot digit
 wordslot index
-wordslot first
-wordslot count
 wordslot blink
 wordslot telemetry
 .global cfg_rows
@@ -241,7 +239,7 @@ entry wire
     ldrb r1,[r4,#2]
     ldr r0,cfg_policy
     ldrb r3,[r0]
-    ldr r2,cfg_available
+    halfslot available0
     ands r3,r2
     mov r2,r1
     subs r2,#0xe0
@@ -302,11 +300,17 @@ entry receive
     bne forward
     cmp r2,#100
     bls forward
-    cmp r2,#254
+    cmp r2,#130
+    bhi 5f
+    movs r2,#100
+    b forward
+5:  cmp r2,#254
     bne invalid
-    ldr r3,cfg_available
+    halfslot available1
     lsls r3,#28
     bmi forward
+    movs r2,#0
+    b forward
 invalid:
     movs r2,#255
 forward:
@@ -343,7 +347,7 @@ bounds:
     bhi finish
     ldr r0,cfg_policy
     ldrb r2,[r0]
-    ldr r3,cfg_available
+    halfslot available2
     ands r2,r3
     movs r3,#0
     strb r3,[r0,#1]
@@ -384,7 +388,6 @@ finish:
 wordslot buffer
 wordslot radio
 wordslot policy
-wordslot available
 wordslot slave
 wordslot down
 wordslot up

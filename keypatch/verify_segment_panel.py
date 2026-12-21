@@ -387,16 +387,31 @@ class SegmentPanel(unittest.TestCase):
                             b.byte(native.NTTL_RAM_ADDR + 5), 112 if active else 0
                         )
                         self.assertEqual(b.byte(slot) != stock, active)
-                        for val in (0, 50, 70, 80, 100, 101, 190, 253, 254, 255):
+                        for val in (
+                            0,
+                            50,
+                            70,
+                            80,
+                            100,
+                            101,
+                            120,
+                            129,
+                            130,
+                            131,
+                            190,
+                            253,
+                            254,
+                            255,
+                        ):
                             b.call(rx["a9_entry"], 10, 188, val)
-                            if val <= 100:
+                            if val <= 130:
                                 expected = (
                                     min(val, 100 if value & 4 else 70)
                                     * (8 if b.c else 6)
                                     // 10
                                 )
                             else:
-                                expected = 0 if val == 254 and value & 8 else 255
+                                expected = 0 if val == 254 else 255
                             self.assertEqual(b.byte(b.mp + g), expected)
 
 
