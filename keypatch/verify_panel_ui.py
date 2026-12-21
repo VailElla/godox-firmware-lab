@@ -482,6 +482,60 @@ class NativeDisplays(unittest.TestCase):
                         b.lv(0x3DA34, b.screen)
                         b.render()
 
+    def test_studio_receiver_rows(self):
+        entries = {"ad300proii": (0x1DA84, 0xA5), "ad400proii": (0x1DF80, 0x32),
+                   "ad600proii": (0x1D9B0, 0xAA)}
+        for device, (menu, cursor) in entries.items():
+            end, init, driver, _, display, _, _ = _STUDIO[device]
+            spec = load(device).SPEC
+            e = spec.ext
+            image = _image(device)
+            for lang, auto, standard in ((0, "自动", "标准"), (1, "Auto", "Std")):
+                with self.subTest(device=device, language=lang):
+                    b = _Panel(device, image)
+                    b.call(b.word(e.reset_main_lit_va), end=end)
+                    b.call(init)
+                    b.call(driver)
+                    b.display(b.call(display), wide=True)
+                    b.set(spec.settings_addr + 12, lang)
+                    b.set(spec.settings_addr + spec.mask_off, 1)
+                    b.set(R + cursor, 16)
+                    b.call(menu)
+                    b.render()
+                    row, title, value = struct.unpack("<III", b.uc.mem_read(0x2001FF50, 12))
+                    previous = b.word(e.menu_sb + 0x44)
+                    key = b.word(e.menu_sb + 0xC4)
+                    self.assertEqual((b.text(title), b.text(value)), ("TTL RX", auto))
+                    self.assertLess(b.rect(previous)[3], b.rect(row)[1])
+                    self.assertTrue(0 < b.rect(row)[1] < b.rect(row)[3] < 240)
+                    scrolls = []
+                    b.hook(e.scroll_to_view_va, lambda u, *_: scrolls.append(u.reg_read(R0)))
+                    # Run the task's own clear, highlight and scroll loop
+                    # across both ends of the native widget arrays.
+                    small = device == "ad300proii"
+                    for target in (15, 16, 0, 16):
+                        b.set(R + 0x1E00E, target)
+                        b.uc.reg_write(R4, e.menu_sb)
+                        b.uc.reg_write(R0 + 8, R + 0x1E000)
+                        b.call(e.mtask_bclr_va - 20, end=e.mtask_bclr_va + (38 if small else 56))
+                    self.assertEqual(scrolls, [previous, row, b.word(e.menu_sb + 8), row])
+                    # The physical forward detent must stop at 16.
+                    b.set(R + cursor, 15)
+                    for _ in range(2):
+                        if small:
+                            b.uc.reg_write(R4, R + cursor - 0x31)
+                        b.call(e.dial_max_va, b.uc.mem_read(R + cursor, 1)[0], R + cursor - 0x32,
+                               end={"ad300proii": 0xE2A0, "ad400proii": 0x14276, "ad600proii": 0x13E02}[device])
+                        self.assertEqual(b.uc.mem_read(R + cursor, 1)[0], 16)
+                    for want, saved in ((standard, 0xA5), (auto, 0)):
+                        b.call(e.set_d0_va, 16, end=e.set_done_va)
+                        b.call(e.menu_refresh_va)
+                        b.render()
+                        self.assertEqual(b.text(value), want)
+                        self.assertEqual(b.text(key), "On" if lang else "开")
+                        self.assertLess(b.rect(title)[2], b.rect(value)[0])
+                        self.assertEqual(b.uc.mem_read(0x2001FF95, 1)[0], saved)
+
     def test_studio_headers(self):
         for device, (end, init, driver, home, display, refresh, alt) in _STUDIO.items():
             with self.subTest(device=device):
