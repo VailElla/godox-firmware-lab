@@ -375,7 +375,10 @@ def program(spec, rom):
 
 
 def _pack(options):
-    return int(options["anti_replay"]) | int(options["tx_id"]) << 1
+    return (
+        int(options["anti_replay"])
+        | (int(options["tx_id"]) if options["anti_replay"] else 0) << 1
+    )
 
 
 def apply(spec, device, data, key, options):
