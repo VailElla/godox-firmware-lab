@@ -1,7 +1,7 @@
 """Regression paths using LVGL touch samples, not direct calls into the overlay."""
 
 from lvgl import Board, S
-from metering import E_FEC, MANUAL, OFF, TTL
+from metering import MANUAL, OFF, TTL
 from targets import hw
 
 
@@ -19,6 +19,7 @@ def hold(q, x, y):
 
 def verify_tracking(image, screens):
     q = Board(image)
+    q.enable_low()
     q.sync(4)
     q.open(1)
     q.wr(0x2000005A, 0)  # 0.1 EV
@@ -78,6 +79,12 @@ def verify_tracking(image, screens):
     assert values()[2:] == (35, 60)
     q.drag(231, 356, 223, 22)  # Bottom margin accepts a CCT drag
     q.tap(322, 317)
+    # Selecting a target alone sends nothing and cancels queued temperature.
+    assert not q.sync(3)
+    q.tap(440, 310)
+    assert set(q.sync(3)) == {"a90bc338"}
+    q.tap(322, 317)
+    assert not q.sync(3)
     assert values()[2:] == (35, 42)
     q.drag(289, 144, 271, 56)
     q.drag(300, 48, 260, 223)
@@ -115,6 +122,7 @@ def verify_tracking(image, screens):
 
 def verify_modes(image, tiles, screens):
     q = Board(image)
+    q.enable_low()
     q.pick()
     for x in (60, 180, 300):
         q.tap(x, 300)
@@ -129,7 +137,7 @@ def verify_modes(image, tiles, screens):
         assert q.rd(addr, 1) == MANUAL
         q.drag(311, 42, 155, 160)
         assert radio + "bc82" in q.sync(4)
-        sequence = (OFF, TTL, MANUAL) if i <= 4 else (OFF, MANUAL)
+        sequence = (OFF, TTL, MANUAL) if i < hw.native_count else (OFF, MANUAL)
         for action in ("tap", "hold", "main"):
             if action == "main":
                 q.tap(28, 41)
@@ -148,22 +156,22 @@ def verify_modes(image, tiles, screens):
                 if i < hw.native_count:
                     assert q.rd(hw.enabled + i, 1) == (target != OFF)
                     assert bool(q.rd(hw.active_mask, 1) & (1 << (i + hw.first_row))) == (target != OFF)
-                if i == 4 and target == TTL and action == "tap":
+                if i + 1 == hw.native_count and target == TTL and action == "tap":
                     q.tap(437, 43)
-                    assert q.rd(hw.fec + 4 if not hw.first_row else E_FEC, 1) == fec(-1)
+                    assert q.rd(hw.fec + i, 1) == fec(-1)
                     if screens:
                         q.render(screens / "tx-ttl.png")
                         q.tap(21, 47)
                         q.render(screens / "tx-ttl-list.png")
                         q.open(i)
                     q.tap(120, 47)
-        if i > 4:
+        if i >= hw.native_count:
             continue
         # Check all signed TTL ticks and round-trip wheel and list values.
         q.open(i)
         q.tap(70, 145)
         q.tap(70, 145)
-        fec_addr = hw.fec + i if i < hw.native_count else E_FEC
+        fec_addr = hw.fec + i
         q.input(243, 40, 1)
         for j in range(19):
             x = 161 + round(j * 233 / 18)
@@ -188,9 +196,4 @@ def verify_modes(image, tiles, screens):
         assert q.rd(fec_addr, 1) == 0
         q.wheel(0, True)
         q.wheel(0, False)
-        if i == 4 and hw.first_row:
-            q.drag(240, y, 350, y)
-            assert q.rd(fec_addr, 1) == 246
-            q.drag(350, y, 240, y)
-            assert q.rd(fec_addr, 1) == 0
-    print("Main and detail mode cycles, power recall, A-E FEC, F/1/2/3 M/OFF and radio isolation passed")
+    print("Main and detail mode cycles, power recall, mount-specific FEC, extended groups M/OFF and radio isolation passed")

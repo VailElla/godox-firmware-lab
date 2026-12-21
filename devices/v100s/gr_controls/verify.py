@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "keypatch"))
 from families import cm4_v100 as cm
 from families import v100s_gr
 from gestures import verify_modes, verify_tracking
+from lighting import verify_policy, verify_preferences, verify_protocol_boot, verify_scenes, verify_tcm
 from metering import verify_metering, verify_standard
 from settings import verify_languages, verify_switches
 
@@ -79,6 +80,7 @@ def verify_display(image, screens):
     def render(name):
         q.render(screens / (name + ".png") if screens else None)
 
+    q.enable_low()
     q.sync(4)
     q.bottom()
     render("tx-footer")
@@ -118,6 +120,9 @@ def verify_display(image, screens):
         if n == 9:
             q.tap(420, 180)
         q.tap(420, 300)
+        if n == 6:
+            assert q.rd(S, 2) == 63 and mode(q, 3) == 1
+            q.tap(420, 300)
         assert q.rd(S, 2) == (0 if n == 6 else ALL)
         assert all(mode(q, i) == 2 for i in TILES)
         assert len(q.children(q.rd(hw.list_view))) == 17 + hw.first_row
@@ -144,6 +149,7 @@ def verify_display(image, screens):
 def verify_power_drag(image):
     """Run real touch timers through LONG/REPEAT, including a delayed first move."""
     q = Board(image)
+    q.enable_low()
     q.sync(4)
 
     def pause(x, y):
@@ -217,6 +223,7 @@ def verify_sender_flash(image):
     if hw.first_row:
         return
     q = Board(image)
+    q.enable_low()
     q.sync(4)
     q.open(0)
     q.drag(315, 44, 153, 44)
@@ -237,6 +244,7 @@ def verify_sender_flash(image):
 
 def verify_steps(image):
     q = Board(image)
+    q.enable_low()
     q.sync(4)
     for i in (0, 4, 5):
         for step in (1, 0):
@@ -379,9 +387,9 @@ def verify_settings(image, baseline, stock):
         assert current.rd(S + 4, 1) == 1
         assert all(current.rd(addr, 1) == previous.rd(addr, 1) for addr in preserved)
         if i % 17 == 0:
-            for j in range(24):
+            for j in range(28):
                 bad = bytearray(tagged)
-                bad[41 + j // 6] ^= 1 << ((j % 6) + 1)
+                bad[41 + j // 7] ^= 1 << ((j % 7) + 1)
                 load_record(current, bad)
                 assert current.rd(S, 2) == 63 and not current.rd(S + 5, 1)
                 damaged += 1
@@ -403,10 +411,11 @@ def verify_settings(image, baseline, stock):
 
 
 def verify_options(stock):
-    keys = [o["id"] for o in load(hw.device).DEVICE["options"] if o["id"] != "tx_gr_scroll"]
+    keys = [o["id"] for o in load(hw.device).DEVICE["options"] if o["id"] not in ("tx_gr_scroll", "tx_id")]
     for values in product((False, True), repeat=len(keys)):
         image = build(stock, {**dict(zip(keys, values)), **OPTIONS})
         q = Board(image)
+        q.enable_low()
         q.pick()
         q.tap(60, 295)
         q.tap(414, 300)
@@ -452,6 +461,11 @@ def main():
     verify_steps(image)
     verify_sender_flash(image)
     verify_settings(image, baseline, stock)
+    verify_policy(image, args.screens)
+    verify_preferences(image)
+    verify_protocol_boot(image)
+    verify_scenes(image, args.screens)
+    verify_tcm(image)
     if args.matrix:
         verify_options(stock)
     if args.x3:

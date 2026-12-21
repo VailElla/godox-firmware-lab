@@ -3,6 +3,7 @@
 import hashlib
 import struct
 
+from targets import hw
 from lvgl import Board
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import (
@@ -95,6 +96,7 @@ def lcd_color(argb):
 def compare(x3_image, image, tiles):
     ref = Reference(x3_image)
     q = Board(image)
+    q.enable_low()
     q.pick()
     all_groups = sum(1 << i for i in tiles)
     for mask, colorful in ((63, True), (all_groups, True), (all_groups, False), (0, False)):
@@ -116,6 +118,7 @@ def compare(x3_image, image, tiles):
                 # Commit the empty selection, so that every re-added group
                 # starts OFF and must transmit a mode change as well.
                 q.tap(420, 300)
+                q.tap(420, 300)
                 q.sync(20)
                 q.pick()
             for k in range(9):
@@ -125,7 +128,7 @@ def compare(x3_image, image, tiles):
     for i in tiles:
         q.open(i)
         q.tap(72, 142)  # OFF to TTL or M
-        if i < 5:
+        if i < hw.native_count:
             q.tap(72, 142)  # TTL to M
         q.drag(265, 45, 158, 45)
         q.drag(340, 220, 179, 220)

@@ -1,80 +1,79 @@
-/* N, F and O have native A-D rows. Keep their packet and transmit loops
- * intact. Request a spare reading only for E. F/O use the same camera
- * reading for all external lamps, N supplies a reading per requested slot.
- * C has five native groups, with no local row and no need for these hooks. */
-__attribute__((used, noinline)) static void request_metering(u8 *packet) {
-    S->routes = 0;
-    if (!sender() || !metered(4) || (packet[2] & 15) > 1)
+
+/* The group command has already had its exposure compensation applied.
+ * B9 follows the mount's legacy scale. E5 is the final linear level.
+ * Never infer a physical output from either. */
+#define TX_LINEAR (B(0x1000fe88) & 2u)
+#define SHOT B(K_SHOT)
+static unsigned context(void) {
+    return (SHOT == 26 ? 1 : 0) | TX_LINEAR;
+}
+static void forget_meter(void) {
+    S->armed = S->collect = 0;
+    for (unsigned i = 0; i < 5; i++)
+        S->stage[i] = S->sample[i] = 0;
+}
+static int main_level(int val) {
+    if (TX_LINEAR || MOUNT_C)
+        return ((192 - val) * 10 + 4) / 8;
+    if (MOUNT_N) {
+        int delta = SHOT == 26 ? ((val + 128) & 255) - 0x4b : val - 0x3b;
+        return (1200 - delta * 10 + 6) / 12;
+    }
+    int zero = MOUNT_S ? 17 : MOUNT_O ? (SHOT == 26 ? 9 : 10) : (SHOT == 26 ? 2 : 11);
+    return 100 + zero - val;
+}
+static void measure_frame(unsigned wire, unsigned cmd, unsigned val) {
+    if (!(S->policy & TCM))
         return;
-    unsigned slot = 1;
-    for (unsigned pass = 0; pass < 2; pass++) {
-        for (unsigned i = 0; i < 4; i++) {
-            if (!metered(i) && (pass || *mode(i) == OFF)) {
-                slot = i;
-                packet[15 + 2 * i] = TTL;
-                packet[16 + 2 * i] = FN(K_FMT_FEC, u8, unsigned)(*compensation(4));
-                packet[9] |= BIT(i + 1);
-                goto assigned;
-            }
+    if (wire == 0x50) {
+        if (cmd == 0xb3) {
+            /* Only B6's accepted exposure path opens a new collection. */
+            forget_meter();
+            S->collect = 1;
+            S->since = W(K_CLOCK);
+        } else if (cmd == 0xb4) {
+            S->armed = val == 2 && S->collect && (SHOT == 10 || SHOT == 26);
+            S->collect = 0;
         }
-    }
-assigned:
-    packet[2] &= 0xf0;
-    S->routes = slot + 1;
-}
-__attribute__((naked)) void gr_shoe(void) {
-    __asm__ volatile("adds r0,r3,#1\n uxtb r3,r0\n cmp r3,#5\n bne 1f\n"
-                     "push {r0-r3,r12,lr}\n mov r0,r8\n bl request_metering\n pop {r0-r3,r12,lr}\n"
-                     "1: ldr pc,=" STR(K_SHOE_RESUME) "\n .ltorg");
-}
-static int e_ready(void) {
-    return sender() && metered(4) && S->routes && S->routes <= 4;
-}
-#if MOUNT_N
-/* N uses a targeted B4 command for the camera's chosen preflash slot.
- * The physical address of a manual or disabled donor must stay silent. */
-void gr_preflash(unsigned group, unsigned cmd, unsigned value) {
-    if (e_ready() && group == S->routes) {
-        if (metered(group - 1)) {
-            FN(K_SEND, void, unsigned, unsigned, unsigned)(group, cmd, value);
-            FN(K_DELAY, void, unsigned)(200);
-        }
-        group = 5;
-    }
-    FN(K_SEND, void, unsigned, unsigned, unsigned)(group, cmd, value);
-}
-#else
-__attribute__((used, noinline)) static void extra_preflash(void) {
-    if (e_ready()) {
-        FN(K_SEND, void, unsigned, unsigned, unsigned)(5, 0xb1, 0);
-        FN(K_DELAY, void, unsigned)(20);
-    }
-}
-__attribute__((naked)) void gr_preflash(void) {
-    __asm__ volatile("push {r0-r3,r12,lr}\n bl extra_preflash\n pop {r0-r3,r12,lr}\n"
-                     "ldrb.w r0,[r8]\n ldr pc,=" STR(K_PREFLASH_RESUME) "\n .ltorg");
-}
-#endif
-__attribute__((used, noinline)) static void extra_exposure(void) {
-    if (!e_ready() || B(K_SHOE + 10) != SHOE_ID)
         return;
-    unsigned raw = B(K_METER + S->routes);
-#if MOUNT_N
-    unsigned fn = B(K_CORRECTION_MODE) ? K_HSS_CORRECT : 0x08008790;
-    unsigned corrected = FN(fn, u8, unsigned, unsigned)(raw, *compensation(4));
-#else
-    unsigned fn = B(K_CORRECTION_MODE) ? K_HIGH_METER : K_GROUP_METER;
-    unsigned corrected = FN(fn, unsigned, unsigned, unsigned)(raw, *compensation(4));
-#endif
-    FN(K_B9, void, unsigned, unsigned, unsigned)(5, 0xb9, corrected);
-    FN(K_DELAY, void, unsigned)(200);
+    }
+    if (!S->collect || wire < 10 || wire >= 10 + NATIVE_COUNT || (SHOT != 10 && SHOT != 26))
+        return;
+    unsigned i = wire - 10;
+    if (metered(i) && cmd == (TX_LINEAR ? 0xe5u : 0xb9u)) {
+        S->stage[i] = 1 + limit(main_level(val), 0, 130);
+        S->sample_fec[i] = *compensation(i);
+        S->source[i] = context();
+    }
 }
-__attribute__((naked)) void gr_exposure(void) {
-    __asm__ volatile("push {r0-r3,r12,lr}\n bl extra_exposure\n pop {r0-r3,r12,lr}\n"
-#if MOUNT_N
-                     "ldrb.w r0,[r10]\n"
-#else
-                     "ldrb.w r0,[r8]\n"
-#endif
-                     "ldr pc,=" STR(K_EXPOSURE_RESUME) "\n .ltorg");
+/* Entered after the RC9 09/19 selection, ready check and transmit gates.
+ * Hand the real short frame to the unmodified driver first. */
+__attribute__((used, noinline)) static void completed(unsigned trigger) {
+    if (trigger != 0x19 || !S->armed)
+        return;
+    S->armed = 0;
+    if (!TX || MULTI || (SHOT != 10 && SHOT != 26) || !(S->policy & TCM) ||
+        S->identity != identity() || W(K_CLOCK) - S->since > 250) {
+        forget_meter();
+        return;
+    }
+    for (unsigned i = 0; i < NATIVE_COUNT; i++) {
+        if (metered(i) && S->sample_fec[i] == *compensation(i) && S->source[i] == context())
+            S->sample[i] = S->stage[i];
+        if (S->sample[i] && S->warning == i + 1) S->warning = 0;
+        S->stage[i] = 0;
+    }
+}
+__attribute__((naked)) void gr_main(void) {
+    __asm__ volatile("push {r4,lr}\n mov r4,r0\n ldr r12,=" STR(K_SHORT_SEND) "+1\n blx r12\n"
+                     "push {r0,r1}\n mov r0,r4\n bl completed\n pop {r0,r1}\n pop {r4,pc}\n .ltorg");
+}
+static unsigned consume(unsigned i) {
+    if (i >= NATIVE_COUNT)
+        return 0;
+    unsigned sample = S->sample[i];
+    S->sample[i] = S->stage[i] = 0;
+    return (S->policy & TCM) && S->identity == identity() && S->sample_fec[i] == *compensation(i) &&
+           (S->source[i] & 2) == TX_LINEAR && (!(SHOT == 10 || SHOT == 26) || S->source[i] == context())
+               ? sample : 0;
 }
