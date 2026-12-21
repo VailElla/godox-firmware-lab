@@ -138,7 +138,7 @@ static void capture_scene(volatile struct Scene *p, unsigned index) {
         g->lamp = l->lamp;
         g->pct = l->level;
         g->led = l->kelvin;
-        g->flash = S->flash_k[i];
+        g->flash = STANDALONE ? S->flash_k[i] : 0;
     }
 }
 static void restore_scene(const volatile struct Scene *p) {
@@ -166,12 +166,12 @@ static void restore_scene(const volatile struct Scene *p) {
         if (p->mask & BIT(i)) {
             changed(i, ZOOM);
             l->kelvin = g->led;
-            S->flash_k[i] = g->flash;
+            S->flash_k[i] = STANDALONE ? g->flash : 0;
             l->lamp = g->lamp;
             l->level = g->pct;
             if (l->lamp == PROP) S->follow |= BIT(i);
-            if (S->flash_target ? g->flash : g->led)
-                changed(i, S->flash_target ? STROBE_CCT : TEMP);
+            if (PULSE ? g->flash : g->led)
+                changed(i, PULSE ? STROBE_CCT : TEMP);
         }
         if (lit && !l->lamp) l->lamp = DARK;
         if (l->lamp) {

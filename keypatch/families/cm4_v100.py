@@ -4158,7 +4158,10 @@ def _build_speedlight_ext(
         if gr_menu:
             from . import v100s_gr
 
-            patches.extend(v100s_gr.patches(spec.device_id))
+            patches.extend(v100s_gr.patches(spec.device_id, standalone=bool(opts.get("led_mgr"))))
+        elif ext.is_v100 and opts.get("led_mgr"):
+            from . import v100s_gr
+            patches.extend(v100s_gr.patches(spec.device_id, standalone=True, strip=True))
 
     # A) 常开核心：版本号 V9.1.2 + Flash 持久化 + 独立 KEY/关闭光控菜单 + RF 0xA9 RX + 16 组
     for v_idx, v_va in enumerate(ext.ver_sites):

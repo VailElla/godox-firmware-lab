@@ -43,8 +43,8 @@ def verify_overlay(stock):
         pass
     else:
         raise AssertionError("truncated OEM image accepted")
-    baseline = build(stock, {})
-    assert build(stock, {"tx_gr_scroll": False}) == baseline
+    baseline = build(stock, {"tx_gr_scroll": False})
+    assert build(stock, {}) == build(stock, OPTIONS)
     # Gr also moves the top-bar controls to Settings in the shared assembler.
     # Isolate this layout so that all overlay instructions still have to match.
     with patch.object(v100s_gr, "patches", return_value=[]):
@@ -57,7 +57,7 @@ def verify_overlay(stock):
         expected[start : start + len(before)] = after
     image = build(stock, OPTIONS)
     assert image == expected
-    print("Original SHA-256 guard, default-off output, hook sites and Thumb verification passed")
+    print("Original SHA-256 guard, default-on output, hook sites and Thumb verification passed")
     return image, baseline
 
 
@@ -410,6 +410,44 @@ def verify_settings(image, baseline, stock):
     print(f"1024 selections, 3 boot readers, {damaged} damaged records, reset and low output passed")
 
 
+def verify_lights(stock, plain, extended):
+    for image, expected in ((plain, "a90bd82b"), (extended, "a90bc338")):
+        q = Board(image)
+        q.sync(8)
+        q.open(1)
+        q.sync(5)
+        q.tap(435, 315)
+        assert set(q.sync(3)) == {"a90bd82a"}
+        q.tap(220, 315)
+        assert not q.sync(3)
+        q.tap(435, 315)
+        assert set(q.sync(3)) == {expected}
+    for built_in in (True, False):
+        image = build(stock, {"led_mgr": True, "led_flash_mode": built_in, "tx_gr_scroll": False})
+        q = Board(image)
+        q.sync(8)
+        q.scroll(1800)
+        strip = q.rd(S + 8)
+        assert q.rect(strip) == (0, 214, 479, 295)
+        assert q.render().size == (480, 360)
+        for addr in (10, 11, 12, 13, 14, 15, 1, 2, 3):
+            for command, value in ((0xD3, 1), (0xD1, 51), (0xD8, 43), (0xC3, 57)):
+                q.tap(441, 250)
+                assert not q.sync(3)
+                q.tap(325, 250)
+                frames = q.sync(4)
+                assert set(frames) == {f"a9{addr:02x}{command:02x}{value:02x}"}, frames
+                q.tap(132, 250)
+            q.tap(38, 250)
+        q.tap(325, 250)
+        q.tap(38, 250)
+        assert not q.sync(3)
+        q.tap(325, 250)
+        q.wr(hw.role + 3, 0x37)
+        assert not any(frame[4:6] == "d3" for frame in q.sync(3))
+    print("Modelling colour, opt-in pulse colour and independent native-list lamp strip OK")
+
+
 def verify_options(stock):
     keys = [o["id"] for o in load(hw.device).DEVICE["options"] if o["id"] not in ("tx_gr_scroll", "tx_id")]
     for values in product((False, True), repeat=len(keys)):
@@ -448,8 +486,10 @@ def main():
         parser.error(f"Missing V100 OEM firmware {args.stock}")
     stock = args.stock.read_bytes()
     image, baseline = verify_overlay(stock)
+    extended = build(stock, {**OPTIONS, "led_mgr": True})
+    verify_lights(stock, image, extended)
     verify_display(image, args.screens)
-    verify_tracking(image, args.screens)
+    verify_tracking(extended, args.screens)
     verify_modes(image, TILES, args.screens)
     verify_menu(image, stock, args.screens)
     verify_switches(baseline, gr=False)
@@ -464,7 +504,7 @@ def main():
     verify_policy(image, args.screens)
     verify_preferences(image)
     verify_protocol_boot(image)
-    verify_scenes(image, args.screens)
+    verify_scenes(extended, args.screens)
     verify_tcm(image)
     if args.matrix:
         verify_options(stock)
