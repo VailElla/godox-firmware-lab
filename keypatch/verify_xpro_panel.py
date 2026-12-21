@@ -127,6 +127,22 @@ class Bench(_Panel):
 
 
 class XProControls(unittest.TestCase):
+    def test_radio_slot_independence(self):
+        for did in panel.MODELS:
+            with self.subTest(device=did):
+                device = load(did)
+                source = _original(did)
+                for enabled, count in ((False, 1), (True, 4)):
+                    outputs = {
+                        device.apply(
+                            source,
+                            0x6523,
+                            options={"anti_replay": enabled, "tx_id": str(slot)},
+                        )[0]
+                        for slot in range(4)
+                    }
+                    self.assertEqual(len(outputs), count)
+
     def test_authored_payload(self):
         path = Path(__file__).resolve().parents[1] / "devices/xproc/controls/panel.S"
         self.assertEqual(
