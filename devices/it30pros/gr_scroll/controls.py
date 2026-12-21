@@ -215,6 +215,7 @@ def verify_grid(image):
 
 def verify_layout(image, output):
     d = Controller(image)
+    d.u.mem_write(0x2001FF94, bytes([32]))  # explicitly allow the extended endpoints
     d.select("ABC")
     d.select("ABCDEF")
     d.drain()
@@ -377,6 +378,7 @@ def verify_fields(image):
 
 def verify_power(image):
     d = Controller(image)
+    d.u.mem_write(0x2001FF94, bytes([32]))  # explicitly allow the extended endpoints
     d.select("ABCDEF")
     d.drain()
     j, y = d.named("D")
@@ -467,6 +469,7 @@ def verify_power(image):
 
 def verify_navigation(image):
     d = Controller(image)
+    d.u.mem_write(0x2001FF94, bytes([32]))  # select extended power
     d.select(GROUPS)
     d.drain()
     for rank, name in enumerate(GROUPS):
@@ -527,6 +530,7 @@ def verify_navigation(image):
 def verify_power_tap(image):
     """The large value switches mode only while it actually shows flash output."""
     d = Controller(image)
+    d.u.mem_write(0x2001FF94, bytes([32]))  # select extended power
     d.select("A")
     d.select("AD1")
     d.drain()

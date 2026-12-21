@@ -2,7 +2,7 @@
  * encoder group. IDs stay stable (including the native subpage switch).
  * Only visual positions change. The old list left a full empty step when
  * the photocell tile was hidden. Never include the end spacer as a tile. */
-enum { KEY_TILE = NATIVE_TILES, OPT_TILE, SHOOT, CONTACT, LAMPS, TTL_TX, TTL_RX, TILE_COUNT };
+enum { KEY_TILE = NATIVE_TILES, OPT_TILE, SHOOT, CONTACT, LAMPS, TTL_TX, TTL_RX, LOW_TILE, OD_TILE, TILE_COUNT };
 enum { MENU_PITCH = 104, MENU_X = 128 };
 #define MENU_ID B(K_MENU_ID)
 #define MENU_SCREEN PTR(K_MENU_SCREEN)
@@ -12,7 +12,7 @@ enum { MENU_PITCH = 104, MENU_X = 128 };
 #define MENU_ACTIVE (B(K_PAGE) == 3)
 extern const char menu_font, menu_icons;
 static const u8 menu_order[TILE_COUNT] = {
-    0, SHOOT, CONTACT, LAMPS, TTL_TX, TTL_RX, 1, 2, KEY_TILE, OPT_TILE, 3, 4, 5, 6, 7, 8, 9, 10,
+    0, SHOOT, CONTACT, LAMPS, TTL_TX, TTL_RX, LOW_TILE, OD_TILE, 1, 2, KEY_TILE, OPT_TILE, 3, 4, 5, 6, 7, 8, 9, 10,
 #if NATIVE_TILES == 12
     11,
 #endif
@@ -51,16 +51,28 @@ void gr_menu_title(void) {
         if (f & FLASH_CCT) caption("常亮灯管理 · 闪光灯模式", "LED Lamp Mgr: Flash");
         else caption("常亮灯管理 · LED常亮灯", "LED Lamp Mgr: LED");
     } else if (id == TTL_TX) {
-        if (f & TX_STANDARD) caption("TTL 发射 · 标准原版协议", "TTL TX: Standard");
+        if (!(f & TX_LINEAR)) caption("TTL 发射 · 标准原版协议", "TTL TX: Standard");
         else caption("TTL 发射 · 精准线性协议", "TTL TX: Linear");
     } else if (id == TTL_RX) {
         if (f & RX_STANDARD) caption("TTL 接收 · 仅标准", "TTL RX: Standard only");
         else caption("TTL 接收 · 自动", "TTL RX: Auto");
+    } else if (id == LOW_TILE) {
+        if (f & LOW_POWER) caption("低功率扩展 · 开", "Low power: ON");
+        else if (D->held) caption("低功率扩展 · 超限组暂停", "Low power: OFF (held)");
+        else caption("低功率扩展 · 关", "Low power: OFF");
+    } else if (id == OD_TILE) {
+        if (f & OVERDRIVE) caption("超频 · 开", "Overdrive: ON");
+        else if (D->held) caption("超频 · 超限组暂停", "Overdrive: OFF (held)");
+        else caption("超频 · 关", "Overdrive: OFF");
     }
 }
+static int missing(unsigned id) {
+    return (id == TTL_TX && !DIRECT_AVAILABLE) || (id == LOW_TILE && !LOW_AVAILABLE) ||
+           (id == OD_TILE && !OD_AVAILABLE);
+}
 __attribute__((used, noinline)) static void menu_create(void) {
-    static const u32 bg[] = {0x2872e8, 0x317f9c, 0xc97c16, 0x7760da, 0x128375};
-    static const char glyph[][2] = {"A", "B", "C", "D", "E"};
+    static const u32 bg[] = {0x2872e8, 0x317f9c, 0xc97c16, 0x7760da, 0x128375, 0x1f78aa, 0xa85e2a};
+    static const char glyph[][2] = {"A", "B", "C", "D", "E", "F", "G"};
     PREF->font_changed = 0;
     for (unsigned i = 0; i < TILE_COUNT - SHOOT; ++i) {
         CALL(K_TILE, void, Obj, unsigned, unsigned)(MENU_CONT, 64, 64);
@@ -68,7 +80,7 @@ __attribute__((used, noinline)) static void menu_create(void) {
         style(b, K_BG, CALL(K_COLOR, u16, unsigned)(bg[i]));
         style(label, K_FONT, (u32)&menu_icons);
         text(label, glyph[i]);
-        if (i + SHOOT == TTL_TX && !DIRECT_AVAILABLE) show(b, 0);
+        if (missing(i + SHOOT)) show(b, 0);
     }
 }
 __attribute__((naked)) void gr_menu_add(void) {
@@ -147,7 +159,7 @@ __attribute__((naked)) void gr_menu_match(void) {
         "3: pop.w {r4-r8,pc}\n .ltorg");
 }
 __attribute__((used, noinline)) static void menu_change(unsigned id) {
-    if (id < SHOOT || id >= TILE_COUNT || (id == TTL_TX && !DIRECT_AVAILABLE)) return;
+    if (id < SHOOT || id >= TILE_COUNT || missing(id)) return;
     unsigned irq = lock();
     unsigned flags = PREF->flags ^ BIT(id - SHOOT);
     unsigned error = 0;
@@ -156,7 +168,9 @@ __attribute__((used, noinline)) static void menu_change(unsigned id) {
     if (B(K_SHOT) || S->busy || (B(0x20000079) & 0x80)) error = 3;
     if (!error) {
         if (id == TTL_RX) restore_rx_brand();
+        if (id == TTL_TX || id == CONTACT) clear_tcm();
         PREF->flags = clean_flags(flags);
+        if (id == LOW_TILE || id == OD_TILE) suspend_outliers();
         B(K_DIRTY) = 1;
     }
     unlock(irq);

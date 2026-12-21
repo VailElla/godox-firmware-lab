@@ -334,12 +334,15 @@ class AD200ProII(unittest.TestCase):
         control = self._camera(original, stock=True)
         d = self._camera(tx)
         from menu import TX
-        from shoot import FLAGS, STANDARD, hw
+        from shoot import FLAGS, LINEAR, hw
 
         d.switch(3)
         d.goto(TX)
+        self.assertEqual(d.byte(FLAGS), 0)
         d.menu_press()
-        self.assertEqual(d.byte(FLAGS), STANDARD)
+        self.assertEqual(d.byte(FLAGS), LINEAR)
+        d.menu_press()
+        self.assertEqual(d.byte(FLAGS), 0)
         d.switch(1)
         d.drain()
         cameras = (control, _ShoeS(original)), (d, _ShoeS(tx))
@@ -377,11 +380,11 @@ class AD200ProII(unittest.TestCase):
 
     def check_it30pros_pair(self, tx, light):
         d = self._camera(tx)
-        from shoot import FLAGS, STANDARD, VALUE, hw
+        from shoot import FLAGS, LINEAR, LOW, VALUE, hw
 
         ad = verify_hss.ad
         for direct in (False, True):
-            d.byte(FLAGS, 0 if direct else STANDARD)
+            d.byte(FLAGS, LOW | (LINEAR if direct else 0))
             for hs in (0, 1):
                 for n, gain in enumerate((32, 64, 80)):
                     with self.subTest(direct=direct, hss=hs, gain=gain):
@@ -449,7 +452,8 @@ class AD200ProII(unittest.TestCase):
         from controls import PLUS, MINUS
 
         shoe = _ShoeS(tx)
-        d.byte(flags, 0)
+        from shoot import LINEAR, LOW
+        d.byte(flags, LOW | LINEAR)
         d.byte(hw.shot, 0)
         d.detail("A")
         last = 0
@@ -703,13 +707,20 @@ class DirectEV(unittest.TestCase):
             "it30prol": (0x1D168, 0x1D14E),
         }
         for name in (*cameras, *loops):
-            for gr in ((False,) if name.startswith("v480") else (False, True)):
-                with self.subTest(model=name, groups=gr):
+            builds = [(False, True)]
+            if not name.startswith("v480"):
+                builds.append((True, True))
+            if name.startswith("it30pro"):
+                builds.append((True, False))
+            for gr, linear in builds:
+                with self.subTest(model=name, groups=gr, linear=linear):
                     source = verify_hss._original(name)
                     opts = {"tx_gr_scroll": True} if gr else None
                     image = load(name).apply(source, 0x5261, options=opts)[0]
                     spec = dual.SPEEDLITE_NATIVE_TTL_SPECS[name]
                     u = _selector_cpu(image, spec.base, {})
+                    if gr and name.startswith("it30pro"):
+                        verify_hss._put(u, 0x2001FF94, int(linear) << 3)
                     frames = []
 
                     def send(cpu, pc, _size, _ctx):
@@ -767,7 +778,7 @@ class DirectEV(unittest.TestCase):
                                     b9 = min(255, legacy)
                                     eff = min(255, 112 + round((adjusted - offset) * 4 / 5))
                                     want = [(1, 0xB9, b9)]
-                                    if direct:
+                                    if direct and linear:
                                         want.append((1, 0xE5, eff))
                                     sent = [f for f in frames if f[1] in (0xB9, 0xE5)]
                                     self.assertEqual(sent, want, (hs, third, cam, gain, ev))

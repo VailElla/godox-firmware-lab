@@ -7322,7 +7322,9 @@ def _plan_it(
             patches.append((_off(addr), old, new, text))
 
     if (opts or {}).get("native_ttl", False) and sl_nttl.is_supported(spec.device_id):
-        nttl_entries, nttl_labels = sl_nttl.plan_patches(spec.device_id, BASE)
+        nttl_entries, nttl_labels = sl_nttl.plan_patches(
+            spec.device_id, BASE, gr=bool(opts.get("tx_gr_scroll"))
+        )
         for va, orig, new, desc in nttl_entries:
             patches.append((_off(va), orig, new, desc))
         addrs.update(nttl_labels)
@@ -10179,6 +10181,7 @@ def verify_spec(
         sl_nttl.verify_unicorn(
             spec.device_id, payload, BASE, check,
             enabled=bool(norm_opts.get("native_ttl", False)),
+            gr=bool(norm_opts.get("tx_gr_scroll")),
         )
 
     return res

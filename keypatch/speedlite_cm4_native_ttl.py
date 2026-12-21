@@ -920,7 +920,7 @@ def v100_meter_patches(device):
     yield site, bytes.fromhex(original), t32_bl(site, a.base_va), "RC9 group meter entry"
 
 
-def _emit_master_tx_b9_hook(a: _MiniAsm, spec: SpeedliteNativeTTLSpec) -> None:
+def _emit_master_tx_b9_hook(a: _MiniAsm, spec: SpeedliteNativeTTLSpec, *, gr: bool) -> None:
     """在主控代码洞生成 Master `0xE0` + `0xB9` + `0xE5` 双兼容发射钩子。
 
     调用约定（完全匹配原版 `BL send_prop(r0=grp, r1=key, r2=val)`）：
@@ -933,6 +933,17 @@ def _emit_master_tx_b9_hook(a: _MiniAsm, spec: SpeedliteNativeTTLSpec) -> None:
     a.label("master_tx_b9")
     a.emit(t16_cmp_imm(1, 0xB9))
     a.bcond_w_abs(COND_NE, spec.send_prop_va)
+
+    if gr:
+        # iT30 Pro: read the explicit choice before preparing extension
+        # headers or waits. Preserve signed meter metadata for linear TX.
+        a.emit(t32_mov32(3, 0x2001FF94))
+        a.emit(t16_ldrb(3, 3))
+        a.emit(t16_lsls(3, 3, 28))
+        a.bcond_lbl(COND_MI, "gr_linear")
+        a.emit(t16_uxtb(2, 2))
+        a.bw_abs(spec.send_prop_va)
+        a.label("gr_linear")
 
     a.emit(t16_push([4, 5, 6, 7], lr=True))
     a.emit(t16_mov_reg(4, 0))                 # r4 = grp
@@ -1269,7 +1280,7 @@ def _plan_it32_x5_patches(base: int) -> tuple[list[tuple[int, bytes, bytes, str]
     return patches, {"x5l_cave_va": 0x08009300}
 
 
-def plan_patches(device_id: str, base: int) -> tuple[list[tuple[int, bytes, bytes, str]], dict[str, int]]:
+def plan_patches(device_id: str, base: int, *, gr: bool = False) -> tuple[list[tuple[int, bytes, bytes, str]], dict[str, int]]:
     """为指定设备规划全部机顶原版 TTL 补丁项 `[(va, orig, new, desc), ...]` 与标签表。"""
     if device_id in IT32_DEVICES:
         return _plan_it32_x5_patches(base)
@@ -1281,7 +1292,7 @@ def plan_patches(device_id: str, base: int) -> tuple[list[tuple[int, bytes, byte
     asm = _MiniAsm(spec.cave_va)
 
     # 1) 主控代码洞：Master 0xE0 + 0xB9 + 0xE5 双兼容发射钩子
-    _emit_master_tx_b9_hook(asm, spec)
+    _emit_master_tx_b9_hook(asm, spec, gr=gr)
 
     # 2) 按品牌生成代码洞助手及原位补丁
     if spec.brand in _BRAND_10EV_OFFS:
@@ -1494,6 +1505,8 @@ def _uc_run_master_tx_hook(
 
     sentinel = 0x08FF0100
     uc = _uc_map_cm4(payload, base)
+    if spec.device_id.startswith("it30pro"):
+        uc.mem_write(0x2001FF94, bytes([8]))  # explicit linear mode for the dual-frame vectors
     uc.mem_write(spec.hss_ram, bytes([hss_raw_val & 0xFF]))
     if spec.device_id in compact.LAYOUT:
         address = compact.LAYOUT[spec.device_id][0] + compact.TX
@@ -1693,12 +1706,13 @@ def verify_unicorn(
     base: int,
     check,
     enabled: bool = True,
+    *, gr: bool = False,
 ) -> None:
     """对指定设备的机顶原版 TTL 补丁与 Master 0xE0/0xE5 发射执行 Unicorn 真机器码全路径验证。"""
     if not is_supported(device_id):
         return
 
-    patches, labels = plan_patches(device_id, base)
+    patches, labels = plan_patches(device_id, base, gr=gr)
     if not enabled:
         # 选项关闭时断言所有机顶 TTL 补丁点均 100% 保留原版字节
         restored_ok = all(

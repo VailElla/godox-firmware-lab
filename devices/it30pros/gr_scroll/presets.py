@@ -401,6 +401,7 @@ def verify_focus_and_modes(image):
 
 def verify_swap(image, output=None):
     d = Panel(image)
+    d.u.mem_write(0x2001FF94, bytes([32]))  # enable before saving extended power
     d.drain()
     f = d.flash
     d.select("AD1")
@@ -804,8 +805,50 @@ def verify_both_temperatures(image):
     return {"rows": 9, "record_bytes": 72, "rejected": 6, "separate": True}
 
 
+def verify_group_limits(image):
+    """A saved manual code can never opt another group or the controller in."""
+    from menu import FLAGS
+
+    d = Panel(image)
+    d.u.mem_write(FLAGS, bytes([64]))
+    d.drain()
+    d.detail("A")
+    d.manual()
+    d.drag(89, 30, 259, 30, 6)
+    d.key(PLUS)
+    check(d.label(VALUE) == "1.1/1", "Expected a boosted A")
+    d.back()
+    d.drain()
+    d.presets()
+    d.action(SAVE)
+    d.action(USE)
+    d.action(CLOSE)
+    d.detail("A")
+    d.key(MINUS)
+    check(d.label(VALUE) == "1/1", "Could not restore A before recall")
+    d.back()
+    d.drain()
+    d.u.mem_write(FLAGS, bytes([16]))
+    d.presets()
+    state = d.live()
+    d.action(USE)
+    check(d.rd(POPUP) and d.live() == state, "Recall bypassed the controller limit")
+    check(d.rd(FLAGS, 1) == 16 and not d.frames, "Blocked scene changed settings or sent power")
+    d.action(CLOSE)
+    d.u.mem_write(FLAGS, bytes([64 | 16]))
+    d.presets()
+    d.action(USE)
+    check(not d.rd(POPUP) and d.rd(FLAGS, 1) == 80, "Preset changed power or protocol policy")
+    d.drain()
+    frames = d.run_tx("test")
+    check(command("A", 0xBC, 254) in frames and command("B", 0xBC, 0) in frames,
+          f"Overdrive escaped its saved group: {frames}")
+    return {"boost": "A", "full": "B", "gated": True}
+
+
 def verify_presets(image, output=None):
     return {
+        "power_policy": verify_group_limits(image),
         "dual_temperature": verify_both_temperatures(image),
         "confirmation": verify_confirmations(image, output),
         "scene_restore": verify_swap(image, output),

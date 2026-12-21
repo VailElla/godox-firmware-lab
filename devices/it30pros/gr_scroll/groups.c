@@ -82,10 +82,39 @@ struct details {
     u8 pressed, mono, draft_mono, param, primed;
     Obj lamps[SLOTS], preset_key;
     u8 selected, confirm, feedback;
+    u16 held;  /* a source value outside the chosen range needs an explicit edit */
 };
 #define D ((volatile struct details *)0x2001fe00u)
 _Static_assert(sizeof(*D) <= 0xa0 && 0x2001fe00u + sizeof(*D) <= 0x2001fea0u,
                "Detail storage overlaps TX16");
+enum { BOOST = 0xfe, NATIVE_LIMIT = 70 };
+static int limit(void) {
+    return LOW_AVAILABLE && (PREF->flags & LOW_POWER) ? 130 : NATIVE_LIMIT;
+}
+static unsigned output(unsigned i) {
+    unsigned extra = D->group[i].low;
+    return extra ? extra : S->power[i];
+}
+static unsigned proxy_for(unsigned value) {
+    if (value == BOOST) return 0;
+    return value > 100 ? 91 + (value - 101) % 10 : value;
+}
+static int allowed(unsigned p) {
+    return p == BOOST ? OD_ALLOWED : p <= (unsigned)limit();
+}
+static int held(unsigned i) {
+    return (D->held & BIT(i)) || !allowed(output(i));
+}
+static void suspend_outliers(void) {
+    if (!S->init) return;
+    for (unsigned i = 0; i < 16; ++i)
+        if ((S->mask & BIT(i)) && S->mode[i] == MANUAL && !allowed(output(i)))
+            D->held |= BIT(i);
+    /* Only invalidate comparison bytes. A menu callback never transmits,
+     * enters an ISR, or substitutes the brighter boundary for a low group. */
+    S->pending = 1;
+    for (unsigned j = FIRST; j <= 3; ++j) B(K_LAST_POWER + j) = 0xfd;
+}
 #if MOUNT_C
 /* C's Sender Flash setting follows the physical A slot. A scroll must
  * never turn an unrelated receiver or a low-power display proxy into
@@ -94,7 +123,7 @@ _Static_assert(sizeof(*D) <= 0xa0 && 0x2001fe00u + sizeof(*D) <= 0x2001fea0u,
 __attribute__((used, noinline)) static volatile u8 *sender_mode(void) {
     static const u8 mute = OFF;
     if (S->init && TX && !IS_MULTI &&
-        (!(S->live & S->mask & 1u) || (MODE(0) == MANUAL && D->group[0].low)))
+        (!(S->live & S->mask & 1u) || (MODE(0) == MANUAL && (D->group[0].low || held(0)))))
         return (volatile u8 *)&mute;
     return &MODE(0);
 }
@@ -119,6 +148,7 @@ static void queue(unsigned i, unsigned flags) {
 }
 static void retire(unsigned i) {
     if (i < 5) S->tcm[i] = S->staged[i] = 0;
+    D->held &= ~BIT(i);
     volatile struct lamp *l = &D->group[i];
     int lit = l->mode == FIXED || l->mode == FOLLOW || (l->jobs & LAMP_JOB);
     D->manual &= ~BIT(i);
@@ -178,7 +208,7 @@ static void save_slots(void) {
         S->mode[i] = MODE(j);
         S->power[i] = POWER(j);
         unsigned low = D->group[i].low;
-        if (low && S->power[i] != 91 + (low - 101) % 10) D->group[i].low = 0;
+        if (low && S->power[i] != proxy_for(low)) D->group[i].low = 0;
         S->fec[i] = FEC(j);
     }
 }
@@ -248,7 +278,6 @@ static void bind_view(void) {
  * cannot fire a radio update, move a TTL group, or mark settings dirty. */
 static unsigned set_output(unsigned i, unsigned value);
 static int snap_thirds(int v);
-static int limit(void);
 static void commit_view(void) {
     if (!S->bound || !S->loaded || !TX || IS_MULTI) return;
     unsigned dirty = 0;
@@ -288,11 +317,12 @@ static void commit_view(void) {
                 if (!ttl_group(i) || metered >= SLOTS) m = MANUAL;
             }
             if (i < 5) {
+                check_meter();
                 unsigned sample = S->tcm[i];
                 if (S->mode[i] == TTL && m == MANUAL && B(K_TCM) && sample) {
                     int level = sample - 1;
                     if (B(K_THIRDS)) level = snap_thirds(level);
-                    S->power[i] = set_output(i, level > limit() ? limit() : level);
+                    S->power[i] = set_output(i, level);
                     dp = 0;  /* ignore stale power in the recycled UI row */
                 }
                 S->tcm[i] = S->staged[i] = 0;
@@ -304,7 +334,7 @@ static void commit_view(void) {
             S->power[i] = p;
             /* A native drag can leave the extra range without a detent. */
             unsigned ext = D->group[i].low;
-            if (ext && p != 91 + (ext - 101) % 10) D->group[i].low = 0;
+            if (ext && p != proxy_for(ext)) D->group[i].low = 0;
         }
         if (dt) {
             S->fec[i] = t;
@@ -363,22 +393,13 @@ static void apply_mask(u16 mask) {
     unlock(irq);
 }
 
-/* Preserve native group values on disk even if the live slots are
-   D/E/F. The OEM loader ANDs all five enable flags with 1. Use only
-   their high bits, and accept them only with a version tag and CRC-8. */
-static u8 crc(u16 mask) {
-    u8 c = 0x63;
-    for (unsigned j = 0; j < 16; j++) {
-        unsigned mix = (c ^ (mask >> j)) & 1;
-        c = (c >> 1) ^ (mix ? 0x8c : 0);
-    }
-    return c;
-}
+/* Save real native groups even when another page occupies the display. */
 u8 *gr_pack(u8 *record, unsigned nibble) {
     CALL(GR_PACK, void, u8 *, unsigned)(record, nibble);
     if (record != (u8 *)K_RECORD) return record;
     if (!S->init && !PREF->flags) return record;
-    u16 mask = pack_choices(S->init ? S->mask : NATIVE_MASK);
+    u16 mask = (S->init ? S->mask : NATIVE_MASK) | PREF->archived;
+    unsigned flags = clean_flags(PREF->flags);
     if (S->loaded) {
         for (unsigned i = 0; i < SLOTS; i++) {
             unsigned m = S->mode[i], p = S->power[i], t = S->fec[i];
@@ -389,30 +410,40 @@ u8 *gr_pack(u8 *record, unsigned nibble) {
                     t = FEC(j);
                 }
             /* Never persist a UI proxy as a stronger firing power. */
-            if (m == MANUAL && D->group[i].low) m = OFF;
+            if (m == MANUAL && (D->group[i].low || held(i))) m = OFF;
             record[0x10 + FIRST + i] = p;
             record[0x1f + FIRST + i] = m;
             record[0x24 + FIRST + i] = t;
             if (TX && !IS_MULTI) record[0x29 + FIRST + i] = m != OFF;
         }
     }
-    unsigned check = crc(mask);
+    unsigned check = crc(mask | ((flags | 128) << 16), 24);
     for (unsigned i = 0; i < 4; i++) {
         unsigned v = (mask >> (4 * i)) & 15;
-        record[0x29 + i] = (record[0x29 + i] & 1) | (v << 1) | (((check >> (2 * i)) & 3) << 5);
+        record[0x29 + i] = (record[0x29 + i] & 1) | (v << 1) | (((check >> (2 * i)) & 3) << 5) |
+                           (((flags >> i) & 1) << 7);
     }
-    unsigned tag = clean_flags(PREF->flags) ? FLAGS_TAG : LEGACY_TAG;
+    unsigned tag = MENU_TAG | (flags >> 4);
     record[0x2d] = (record[0x2d] & 1) | (tag << 1);
     return record;
 }
 void gr_loaded(void) {
-    const u8 *p = (const u8 *)K_READ_FLAGS; /* record + 0x29 */
-    unsigned m = 0, c = 0;
-    for (unsigned i = 0; i < 4; i++) {
-        m |= ((p[i] >> 1) & 15) << (4 * i);
-        c |= ((p[i] >> 5) & 3) << (2 * i);
+    clear_options();
+    int mask = decode_choices((const volatile u8 *)K_READ_FLAGS);
+    if (mask < 0 && B(K_READ_RECORD) == 0x5a) {
+        /* A torn final record can have a good native header but no valid
+         * selector. Stop at that record. Never restore older preferences
+         * across an explicit factory reset (unmarked native record). */
+        unsigned last = B(K_RECORD_INDEX);
+        if (last < 25 && (B(K_READ_FLAGS + 4) >> 1) != 0) {
+            while (last && mask < 0) {
+                const volatile u8 *prior = (const volatile u8 *)(0x0800b800u + (--last) * 80);
+                if (prior[0] != 0x5a || !(prior[0x2d] >> 1)) break;
+                mask = decode_choices(prior + 0x29);
+            }
+        }
     }
-    seed(load_choices(p[4] >> 1, m, crc(m) == c));
+    seed(mask < 0 ? NATIVE_MASK : mask);
 }
 void gr_reset(void) {
     clear_options();
@@ -444,7 +475,7 @@ __attribute__((naked)) void gr_reset_tail(void) {
 /* Keep existing KEY / replay / 1.1/1 paths. Never use an empty slot as a
    real destination. Only explicitly retired groups receive stop frames. */
 void gr_wire(unsigned slot, unsigned key, unsigned val, volatile u8 *buf) {
-    if (key >= 0xe0 && key <= 0xe5 && (PREF->flags & TX_STANDARD)) return;
+    if (key >= 0xe0 && key <= 0xe5 && !LINEAR) return;
     if (contact_active() && (key == 0xb9 || (key >= 0xe0 && key <= 0xe5))) return;
     unsigned wire;
     if (slot == 0x50)
@@ -463,10 +494,16 @@ void gr_wire(unsigned slot, unsigned key, unsigned val, volatile u8 *buf) {
         !ttl_group((wire + 6) & 15)) return;
     if (key == 0xbc && (!FIRST || slot) && wire < 16 && val != 0xff && S->init && TX && !IS_MULTI) {
         unsigned i = (wire + 6) & 15;
-        unsigned low = D->group[i].low;
-        if ((S->mask & BIT(i)) && S->mode[i] == MANUAL && low >= 101 && low <= 130 &&
-            val == 91 + (low - 101) % 10)
-            val = low;
+        /* The local head may still be in overdrive from another role.
+         * Restore normal 1/1 here. Only this group's explicit selection
+         * can request FE. A suspended group always sends OFF. */
+        if (val == BOOST) val = 0;
+        if ((S->mask & BIT(i)) && S->mode[i] == MANUAL) {
+            unsigned extra = D->group[i].low;
+            if (held(i)) val = 0xff;
+            else if (extra && val == proxy_for(extra)) val = extra;
+        }
+        if (val != 0xff && !allowed(val)) val = 0xff;
     }
     if ((key == 0xb9 || key == 0xe5) && wire >= 10 && wire <= 14 &&
         (!FIRST || slot) && slot <= 3 && TX && S->init && !IS_MULTI &&
@@ -611,18 +648,16 @@ static void text(Obj o, const char *s) {
  * 100. For a remote M code from 101 through 130, project the matching
  * tenth of a stop in the 1/1024 decade. Only the group sender substitutes
  * the real code. The local flash, TTL, RX, OFF and Multi never see it. */
-static unsigned output(unsigned i) {
-    unsigned low = D->group[i].low;
-    return low ? low : S->power[i];
-}
 static unsigned set_output(unsigned i, unsigned value) {
-    if (value > 130) value = 130;
+    if (value > 130 && value != BOOST) return S->power[i];
     unsigned low = value > 100 ? value : 0;
-    unsigned proxy = low ? 91 + (low - 101) % 10 : value;
-    if (D->group[i].low != low) {
+    unsigned proxy = proxy_for(value);
+    if (D->group[i].low != low || (D->held & BIT(i)) || !allowed(value)) {
         unsigned irq = lock();
         /* A shutter interrupt must see either the old pair or the new
          * pair, never a 1/1024 proxy without its remote power code. */
+        if (allowed(value)) D->held &= ~BIT(i);
+        else D->held |= BIT(i);
         D->group[i].low = low;
         S->power[i] = proxy;
         if (S->live & BIT(i)) {
@@ -641,16 +676,25 @@ static unsigned native_step(unsigned dim, unsigned v, unsigned quantum) {
     return CALL(K_M_STEP, unsigned, unsigned, unsigned, unsigned)(dim, v, quantum);
 }
 static unsigned next_power(unsigned j, unsigned dim, unsigned v, unsigned quantum) {
-    if ((FIRST && !j) || j > 3 || !TX || IS_MULTI || !S->init || S->vm[j] != MANUAL || B(K_MAX_LEVEL) != 101)
+    if ((FIRST && !j) || j > 3 || !TX || IS_MULTI || !S->init || S->vm[j] != MANUAL)
         return native_step(dim, v, quantum);
     unsigned i = visible(j);
-    if (i == EMPTY || v == 0xff) return native_step(dim, v, quantum);
+    if (i == EMPTY || v == 0xff) return v;
     unsigned p = D->group[i].low;
-    if (!p && (v < 100 || !dim)) return native_step(dim, v, quantum);
-    /* Reuse the native tenths/thirds sequence away from either endpoint. */
+    if (p == BOOST) return dim ? set_output(i, 0) : v;
     if (!p) p = v;
-    unsigned adjusted = native_step(dim, p - 60, quantum) + 60;
-    return set_output(i, adjusted);
+    if (p > (unsigned)limit()) return dim ? v : set_output(i, limit());
+    if (!p && !dim) return OD_ALLOWED ? set_output(i, BOOST) : 0;
+    /* Match the native 0/3/7 grid. An external group
+     * button must not toggle the local head's global OD state. */
+    int next = p;
+    if (quantum == 3) {
+        unsigned rem = p % 10;
+        int delta = dim ? (rem < 3 ? 3 : rem < 7 ? 7 : 10) : (rem > 7 ? 7 : rem > 3 ? 3 : rem ? 0 : -3);
+        next += delta - (int)rem;
+    } else if (quantum == 1 || quantum == 10)
+        next += dim ? (int)quantum : -(int)quantum;
+    return set_output(i, next < 0 ? 0 : next > limit() ? limit() : next);
 }
 __attribute__((used, noinline)) unsigned gr_step_impl(unsigned dim, unsigned v, unsigned quantum) {
     return next_power(B(K_ROW), dim, v, quantum);
@@ -669,6 +713,14 @@ void gr_mtx(Obj den, Obj num, Obj slash, Obj sub, Obj slider, Obj track, Obj mor
         unsigned i = visible(j);
         if (i == EMPTY) return;
         unsigned v = D->group[i].low;
+        if (held(i) || v == BOOST) {
+            text(num, "");
+            text(slash, "");
+            text(sub, "");
+            style(den, K_FONT, K_VALUE_FONT);
+            text(den, held(i) ? "OFF" : "1.1/1");
+            return;
+        }
         if (v < 101 || v > 130) return;
         const char *prefix = PTR((u32)num + 0x24);
         if (prefix && *prefix == '1') {
@@ -802,10 +854,10 @@ static void paint(void) {
     for (unsigned k = 0; k < CANCEL; k++) {
         unsigned i = grid_index(k);
         Obj b = child(k);
-        /* X3 Pro GroupAdj: the tile stays charcoal. Selection lives
-         * in the white glyph and the optional group-colour underline. */
+        /* Show exactly which live groups will be retired before OK. */
         int on = mask & BIT(i);
-        colors(b, 0x202020, on ? 0xffffff : 0x505050);
+        int removal = !on && (S->mask & BIT(i));
+        colors(b, removal ? 0x8c1818 : 0x202020, on || removal ? 0xffffff : 0x505050);
         Obj bar = CALL(K_CHILD, Obj, Obj, int)(b, 0);
         if (bar) tint(bar, on ? (D->draft_mono ? 0xffff : hue(i)) : 0);
     }
@@ -813,6 +865,7 @@ static void paint(void) {
         Obj bar = part(PALETTE, i);
         if (bar) tint(bar, D->draft_mono ? 0xffff : hue(i));
     }
+    colors(child(APPLY), (S->mask & ~mask) ? 0x8c1818 : 0x303030, 0xffffff);
     char s[4] = {'0' + count(mask), '/', '9', 0};
     text(child(PALETTE), s);
 }
@@ -898,7 +951,10 @@ static int bound(int v, int lo, int hi) {
  * Keep the OEM touch resolution and endpoints. Convert only the remote
  * manual value, before it can be clipped to 100 by the native handler. */
 static unsigned gauge(unsigned p) {
-    return 1 + ((130 - p) * 100 + 65) / 130;
+    unsigned end = limit();
+    if (p == BOOST) p = 0;
+    if (p > end) p = end;
+    return 1 + ((end - p) * 100 + end / 2) / end;
 }
 __attribute__((used, noinline)) unsigned gr_drag_impl(unsigned at, unsigned j) {
     if ((FIRST && !j) || j > 3 || !TX || IS_MULTI || !S->ready || S->open || S->vm[j] != MANUAL ||
@@ -913,12 +969,13 @@ __attribute__((used, noinline)) unsigned gr_drag_impl(unsigned at, unsigned j) {
     if (!delta && at == (thirds ? 30u : 100u)) delta = 1;
     int p = D->group[i].low ? D->group[i].low : S->vp[j];
     if (!delta) return gauge(p);
+    if (p == BOOST) p = 0;
     if (thirds) {
         int ticks = (p / 10) * 3 + (p % 10 >= 5 ? 2 : p % 10 >= 2 ? 1 : 0);
-        ticks = bound(ticks - delta, 0, 39);
+        ticks = bound(ticks - delta, 0, limit() * 3 / 10);
         p = 10 * (ticks / 3) + (ticks % 3 == 0 ? 0 : ticks % 3 == 1 ? 3 : 7);
     } else
-        p = bound(p - delta, 0, 130);
+        p = bound(p - delta, 0, limit());
     S->vp[j] = set_output(i, p);
     return gauge(p);
 }
@@ -982,12 +1039,20 @@ static void power_text(unsigned i) {
         number(p, tenths % 10);
     } else {
         unsigned v = output(i);
+        if (held(i)) {
+            text(child(OUTPUT), "OFF");
+            return;
+        }
+        if (v == BOOST) {
+            text(child(OUTPUT), B(K_DECIMAL) ? "10.1" : "1.1/1");
+            return;
+        }
         if (v > 130) {
             text(child(OUTPUT), "--");
             return;
         }
         if (B(K_DECIMAL)) {
-            int t = !v && B(0x2001ff40) ? 101 : 100 - (int)v;
+            int t = 100 - (int)v;
             if (t < 0) {
                 *p++ = '-';
                 t = -t;
@@ -996,10 +1061,6 @@ static void power_text(unsigned i) {
             *p++ = '.';
             number(p, t % 10);
             text(child(OUTPUT), a);
-            return;
-        }
-        if (!v && B(0x2001ff40)) {
-            text(child(OUTPUT), "1.1/1");
             return;
         }
         *p++ = '1';
@@ -1013,11 +1074,6 @@ static void power_text(unsigned i) {
         }
     }
     text(child(OUTPUT), a);
-}
-/* The patched Gr slider range (max + 1) also tells us whether the
- * 1/1024 option is installed. Leave non-extended images at stock range. */
-static int limit(void) {
-    return B(K_MAX_LEVEL) == 101 ? 130 : 80;
 }
 /* AUTO follows the lens on the wire. Only a manual setting has a numeric readout. */
 static void zoom_text(unsigned id, unsigned mm) {
@@ -1062,7 +1118,7 @@ static void draw_detail(void) {
         if (pct) amount = (pct - 10) * 2;
     } else {
         power_text(i);
-        if (mode == MANUAL && output(i) <= 130) {
+        if (mode == MANUAL && !held(i) && output(i) <= 130) {
             amount = 180 - (int)output(i) * 180 / limit();
             if (!(output(i) % 10) && !B(K_DECIMAL)) font = K_LARGE;
         } else if (mode == TTL)
@@ -1596,6 +1652,7 @@ void gr_mount(Obj screen) {
  * Commit before the incremental comparison too, even if the mode is stable. */
 void gr_tick(void) {
     if (!TX || IS_MULTI || !B(K_TCM)) clear_tcm();
+    else check_meter();
     if (PREF->borrowed && ROLE != 4) restore_rx_brand();
     if (S->open && !S->guard && S->owner == SCREEN && (!TX || IS_MULTI)) {
         S->guard = 1;

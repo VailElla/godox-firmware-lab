@@ -1,4 +1,4 @@
-"""Regenerate the two-bit menu subset and five icons. Rebuilds use menu_font.S directly.
+"""Regenerate the two-bit menu subset and seven icons. Rebuilds use menu_font.S directly.
 
 Use the Regular SC OTF in https://github.com/notofonts/noto-cjk/tree/main/Sans/OTF/SimplifiedChinese
 and Pillow. The subset is distributed under menu-font-OFL.txt.
@@ -11,7 +11,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 SOURCE = "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b"
-GLYPHS = " DELMT·中亮仅先光关准切动协单原发射常开式性手拍接摄收标模灯点版理管精线群自至触议请闪闭"
+GLYPHS = " DELMT·低功率扩展超频限组暂停中亮仅先光关准切动协单原发射常开式性手拍接摄收标模灯点版理管精线群自至触议请闪闭"
 
 
 def icon(index):
@@ -60,6 +60,13 @@ def icon(index):
             (30, 8, 34, 4),
         ):
             line(*ray)
+    elif index == 5:  # falling scale
+        for x, y in ((5, 13), (13, 20), (21, 27)):
+            line(x, y, x, 35, width=4)
+        line(17, 5, 35, 23, 35, 12)
+        line(35, 23, 24, 23)
+    elif index == 6:  # selectable step above full power
+        line(24, 3, 8, 23, 19, 23, 16, 37, 31, 16, 21, 16, 24, 3)
     else:
         # Distinguish outgoing and incoming exposure values by arrow direction.
         for x in (3, 15):
@@ -133,7 +140,7 @@ def main():
         ImageDraw.Draw(im).text((0, 25), char, font=font, anchor="ls", fill=255)
         glyphs[ord(char)] = (round(font.getlength(char) * 16), im, 25)
     rows = [".syntax unified"] + face("menu_font", 30, 6, glyphs)
-    rows += face("menu_icons", 40, 0, {65 + i: (40 * 16, icon(i), 40) for i in range(5)})
+    rows += face("menu_icons", 40, 0, {65 + i: (40 * 16, icon(i), 40) for i in range(7)})
     Path(__file__).with_suffix(".S").write_text("\n".join(rows) + "\n", encoding="ascii")
 
 
