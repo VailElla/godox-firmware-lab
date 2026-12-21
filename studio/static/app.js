@@ -163,7 +163,7 @@
         max_power: '1.1',
         anti_replay: true,
         touch_ui: true,
-        led_suite: true,
+        led_suite: false,
         usb_trigger: true,
         tx_id: '0'
       },
@@ -712,6 +712,7 @@
 
   function getDeviceOptionValue(devId, opt) {
     var oid = optionIdOf(opt);
+    if (oid === 'led_mgr') return state.flasher.unified.led_suite === true;
     var map = state.deviceOptions[devId];
     if (map && Object.prototype.hasOwnProperty.call(map, oid)) return map[oid];
     return optionDefaultOf(opt);
@@ -918,16 +919,37 @@
     return String(d);
   }
 
+  function hasStandaloneLights(dev) {
+    return normalizeDeviceOptions(dev).some(function (opt) { return optionIdOf(opt) === 'led_mgr'; });
+  }
+
+  function syncStandaloneLights() {
+    var box = $('fl-cfg-led');
+    if (!box) return;
+    var ids = (state.flasher.queue || []).slice();
+    var match = flasherSelectedDevice();
+    if (match && match.match && match.match.matched_device_id) ids.push(match.match.matched_device_id);
+    if (!ids.length && state.flasher.directDeviceId) ids.push(state.flasher.directDeviceId);
+    var available = ids.some(function (id) { return hasStandaloneLights(deviceById(id)); });
+    box.parentNode.classList.toggle('hidden', !available);
+    box.disabled = !available;
+    box.checked = available && state.flasher.unified.led_suite === true;
+  }
+
   function renderDeviceOptions() {
     var root = els.deviceOptionsRoot;
     if (!root) return;
     var groups = [];
+    var lampTargets = [];
     Array.from(state.selected).forEach(function (devId) {
       var dev = deviceById(devId);
-      var opts = normalizeDeviceOptions(dev);
+      if (hasStandaloneLights(dev)) lampTargets.push(dev.model || dev.name || devId);
+      var opts = normalizeDeviceOptions(dev).filter(function (opt) {
+        return ['led_mgr', 'led_flash_mode', 'led_prog'].indexOf(optionIdOf(opt)) < 0;
+      });
       if (dev && opts.length) groups.push({ dev: dev, opts: opts });
     });
-    if (!groups.length) {
+    if (!groups.length && !lampTargets.length) {
       root.classList.add('hidden');
       root.innerHTML = '';
       updateOptionSummary();
@@ -945,6 +967,14 @@
           (state.compactOptions ? '显示详情' : '简洁样式') +
         '</button>' +
       '</div>' +
+      (lampTargets.length ?
+        '<label class="switch-row dev-opt-row" for="dev-standalone-lights">' +
+          '<span class="switch-copy"><span class="switch-title">独立常亮灯管理</span>' +
+          '<span class="switch-desc">默认关闭。闪光灯自带的造型灯不受影响。适用于 ' +
+            esc(lampTargets.join('、')) + '</span></span>' +
+          '<input type="checkbox" class="dev-opt-input" id="dev-standalone-lights"' +
+          (state.flasher.unified.led_suite === true ? ' checked' : '') + '>' +
+          '<span class="switch" aria-hidden="true"></span></label>' : '') +
       groups.map(function (g) {
         var hasOd13 = false;
         var has8192Flash = false;
@@ -1010,6 +1040,14 @@
           '</div>';
       }).join('');
 
+    var lightBox = root.querySelector('#dev-standalone-lights');
+    if (lightBox) lightBox.addEventListener('change', function () {
+      state.flasher.unified.led_suite = !!lightBox.checked;
+      saveFlasherPrefs();
+      syncStandaloneLights();
+      renderFlasherQueue();
+      updateOptionSummary();
+    });
     var modeBtn = root.querySelector('#dev-opt-mode-toggle');
     if (modeBtn) {
       modeBtn.addEventListener('click', function () {
@@ -3937,7 +3975,7 @@
           max_power: maxP,
           anti_replay: saved.unified.anti_replay !== false,
           touch_ui: saved.unified.touch_ui !== false,
-          led_suite: saved.unified.led_suite !== false,
+          led_suite: saved.lightScope === "standalone" && saved.unified.led_suite === true,
           usb_trigger: saved.unified.usb_trigger !== false,
           tx_id: String(saved.unified.tx_id || '0')
         };
@@ -3961,6 +3999,7 @@
         directKey: state.flasher.directKey,
         watchUsb: state.flasher.watchUsb,
         autoFlash: state.flasher.autoFlash,
+        lightScope: "standalone",
         unified: state.flasher.unified,
         queue: state.flasher.queue
       }));
@@ -3976,7 +4015,6 @@
     var txEl = $('fl-cfg-txid');
     var arEl = $('fl-cfg-ar');
     var touchEl = $('fl-cfg-touch');
-    var ledEl = $('fl-cfg-led');
     var usbTrigEl = $('fl-cfg-usbtrig');
     var keyRow = $('fl-direct-key-row');
     var chips = $('fl-feature-chips');
@@ -4000,7 +4038,7 @@
     if (txEl) txEl.value = String(u.tx_id || '0');
     if (arEl) arEl.checked = u.anti_replay !== false;
     if (touchEl) touchEl.checked = u.touch_ui !== false;
-    if (ledEl) ledEl.checked = u.led_suite !== false;
+    syncStandaloneLights();
     if (usbTrigEl) usbTrigEl.checked = u.usb_trigger !== false;
 
     var isStock = state.flasher.directKind === 'stock';
@@ -4272,8 +4310,9 @@
       else if (secInfo.level === 'passphrase') arTag += '·口令';
       caps.push({ text: arTag, cls: secInfo.level === 'hex128' ? 'is-pwr' : '' });
     }
-    if ((has.led_mgr || has.led_prog || has.led_flash_mode) && u.led_suite !== false) {
-      caps.push({ text: 'LED', cls: '' });
+    if (has.led_flash_mode && optionDefaultOf(has.led_flash_mode)) caps.push({ text: '造型灯', cls: '' });
+    if (has.led_mgr && u.led_suite === true) {
+      caps.push({ text: '独立常亮灯', cls: '' });
     }
     if (has.usb_trigger && u.usb_trigger !== false) {
       caps.push({ text: 'USB触发', cls: '' });
@@ -4341,6 +4380,7 @@
   }
 
   function renderFlasherQueue() {
+    syncStandaloneLights();
     var listEl = $('fl-queue-list');
     var protoEl = $('fl-fw-proto');
     var barEl = $('fl-queue-bar');
@@ -4522,6 +4562,7 @@
         state.flasher.unified[item[1]] = item[2] === 'bool' ? !!el.checked : String(el.value || '');
         saveFlasherPrefs();
         syncFlasherUnifiedDOM();
+        if (item[1] === 'led_suite') renderDeviceOptions();
         renderFlasherQueue();
         renderFlasherCompatibility();
       });
@@ -4985,6 +5026,7 @@
   }
 
   function renderFlasherDevices() {
+    syncStandaloneLights();
     var listEl = $('fl-dev-list');
     var countEl = $('fl-dev-count');
     var devs = state.flasher.devices || [];
