@@ -3,7 +3,7 @@
 
 作者：Priestess (@PriestessVFTS)（原始同步字代码洞架构）；独立菜单 KEY / V9.1.2 / RF 0xFE 扩展
 
-不再占用原版 Mask（蒙版，+0x13/+0x14 完整保留原版功能），而是将主菜单由 15 项扩展为 16 项，
+不再占用原版 Mask（蒙版，+0x13/+0x14 完整保留原版功能），而是将主菜单由 15 项扩展为 17 项，
 新增独立「KEY / KEY模式」开关，状态保存至设置结构体空闲持久化字节 0x200009B4 + 0x0E：
 
     +0x0E == 0   ->  原版公式   sync = 50024 / (ID + 1)
@@ -20,11 +20,11 @@
 5. led_flash_mode : LED 造型灯/常亮灯新增闪光模式（Cont/Inter/Flash，持续/闪灭/闪光）：
                     空闲自动压至 0% 输出并保留目标亮度显示，双路引闪触发瞬间恢复目标亮度曝光，
                     闪光结束后立即归 0%。
-两路无线接收均支持 X3 Pro 的造型灯色温命令 0xD8，独立于 led_flash_mode 和功率选项。
+第 17 行 TTL RX 可选自动或仅标准。两路无线接收均支持 X3 Pro 的造型灯色温命令 0xD8，独立于 led_flash_mode 和功率选项。
 
 固件运行基址为真实 STM32 Flash 基址 BASE = 0x0800C000（文件长度不变 387,248 B）：
     0x08019226 (off 0x0D226) -> 0x08067F1A (off 0x5BF1A): @PriestessVFTS 原版 34 B 同步字分支（读 +0x0E）
-    0x08067F3C..0x080682C7   : 908 B 原版 0xFF 填充代码洞
+    0x08067F3C..0x08068537   : 无损整理 18 个状态图标后独立使用的菜单区
     0x080402DE..0x080405B5   : 728 B 释放 M91 洞（M91 与 TTL101[10..100] 364 项逐字节一致，恒常复用）
 """
 
@@ -42,7 +42,7 @@ import antireplay  # noqa: E402
 import common  # noqa: E402
 import ext_8192  # noqa: E402
 import native_ttl_rx as nttl_rx  # noqa: E402
-from families import proii_direct, proii_fonts  # noqa: E402
+from families import proii_direct, proii_fonts, proii_rx  # noqa: E402
 
 BASE = 0x0800C000
 ORIGINAL_SIZE = 387248
@@ -77,7 +77,7 @@ COLOR91_ADDR = 0x080405B6                # Color 模式 91 x 4B 表
 PROP_LUT_ADDR = 0x0804143E               # 91 B PROP 映射表
 PROP_PCT_ADDR = 0x0804024A               # 25 B 亮度百分比表
 
-# SRAM 地址（.data 0x20000000..0x20000707，扩展 .bss 至 0x2001D5CF，由启动 scatterload 清零）
+# SRAM 地址（.data 0x20000000..0x20000707，扩展 .bss 至 0x2001D5DB，由启动 scatterload 清零）
 SETTINGS_ADDR = 0x200009B4
 SHADOW_SETTINGS_ADDR = 0x20000B2A
 MODE_OFFSET = 0x0E                       # 独立空闲设置字节（0x0803FDF2[0x0E]==1，原版 Mask +0x13/+0x14 完整保留）
@@ -136,6 +136,7 @@ NTTL_DUP_KEEP_ADDR = 0x080286BC
 NTTL_DUP_CAVE_ADDR = 0x08028726
 NTTL_DUP_CAVE_END = 0x08028790
 NTTL_DUP_CALLER = 0x080325EC
+RAM_RX_ROW = RAM_EXT_BASE + 0x48         # row, title, value
 RF1_RX_FN = 0x08016930
 RF1_RX_HOOK = 0x08016934
 RF2_RX_FN = 0x08017994
@@ -365,7 +366,7 @@ BRANCH_ORIG = bytes.fromhex("b1f77cb9")        # b.w 0x08019230 (from 0x08067F34
 ORIG_SITES = {
     0x08019226: bytes.fromhex("4cf26831401cb1fbf0f4"),
     0x08067F1A: b"\xff" * 942,
-    # scatterload zeroinit 长度字段，扩展后清零至 0x2001D5CF
+    # scatterload zeroinit 长度字段，扩展后清零至 0x2001D5DB
     0x0806A728: bytes.fromhex("80ce0100"),
     # 独立 KEY 持久化 / 即时同步 / 16 项主菜单扩展
     0x0800D75E: bytes.fromhex("0e490978c1777047"),
@@ -487,7 +488,7 @@ DEVICE = {
     "out_name": "AD200ProII_V9.1.2_key{key:04X}_mask.bin",
     "container_name": "AD200ProII_V9.1.2_key{key:04X}_mask_container.bin",
     "notes": (
-        "主菜单新增第 16 项独立 KEY / KEY模式三态开关（关 / 开 / 抗重放，+0x0E 持久化，原版 Mask 蒙版完整保留）；"
+        "第 17 项 TTL RX 切换自动和仅标准接收。主菜单新增第 16 项独立 KEY / KEY模式三态开关（关 / 开 / 抗重放，+0x0E 持久化，原版 Mask 蒙版完整保留）；"
         "支持普通私钥同步字 KEY^(ID&0x7F) 与 12B SPECK-64/128 滚动码+白化+密钥频偏+ATK 告警抗重放，版本号 V9.1.2，"
         "支持 X3 Pro 遥控双色温造型灯（2800–6000 K）。本机 M / 接收引闪 RX / S1/S2 默认 1/1024..1.1/1 与 RF 0xFE。普通 M 和高速同步 M 可选实验下限 1/8192，未做测光标定。（作者：@PriestessVFTS）"
     ),
@@ -1480,6 +1481,112 @@ def _modeling_cct_patches() -> list[tuple[int, bytes, str]]:
     return patches
 
 
+def _receiver_menu(upper, main):
+    """A seventeenth row with its own pointers. Never index past the native arrays."""
+    a = _ThumbAsm(EXTRA_CAVE_END, proii_fonts.ICON_END)
+    a.label("rx_create")
+    a.push([6], lr=True)
+    a.bl(upper["menu_create_key_hook"])
+    a.ldr_i(0, 4, 0x30)
+    a.movs(1, 240)
+    a.movs(2, 50)
+    a.bl(FN_MENU_CREATE_ROW)
+    a.ldr_lit(6, RAM_RX_ROW)
+    for src, dst in ((0x18, 0), (0x24, 4), (0x28, 8)):
+        a.ldr_i(0, 4, src)
+        a.str_i(0, 6, dst)
+    a.ldr_i(0, 4, 0x20)
+    a.ldr_lit(1, FONT_MENU_23)
+    a.movs(2, 0)
+    a.bl(FN_LV_SET_FONT)
+    a.ldr_i(0, 4, 0x20)
+    a.adr(1, "rx_icon")
+    a.bl(FN_LV_LABEL_TEXT)
+    a.ldr_i(0, 6, 4)
+    a.adr(1, "rx_label")
+    a.bl(FN_LV_LABEL_TEXT)
+    a.pop([6], pc=True)
+
+    a.label("rx_focus")
+    a.ldrb_i(0, 7, 0)
+    a.cmp_i(0, 16)
+    a.bcc("ne", upper["menu_get_focus_btn"])
+    a.ldr_lit(0, RAM_RX_ROW)
+    a.ldr_i(0, 0)
+    a.bx_lr()
+
+    a.label("rx_click")
+    a.ldr_lit(1, RAM_RX_ROW)
+    a.ldr_i(1, 1)
+    a.cmp_r(1, 4)
+    a.bcc("ne", upper["menu_click_key_hook"])
+    proii_rx.toggle(a, RAM_NTTL_STATE)
+    a.movs(0, 16)
+    a.strb_i(0, 6, 3)
+    a.ldr_lit(1, RAM_MENU_EDIT)
+    a.strb_i(0, 1, 1)
+    a.strb_i(5, 1, 0)
+    a.bl(0x080185AC)  # restart the native 400-tick deferred save
+    a.bl("rx_refresh")
+    a.pop([4, 5, 6, 7, 8], pc=True)
+
+    a.label("rx_values")
+    a.bl("rx_refresh")
+    a.b(upper["menu_val_key_tail"])
+    a.label("rx_refresh")
+    a.push([4], lr=True)
+    a.ldr_lit(4, RAM_RX_ROW)
+    a.ldr_i(4, 4, 8)
+    a.cmp_i(4, 0)
+    a.bcc16("eq", "rx_done")
+    a.mov_r(0, 4)
+    a.bl(FN_LV_OBJ_VALID)
+    a.cmp_i(0, 0)
+    a.bcc16("eq", "rx_done")
+    a.ldr_lit(0, SETTINGS_ADDR)
+    a.ldrb_i(0, 0, 12)
+    a.ldr_lit(2, RAM_NTTL_STATE)
+    a.ldrb_i(2, 2, proii_rx.OFFSET)
+    a.cmp_i(2, proii_rx.STANDARD)
+    a.bcc16("eq", "rx_std")
+    a.adr(1, "rx_auto_en")
+    a.cmp_i(0, 0)
+    a.bcc16("ne", "rx_set")
+    a.adr(1, "rx_auto_cn")
+    a.b16("rx_set")
+    a.label("rx_std")
+    a.adr(1, "rx_std_en")
+    a.cmp_i(0, 0)
+    a.bcc16("ne", "rx_set")
+    a.adr(1, "rx_std_cn")
+    a.label("rx_set")
+    a.mov_r(0, 4)
+    a.bl(FN_LV_LABEL_TEXT)
+    a.label("rx_done")
+    a.pop([4], pc=True)
+
+    a.label("rx_pack")
+    a.ldr_lit(1, RAM_NTTL_STATE)
+    a.ldrb_i(1, 1, proii_rx.OFFSET)
+    a.strb_i(1, 0, 0x21)
+    a.b(main["eeprom_pack_hook"])
+    a.label("rx_load")
+    a.push([2])
+    proii_rx.restore(a, 0, 0x21, 6, 2, RAM_NTTL_STATE)
+    a.pop([2])
+    a.b(main["eeprom_unpack_hook"])
+    a.label("rx_defaults")
+    a.ldr_lit(1, RAM_NTTL_STATE)
+    a.strb_i(0, 1, proii_rx.OFFSET)
+    a.b(main["defaults_clr"])
+    for name, text in (("icon", "R"), ("label", "TTL RX"), ("auto_cn", "自动"), ("std_cn", "标准"),
+                       ("auto_en", "Auto"), ("std_en", "Std")):
+        a.align(4)
+        a.cstr("rx_" + name, text)
+    a.align(4)
+    return a.build()
+
+
 def _build_all_patches(key: int, opts: dict) -> tuple[list[tuple[int, bytes, str]], dict]:
     """根据 options 生成所有确定性补丁块 [(va, new_bytes, desc), ...], meta。"""
     anti_replay = bool(opts["anti_replay"])
@@ -1506,11 +1613,11 @@ def _build_all_patches(key: int, opts: dict) -> tuple[list[tuple[int, bytes, str
         build_sync_cave(key),
         "+0x%02X >= %d -> 0x%04X^(ID&0x7F)，否则原版公式（原版 Mask 完整保留）" % (MODE_OFFSET, MODE_THRESHOLD, key),
     ))
-    # 扩展 .bss scatterload 清零长度 +72 B（自动清零 0x2001D588..0x2001D5CF 句柄、抗重放与 Native TTL 状态槽）
+    # Include three pointers ending at 0x2001D5DB, below the next block at 0x2001E000.
     patches.append((
         0x0806A728,
-        struct.pack("<I", 0x0001CEC8),
-        "scatterload zeroinit 长度 0x1CE80 -> 0x1CEC8（启动清零独立 KEY、抗重放与 Native TTL 状态槽）",
+        struct.pack("<I", 0x0001CED4),
+        "scatterload zeroinit 长度 0x1CE80 -> 0x1CED4（启动清零独立 KEY、抗重放与 Native TTL 状态槽）",
     ))
     # 固件版本号 V9.1.2（设备信息中英文 + 主菜单第 15 项版本行）
     patches.extend([
@@ -2889,27 +2996,30 @@ def _build_all_patches(key: int, opts: dict) -> tuple[list[tuple[int, bytes, str
     # 4. 回填所有 hook 点真实分支地址
     resolved: list[tuple[int, bytes, str]] = list(patches)
 
-    # 4A. 始终挂接：独立 KEY 持久化 / 出厂复位 / 即时同步 poll / 16 项主菜单
+    rx, choices = _receiver_menu(ulabels, mlabels)
+    resolved.append((EXTRA_CAVE_END, rx, "TTL RX menu and persistence"))
+    meta["labels_rx"] = choices
+    # 4A. 独立 KEY、TTL RX 与原有菜单
     resolved.extend([
-        (0x0800D75E, _t_b_w(0x0800D75E, mlabels["eeprom_pack_hook"]) + _t_nop_pad(4),
+        (0x0800D75E, _t_b_w(0x0800D75E, choices["rx_pack"]) + _t_nop_pad(4),
          "EEPROM 打包保存独立 KEY 字节至 +0x20"),
-        (0x08026B26, _t_b_w(0x08026B26, mlabels["eeprom_unpack_hook"], link=True) + _t_nop_pad(2),
+        (0x08026B26, _t_b_w(0x08026B26, choices["rx_load"], link=True) + _t_nop_pad(2),
          "EEPROM 解包恢复独立 KEY 字节（0xFF 默认清零）"),
-        (0x0800DE54, _t_b_w(0x0800DE54, mlabels["defaults_clr"], link=True) + _t_nop_pad(2),
+        (0x0800DE54, _t_b_w(0x0800DE54, choices["rx_defaults"], link=True) + _t_nop_pad(2),
          "出厂复位清零独立 KEY、ATK 告警与 OD11_FLAG"),
         (0x08018250, _t_b_w(0x08018250, clabels["sync_poll_hook"], link=True) + _t_nop_pad(14),
          "CC2500 周期轮询：切换 KEY/抗重放或 ID 立即重载同步字与无线参数"),
-        (0x0803BBB2, _t_b_w(0x0803BBB2, ulabels["menu_create_key_hook"], link=True) + _t_nop_pad(2),
+        (0x0803BBB2, _t_b_w(0x0803BBB2, choices["rx_create"], link=True) + _t_nop_pad(2),
          "主菜单新增第 16 项独立 KEY / KEY模式行（原版 Mask 完整保留）"),
-        (0x0803BC04, _t_b_w(0x0803BC04, ulabels["menu_get_focus_btn"], link=True) + _t_nop_pad(4),
+        (0x0803BC04, _t_b_w(0x0803BC04, choices["rx_focus"], link=True) + _t_nop_pad(4),
          "主菜单重入焦点定位支持 cursor=15 (#1)"),
-        (0x0803BC14, _t_b_w(0x0803BC14, ulabels["menu_get_focus_btn"], link=True) + bytes.fromhex("0021") + _t_nop_pad(4),
+        (0x0803BC14, _t_b_w(0x0803BC14, choices["rx_focus"], link=True) + bytes.fromhex("0021") + _t_nop_pad(4),
          "主菜单重入焦点定位支持 cursor=15 (#2)"),
-        (0x0801888A, _t_b_w(0x0801888A, ulabels["menu_click_key_hook"]),
+        (0x0801888A, _t_b_w(0x0801888A, choices["rx_click"]),
          "主菜单第 16 项点击一键循环切换 KEY 模式（关/开/抗重放）"),
         (0x0803E176, _t_b_w(0x0803E176, ulabels["menu_title_key_tail"]),
          "主菜单标题刷新同步更新 KEY / KEY模式"),
-        (0x0803840E, _t_b_w(0x0803840E, ulabels["menu_val_key_tail"]),
+        (0x0803840E, _t_b_w(0x0803840E, choices["rx_values"]),
          "主菜单值刷新同步更新 关/开/抗重放 与金/青配色"),
     ])
 
@@ -3014,6 +3124,7 @@ def _build_all_patches(key: int, opts: dict) -> tuple[list[tuple[int, bytes, str
     na.bcc("hi", direct["standard"])
     na.push([4], lr=False)
     na.ldr_lit(4, RAM_NTTL_STATE)
+    proii_rx.filter_extensions(na, RAM_NTTL_STATE)
     na.cmp_i(3, 1)
     na.bcc16("ls", "nttl_st_idx")
     na.cmp_i(3, nttl_rx.KEY_EFF - nttl_rx.KEY_MIN)
@@ -3463,6 +3574,7 @@ def _query_eeprom_and_reset(patched: bytes, anti_replay: bool = True) -> dict:
     uc, sent = _make_uc(patched)
     # 1) pack_eeprom (0x0800D6C8, r0=dst): settings[0x0E]=1/2/0 -> buf[0x20]
     uc.mem_write(SETTINGS_ADDR + MODE_OFFSET, b"\x01")
+    uc.mem_write(RAM_NTTL_STATE + 5, bytes([0xA5]))
     uc.mem_write(0x20000A4C, b"\x00" * 64)
     _call(uc, sent, 0x0800D6C8, {0: 0x20000A4C})
     packed_on = uc.mem_read(0x20000A4C + 0x20, 1)[0]
@@ -3476,23 +3588,28 @@ def _query_eeprom_and_reset(patched: bytes, anti_replay: bool = True) -> dict:
     packed_off = uc.mem_read(0x20000A4C + 0x20, 1)[0]
 
     # 2) unpack_eeprom hook (0x08026B26..0x08026B2C): 1->1, 2->(2 if ar else 0), 0xFF->0
-    def _run_unpack(b20: int) -> int:
+    packed_rx = uc.mem_read(0x20000A4C + 0x21, 1)[0]
+    choices = []
+
+    def _run_unpack(b20: int, rx: int = 0) -> int:
         uc2, s2 = _make_uc(patched)
-        uc2.mem_write(0x20000A0C + 0x20, bytes([b20]))
+        uc2.mem_write(0x20000A0C + 0x20, bytes([b20, rx]))
         uc2.mem_write(0x20000A0C + 0x1F, b"\x01")
         uc2.mem_write(SETTINGS_ADDR + MODE_OFFSET, b"\x00")
         uc2.hook_add(UC_HOOK_CODE, lambda u, a, s, _: u.emu_stop(), begin=0x08026B2C, end=0x08026B2C)
         _call(uc2, s2, 0x08026B26, {0: 0x20000A0C, 1: SETTINGS_ADDR})
+        choices.append(uc2.mem_read(RAM_NTTL_STATE + 5, 1)[0])
         return uc2.mem_read(SETTINGS_ADDR + MODE_OFFSET, 1)[0]
 
-    unpacked_1 = _run_unpack(1)
-    unpacked_2 = _run_unpack(2)
-    unpacked_ff = _run_unpack(0xFF)
+    unpacked_1 = _run_unpack(1, packed_rx)
+    unpacked_2 = _run_unpack(2, 0xA4)
+    unpacked_ff = _run_unpack(0xFF, 0xFF)
 
     # 3) defaults_clr (0x0800DE54..0x0800DE5C)
     uc3, s3 = _make_uc(patched)
     uc3.mem_write(SETTINGS_ADDR + MODE_OFFSET, b"\x02")
     uc3.mem_write(OD11_FLAG_ADDR, b"\x01")
+    uc3.mem_write(RAM_NTTL_STATE + 5, b"\xa5")
     uc3.mem_write(RAM_ATK_ALARM, b"\x01")
     uc3.hook_add(UC_HOOK_CODE, lambda u, a, s, _: u.emu_stop(), begin=0x0800DE5A, end=0x0800DE5A)
     _call(uc3, s3, 0x0800DE54, {0: 0})
@@ -3502,6 +3619,7 @@ def _query_eeprom_and_reset(patched: bytes, anti_replay: bool = True) -> dict:
     rst_r1 = uc3.reg_read(UC_ARM_REG_R1)
 
     return {
+        "rx": [packed_rx, *choices, uc3.mem_read(RAM_NTTL_STATE + 5, 1)[0]],
         "packed": (packed_on, packed_ar, packed_off),
         "unpacked": (unpacked_1, unpacked_2, unpacked_ff),
         "reset": (rst_key, rst_od11, rst_atk, rst_r1),
@@ -3585,6 +3703,11 @@ def _query_menu_key(patched: bytes, anti_replay: bool = True) -> dict:
         return bytes(u.mem_read(addr, 32)).split(b"\x00", 1)[0].decode("utf-8", errors="replace")
 
     def h_create_row(_uc, _a, _s, _u):
+        if log_create["row_args"] is not None:
+            _uc.mem_write(UI40C + 0x18, struct.pack("<5I", 0x2000C180, 0x2000C184, 0x2000C188,
+                                                     0x2000C18C, 0x2000C190))
+            _uc.reg_write(UC_ARM_REG_PC, _uc.reg_read(UC_ARM_REG_LR))
+            return
         log_create["row_args"] = (
             _uc.reg_read(UC_ARM_REG_R0), _uc.reg_read(UC_ARM_REG_R1), _uc.reg_read(UC_ARM_REG_R2)
         )
@@ -4387,7 +4510,7 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
         return res
 
     # 真实 LVGL 子集字库缺字审计（含 fallback 链，零豆腐块）
-    req_menu = "KEY模式开关OnfV9.12Flash闪光/0123456789" + ("抗重放AR-ONATK" if anti_replay else "")
+    req_menu = "KEY模式开关OnfV9.12Flash闪光/0123456789TTL RXAutoStd自动标准" + ("抗重放AR-ONATK" if anti_replay else "")
     if unlock_8192:
         req_menu += "-"
     m_menu = _font_missing_glyphs(patched, FONT_MENU_23, req_menu)
@@ -4426,6 +4549,7 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
     # 1B. 独立 KEY EEPROM 持久化 + 擦除态保护 + 出厂复位 + 即时 CC2500 重载 poll + 第 16 项菜单 + V9.1.2
     ee = _query_eeprom_and_reset(patched, anti_replay=anti_replay)
     want_u2 = 2 if anti_replay else 0
+    check(ee["rx"] == [0xA5, 0xA5, 0, 0, 0], "TTL RX 独立保存、损坏与擦除回退、复位")
     check(ee["packed"] == (1, 2, 0) and ee["unpacked"] == (1, want_u2, 0)
           and ee["reset"][0] == 0 and (ee["reset"][1] == 0 or not overdrive_11)
           and (ee["reset"][2] == 0 or not anti_replay)
@@ -4696,6 +4820,17 @@ def verify(patched: bytes, key: int, full: bool = True, options: dict | None = N
 
     nttl_ok = True
     for p_fn in (RF1_RX_FN, RF2_RX_FN):
+        uc, end = _make_uc(patched)
+        uc.mem_write(RAM_NTTL_STATE + 5, bytes([0xA5]))
+        uc.mem_write(RAM_RF_GROUP, bytes([0x0A]))
+        uc.mem_write(RAM_BRAND, bytes([2]))
+        _call(uc, end, p_fn, {0: 10, 1: 0xB9, 2: 0x85})
+        for k in range(0xE0, 0xE6):
+            for group in (10, 0x50):
+                _call(uc, end, p_fn, {0: group, 1: k, 2: 0xAF})
+        check(uc.mem_read(RAM_NTTL_STATE, 4) == bytes(4)
+              and uc.mem_read(RAM_TTL_PWR, 1)[0] == 0x85 and uc.mem_read(RAM_BRAND, 1)[0] == 2,
+              f"TTL RX 仅标准接收 B9，过滤 E0..E5 {p_fn:#x}")
         for hdr in nttl_rx.TEST_BRAND_HDRS + nttl_rx.TEST_BRAND_HDRS_HSS:
             tv, bv, st = _run_nttl_rx(p_fn, nttl_rx.GRP_ALL, nttl_rx.KEY_HDR, hdr)
             if st[0] != hdr or tv != 0x77 or bv != 2:

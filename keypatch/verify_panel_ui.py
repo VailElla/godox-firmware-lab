@@ -551,6 +551,37 @@ class NativeDisplays(unittest.TestCase):
 
         self.assertEqual(glyphs(_original(d)), glyphs(_image(d, unlock_1024=True, unlock_8192=True)))
 
+    def test_ad200_receiver_row(self):
+        device = "ad200proii_mask"
+        for lang, auto, standard in ((0, "自动", "标准"), (1, "Auto", "Std")):
+            b = _Panel(device, _image(device))
+            b.call(0xC188, end=0xC248)
+            for routine in (0x2DDA8, 0x3373C, 0x3377C):
+                b.call(routine)
+            b.display(b.call(0x28F80))
+            for offset, value in ((4, 1), (16, 70), (0x93, 1), (0x95, 6), (0x9C2, 1), (0x17, 16), (0x9C0, lang)):
+                b.set(R + offset, value)
+            b.call(0x38FA0, end=0x38FCE)
+            b.call(0x3B6EC)
+            b.call(0x29084, b.word(R + 0x344))
+            b.render()
+            row, title, value = struct.unpack("<III", b.uc.mem_read(R + 0x1D5D0, 12))
+            self.assertEqual((b.text(title), b.text(value)), ("TTL RX", auto))
+            self.assertTrue(0 <= b.rect(row)[1] < b.rect(row)[3] < 240)
+            for want, state in ((standard, 0xA5), (auto, 0)):
+                u = b.uc
+                u.reg_write(SP, b.stack - 24)
+                u.mem_write(b.stack - 24, struct.pack("<6I", 0, 0, 0, 0, 0, END | 1))
+                for index, arg in ((0, 0), (4, row), (5, 0), (6, R + 0x30C), (7, R + 0x40C), (8, R + 0x95)):
+                    u.reg_write(R0 + index, arg)
+                u.emu_start(F + 0x1888B, END, count=1_200_000)
+                self.assertEqual((u.reg_read(PC), u.reg_read(SP)), (END, b.stack))
+                self.assertEqual(b.text(value), want)
+                self.assertLess(b.rect(title)[2], b.rect(value)[0])
+                self.assertEqual(b.uc.mem_read(R + 0x1D5CD, 1)[0], state)
+                self.assertEqual(b.uc.mem_read(R + 0x1AC, 2), struct.pack("<H", 400))
+                self.assertEqual(b.uc.mem_read(R + 0x9C2, 1)[0], 1)
+
     def test_ad200_pro_ii(self):
         d = "ad200proii_mask"
         b = _Panel(d, _image(d, unlock_1024=True, unlock_8192=True))
