@@ -54,8 +54,8 @@ def _bind(spec, symbols):
         or OTHER_ASSETS != 0x0809BE00
         or not 0 < len(ASSET_DATA) <= 0x080A0000 - ASSETS
         or hashlib.sha256(ASSET_DATA).hexdigest() != ASSET_SHA256
-        or START != 0x080A2000
-        or not 0 < len(CODE) <= 0x6000
+        or START != 0x080A1800
+        or not 0 < len(CODE) <= 0x6800
         or hashlib.sha256(CODE).hexdigest() != CODE_SHA256
     ):
         raise ValueError("Invalid Gr code or flash range")
@@ -73,7 +73,7 @@ def _bind(spec, symbols):
         entries, slots, asset_sha, asset_zip, code_sha, code_zip = VARIANTS[device]
         address = OTHER_ASSETS
         data = expand(ASSET_DATA, asset_zip, asset_sha, 0x080A0000 - address)
-        raw = expand(CODE, code_zip, code_sha, 0x6000)
+        raw = expand(CODE, code_zip, code_sha, 0x6800)
     if set(slots) != {
         "cave_sbar_wrap",
         "cave_eep_pack_tail",

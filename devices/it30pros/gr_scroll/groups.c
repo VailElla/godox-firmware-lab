@@ -288,6 +288,7 @@ static void commit_view(void) {
                 if (!ttl_group(i) || metered >= SLOTS) m = MANUAL;
             }
             if (i < 5) {
+                check_meter();
                 unsigned sample = S->tcm[i];
                 if (S->mode[i] == TTL && m == MANUAL && B(K_TCM) && sample) {
                     int level = sample - 1;
@@ -363,22 +364,13 @@ static void apply_mask(u16 mask) {
     unlock(irq);
 }
 
-/* Preserve native group values on disk even if the live slots are
-   D/E/F. The OEM loader ANDs all five enable flags with 1. Use only
-   their high bits, and accept them only with a version tag and CRC-8. */
-static u8 crc(u16 mask) {
-    u8 c = 0x63;
-    for (unsigned j = 0; j < 16; j++) {
-        unsigned mix = (c ^ (mask >> j)) & 1;
-        c = (c >> 1) ^ (mix ? 0x8c : 0);
-    }
-    return c;
-}
+/* Save real native groups even when another page occupies the display. */
 u8 *gr_pack(u8 *record, unsigned nibble) {
     CALL(GR_PACK, void, u8 *, unsigned)(record, nibble);
     if (record != (u8 *)K_RECORD) return record;
     if (!S->init && !PREF->flags) return record;
-    u16 mask = pack_choices(S->init ? S->mask : NATIVE_MASK);
+    u16 mask = (S->init ? S->mask : NATIVE_MASK) | PREF->archived;
+    unsigned flags = clean_flags(PREF->flags);
     if (S->loaded) {
         for (unsigned i = 0; i < SLOTS; i++) {
             unsigned m = S->mode[i], p = S->power[i], t = S->fec[i];
@@ -396,23 +388,33 @@ u8 *gr_pack(u8 *record, unsigned nibble) {
             if (TX && !IS_MULTI) record[0x29 + FIRST + i] = m != OFF;
         }
     }
-    unsigned check = crc(mask);
+    unsigned check = crc(mask | ((flags | 128) << 16), 24);
     for (unsigned i = 0; i < 4; i++) {
         unsigned v = (mask >> (4 * i)) & 15;
-        record[0x29 + i] = (record[0x29 + i] & 1) | (v << 1) | (((check >> (2 * i)) & 3) << 5);
+        record[0x29 + i] = (record[0x29 + i] & 1) | (v << 1) | (((check >> (2 * i)) & 3) << 5) |
+                           (((flags >> i) & 1) << 7);
     }
-    unsigned tag = clean_flags(PREF->flags) ? FLAGS_TAG : LEGACY_TAG;
+    unsigned tag = MENU_TAG | (flags >> 4);
     record[0x2d] = (record[0x2d] & 1) | (tag << 1);
     return record;
 }
 void gr_loaded(void) {
-    const u8 *p = (const u8 *)K_READ_FLAGS; /* record + 0x29 */
-    unsigned m = 0, c = 0;
-    for (unsigned i = 0; i < 4; i++) {
-        m |= ((p[i] >> 1) & 15) << (4 * i);
-        c |= ((p[i] >> 5) & 3) << (2 * i);
+    clear_options();
+    int mask = decode_choices((const volatile u8 *)K_READ_FLAGS);
+    if (mask < 0 && B(K_READ_RECORD) == 0x5a) {
+        /* A torn final record can have a good native header but no valid
+         * selector. Stop at that record. Never restore older preferences
+         * across an explicit factory reset (unmarked native record). */
+        unsigned last = B(K_RECORD_INDEX);
+        if (last < 25 && (B(K_READ_FLAGS + 4) >> 1) != 0) {
+            while (last && mask < 0) {
+                const volatile u8 *prior = (const volatile u8 *)(0x0800b800u + (--last) * 80);
+                if (prior[0] != 0x5a || !(prior[0x2d] >> 1)) break;
+                mask = decode_choices(prior + 0x29);
+            }
+        }
     }
-    seed(load_choices(p[4] >> 1, m, crc(m) == c));
+    seed(mask < 0 ? NATIVE_MASK : mask);
 }
 void gr_reset(void) {
     clear_options();
@@ -444,7 +446,7 @@ __attribute__((naked)) void gr_reset_tail(void) {
 /* Keep existing KEY / replay / 1.1/1 paths. Never use an empty slot as a
    real destination. Only explicitly retired groups receive stop frames. */
 void gr_wire(unsigned slot, unsigned key, unsigned val, volatile u8 *buf) {
-    if (key >= 0xe0 && key <= 0xe5 && (PREF->flags & TX_STANDARD)) return;
+    if (key >= 0xe0 && key <= 0xe5 && !LINEAR) return;
     if (contact_active() && (key == 0xb9 || (key >= 0xe0 && key <= 0xe5))) return;
     unsigned wire;
     if (slot == 0x50)
@@ -1596,6 +1598,7 @@ void gr_mount(Obj screen) {
  * Commit before the incremental comparison too, even if the mode is stable. */
 void gr_tick(void) {
     if (!TX || IS_MULTI || !B(K_TCM)) clear_tcm();
+    else check_meter();
     if (PREF->borrowed && ROLE != 4) restore_rx_brand();
     if (S->open && !S->guard && S->owner == SCREEN && (!TX || IS_MULTI)) {
         S->guard = 1;

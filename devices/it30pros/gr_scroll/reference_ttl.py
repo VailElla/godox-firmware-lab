@@ -70,7 +70,7 @@ class Target:
 
     def tx(self, direct, hss, wire, value):
         self.frames.clear()
-        self.byte(self.flags, (3 if direct else 1) if self.v100 else (0 if direct else 8))
+        self.byte(self.flags, (3 if direct else 1) if self.v100 else (8 if direct else 0))
         if not self.v100 and TTL_SPEC.hss_mode == "nz":
             self.byte(TTL_SPEC.hss_ram, int(hss))
         else:

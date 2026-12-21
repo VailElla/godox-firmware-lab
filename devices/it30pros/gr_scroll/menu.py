@@ -18,14 +18,14 @@ CN = (
     ("拍摄模式 · 单拍", "拍摄模式 · 群拍"),
     ("单触点 · 关", "单触点 · 开"),
     ("常亮灯管理 · LED常亮灯", "常亮灯管理 · 闪光灯模式"),
-    (f"{ttl.TX_CN} · {ttl.LINEAR_CN}", f"{ttl.TX_CN} · {ttl.STANDARD_CN}"),
+    (f"{ttl.TX_CN} · {ttl.STANDARD_CN}", f"{ttl.TX_CN} · {ttl.LINEAR_CN}"),
     (f"{ttl.RX_CN} · {ttl.AUTO_CN}", f"{ttl.RX_CN} · {ttl.STANDARD_ONLY_CN}"),
 )
 EN = (
     ("Shoot: One-Shoot", "Shoot: All-Shoot"),
     ("Legacy Hot Shoe: OFF", "Legacy Hot Shoe: ON"),
     ("LED Lamp Mgr: LED", "LED Lamp Mgr: Flash"),
-    (f"{ttl.TX_EN}: {ttl.LINEAR_EN}", f"{ttl.TX_EN}: {ttl.STANDARD_EN}"),
+    (f"{ttl.TX_EN}: {ttl.STANDARD_EN}", f"{ttl.TX_EN}: {ttl.LINEAR_EN}"),
     (f"{ttl.RX_EN}: {ttl.AUTO_EN}", f"{ttl.RX_EN}: {ttl.STANDARD_ONLY_EN}"),
 )
 
@@ -109,7 +109,7 @@ def verify_storage(stock, image):
     """Verify all valid flag sets, v1 migration, CRC damage and independent OPT/TCM."""
     u, old = settings._cpu(image), settings._cpu(stock)
     valid = corrupt = 0
-    for flags in range(32):
+    for flags in range(128):
         if flags & 3 == 3:
             continue
         settings._seed(u, 0x389, 0)
@@ -119,7 +119,7 @@ def verify_storage(stock, image):
         u.mem_write(OPT, b"\x02\x01")
         u.mem_write(OPT_RAM, b"\x02")
         record = settings._pack(u)
-        check((record[0x2D] >> 1) == (0x49 if flags else 0x56), "Settings tag")
+        check((record[0x2D] >> 1) == (0x20 | (flags >> 4)), "Settings tag")
         settings._boot(u, record)
         check(
             u.mem_read(FLAGS, 1)[0] == flags and settings._mask(u) == 0x389, "Menu or group drift"
@@ -135,9 +135,9 @@ def verify_storage(stock, image):
         settings._run(u, settings.FACTORY)
         check(not u.mem_read(FLAGS, 1)[0], "Factory reset retained flags")
         valid += 1
-        if flags == 29:
+        if flags in (0, 29, 32, 64, 96):
             for offset in range(0x29, 0x2E):
-                for bit in range(1, 8 if offset == 0x2D else 7):
+                for bit in range(1, 8):
                     bad = bytearray(record)
                     bad[offset] ^= 1 << bit
                     settings._boot(u, bytes(bad))
@@ -146,10 +146,44 @@ def verify_storage(stock, image):
                         "Bad options accepted",
                     )
                     corrupt += 1
-    settings._seed(u, 0xFFFF, 0)
-    settings._boot(u, settings._pack(u))
+    def historic(word, tag):
+        settings._seed(u, 0x389, 0)
+        data = bytearray(settings._pack(u))
+        crc = 0x63
+        for byte in word.to_bytes(2, "little"):
+            crc ^= byte
+            for _ in range(8):
+                crc = (crc >> 1) ^ (0x8C if crc & 1 else 0)
+        for i in range(4):
+            data[41 + i] = ((data[41 + i] & 1) | (((word >> (4 * i)) & 15) << 1)
+                            | (((crc >> (2 * i)) & 3) << 5))
+        data[45] = (tag << 1) | (data[45] & 1)
+        return bytes(data)
+
+    for old_flags in (1, 8, 13, 16, 24):
+        settings._boot(u, historic(0x389 | (old_flags << 10), 0x49))
+        check(u.mem_read(FLAGS, 1)[0] == old_flags ^ 8, "Old protocol choice changed")
+        check(settings._mask(u) == 0x389, "Old selector lost")
+    settings._boot(u, historic(0xFFFF, 0x56))
     check(not u.mem_read(FLAGS, 1)[0] and settings._mask(u) == 0x3BF, "V1 mask activated options")
-    return {"option_sets": valid, "bad_records": corrupt, "v1": True, "rollback": True}
+    def saved(power):
+        settings._seed(u, 0x389, 0)
+        u.mem_write(FLAGS, bytes([power | 9]))
+        return settings._pack(u)
+
+    pages = {power: saved(power) for power in (0, 32, 64, 96)}
+    restored = 0
+    for old, first in pages.items():
+        for new, second in pages.items():
+            for cut in range(81):
+                u.mem_write(0x20000000, settings.RAM)
+                u.mem_write(settings.FLASH_PAGE, first + second[:cut] + bytes([255]) * (2048 - 80 - cut))
+                settings._run(u, settings.LOAD)
+                want = (new if cut == 80 else old) | 9
+                check(u.mem_read(FLAGS, 1)[0] == want, f"Torn option record {old}/{new} at {cut}")
+                restored += 1
+    return {"option_sets": valid, "bad_records": corrupt, "v1": True, "rollback": True,
+            "interrupted_and_complete": restored}
 
 
 def verify_menu(image, screens: Path | None = None, direct=True):

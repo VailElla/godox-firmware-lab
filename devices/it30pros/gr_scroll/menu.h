@@ -51,7 +51,7 @@ void gr_menu_title(void) {
         if (f & FLASH_CCT) caption("常亮灯管理 · 闪光灯模式", "LED Lamp Mgr: Flash");
         else caption("常亮灯管理 · LED常亮灯", "LED Lamp Mgr: LED");
     } else if (id == TTL_TX) {
-        if (f & TX_STANDARD) caption("TTL 发射 · 标准原版协议", "TTL TX: Standard");
+        if (!(f & TX_LINEAR)) caption("TTL 发射 · 标准原版协议", "TTL TX: Standard");
         else caption("TTL 发射 · 精准线性协议", "TTL TX: Linear");
     } else if (id == TTL_RX) {
         if (f & RX_STANDARD) caption("TTL 接收 · 仅标准", "TTL RX: Standard only");
@@ -156,6 +156,7 @@ __attribute__((used, noinline)) static void menu_change(unsigned id) {
     if (B(K_SHOT) || S->busy || (B(0x20000079) & 0x80)) error = 3;
     if (!error) {
         if (id == TTL_RX) restore_rx_brand();
+        if (id == TTL_TX || id == CONTACT) clear_tcm();
         PREF->flags = clean_flags(flags);
         B(K_DIRTY) = 1;
     }

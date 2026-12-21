@@ -27,7 +27,7 @@ FONTS = [FONT_ROOT / name for name in ("ui/font.S", "ui/action_font.S", "entry/c
 MODULE = HERE.parents[2] / "keypatch/families/it30pros_gr_code.py"
 ASSETS = 0x0809BB00
 OTHER_ASSETS = 0x0809BE00
-START = 0x080A2000
+START = 0x080A1800
 END = 0x080A8000
 
 # Unique, deliberately non-encodable immediates. Require one word per symbol,

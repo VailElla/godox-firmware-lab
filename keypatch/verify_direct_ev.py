@@ -334,12 +334,15 @@ class AD200ProII(unittest.TestCase):
         control = self._camera(original, stock=True)
         d = self._camera(tx)
         from menu import TX
-        from shoot import FLAGS, STANDARD, hw
+        from shoot import FLAGS, LINEAR, hw
 
         d.switch(3)
         d.goto(TX)
+        self.assertEqual(d.byte(FLAGS), 0)
         d.menu_press()
-        self.assertEqual(d.byte(FLAGS), STANDARD)
+        self.assertEqual(d.byte(FLAGS), LINEAR)
+        d.menu_press()
+        self.assertEqual(d.byte(FLAGS), 0)
         d.switch(1)
         d.drain()
         cameras = (control, _ShoeS(original)), (d, _ShoeS(tx))
@@ -377,11 +380,11 @@ class AD200ProII(unittest.TestCase):
 
     def check_it30pros_pair(self, tx, light):
         d = self._camera(tx)
-        from shoot import FLAGS, STANDARD, VALUE, hw
+        from shoot import FLAGS, LINEAR, LOW, VALUE, hw
 
         ad = verify_hss.ad
         for direct in (False, True):
-            d.byte(FLAGS, 0 if direct else STANDARD)
+            d.byte(FLAGS, LOW | (LINEAR if direct else 0))
             for hs in (0, 1):
                 for n, gain in enumerate((32, 64, 80)):
                     with self.subTest(direct=direct, hss=hs, gain=gain):
@@ -449,7 +452,8 @@ class AD200ProII(unittest.TestCase):
         from controls import PLUS, MINUS
 
         shoe = _ShoeS(tx)
-        d.byte(flags, 0)
+        from shoot import LINEAR, LOW
+        d.byte(flags, LOW | LINEAR)
         d.byte(hw.shot, 0)
         d.detail("A")
         last = 0
@@ -735,7 +739,10 @@ class DirectEV(unittest.TestCase):
                             verify_hss._put(u, spec.sony_post_mode_ram, third)
                             verify_hss._put(u, cameras[name], cam)
                         offset = {"s": (17, 17), "o": (10, 9), "f": (11, 2), "l": (10, 5)}[name[-1]][hs]
-                        for direct in ((True, False) if rc9 else (True,)):
+                        group_tx = gr and name.startswith("it30pro")
+                        for direct in ((False, True) if rc9 or group_tx else (True,)):
+                            if group_tx:
+                                verify_hss._put(u, 0x2001FF94, int(direct) << 3)
                             if rc9:
                                 verify_hss._put(u, 0x1000FE88, 2 * int(direct))
                             for gain in (*range(32), 42, 64, 80, 90, 120, 127, 215, 216, 225, 226, 240, 255):
