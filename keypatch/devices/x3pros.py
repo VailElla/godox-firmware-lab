@@ -24,7 +24,7 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 import common  # noqa: E402
-from families import x3pro_family, x3pros_group
+from families import x3pro_family, x3pros_group, x3pro_scene
 
 SPEC = x3pro_family.X3ProSpec(
     device_id="x3pros",
@@ -548,6 +548,7 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
     opts = common.normalize_options(DEVICE, options)
     controls = opts.pop("group_controls")
     patched, log = _apply_base(data, key, opts)
+    patched = x3pro_scene.install(SPEC, patched, log)
     if controls:
         patched = x3pros_group.apply(patched, log)
     return patched, log
@@ -590,6 +591,10 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
     controls = opts.pop("group_controls") if opts is not None else None
     base, checks = x3pros_group.verify_and_restore(patched, controls)
     if not all(ok for ok, _ in checks):
+        return checks
+    base, scene_checks = x3pro_scene.restore(SPEC, base)
+    checks.extend(scene_checks)
+    if not all(ok for ok, _ in scene_checks):
         return checks
     return checks + _verify_base(base, key, opts)
 

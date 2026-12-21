@@ -6,7 +6,7 @@ import hashlib
 import struct
 
 import common
-from . import x3pro_family
+from . import x3pro_family, x3pro_scene
 from .control_code import expand
 from .x3pro_layout import LAYOUTS
 
@@ -109,6 +109,7 @@ def apply_device(spec, device, data, key, options):
     opts = common.normalize_options(device, options)
     enabled = opts.pop("group_controls")
     patched, log = x3pro_family.apply(spec, data, key, options=opts)
+    patched = x3pro_scene.install(spec, patched, log)
     if enabled:
         patched = apply(patched, log, spec.device_id)
     return patched, log
@@ -119,5 +120,9 @@ def verify_device(spec, device, patched, key, options):
     enabled = opts.pop("group_controls") if opts is not None else None
     base, checks = verify_and_restore(patched, enabled, spec.device_id)
     if not all(ok for ok, _ in checks):
+        return checks
+    base, scene_checks = x3pro_scene.restore(spec, base)
+    checks.extend(scene_checks)
+    if not all(ok for ok, _ in scene_checks):
         return checks
     return checks + x3pro_family.verify(spec, base, key, options=opts)
