@@ -3541,6 +3541,11 @@ def _emit_famb_flash_ext(
         ri_orig = bytes.fromhex(ri["orig_hex"])
         d_lo, d_hi = _avr_neg16(ps["disp_arr"])
         arnd = _AvrAsm(ri["addr"])
+        # Adding six in an 8-bit register can never reach OFF (255).
+        # Only the 0..60 manual range belongs in the rounding loop.
+        arnd.emit(_avr_ldi(25, 0xFF))
+        arnd.emit(_avr_cpi(24, 61))
+        arnd.brcc("r6_done")
         arnd.emit(_avr_ldi(25, 0))
         arnd.label("r6_lp")
         arnd.emit(_avr_cp(25, 24))
@@ -6856,7 +6861,7 @@ def _verify_famb_ext(
     # 9 款 is_8ev=False 2.4G RF disp_arr 6-step 向上取整修复验证
     if fe.get("rf_disp_round"):
         ri = fe["rf_disp_round"]
-        for p_in, want_d in ((0x00, 0x00), (0x02, 0x06), (0x06, 0x06), (0x30, 0x30), (0x32, 0x36), (0x36, 0x36), (0x3C, 0x3C)):
+        for p_in, want_d in ((0x00, 0x00), (0x02, 0x06), (0x06, 0x06), (0x30, 0x30), (0x32, 0x36), (0x36, 0x36), (0x3C, 0x3C), (0x3D, 0xFF), (0xFF, 0xFF)):
             er = AvrEmu(payload, stubs={ri["exit"]: lambda e: "stop"})
             er.regs[24] = p_in
             er._set16(ri["idx_reg"], 1)
