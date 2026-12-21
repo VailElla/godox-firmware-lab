@@ -19,7 +19,7 @@ def option(*features: str) -> dict:
     return {
         "id": "led_mgr",
         "label": "常亮灯管理",
-        "description": "默认关闭。开启后包含" + "、".join(LABELS[k] for k in features) + "。",
+        "desc": "默认关闭。开启后包含" + "、".join(LABELS[k] for k in features) + "。",
         "lighting_features": list(features),
         "type": "bool",
         "default": False,

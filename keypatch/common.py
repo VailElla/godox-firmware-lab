@@ -216,6 +216,13 @@ def normalize_options(device_info: dict | None, raw: dict | None = None) -> dict
         oid = str(spec["id"])
         spec_by_id[oid] = spec
 
+    # Read old profiles, but never publish multiple lighting switches.
+    # The explicit suite value wins, including an explicit false.
+    lighting = spec_by_id.get("led_mgr", {}).get("lighting_features", ())
+    for alias, feature in (("led_prog", "program"), ("led_flash_mode", "flash")):
+        if alias in raw_dict and alias not in spec_by_id and feature in lighting:
+            raw_dict.setdefault("led_mgr", _parse_bool_value(alias, raw_dict.pop(alias)))
+
     unknown = [k for k in raw_dict.keys() if str(k) not in spec_by_id]
     if unknown:
         avail = ", ".join(spec_by_id.keys()) if spec_by_id else "（无）"
