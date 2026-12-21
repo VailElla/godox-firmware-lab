@@ -61,6 +61,10 @@ def main():
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args()
     modules = (
+        ("x3_detail_code.py", "detail.c", 0x080F5120, "x3d_", "x3d_cards"),
+        ("x3_meter_code.py", "meter.c", 0x080F3A20, "x3m_", "x3m_done"),
+        ("x3_power_code.py", "power.c", 0x080EE600, "x3p_", "x3p_enforce"),
+        ("x3_group_code.py", "groups.c", 0x080F2880, "x3g_", "x3g_place"),
         ("x3_scene_code.py", "scenes.c", 0x080F4040, "preset_", "preset_active"),
     )
     with tempfile.TemporaryDirectory() as directory:

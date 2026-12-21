@@ -849,7 +849,8 @@ def _patched_regions(key: int, flag_ram: int | None = None,
 # ===========================================================================
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     """默认入口：触屏 KEY Mode 菜单 + 长按 PA9 同步开关 + 掉电记忆 + PA 满功率 + 白名单双发。"""
-    return apply_keys(data, key, mode=DEFAULT_MODE, options=options)
+    from families import x3_controls
+    return x3_controls.apply(UI_SPEC, *apply_keys(data, key, mode=DEFAULT_MODE, options=options))
 
 
 def apply_legacy_ui(data: bytes, key: int) -> tuple[bytes, list[dict]]:
@@ -1110,7 +1111,12 @@ def _check_prop(patched: bytes, key: int, ident: int, id_off: int,
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     """默认离线验证：对应 apply()（触屏 KEY Mode 菜单 + 长按 PA9 同步 + PA 满功率 + 白名单双发）。"""
-    return verify_keys(patched, key, mode=DEFAULT_MODE, options=options)
+    from families import x3_controls
+    try:
+        prior = x3_controls.previous(UI_SPEC, patched)
+    except ValueError as exc:
+        return [(False, str(exc))]
+    return verify_keys(prior, key, mode=DEFAULT_MODE, options=options)
 
 
 def verify_legacy_ui(patched: bytes, key: int) -> list[tuple[bool, str]]:
@@ -2178,7 +2184,7 @@ def _btn_patched_regions(key: int, mode: str = "keybtn2",
 
 def apply_keys(data: bytes, key: int, mode: str = "keybtn2",
                options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """core 补丁(KEY^eff_id) + 抗重放 12B + 物理按键注入 + 独立 KEY 设置格 + 常亮灯全16组 + v9.1.2，长度不变。"""
+    """core 补丁(KEY^eff_id) + 抗重放 12B + 物理按键注入 + 独立 KEY 设置格 + 常亮灯九组 + v9.1.2，长度不变。"""
     key = common.validate_key(key)
     norm = x3_family.normalize_x3_options(DEVICE, options)
     touch_ui = bool(norm.get("touch_ui", True))
@@ -3212,7 +3218,7 @@ def _check_short_original(patched: bytes, key: int, mode: str,
 
 def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
                 options: dict | None = None) -> list:
-    """验证 "core(KEY^eff_id) + 抗重放 12B + 按键注入 + 独立 KEY 设置格 + 常亮灯全16组 + v9.1.2" 补丁。"""
+    """验证 "core(KEY^eff_id) + 抗重放 12B + 按键注入 + 独立 KEY 设置格 + 常亮灯九组 + v9.1.2" 补丁。"""
     key = common.validate_key(key)
     x3_preset = x3_family._load_x3_preset()
     has_pr = x3_preset.detect_preset_from_image(UI_SPEC, patched)

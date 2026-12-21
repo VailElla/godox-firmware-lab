@@ -4,7 +4,7 @@
 基于 `keypatch/families/x3_family.py`：
 - 本版（V1.09）部分 RAM 变量相对 X3-S/N/F 平移 -4 字节：`SAVE_SHADOW_RAM=0x20000D7C`，独立持久化 KEY 字节为 `0x20000E05`；
 - 100% 保留原版「设置 → 引闪距离 (Trigger Dist: 0-30m / 1-100m)」及其原生 PA(0x3E) 衰减（`0x8D`）；
-- 默认启用 `touch_ui=True` + `led_mgr=True`：在设置网格独立新增「LED灯 / LED Lamp」（全 16 组 ALL/A..F/0..9）
+- 默认启用 `touch_ui=True` + `led_mgr=True`：在设置网格独立新增「LED灯 / LED Lamp」（九组 ALL/A..F/1..3）
   与「KEY模式 / KEY Mode（KEY ON / KEY OFF）」磁贴；
 - 长按拨轮/M/C（PA9, mask 0x200）≈1.5s 与独立触屏页、主屏顶部金色 KEY 徽章 100% 实时联动；
 - 机内设备信息页固件版本表原位更新为 `v9.1.2`（8B 槽零移位）。

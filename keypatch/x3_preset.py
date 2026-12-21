@@ -2,9 +2,9 @@
 """X3 P1–P4 lighting presets for A–F and 1–3.
 
 Two 2 KiB areas at 0x080F6000 and 0x080F6800 contain alternating generations.
-Each writes four 64-byte scenes and a 16-byte footer. The settings and IAP
+Each writes four 84-byte scenes and a 16-byte footer. The settings and IAP
 areas start at 0x080F7800 and 0x080F7000 respectively and are never erased
-here. Version 2 does not import the old eight-slot format or its global
+here. Version 3 does not import the old eight-slot format or its global
 device settings. See devices/x3s/controls/scenes.c for the on-device ABI.
 """
 from __future__ import annotations
@@ -27,10 +27,10 @@ PRESET_STATE_RAM = 0x2005FD00   # 128 B 零冲突高区 SRAM (0x2005FD00..0x2005
 #   +0x0C..+0x18: slot_btns[0..3] +0x2C: btn_save (u32)      +0x30: btn_back (u32)
 #   +0x40..+0x4C: slot_lbls[0..3] +0x60: lbl_load (u32)      +0x64: lbl_save (u32)      +0x68: lbl_del (u32)
 
-PRESET_HDR_MAGIC = b"PR\x02\x04"
+PRESET_HDR_MAGIC = b"PR\x03\x04"
 PRESET_SLOTS = 4
-PRESET_RECORD_SIZE = 64
-PRESET_PAGE_SIZE = 272
+PRESET_RECORD_SIZE = 84
+PRESET_PAGE_SIZE = 352
 
 PRESET_STR_ICON = "PRE"
 PRESET_STR_TILE_CN = "预设"
@@ -172,8 +172,9 @@ def _emit_journal(a, spec, cfg):
         cfg["flash_unlock"] | 1, cfg["flash_lock"] | 1, cfg["flash_sector_erase"] | 1,
         cfg["flash_write_bytes"] | 1, spec.grp_ram, spec.min_power_ram, 0x20000062,
         PRESET_STATE_RAM, spec.save_flag_ram, 0x20000034, 3 if spec.device_id == "x3n" else 5,
+        spec.save_shadow_ram + 0x4F, 0x080F2820, 0x080F5118,
     )
-    a.emit(struct.pack("<11I", *hooks))
+    a.emit(struct.pack("<14I", *hooks))
     if journal.START != PRESET_INJ_BASE + 64 or hashlib.sha256(journal.CODE).hexdigest() != journal.SHA256:
         raise ValueError("X3 preset code mismatch")
     a.emit(bytes(journal.START - a.here()))
@@ -428,7 +429,7 @@ def build_preset_injection(spec, preset_page_id: int = 16) -> tuple[bytes, dict]
     a.movs(0, ord(" ")); a.strb_imm(0, 7, 2)
     a.ldr_sp(2, 36); a.movs(3, 1); _lsls_reg(a, 3, 6); a.ands(3, 2)
     a.cmp_imm(3, 0); a.beq("bpp_s_emp")
-    a.ldr_sp(0, 32); a.lsls_imm(1, 6, 6); a.adds_reg(0, 0, 1)
+    a.ldr_sp(0, 32); a.movs(1, PRESET_RECORD_SIZE); a.muls(1, 6); a.adds_reg(0, 0, 1)
     a.mov(1, 7); a.bl("preset_title")
     _emit_addr(a, 0, spec.font_en_addr); a.str_sp(0, 0)
     a.b_w("bpp_s_lbl")
@@ -949,7 +950,7 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16, *, exhau
             if src >= 0x08080000 and src < 0x08100000:
                 state["bank2_src"] = True
             if (not state["unlocked"] or not state["erased"]
-                    or not state["erased"][-1] <= dst <= dst + cnt <= state["erased"][-1] + 272):
+                    or not state["erased"][-1] <= dst <= dst + cnt <= state["erased"][-1] + 352):
                 state["oob"] = True
             else:
                 cur = bytes(u.mem_read(dst, cnt))
@@ -1049,13 +1050,18 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16, *, exhau
     uc.mem_write(spec.channel_ram, b"\x15")
     uc.mem_write(spec.id_ram, b"\x25")
     require(crc_ok and not any(active()), "initial CRC and empty journal")
+    detail = 0x2005FDD0
+    has_detail = bytes(uc.mem_read(0x080F5118, 4)) == b"\x01\0\0\0"
+    if has_detail:
+        uc.mem_write(detail + 7, bytes([105]))
+        uc.mem_write(detail + 17, bytes([43]))
     require(commit(0) == 1 and active() == (PRESET_SECTOR_A, 1, 1), "save P1")
-    raw = bytes(uc.mem_read(PRESET_SECTOR_A, 272))
-    require(raw[0:6] == b"P4\x02\x00\x01\x09" and raw[62:64] == b"\x32\x00"
+    raw = bytes(uc.mem_read(PRESET_SECTOR_A, 352))
+    require(raw[0:6] == b"P4\x03\x00\x01\x09" and raw[62:64] == b"\x32\x00"
             and raw[8:62] == b"".join(scene[6*i:6*i+6] for i in inputs)
-            and raw[256:266] == b"PSR4\x01\x00\x00\x00\x01\x00"
-            and raw[266:268] == struct.pack("<H", crc16_ccitt(raw[:266]))
-            and raw[268:] == b"ZZ\xa5Z", "unexpected scene layout")
+            and raw[336:346] == b"PSR4\x01\x00\x00\x00\x01\x00"
+            and raw[346:348] == struct.pack("<H", crc16_ccitt(raw[:346]))
+            and raw[348:] == b"ZZ\xa5Z", "unexpected scene layout")
     blocked = bytes(uc.mem_read(PRESET_SECTOR_A, 0x1000))
     for slot in (4, 5, 6, 7, 255):
         require(not commit(slot) and not recall(slot), "retired slot")
@@ -1071,14 +1077,14 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16, *, exhau
     uc.mem_write(spec.grp_ram + 9 * 6, b"\x00\x2b\x1e\xc0\x8a\1")
     require(commit(3) == 1 and active() == (PRESET_SECTOR_B, 2, 9), "save P4")
     # A short write at either call must leave B and the active mask intact.
-    for cut in (range(272) if exhaustive else (0, 63, 255, 267, 268, 271)):
+    for cut in (range(352) if exhaustive else (0, 83, 335, 347, 348, 351)):
         state["remaining"] = cut
         require(not commit(2) and active() == (PRESET_SECTOR_B, 2, 9)
                 and not state["unlocked"], f"interruption {cut}")
     state["remaining"] = None
     require(commit(2) == 1 and active() == (PRESET_SECTOR_A, 3, 13), "save P3")
-    good = bytes(uc.mem_read(PRESET_SECTOR_A, 272))
-    for offset in (range(272) if exhaustive else (0, 33, 159, 255, 260, 266, 271)):
+    good = bytes(uc.mem_read(PRESET_SECTOR_A, 352))
+    for offset in (range(352) if exhaustive else (0, 33, 159, 335, 340, 346, 351)):
         uc.mem_write(PRESET_SECTOR_A + offset, bytes([good[offset] ^ 1]))
         require(active() == (PRESET_SECTOR_B, 2, 9), f"damaged page {offset}")
         uc.mem_write(PRESET_SECTOR_A + offset, good[offset:offset+1])
@@ -1099,7 +1105,11 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 16, *, exhau
     before = bytes([0x77] * 96)
     uc.mem_write(spec.grp_ram, before)
     require(not recall(1) and bytes(uc.mem_read(spec.grp_ram, 96)) == before, "empty recall")
+    uc.mem_write(detail, bytes(48))
     require(recall(0) == 1, "recall P1")
+    if has_detail:
+        require(uc.mem_read(detail + 7, 1)[0] == 105 and uc.mem_read(detail + 17, 1)[0] == 43
+                and bytes(uc.mem_read(detail + 20, 4)) == b"\x80\0\x80\0", "per-group lens/CCT")
     got = bytes(uc.mem_read(spec.grp_ram, 96))
     require(all(got[6*i:6*i+6] == (scene if i in inputs else before)[6*i:6*i+6]
                 for i in range(16)), "visible and reserved groups")

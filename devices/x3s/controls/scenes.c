@@ -2,6 +2,7 @@
  * A committed page is authoritative only after header AND body validation. */
 #include <stdint.h>
 #include <stddef.h>
+#include "detail.h"
 
 typedef uint8_t u8;
 typedef uint16_t u16;
@@ -17,6 +18,7 @@ typedef struct {
     u16 crc;
     Group groups[9];
     u8 zoom, auto_zoom;
+    u8 manual[9], cct[9], reserved[2];
 } Scene;
 
 typedef struct {
@@ -39,6 +41,8 @@ typedef struct {
     volatile u8 *save;
     volatile u8 *multi;
     unsigned ttl_groups;
+    volatile u8 *od_choice;
+    const unsigned *has_od, *has_cct;
 } Hooks;
 
 #define HW ((const Hooks *)0x080f4004u)
@@ -47,13 +51,13 @@ typedef struct {
 #define MAGIC 0x34525350u
 #define COMMIT 0x5aa55a5au
 #define SLOT 0x3450
-#define VERSION 2
+#define VERSION 3
 #define MANUAL 0
 #define TTL 1
 #define SHOW 0x80
 #define ARMED 0x40
 
-_Static_assert(sizeof(Scene) == 64 && sizeof(Page) == 272, "X3 scene ABI");
+_Static_assert(sizeof(Scene) == 84 && sizeof(Page) == 352, "X3 scene ABI");
 _Static_assert(sizeof(Hooks) <= 60 && sizeof(void *) == 4, "X3 hook table");
 
 u16 preset_crc16(const void *data, unsigned length) {
@@ -103,8 +107,13 @@ static int allowed(const Scene *s) {
     for (unsigned i = 0; i < 9; ++i) {
         const Group *g = s->groups + i;
         if (!(g->flags & SHOW)) continue;
+        if (!valid_zoom(s->manual[i])) return 0;
+        if (s->cct[i] && (*HW->has_cct != 1 || s->cct[i] < 28 || s->cct[i] > 60))
+            return 0;
         if (g->mode > TTL || (g->mode == TTL && i >= HW->ttl_groups) || g->prop > 1) return 0;
         if (g->fec > 60 || (g->lamp & 127) < 10 || (g->lamp & 127) > 100) return 0;
+        if (g->power == 254 && (*HW->has_od != 1 || (*HW->od_choice & 254) != 0xb4))
+            return 0;
         if (g->power > 130 && g->power != 254 && g->power != 255) return 0;
         if (g->mode == MANUAL && (g->flags & ARMED) &&
             g->power > *HW->minimum && g->power != 254) return 0;
@@ -125,6 +134,9 @@ static void capture(Scene *s, unsigned index) {
         ++s->selected;
         s->groups[i] = *src;
         s->groups[i].prop &= 1;
+        unsigned slot = i + (i >= 6);
+        s->manual[i] = DETAIL->zoom[slot];
+        s->cct[i] = DETAIL->cct[slot];
     }
     s->zoom = HW->zoom[0];
     s->auto_zoom = HW->zoom[1];
@@ -180,7 +192,12 @@ int preset_load_slot(unsigned slot) {
     if (!intact(src, slot) || !allowed(src)) return 0;
     /* Keep native mode, display, protocol, contact, channel and ID settings.
      * A page change alone never reaches this explicit Load path. */
+    unsigned irq;
+    __asm__ volatile ("mrs %0, primask\n cpsid i" : "=r"(irq) :: "memory");
+    DETAIL->cct_jobs = DETAIL->lens_jobs = 0;
+    DETAIL->pressed = 0;
     for (unsigned i = 0; i < 9; ++i) {
+        unsigned slot = i + (i >= 6);
         volatile Group *dest = native(i);
         const Group *g = src->groups + i;
         if (!(g->flags & SHOW)) {
@@ -188,11 +205,17 @@ int preset_load_slot(unsigned slot) {
             dest->lamp &= 0x7f;
         } else {
             *dest = *g;
+            if (src->manual[i] || DETAIL->zoom[slot]) DETAIL->lens_jobs |= 1u << slot;
+            if (src->cct[i]) DETAIL->cct_jobs |= 1u << slot;
+            DETAIL->zoom[slot] = src->manual[i];
+            DETAIL->cct[slot] = src->cct[i];
         }
     }
     HW->zoom[0] = src->zoom;
     HW->zoom[1] = src->auto_zoom;
     *HW->save = 1;
+    *(volatile u32 *)0x2005fda0u = 0;  /* no stale group measurements */
+    __asm__ volatile ("msr primask, %0" :: "r"(irq) : "memory");
     return 1;
 }
 
