@@ -2295,6 +2295,9 @@ def _plan_proii_ext(
             a.cmp_r(0, 3)
             a.bcc16("ne", "nttl_ret_exit")
             a.label("nttl_grp_ok")
+            if nttl["brand"] and not ext.mtask_is_bm:
+                a.cmp_i(1, 0xD8)
+                a.bcc16("eq", "cct_set")
             a.mov_r(3, 1)
             a.subs_i(3, nttl_rx.KEY_MIN)
             a.cmp_i(3, nttl_rx.KEY_MAX - nttl_rx.KEY_MIN)
@@ -2318,6 +2321,26 @@ def _plan_proii_ext(
                 a.strb_idx(2, 4, 3)
                 a.label("nttl_pop_exit")
                 a.pop([4], pc=False)
+                if not ext.mtask_is_bm:
+                    a.b16("nttl_ret_exit")
+                    # Both radios already matched the stored group. These three
+                    # boards store hundreds of kelvin and subtract 28 at PWM
+                    # lookup. The AD200 Pro II stores the index instead.
+                    a.label("cct_set")
+                    a.cmp_i(2, 18)
+                    a.bcc16("lo", "nttl_ret_exit")
+                    a.cmp_i(2, 100)
+                    a.bcc16("hi", "nttl_ret_exit")
+                    a.cmp_i(2, 28)
+                    a.bcc16("hs", "cct_upper")
+                    a.movs(2, 28)
+                    a.label("cct_upper")
+                    a.cmp_i(2, 60)
+                    a.bcc16("ls", "cct_store")
+                    a.movs(2, 60)
+                    a.label("cct_store")
+                    a.ldr_lit(3, ext.ct_ram)
+                    a.strb_i(2, 3)
                 a.label("nttl_ret_exit")
                 a.movs(3, 1)
                 a.bx_lr()
@@ -8155,12 +8178,12 @@ def _verify_proii_ext(
         if not ext.mtask_is_bm:
             u.mem_write(ext.ct_ram, bytes([0x1C + 20]))
         u.reg_write(UC_ARM_REG_R0, 2)       # model_mode = Flash
-        spwm_got = [-1]
+        spwm_got = [-1, -1]
         poff_called = [False]
 
         def htr(_uc, addr, _sz, _user):
             if addr == ext.spwm_va:
-                spwm_got[0] = _uc.reg_read(UC_ARM_REG_R0)
+                spwm_got[:] = [_uc.reg_read(UC_ARM_REG_R0), _uc.reg_read(UC_ARM_REG_R1)]
             elif addr == ext.poff_va:
                 poff_called[0] = True
             _uc.reg_write(UC_ARM_REG_PC, _uc.reg_read(UC_ARM_REG_LR))
@@ -8175,7 +8198,8 @@ def _verify_proii_ext(
         tgt_after = u.mem_read(ext.mod_state_ram + ext.target_pct_off, 1)[0]
         want_spwm = payload[_off(ext.ct_ram) + 75] if ext.mtask_is_bm else 75
         check(
-            (not poff_called[0]) and spwm_got[0] == want_spwm and supp_after == 0x32 and tgt_after == 75,
+            (not poff_called[0]) and spwm_got[0] == want_spwm and supp_after == 0x32 and tgt_after == 75
+            and (ext.mtask_is_bm or spwm_got[1] == 20),
             "Unicorn led_flash_mode 触发瞬时点亮: spwm(%d)==%d, supp=0x%02X, target_pct 保留 %d%%"
             % (spwm_got[0], want_spwm, supp_after, tgt_after),
         )
@@ -8198,6 +8222,24 @@ def _verify_proii_ext(
             br_v = u.mem_read(nttl["brand"], 1)[0] if nttl["brand"] else 0
             return ttl_v, br_v, bytes(u.mem_read(EXT_RAM_NTTL, 4))
 
+        if not ext.mtask_is_bm:
+            for name in ("p1_fn", "p2_fn"):
+                u, sent, _ = _make_uc(payload, flash_size=0x00080000)
+                u.mem_write(nttl["grp_s"] + nttl["grp_off"], bytes([0]))
+                u.mem_write(ext.mod_on_ram, bytes([0, 42]))
+                u.mem_write(ext.mod_state_ram + ext.target_pct_off, bytes([67]))
+                before = u.mem_read(0x20000000, 0x1000)
+                good = True
+                for group, value, expected in ((11, 53, 42), (10, 101, 42), (10, 18, 28),
+                                                (10, 100, 60), (10, 45, 45)):
+                    u.reg_write(UC_ARM_REG_R0, group)
+                    u.reg_write(UC_ARM_REG_R1, 0xD8)
+                    u.reg_write(UC_ARM_REG_R2, value)
+                    u.reg_write(UC_ARM_REG_LR, sent | 1)
+                    u.emu_start(nttl[name] | 1, sent, count=400)
+                    before[ext.ct_ram - 0x20000000] = expected
+                    good &= u.mem_read(0x20000000, len(before)) == before
+                check(good, f"{name}: D8 group, range, dim and lamp state")
         nttl_ok = True
         for p_fn in (nttl["p1_fn"], nttl["p2_fn"]):
             # (a) 0xE0 6 品牌 + HSS 会话头
