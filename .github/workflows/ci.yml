@@ -94,6 +94,8 @@ jobs:
         run: python studio/tests/test_api.py -v
 
       - name: Studio configuration and simulator checks without device images
+        env:
+          PYTHON: python
         run: |
           python studio/tests/test_sim_api.py -v SimRadioModeTest SimLazyInitTest
           node --check studio/static/app.js
