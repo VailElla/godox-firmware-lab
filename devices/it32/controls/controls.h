@@ -33,7 +33,7 @@ static inline int boost(void) {return OD==ON_OD;}
 static inline unsigned cap(void) {
     unsigned selected=LIMIT;
     if (selected<70 || selected>100 || selected%10) selected=100;
-    if (!low()) return selected<80?selected:80;
+    if (!low()) return 70;
     return selected==100?MAX_VALUE:selected;
 }
 static inline int fits(unsigned v) {

@@ -362,7 +362,7 @@ class TouchPower(unittest.TestCase):
                                         _Slider(
                                             d, region, hss, step, image, opts.get("tx_gr_scroll")
                                         ),
-                                        80 if d in ("it32", "it32r") and region == "T" else limit,
+                                        70 if d in ("it32", "it32r") and region == "T" else limit,
                                         step,
                                         hss,
                                         hss and not opts,

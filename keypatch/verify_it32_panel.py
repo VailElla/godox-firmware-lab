@@ -305,7 +305,7 @@ class Panel(unittest.TestCase):
                         slider = _Slider(d, "T", high, step, pair(d)[1], False)
                         slider.set(R + 0x1FD80, 0x96 if low else 0x68)
                         slider.set(R + 0x1FD81, 0x4A if od else 0xB4)
-                        limit = 130 if low else 80
+                        limit = 130 if low else 70
                         values = [
                             v
                             for v in reversed(range(limit + 1))
@@ -496,9 +496,9 @@ class Panel(unittest.TestCase):
                     put(u, R + 0x1FD81, 0x4A if od else 0xB4)
                     self.assertEqual(step(0, 0), 254 if od else 0)
                     self.assertEqual(step(254, 1), 0)
-                    self.assertEqual(step(80, 1), 83 if low else 80)
+                    self.assertEqual(step(70, 1), 73 if low else 70)
                     self.assertEqual(step(130, 1), 130)
-                    self.assertEqual(step(130, 0), 127 if low else 80)
+                    self.assertEqual(step(130, 0), 127 if low else 70)
                     self.assertEqual(step(0, 1, 1), 1)
                     self.assertEqual(step(127, 1, 10), 130 if low else 127)
                     self.assertEqual(step(255, 1), 255)
@@ -555,7 +555,7 @@ class Panel(unittest.TestCase):
                         (188, v) for v in (0, 70, 80, 83, 100, 130, 131, 171, 254, 255)
                     ] + [(185, 211), (229, 136), (230, 27)]:
                         limited = command == 188 and not (
-                            v <= 80 or (low and v <= 130) or (od and v == 254)
+                            v <= 70 or (low and v <= 130) or (od and v == 254)
                         )
                         for fn in (
                             0x30B40 if r else 0x30B48,
