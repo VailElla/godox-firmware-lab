@@ -7,7 +7,7 @@ import unittest
 import verify_direct_ev as ev
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_SP
-from verify_hss import _args, _original
+from verify_hss import _original
 
 F, R = 0x08000000, 0x20000000
 # Compensation base, camera store, a non-saturating input for this image.
@@ -27,6 +27,23 @@ INPUT = {
 WAITS = {"tt350c": (0xEC90, 0xEBBA), "v350c": (0xEE24, 0xED4E)}
 
 
+# Call target and packet buffer at final radio handoff. Neither depends on
+# whether the menu extension is present.
+RADIO = {
+    "tt350c": (0xE650, 0xEF),
+    "tt350n": (0xC3D8, 0xF3),
+    "tt350s": (0xC5B8, 0xFF),
+    "tt350f": (0xC534, 0x10D),
+    "tt350o": (0xC2BC, 0xF9),
+    "tt350p": (0xC7A4, 0x1F3),
+    "v350c": (0xE7AC, 0x111),
+    "v350n": (0xC544, 0x215),
+    "v350s": (0xC72C, 0xFF),
+    "v350f": (0xC664, 0x205),
+    "v350o": (0xC41C, 0xFD),
+}
+
+
 class CompactGroups(unittest.TestCase):
     def test_independent_compensation(self):
         self.assertEqual(set(INPUT), ev._COMPACT)
@@ -39,6 +56,8 @@ class CompactGroups(unittest.TestCase):
                     )[0]
                     if image.startswith(b"DfuSe"):
                         image = ev.dfuse.unpack_dfu(image)["payload"]
+                    if direct and hasattr(device, "segment_panel"):
+                        self.check_groups(name, image, False)
                     self.check_groups(name, image, direct)
 
     def check_groups(self, name, image, direct):
@@ -47,10 +66,14 @@ class CompactGroups(unittest.TestCase):
         sites = [site for site, mode in s["b9_bls"]]
         raw = s["rx"]["ttl_ram"]
         sent = []
+        driver, buffer = RADIO[name]
+        if hasattr(ev.load(name), "segment_panel"):
+            cpu.mem_write(ev.load(name).segment_panel.RAM, bytes([int(direct)]))
 
         def radio(u, pc, size, ctx):
-            if pc == s["send_prop"]:
-                g, k, v = _args(u)
+            if pc == F + driver:
+                header, g, k, v = u.mem_read(R + buffer, 4)
+                self.assertEqual(header, 0xA9)
                 if k == 0xE0:
                     self.assertTrue(direct)
                     self.assertEqual(g, 80)
@@ -58,7 +81,7 @@ class CompactGroups(unittest.TestCase):
                     sent.append((g, k, v))
             u.reg_write(UC_ARM_REG_PC, u.reg_read(UC_ARM_REG_LR))
 
-        for call in (s["send_prop"], *(F + delay for delay in WAITS.get(name, ()))):
+        for call in (F + driver, *(F + delay for delay in WAITS.get(name, ()))):
             cpu.hook_add(UC_HOOK_CODE, radio, begin=call, end=call)
 
         def step(start, end, regs):
@@ -134,11 +157,11 @@ class CompactGroups(unittest.TestCase):
                 )
                 sent.clear()
                 step(start, end, {6: raw - 1})
-                # Sender input uses 0,1,2 before conversion to wire IDs.
+                # External A-C only. Check the address after conversion.
                 self.assertEqual(
                     [(g, k) for g, k, v in sent],
                     [
-                        (i, k)
+                        (10 + i, k)
                         for i in range(3)
                         for k in ((185, 229) if direct else (185,))
                     ],
