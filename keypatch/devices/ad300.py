@@ -2751,6 +2751,15 @@ def verify(patched: bytes, key: int, full: bool = True,
             bytes(uc_n.mem_read(NTTL_STATE_RAM, 4)),
         )
 
+    for group, value, expected in ((11, 45, 55), (10, 23, 30), (10, 43, 45),
+                                   (10, 47, 45), (10, 48, 50), (10, 72, 60), (10, 0xFF, 55)):
+        call, error = _uc_call_ex(patched, 0x0800ADE8, {
+            0x200001A9: bytes([1]), EXT_GRP_ADDR: bytes([1]),
+            0x20000195: bytes([7, 0, 55]),
+        }, {0: group, 1: 0xD8, 2: value})
+        good = error is None and call["uc"].mem_read(0x20000195, 3) == bytes([7, 0, expected])
+        results.append((good, f"AD300 modeling CCT group={group} D8={value} target={expected}"))
+
     nttl_hdr_ok = all(
         (r := _rx_nttl(0x50, native_ttl_rx.KEY_HDR, h)) is not None
         and r[0] == 0x77 and r[1] == 3 and r[2][0] == h

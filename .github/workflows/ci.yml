@@ -54,6 +54,8 @@ jobs:
 
       - name: AD200 Pro II and X3 Pro S modeling lamp color temperature
         run: |
+          python keypatch/verify_transmitter_number.py -v
+          python keypatch/verify_studio_cct.py -v
           python keypatch/verify_ad200proii_cct.py -v
           python keypatch/verify_x3pro_cct.py -v
 
