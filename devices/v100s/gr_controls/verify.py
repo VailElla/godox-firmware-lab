@@ -43,8 +43,8 @@ def verify_overlay(stock):
         pass
     else:
         raise AssertionError("truncated OEM image accepted")
-    baseline = build(stock, {})
-    assert build(stock, {"tx_gr_scroll": False}) == baseline
+    baseline = build(stock, {"tx_gr_scroll": False})
+    assert build(stock, {}) == build(stock, OPTIONS)
     # Gr also moves the top-bar controls to Settings in the shared assembler.
     # Isolate this layout so that all overlay instructions still have to match.
     with patch.object(v100s_gr, "patches", return_value=[]):
@@ -57,7 +57,7 @@ def verify_overlay(stock):
         expected[start : start + len(before)] = after
     image = build(stock, OPTIONS)
     assert image == expected
-    print("Original SHA-256 guard, default-off output, hook sites and Thumb verification passed")
+    print("Original SHA-256 guard, default-on output, hook sites and Thumb verification passed")
     return image, baseline
 
 

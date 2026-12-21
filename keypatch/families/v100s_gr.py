@@ -10,9 +10,9 @@ from .v100_gr_hooks import HEAP_LIMIT, HOOKS as MOUNT_HOOKS
 
 OPTION = {
     "id": "tx_gr_scroll",
-    "label": "主控 Gr 选组与单组调节（实验）",
-    "default": False,
-    "filename_tag": {True: "grcontrols"},
+    "label": "主控 Gr 选组与单组调节",
+    "default": True,
+    "filename_tag": {False: "nogrcontrols"},
     "desc": "在主控 Gr 列表上滑到底，点 ☰ ± 选择 A–F 和 1、2、3。点组内数值调功率、"
     "焦距、造型灯亮度和色温。轻点功率切换模式，A–E 可选 TTL，测光位置按固件版本处理。轻点亮度条开关外灯造型灯。"
     "保留状态栏，快捷键移入设置菜单。新增组默认关闭。P1–P4 只存布光。LOW 与 OD 分开保存，首次均关。低档最远至 1/8192。",

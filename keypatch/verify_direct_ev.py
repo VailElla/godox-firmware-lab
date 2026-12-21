@@ -706,7 +706,7 @@ class DirectEV(unittest.TestCase):
             for gr in ((False,) if name.startswith("v480") else (False, True)):
                 with self.subTest(model=name, groups=gr):
                     source = verify_hss._original(name)
-                    opts = {"tx_gr_scroll": True} if gr else None
+                    opts = {"tx_gr_scroll": gr} if name.startswith(("it30pro", "v100")) else None
                     image = load(name).apply(source, 0x5261, options=opts)[0]
                     spec = dual.SPEEDLITE_NATIVE_TTL_SPECS[name]
                     u = _selector_cpu(image, spec.base, {})
@@ -822,7 +822,7 @@ class DirectEV(unittest.TestCase):
                 with self.subTest(model=name, gr=gr):
                     m = load(name)
                     source = verify_hss._original(name)
-                    opts = {"tx_gr_scroll": True} if gr else None
+                    opts = {"tx_gr_scroll": gr} if name.startswith(("it30pro", "v100")) else None
                     image = m.apply(source, 0x5261, options=opts)[0]
                     handlers, energy, _, memory = _arm(name, source)
                     base = m.DEVICE["base"]
