@@ -1,0 +1,27 @@
+{
+  "name": "两步独立色温布光",
+  "timeline": {
+    "auto_play": false,
+    "loop_count": 1,
+    "steps": [
+      {
+        "brands": ["godox_24g"],
+        "gid": 10,
+        "mode": "CCT",
+        "dim": 40,
+        "cct_k": 3300,
+        "flash_cct_k": 5600,
+        "dur_ms": 1000
+      },
+      {
+        "brands": ["godox_24g"],
+        "gid": 10,
+        "mode": "CCT",
+        "dim": 55,
+        "cct_k": 4300,
+        "flash_cct_k": 0,
+        "dur_ms": 1000
+      }
+    ]
+  }
+}
