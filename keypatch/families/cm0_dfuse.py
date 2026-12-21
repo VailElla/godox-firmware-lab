@@ -3695,6 +3695,7 @@ def tt350_extra_verify(tspec: Tt350Spec, spec: ModelSpec,
 
     results.append(hss_speedlite.verify_compact(
         spec.device["id"], patched_pay, BASE, make_uc, tspec.hw_mp, u1024,
+        stock=orig_pay if not (u1024 or od11) else None,
     ))
 
     def eval_segs(pay: bytes, calls: list[tuple[str, int, int]]) -> bytes:

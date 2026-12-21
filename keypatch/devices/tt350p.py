@@ -37,6 +37,7 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 import antireplay  # noqa: E402
+from families import segment_panel  # noqa: E402
 from families import compact_direct as native_ttl_mod  # noqa: E402
 from common import normalize_options  # noqa: E402
 from families import cm0_flash, hss_speedlite, shoot_compact  # noqa: E402
@@ -2103,12 +2104,25 @@ SPEC = cm0_flash.Cm0FlashSpec(
 )
 
 
-def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+def _base_apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     return cm0_flash.apply(SPEC, data, key, options=options)
 
 
-def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+def _base_verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     opts = dict(options) if options is not None else {}
     if "native_ttl" not in opts and len(patched) == SPEC.image_size:
         opts["native_ttl"] = native_ttl_mod.detect_native_ttl("tt350p", patched)
     return cm0_flash.verify(SPEC, patched, key, options=opts)
+
+
+_PANEL = segment_panel.Panel(SPEC, sys.modules[__name__])
+DEVICE["out_size"] = _PANEL.size + segment_panel.SIZE
+DEVICE["notes"] += " C.Fn 主控 tL 默认标准，接收 rL 默认自动，外灯 Lo / od 默认关。长度增加 800 字节，待实机验证。"
+
+
+def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+    return _PANEL.apply(_base_apply, data, key, options)
+
+
+def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+    return _PANEL.verify(_base_verify, patched, key, options)
