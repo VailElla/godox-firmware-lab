@@ -126,6 +126,12 @@ def docked(d, image, brand, direct, high):
         u.mem_write(addr, bytes([val]))
     if en:
         u.mem_write(en, bytes([direct * (2 if d == "it32r" else 1)]))
+    elif d == "it32_wz":
+        # Older builds select at build time. The WZ menu independently
+        # selects a TX profile at runtime while retaining the X5 image.
+        panel = getattr(ev.load(d), "it32_wz_panel", None)
+        if panel is not None:
+            u.mem_write(panel.STATE, bytes([6 if direct else 10]))
     for i in range(5):
         u.mem_write(tags + 6 * i + 3, b"\xc0")
     packets = []
