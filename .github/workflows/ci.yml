@@ -38,6 +38,7 @@ jobs:
         run: |
           python keypatch/keypatch.py list
           python keypatch/verify_feature_contract.py -v
+          python keypatch/verify_exposure.py -v
 
       - name: Menu transitions, C.Fn branches and LCD layout
         run: python keypatch/verify_panel_ui.py -v

@@ -985,6 +985,17 @@ class SimApiFullTest(unittest.TestCase):
         st, tcm, _, _ = http_req(
             self.port, "/api/sim/nodes/x3c-mine/action", "POST", {"action": "tcm_convert", "group": "B"}
         )
+        self.assertEqual(tcm["node"]["groups_state"]["B"]["mode"], "TTL")
+        self.assertFalse(tcm["frames"])
+        st, main, _, _ = http_req(
+            self.port, "/api/sim/nodes/x3c-mine/action", "POST",
+            {"action": "shutter_fire", "meter_ev": {"B": "-5/2"}},
+        )
+        self.assertEqual(st, 200, main)
+        st, tcm, _, _ = http_req(
+            self.port, "/api/sim/nodes/x3c-mine/action", "POST", {"action": "tcm_convert", "group": "B"}
+        )
+        self.assertEqual(tcm["node"]["groups_state"]["B"]["power"], "1/8+0.5")
         self.assertEqual(tcm["node"]["groups_state"]["B"]["mode"], "M")
         st, fm, _, _ = http_req(
             self.port, "/api/sim/nodes/x3c-mine/action", "POST",
@@ -1034,9 +1045,9 @@ class SimApiFullTest(unittest.TestCase):
         self.assertEqual(protocol.encode_group_byte("ALL"), 0x50)
         self.assertEqual(protocol.decode_group_byte(0x50), "ALL")
         self.assertEqual(protocol.decode_power_byte(0xFE), 91)
-        self.assertEqual(protocol.decode_power_byte(0x5B), 91)
+        self.assertEqual(protocol.decode_power_byte(0x5B), -1)
         self.assertEqual(protocol.decode_power_byte(0x64), -10)
-        self.assertEqual(protocol.decode_power_byte(0xF6), -10)
+        self.assertIsNone(protocol.decode_power_byte(0xF6))
 
         # 2) 加载影棚并检查 16 分组 + 补丁版本号统一 V9.1.2
         st, _preset, _, _ = http_req(
@@ -1080,7 +1091,7 @@ class SimApiFullTest(unittest.TestCase):
         self.assertEqual(v1_add["node"]["wireless_mode"], "RX")
         self.assertEqual(v1_add["node"]["group"], "F")
 
-        # 引闪器对 F 组下发 1/1024 (A9 0F D1 F6) -> V1C 无线 RX 同步到 1/1024
+        # 引闪器对 F 组下发 1/1024 (A9 0F BC 64) -> V1C 无线 RX 同步到 1/1024
         st, g_f_min, _, _ = http_req(
             self.port,
             "/api/sim/nodes/x3c-mine/action",
@@ -1088,11 +1099,11 @@ class SimApiFullTest(unittest.TestCase):
             {"action": "set_group_power", "group": "F", "power": "1/1024"},
         )
         self.assertEqual(st, 200, g_f_min)
-        self.assertEqual(g_f_min["frames"][0]["payload_hex"], "A90FD1F6")
+        self.assertEqual(g_f_min["frames"][0]["payload_hex"], "A90FBC64")
         v1_now = {n["node_id"]: n for n in g_f_min["nodes"]}["v1c-rx-test"]
         self.assertEqual(v1_now["power"], "1/1024")
 
-        # 引闪器对 F 组下发 1.1/1 (A9 0F D1 5B) -> V1C 无线 RX 同步到 1.1/1
+        # 引闪器对 F 组下发 1.1/1 (A9 0F BC FE) -> V1C 无线 RX 同步到 1.1/1
         st, g_f_od, _, _ = http_req(
             self.port,
             "/api/sim/nodes/x3c-mine/action",
@@ -1100,25 +1111,25 @@ class SimApiFullTest(unittest.TestCase):
             {"action": "set_group_power", "group": "F", "power": "1.1/1"},
         )
         self.assertEqual(st, 200, g_f_od)
-        self.assertEqual(g_f_od["frames"][0]["payload_hex"], "A90FD15B")
+        self.assertEqual(g_f_od["frames"][0]["payload_hex"], "A90FBCFE")
         v1_now = {n["node_id"]: n for n in g_f_od["nodes"]}["v1c-rx-test"]
         self.assertEqual(v1_now["power"], "1.1/1")
 
-        # 引闪器对 0 组发送真机硬件 RF 码 A9 00 D1 64 (1/1024) -> V1C(0组) 接收并设为 1/1024
+        # 引闪器对 0 组发送真机硬件 RF 码 A9 00 BC 64 (1/1024) -> V1C(0组) 接收并设为 1/1024
         st, _, _, _ = http_req(self.port, "/api/sim/nodes/v1c-rx-test/config", "POST", {"group": "0"})
         self.assertEqual(st, 200)
         st, raw0, _, _ = http_req(
-            self.port, "/api/sim/nodes/x3c-mine/action", "POST", {"action": "send_raw", "hex": "A9 00 D1 64"}
+            self.port, "/api/sim/nodes/x3c-mine/action", "POST", {"action": "send_raw", "hex": "A9 00 BC 64"}
         )
         self.assertEqual(st, 200, raw0)
         v1_now = {n["node_id"]: n for n in raw0["nodes"]}["v1c-rx-test"]
         self.assertEqual(v1_now["power"], "1/1024")
 
-        # 引闪器对 9 组发送真机硬件 RF 码 A9 09 D1 FE (1.1/1) + 触发引闪 -> V1C(9组) 接收 1.1/1 且成功引闪
+        # 引闪器对 9 组发送真机硬件 RF 码 A9 09 BC FE (1.1/1) + 触发引闪 -> V1C(9组) 接收 1.1/1 且成功引闪
         st, _, _, _ = http_req(self.port, "/api/sim/nodes/v1c-rx-test/config", "POST", {"group": "9"})
         self.assertEqual(st, 200)
         st, raw9, _, _ = http_req(
-            self.port, "/api/sim/nodes/x3c-mine/action", "POST", {"action": "send_raw", "hex": "A9 09 D1 FE"}
+            self.port, "/api/sim/nodes/x3c-mine/action", "POST", {"action": "send_raw", "hex": "A9 09 BC FE"}
         )
         self.assertEqual(st, 200, raw9)
         v1_now = {n["node_id"]: n for n in raw9["nodes"]}["v1c-rx-test"]
@@ -1131,15 +1142,22 @@ class SimApiFullTest(unittest.TestCase):
         v1_now = {n["node_id"]: n for n in fire_rx["nodes"]}["v1c-rx-test"]
         self.assertEqual(v1_now["flash_count"], 1)
 
-        # 引闪器 TTL EV 补偿也能作用于第 16 组 (9 组)
+        # 数字组可寻址，不获得额外的 TTL 通道
         st, ev9, _, _ = http_req(
             self.port,
             "/api/sim/nodes/x3c-mine/action",
             "POST",
             {"action": "set_group_ev", "group": "9", "delta": 0.7},
         )
-        self.assertEqual(st, 200, ev9)
-        self.assertAlmostEqual(ev9["node"]["groups_state"]["9"]["ttl_comp"], 0.7, places=1)
+        self.assertEqual(st, 400, ev9)
+        self.assertIn("TTL", ev9["error"])
+        st, ev_a, _, _ = http_req(
+            self.port, "/api/sim/nodes/x3c-mine/action", "POST",
+            {"action": "set_group_ev", "group": "A", "delta": 0.7},
+        )
+        self.assertEqual(st, 200, ev_a)
+        self.assertAlmostEqual(ev_a["node"]["groups_state"]["A"]["ttl_comp"], 0.7, places=1)
+        self.assertEqual(ev_a["node"]["groups_state"]["9"]["ttl_comp"], 0.0)
 
         # 4) 机顶闪光灯切换机顶正常模式 (ONCAM) 同样完整支持 1/1024..1/1..1.1/1，且屏蔽无线帧
         st, to_oncam, _, _ = http_req(
