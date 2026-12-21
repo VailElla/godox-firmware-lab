@@ -78,6 +78,7 @@ _LAYOUT = {
         0x4DEC4,
         0x4C282,
         0x2C7F0,
+        0x20044,
     ),
 }
 F = 0x8000000
@@ -384,7 +385,7 @@ class TouchPower(unittest.TestCase):
                                     )
                                     if slider.remote:
                                         slider.set(0x2001FF94, 32)
-                                    cap = 70 if d in ("it32", "it32r") and region == "T" else limit
+                                    cap = 70 if d.startswith("it32") and region == "T" else limit
                                     self.check_motion(slider, cap, step, hss, hss and not opts)
 
 

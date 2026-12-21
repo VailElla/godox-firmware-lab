@@ -23,9 +23,11 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
+from families import it32_wz_panel  # noqa: E402
 from families.cm4_proii import (  # noqa: E402
     BASE,
     IT_OPTIONS,
+    _resolve_original,
     IT30ProSpec,
     ITExtSpec,
     ITSonyGuardSpec,
@@ -286,8 +288,21 @@ SPEC = IT30ProSpec(
 
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    return apply_spec(SPEC, DEVICE, data, key, options=options)
+    image, log = apply_spec(SPEC, DEVICE, data, key, options=options)
+    result, controls = it32_wz_panel.transform(SPEC, DEVICE, image, options)
+    return result, log + controls
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
-    return verify_spec(SPEC, DEVICE, patched, key, options=options)
+    image, checks = it32_wz_panel.restore(SPEC, DEVICE, patched, options)
+    if not all(ok for ok, _ in checks):
+        return checks
+    # Check reconstructed destinations against the exact baseline before
+    # the older verifier follows any restored calls in its CPU harness.
+    source = _resolve_original(DEVICE)
+    if source is None:
+        return checks + [(False, "Missing WZ reference image")]
+    reference, _ = apply_spec(SPEC, DEVICE, source, key, options=options)
+    if image != reference:
+        return checks + [(False, "WZ reference differs after removing controls")]
+    return checks + verify_spec(SPEC, DEVICE, image, key, options=options)
