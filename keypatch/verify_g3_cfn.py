@@ -134,7 +134,10 @@ class G3MenuTests(unittest.TestCase):
                     self.assertFalse([msg for ok, msg in checks if not ok])
                     # 除专用引用外，包含上限表、相邻常量与频率表的整段尾部必须原样保留。
                     start = v._CFN_MAX - v.SPEC.base
-                    self.assertEqual(image[start:], src[start:])
+                    self.assertEqual(image[start:len(src)], src[start:])
+                    self.assertEqual(len(image) - len(src), v.g3_panel.SIZE)
+                    code = v.g3_panel.asm.CODE
+                    self.assertEqual(image[len(src):len(src)+len(code)], code)
 
     def test_key_row_never_overlays_sv_led_value(self):
         image = bytearray(v.SPEC.image_size)
