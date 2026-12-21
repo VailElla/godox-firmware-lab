@@ -168,3 +168,77 @@ unsigned it_recall(const u8 *rec,unsigned mask) {
     return result;
 }
 #endif
+
+/* The manual Gr callback uses slider coordinates increasing towards
+ * full power. An optional OD coordinate follows, never replaces, 1/1. */
+#define ROWS (R_MODEL?0x20001a2cu:0x200019e8u)
+#define PREVIOUS (R_MODEL?0x20000e1cu:0x20000e20u)
+#define RANGE (R_MODEL?0x080418c4u:0x0804193cu)
+#define VALUE (R_MODEL?0x08041960u:0x080419d8u)
+#define THIRD B(0x20000115u)
+static int direct_row(unsigned i) {
+    return i<4 && MODE==3 && MOUNT<=1 && i>=MOUNT && B(MODES+i)==1 &&
+           B(0x1000fda3u)!=1 && (B(MODES-1)&3)!=2;
+}
+static unsigned position(unsigned v) {
+    unsigned z=cap();
+    if (v==BOOST) return (THIRD?3*(z/10):z)+boost();
+    if (v>z) return 0;
+    return THIRD?(z-v)*3/10+(((z-v)*3%10>=5)?1:0):z-v;
+}
+static unsigned amount(unsigned pos) {
+    unsigned n=cap(),last=THIRD?n/10*3:n;
+    if (pos>last) return boost() && pos==last+1?BOOST:0;
+    return THIRD?n-(pos*10+1)/3:n-pos;
+}
+static unsigned gauge(unsigned v) {
+    return v==BOOST?cap()+1+boost():v>=cap()?1:cap()+1-v;
+}
+static void range(u32 obj,unsigned end) {
+    if (obj) FN(RANGE,void,u32,int,int)(obj,0,end);
+}
+
+void it_range(unsigned i) {
+    if (!direct_row(i)) {
+        FN(R_MODEL?0x080a7514u:0x080a3040u,void,unsigned)(i);
+        return;
+    }
+    u32 row=ROWS+28*i;
+    u32 bar=W(row+104),slide=W(row+100);
+    unsigned value=B(MANUALS+i);
+    unsigned pos=position(value);
+    range(bar,cap()+1+boost());
+    if (bar) FN(VALUE,void,u32,int,int)(bar,gauge(value),0);
+    range(slide,position(BOOST));
+    B(PREVIOUS+i)=pos;
+}
+unsigned it_touch(unsigned pos,unsigned i) {
+    if (!direct_row(i))
+        return FN(R_MODEL?0x080a3cbeu:0x080a32f4u,unsigned,unsigned,unsigned)(pos,i);
+    if (pos>position(BOOST)) return 0;
+    unsigned v=amount(pos);
+    if (B(MANUALS+i)==v) return 0;
+    B(MANUALS+i)=v;
+    u32 *row=(u32 *)(ROWS+28*i+84);
+    range(row[5],cap()+1+boost());
+    FN(R_MODEL?0x08020030u:0x08020010u,void,u32,u32,u32,u32,u32,u32,u32,u32)
+        (row[0],row[1],row[2],row[3],row[4],row[5],row[6],MANUALS+i);
+    return gauge(v);
+}
+
+#if R_MODEL
+#define NEXT_MULTI "0x0801fe19"
+#else
+#define NEXT_MULTI "0x0801fdf9"
+#endif
+/* The periodic validation loop also runs on each LCD refresh. Its
+ * local row clamp and separate HSS restrictions remain in place. */
+__attribute__((naked)) void it_periodic(void) {
+    __asm__ volatile(
+        "push {r1,r2}\n ldr r1,=0x20000828\n ldrb r1,[r1]\n"
+        "cmp r1,#3\n bne 1f\n ldr r1,=0x200000c9\n ldrb r1,[r1]\n"
+        "subs r2,r0,r1\n cmp r2,#4\n bhs 1f\n"
+        "cmp r12,#130\n bls 2f\n cmp r12,#254\n beq 2f\n"
+        "movs r1,#255\n strb r1,[r5,r0]\n b 2f\n"
+        "1: strb lr,[r5,r0]\n2: pop {r1,r2}\n ldr pc,=" NEXT_MULTI "\n");
+}
