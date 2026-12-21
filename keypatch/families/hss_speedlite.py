@@ -136,7 +136,7 @@ def compact(model, patches, ee_save=0):
         patches.append((va, old, code, "HSS M: extended compare, stock period and thermal index"))
 
 
-def verify_compact(model, patched, base, make_uc, hw, unlocked):
+def verify_compact(model, patched, base, make_uc, hw, unlocked, *, stock=None):
     from unicorn.arm_const import (
         UC_ARM_REG_PC,
         UC_ARM_REG_R0,
@@ -148,6 +148,7 @@ def verify_compact(model, patched, base, make_uc, hw, unlocked):
     short = len(sites) == 1
     ok = True
     mu = make_uc(patched)
+    reference = make_uc(stock) if stock is not None else None
     for offset, _, t101 in sites:
         va = 0x08000000 + offset
         end = va + (12 if short else 22)
@@ -164,12 +165,30 @@ def verify_compact(model, patched, base, make_uc, hw, unlocked):
             want = pairs[idx]
             if unlocked and down > 12:
                 want = 0x2814 - (down - 11) // 2
+            if reference is not None:
+                # When neither power extension was compiled, this is still
+                # the stock converter, including its rounding and scratch registers.
+                reference.reg_write(UC_ARM_REG_R3, 0x200000A8)
+                reference.reg_write(UC_ARM_REG_R0, ui)
+                reference.emu_start((va - 4) | 1, end, count=70)
+                ok &= reference.reg_read(UC_ARM_REG_PC) == mu.reg_read(UC_ARM_REG_PC) == end
+                ok &= reference.reg_read(UC_ARM_REG_R0) == mu.reg_read(UC_ARM_REG_R0)
+                ok &= reference.mem_read(hw, 1) == mu.mem_read(hw, 1)
+                continue
             ok &= mu.reg_read(UC_ARM_REG_PC) == end and mu.reg_read(UC_ARM_REG_R0) == want
             ok &= mu.mem_read(hw, 1)[0] == idx and mu.reg_read(UC_ARM_REG_R3) == 0x200000A8
         mu.reg_write(UC_ARM_REG_R0, 0xFF)
         mu.emu_start((va - 4) | 1, end, count=70)
-        ok &= mu.mem_read(hw, 1)[0] == 10 and mu.mem_read(0x20000FF1, 1)[0] == 19
-        ok &= mu.reg_read(UC_ARM_REG_R0) == pairs[10]
+        if reference is None:
+            ok &= mu.mem_read(hw, 1)[0] == 10 and mu.mem_read(0x20000FF1, 1)[0] == 19
+            ok &= mu.reg_read(UC_ARM_REG_R0) == pairs[10]
+        else:
+            reference.reg_write(UC_ARM_REG_R0, 0xFF)
+            reference.emu_start((va - 4) | 1, end, count=70)
+            ok &= reference.reg_read(UC_ARM_REG_PC) == mu.reg_read(UC_ARM_REG_PC) == end
+            ok &= reference.reg_read(UC_ARM_REG_R0) == mu.reg_read(UC_ARM_REG_R0)
+            ok &= reference.mem_read(hw, 1) == mu.mem_read(hw, 1)
+            ok &= mu.mem_read(0x20000FF1, 1)[0] == 0
         if short:
             mu.reg_write(UC_ARM_REG_R0, 4)
             mu.reg_write(UC_ARM_REG_R1, table)

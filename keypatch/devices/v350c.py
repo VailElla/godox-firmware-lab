@@ -5,7 +5,7 @@
 --------
 * 原版文件：``devices/v350c/firmware/V350C_V1.1.dfu``（52,713 B，ST DfuSe v1.1a 容器，
   裸 Cortex-M0 payload 52,404 B，加载基址 ``0x08003000``）。
-* 输出保持 ST DfuSe v1.1a 容器格式与总长度并重算 USB DFU CRC32，可直接用官方 Godox G2 刷入。
+* 保留 ST DfuSe v1.1a 格式，扩展 800 字节并更新长度和 CRC32。升级器兼容性待实机验证。
 
 新增独立 C.Fn 菜单项（不劫持原版 BL 背光）
 ----------------------------------------
@@ -29,6 +29,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
+from families import segment_panel  # noqa: E402
 from families import cm0_dfuse as fam  # noqa: E402
 
 DEVICE = {
@@ -47,7 +48,7 @@ DEVICE = {
         "独立新增 C.Fn Cd 密钥/抗重放开关 (settings[4]=0x20000336: OF=原版 / On=KEY^ID / Ar=12B SPECK-64/128 抗重放) "
         "与 C.Fn oP 光控屏蔽开关 (settings[5]=0x20000337)，100% 恢复原版 BL 背光；"
         "版本号显示 U - 9.1；无线从属扩展至 16 组 (A..F, 0..9)；机顶 M / 2.4G 从属 RX / 主控 TX / 光引闪全模式支持 "
-        "1/1024..1/1..1.1 (0xFE 双向对齐，零升压)；ST DfuSe .dfu 原位重封 + CRC32 重算。"
+        "1/1024..1/1..1.1 (0xFE 双向对齐，零升压)；ST DfuSe .dfu 扩展 800 字节 + CRC32 重算。"
     ),
     "usage": {
         "on": "C.Fn Cd -> On(1) 开启私有密钥，Ar(2) 开启 12B SPECK 抗重放；切回 OF(0) 恢复原版",
@@ -301,9 +302,22 @@ SPEC = fam.ModelSpec(
 )
 
 
-def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+def _base_apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     return fam.apply_model(SPEC, data, key, options=options)
 
 
-def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+def _base_verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     return fam.verify_model(SPEC, patched, key, options=options)
+
+
+_PANEL = segment_panel.Panel(SPEC, TT350_SPEC)
+DEVICE["out_size"] = _PANEL.size + segment_panel.SIZE
+DEVICE["notes"] += " C.Fn 主控 tL 默认标准，接收 rL 默认自动，外灯 Lo / od 默认关。长度增加 800 字节，待实机验证。"
+
+
+def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+    return _PANEL.apply(_base_apply, data, key, options)
+
+
+def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+    return _PANEL.verify(_base_verify, patched, key, options)
