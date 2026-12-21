@@ -264,8 +264,17 @@ check_manual:
     cmp r1, #0xbd
     bne dispatch
 manual:
-    cmp r2, #100
+    /* 101..130 are valid low requests, saturated by the existing
+       bounded decoder. BC FE falls back to full without overdrive. */
+    cmp r2, #130
     bls dispatch
+    cmp r2, #254
+    bne invalid
+    cmp r1, #0xbc
+    bne invalid
+    movs r2, #0
+    b dispatch
+invalid:
     movs r2, #255
     b dispatch
 ordinary:

@@ -284,13 +284,15 @@ class G3(unittest.TestCase):
                         b.receive(10, k, val)
                         expect = (
                             255
-                            if val > 100
+                            if val > 130
                             else min(
                                 limit,
                                 2
                                 * max(i for i, x in enumerate(hss_g3.WIRE) if x <= val),
                             )
                         )
+                        if val == 254 and k == 188:
+                            expect = 0
                         self.assertEqual(
                             b.byte(POWER + offset), expect, (low, pref, k, val)
                         )
