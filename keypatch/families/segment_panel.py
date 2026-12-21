@@ -37,7 +37,7 @@ def flags(opts):
     return (
         (2 if opts["native_ttl"] else 0)
         | sum(bit for name, bit in FEATURES.items() if opts[name])
-        | int(opts["tx_id"]) << 6
+        | (int(opts["tx_id"]) if opts["anti_replay"] else 0) << 6
     )
 
 

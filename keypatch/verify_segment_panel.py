@@ -124,6 +124,22 @@ class Bench(_Panel):
 
 
 class SegmentPanel(unittest.TestCase):
+    def test_radio_slot_independence(self):
+        for did in MODELS:
+            with self.subTest(device=did):
+                device = load(did)
+                source = _original(did)
+                for enabled, count in ((False, 1), (True, 4)):
+                    outputs = {
+                        device.apply(
+                            source,
+                            KEY,
+                            options={"anti_replay": enabled, "tx_id": str(slot)},
+                        )[0]
+                        for slot in range(4)
+                    }
+                    self.assertEqual(len(outputs), count)
+
     def test_source_and_table(self):
         source = Path(__file__).resolve().parents[1] / "devices/tt350s/controls/panel.S"
         self.assertEqual(
@@ -133,7 +149,7 @@ class SegmentPanel(unittest.TestCase):
         self.assertLessEqual(len(panel.asm.CODE) + panel.TRAILER, panel.SIZE)
         for v in range(256):
             if v & 3 in (0, 3):
-                self.assertEqual(panel.flags(panel.detect(v)), v)
+                self.assertEqual(panel.flags(panel.detect(v)), v if v & 16 else v & 63)
                 self.assertEqual(
                     list(panel.rows(v, False)[::8]), [i for i in (1, 2, 4, 8) if i & v]
                 )
