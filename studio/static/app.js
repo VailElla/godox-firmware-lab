@@ -1,5 +1,5 @@
 /* ============================================================================
- * 神牛密钥工坊 · Godox Key Studio — 前端应用（零依赖、无构建）
+ * Godox密钥工坊 · Godox Key Studio — 前端应用（零依赖、无构建）
  * 对接 studio/server.py 的 HTTP API，见 studio/API.md。
  * ========================================================================== */
 (function () {
@@ -303,14 +303,14 @@
     var fw = dev.firmware || {};
     if (!fw.present) {
       if (fw.fetchable) {
-        return '<span class="device-status status-fetchable" title="' + esc(fw.official_url || '支持从神牛官网自动拉取并校验 SHA-256') + '">' +
+        return '<span class="device-status status-fetchable" title="' + esc(fw.official_url || '支持从Godox官网自动拉取并校验 SHA-256') + '">' +
           ico('cloudDownload', 13, 'dot') + '官网可自动拉取</span>';
       }
-      return '<span class="device-status status-missing">' + ico('alert', 13, 'dot') + '缺原厂固件</span>';
+      return '<span class="device-status status-missing">' + ico('alert', 13, 'dot') + '缺原版固件</span>';
     }
     if (!fw.matches) {
       if (fw.fetchable) {
-        return '<span class="device-status status-fetchable" title="本地校验未通过，可从神牛官网自动重新拉取">' +
+        return '<span class="device-status status-fetchable" title="本地校验未通过，可从Godox官网自动重新拉取">' +
           ico('cloudDownload', 13, 'dot') + '官网可自动拉取</span>';
       }
       return '<span class="device-status status-mismatch">' + ico('alert', 13, 'dot') + 'sha256 不匹配</span>';
@@ -340,20 +340,20 @@
     x3c: { on: '快捷面板 KEY 磁贴或长按拨轮 / M / C ≈1.5 秒 → 密钥模式（打开时密钥灯嘀响一声）', tip: '补丁版 V9.1.2 · 支持 5 槽位预设保存/读取、16 分组 A-F/0-9、无线 ID 00–99 (KEY^ID) 与 1/512..1/8192 & 1/1..1.3/1；双发兼容普通灯' },
     x3s: { on: '快捷面板 KEY 磁贴或长按拨轮 / M / C ≈1.5 秒 → 密钥模式', tip: '补丁版 V9.1.2 · 支持 5 槽位预设保存/读取、16 分组 A-F/0-9、无线 ID 00–99 (KEY^ID) 与 1/512..1/8192 & 1/1..1.3/1' },
     x3pro: { on: '菜单新增独立 KEY 项或长按拨轮 ≈1.5 秒 → 密钥模式', tip: '补丁版 V9.1.2 · 全 16 分组 A-F/0-9 · 无线 ID 00–99 · 1/512..1/8192 & 1/1..1.3/1 · 原生预设与造型灯闪光' },
-    x3pros: { on: '菜单新增独立 KEY 项 → ON（原厂无线 ID 00–99 独立可用）', tip: '补丁版 V9.1.2 · 双发兼容普通灯 · 16 分组 A-F/0-9 · 1/512..1/8192 & 1/1..1.3/1' },
-    x2ts: { on: 'X2T-S (Z01 / CM4)：MENU → C.Fn 新增独立 KEY 项 → ON（原厂 BEEP 完整保留）', tip: '补丁版 V9.1.2 · 5 槽位预设保存/读取 · 掉电保存 · 16 分组 A-F/0-9 · ID 00–99 · 1/256..1/8192 & 1/1..1.3/1' },
+    x3pros: { on: '菜单新增独立 KEY 项 → ON（原版无线 ID 00–99 独立可用）', tip: '补丁版 V9.1.2 · 双发兼容普通灯 · 16 分组 A-F/0-9 · 1/512..1/8192 & 1/1..1.3/1' },
+    x2ts: { on: 'X2T-S (Z01 / CM4)：MENU → C.Fn 新增独立 KEY 项 → ON（原版 BEEP 完整保留）', tip: '补丁版 V9.1.2 · 5 槽位预设保存/读取 · 掉电保存 · 16 分组 A-F/0-9 · ID 00–99 · 1/256..1/8192 & 1/1..1.3/1' },
     x2ts_v1: { on: 'X2T-S (标准版 / 非 Z01 · CM0)：MENU → C.Fn 新增独立 KEY 项 → ON', tip: '补丁版 V9.1.2 · 5 槽位预设保存/读取 · 掉电保存 · 16 分组 A-F/0-9 · ID 00–99 · 1/256..1/8192 & 1/1..1.3/1' },
-    x2tc: { on: 'X2T-C (Z02)：MENU → C.Fn 新增独立 KEY 项 → ON（原厂 LIGHT 背光完整保留）', tip: '补丁版 V9.1.2 · 5 槽位预设保存/读取 · 掉电保存 · 16 分组 A-F/0-9 · ID 00–99 · 1/256..1/8192 & 1/1..1.3/1' },
+    x2tc: { on: 'X2T-C (Z02)：MENU → C.Fn 新增独立 KEY 项 → ON（原版 LIGHT 背光完整保留）', tip: '补丁版 V9.1.2 · 5 槽位预设保存/读取 · 掉电保存 · 16 分组 A-F/0-9 · ID 00–99 · 1/256..1/8192 & 1/1..1.3/1' },
     ad100: { on: 'C.Fn 新增独立 KEY 项 → ON', tip: '补丁版 V9.1.2 · 改值即时生效，掉电保存 · 16 分组 A-F/0-9 · ID 00–99 · 1/1024..1.1/1' },
-    ad200: { on: 'C.Fn 新增独立 KEY 项 → ON（原厂功能 100% 保留）', tip: '补丁版 V9.1.2（2 位段码屏显示 U-9.1）· 改值即时生效 · 16 分组 A-F/0-9 · ID 00–99 · 1/1024..1.1/1' },
+    ad200: { on: 'C.Fn 新增独立 KEY 项 → ON（原版功能 100% 保留）', tip: '补丁版 V9.1.2（2 位段码屏显示 U-9.1）· 改值即时生效 · 16 分组 A-F/0-9 · ID 00–99 · 1/1024..1.1/1' },
     ad200proii_mask: { on: '菜单新增独立 KEY 项 → ON（原版蒙版 MASK 完整保留）', tip: '补丁版 V9.1.2 · 16 分组 A-F/0-9 · ID 00–99 · 默认 1/1024..1.1/1 · 普通 M 可选 1/8192（实验，未测光）' },
-    ad300: { on: 'C.Fn 新增独立 KEY 项 → ON（原厂功能 100% 保留）', tip: '补丁版 V9.1.2（2 位段码屏显示 U-9.1）· 改值即时生效 · 16 分组 A-F/0-9 · ID 00–99 · 1/1024..1.1/1' },
-    v1c: { on: 'C.Fn 新增独立 KEY 项 → ON（原厂 LIGHT 完整保留）', tip: '补丁版 V9.1.2 · 无线标识 TX/RX · C.Fn 屏蔽光控 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组' },
-    v1s: { on: 'C.Fn 新增独立 KEY 项 → ON（原厂 LIGHT 完整保留）', tip: '补丁版 V9.1.2 · 无线标识 TX/RX · C.Fn 屏蔽光控 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组' },
-    v860iiic: { on: 'C.Fn 新增独立 KEY 项 → ON（原厂 LIGHT 完整保留）', tip: '补丁版 V9.1.2 · 无线标识 TX/RX · C.Fn 屏蔽光控 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组' },
-    v860iiis: { on: 'C.Fn 新增独立 KEY 项 → ON（原厂 LIGHT 完整保留）', tip: '补丁版 V9.1.2 · 无线标识 TX/RX · C.Fn 屏蔽光控 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组' }
+    ad300: { on: 'C.Fn 新增独立 KEY 项 → ON（原版功能 100% 保留）', tip: '补丁版 V9.1.2（2 位段码屏显示 U-9.1）· 改值即时生效 · 16 分组 A-F/0-9 · ID 00–99 · 1/1024..1.1/1' },
+    v1c: { on: 'C.Fn 新增独立 KEY 项 → ON（原版 LIGHT 完整保留）', tip: '补丁版 V9.1.2 · 无线标识 TX/RX · C.Fn 屏蔽光控 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组' },
+    v1s: { on: 'C.Fn 新增独立 KEY 项 → ON（原版 LIGHT 完整保留）', tip: '补丁版 V9.1.2 · 无线标识 TX/RX · C.Fn 屏蔽光控 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组' },
+    v860iiic: { on: 'C.Fn 新增独立 KEY 项 → ON（原版 LIGHT 完整保留）', tip: '补丁版 V9.1.2 · 无线标识 TX/RX · C.Fn 屏蔽光控 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组' },
+    v860iiis: { on: 'C.Fn 新增独立 KEY 项 → ON（原版 LIGHT 完整保留）', tip: '补丁版 V9.1.2 · 无线标识 TX/RX · C.Fn 屏蔽光控 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组' }
   };
-  var USAGE_DEFAULT = { on: '在设备 C.Fn 菜单中将独立新增的 KEY 开关设为 ON（KEY 框内可独立切换抗重放 12B SPECK）', tip: '原厂菜单项 100% 保留；支持 16 分组 A-F/0-9、ID 00–99、1/1024..1.1/1 与 3 层 SPECK-64/128 抗重放' };
+  var USAGE_DEFAULT = { on: '在设备 C.Fn 菜单中将独立新增的 KEY 开关设为 ON（KEY 框内可独立切换抗重放 12B SPECK）', tip: '原版菜单项 100% 保留；支持 16 分组 A-F/0-9、ID 00–99、1/1024..1.1/1 与 3 层 SPECK-64/128 抗重放' };
 
   function getDeviceUsage(devOrId) {
     var dev = (devOrId && typeof devOrId === 'object') ? devOrId : deviceById(devOrId);
@@ -478,7 +478,7 @@
           '<span class="device-size">' + esc(fmtSize(fw.size)) + '</span>' +
         '</div>' +
         '<div class="device-meta">' +
-          '<span class="sha" title="原厂固件 sha256">sha ' + esc(shortSha(fw.sha256 || dev.original_sha256, 10, 8)) + '</span>' +
+          '<span class="sha" title="原版固件 sha256">sha ' + esc(shortSha(fw.sha256 || dev.original_sha256, 10, 8)) + '</span>' +
           (dev.base ? '<span class="device-base">' + esc(dev.base) + '</span>' : '') +
         '</div>' +
         (isFetchable
@@ -491,7 +491,7 @@
             '</div>'
           : (needUpload
             ? '<button type="button" class="btn btn-ghost btn-xs device-upload" data-device-id="' + esc(dev.id) + '">' +
-              svg(ICON.upload) + '<span>上传原厂固件</span></button>'
+              svg(ICON.upload) + '<span>上传原版固件</span></button>'
             : '')) +
       '</article>';
   }
@@ -629,11 +629,9 @@
     var mp = String(u.min_power || '1024');
     var xp = String(u.max_power || '1.1');
     var prev = appliedPowerRanges.get(id);
-    if (prev ? (prev.min !== mp || prev.max !== xp) : (mp !== '1024' || xp !== '1.1')) {
-      applyPowerRangeToDevice(id, mp, xp);
-    } else {
-      appliedPowerRanges.set(id, { min: mp, max: xp });
-    }
+    var old = prev || {min: '1024', max: '1.1'};
+    applyPowerRangeToDevice(id, old.min !== mp ? mp : null, old.max !== xp ? xp : null);
+    appliedPowerRanges.set(id, {min: mp, max: xp});
   }
 
   function setDeviceSelected(id, on) {
@@ -683,8 +681,8 @@
       });
       if (!n) els.generateHint.textContent = '先选设备';
       else if (!state.key.valid) els.generateHint.textContent = '输入 4 位 HEX 密钥';
-      else if (autoFetchCnt > 0) els.generateHint.textContent = n + ' 台（自动拉取 ' + autoFetchCnt + ' 台原厂固件）';
-      else if (manualMissingCnt > 0) els.generateHint.textContent = n + ' 台（' + manualMissingCnt + ' 台需上传原厂固件）';
+      else if (autoFetchCnt > 0) els.generateHint.textContent = n + ' 台（自动拉取 ' + autoFetchCnt + ' 台原版固件）';
+      else if (manualMissingCnt > 0) els.generateHint.textContent = n + ' 台（' + manualMissingCnt + ' 台需上传原版固件）';
       else els.generateHint.textContent = n + ' 台就绪';
     }
     if (els.keyTarget) {
@@ -725,66 +723,33 @@
     updateOptionSummary();
   }
 
-  var NATIVE_512_IDS = {
-    ad200proii_mask: true,
-    ad300proii: true,
-    ad400proii: true,
-    ad600proii: true,
-    ad600bmii: true,
-  };
+  function powerResolution(dev, axis, value) {
+    var table = dev && dev.power && dev.power[axis];
+    return (table && table[value]) || {status: 'unmapped', patch: {}};
+  }
+
+  function powerLabel(axis, result) {
+    if (result.status === 'unmapped') return '无对应选项，保持当前值';
+    var low = axis === 'min_power';
+    var label = result.actual === 'stock' ? (low ? '原生下限' : '1/1')
+      : (low ? '1/' + result.actual : result.actual + '/1');
+    return result.status === 'range' ? '开放到 ' + label + '（包含请求档）' : label;
+  }
 
   function applyPowerRangeToDevice(devId, minP, maxP) {
     var dev = deviceById(devId);
-    var opts = normalizeDeviceOptions(dev);
-    if (!opts.length) return;
-    var mp = String(minP || '1024');
-    var xp = String(maxP || '1.1');
-    appliedPowerRanges.set(devId, { min: mp, max: xp });
-    var has512 = opts.some(function (o) { return optionIdOf(o) === 'unlock_512'; });
-    var isNative512 = !!NATIVE_512_IDS[String(devId || '').toLowerCase()];
-    if (!state.deviceOptions[devId]) state.deviceOptions[devId] = {};
-    opts.forEach(function (opt) {
-      var oid = optionIdOf(opt);
-      var choices = Array.isArray(opt.choices) ? opt.choices.map(function (c) {
-        return String((c && typeof c === 'object') ? c.value : c);
-      }) : [];
-      if (oid === 'min_power' && choices.length) {
-        // 「原厂」的落地值按该机型 choices 实际提供的档位决定：
-        //   X3 系 / X3 Pro（原厂下限 1/512）的 choices 里是 stock，选 stock；
-        //   16 款 X2T / XProII（原厂下限 1/256）的 choices 只有 256/512/1024..、
-        //   没有 stock，必须落到 "256" —— 否则该值会被机型解析层判非法并整单报错。
-        var wantMin = mp;
-        if (mp === 'stock') {
-          wantMin = (choices.indexOf('stock') !== -1) ? 'stock' : '256';
-        } else if (mp === '512' && choices.indexOf('512') === -1 && choices.indexOf('stock') !== -1) {
-          wantMin = 'stock';
-        }
-        if (choices.indexOf(wantMin) !== -1) state.deviceOptions[devId][oid] = wantMin;
-      } else if (oid === 'unlock_8192') {
-        state.deviceOptions[devId][oid] = (mp === '2048' || mp === '4096' || mp === '8192');
-      } else if (oid === 'unlock_1024') {
-        if (mp === '1024' || mp === '2048' || mp === '4096' || mp === '8192') {
-          state.deviceOptions[devId][oid] = true;
-        } else if (mp === '512') {
-          state.deviceOptions[devId][oid] = (!has512 && !isNative512);
-        } else {
-          state.deviceOptions[devId][oid] = false;
-        }
-      } else if (oid === 'unlock_512') {
-        if (mp === 'stock') state.deviceOptions[devId][oid] = false;
-        else if (mp === '512') state.deviceOptions[devId][oid] = true;
-        else state.deviceOptions[devId][oid] = !!optionDefaultOf(opt);
-      } else if (oid === 'overdrive_11') {
-        state.deviceOptions[devId][oid] = (xp === '1.1' || xp === '1.3');
-      } else if (oid === 'overdrive_level' && choices.length) {
-        if (xp === 'stock' && choices.indexOf('off') !== -1) {
-          state.deviceOptions[devId][oid] = 'off';
-        } else {
-          var wantLv = (xp === '1.3') ? '1.3' : '1.1';
-          if (choices.indexOf(wantLv) !== -1) state.deviceOptions[devId][oid] = wantLv;
-        }
-      }
-    });
+    if (!dev) return;
+    var prev = appliedPowerRanges.get(devId) || {};
+    var values = state.deviceOptions[devId] || (state.deviceOptions[devId] = {});
+    if (minP != null) {
+      Object.assign(values, powerResolution(dev, 'min_power', minP).patch);
+      prev.min = String(minP);
+    }
+    if (maxP != null) {
+      Object.assign(values, powerResolution(dev, 'max_power', maxP).patch);
+      prev.max = String(maxP);
+    }
+    appliedPowerRanges.set(devId, prev);
   }
 
   function applyPowerRangeToSelected(minP, maxP) {
@@ -826,11 +791,11 @@
     return kept ? out : null;
   }
 
-  /* 「原厂」最低功率档的显示文案必须按**目标机型**判定，不能全仓写死一个数：
-       - X3 系 / X3 Pro（11 款）：choices 含 stock，原厂下限 1/512 → '1/512'
-       - X2T / XProII（16 款）：choices 只有 256/512/1024..，无 stock，原厂下限 1/256 → '1/256'
-     多机型混选时没有单一名目可依，返回 '原厂' 而不是猜一个数字；
-     无选中、或选中的机型都没声明 min_power 时同样返回 '原厂'。
+  /* 「原版」最低功率档的显示文案必须按**目标机型**判定，不能全仓写死一个数：
+       - X3 系 / X3 Pro（11 款）：choices 含 stock，原版下限 1/512 → '1/512'
+       - X2T / XProII（16 款）：choices 只有 256/512/1024..，无 stock，原版下限 1/256 → '1/256'
+     多机型混选时没有单一名目可依，返回 '原版' 而不是猜一个数字；
+     无选中、或选中的机型都没声明 min_power 时同样返回 '原版'。
      纯函数（只读 state.devices，无 DOM 依赖），供 studio/tests/probe_min_power_ui.mjs 直接校验。 */
   function stockMinLabel(devIds) {
     var ids = Array.isArray(devIds) ? devIds : [];
@@ -848,7 +813,7 @@
       });
     });
     var keys = Object.keys(seen);
-    if (keys.length !== 1) return '原厂';  // 0 个：无可判定机型；2 个：混合
+    if (keys.length !== 1) return '原版';  // 0 个：无可判定机型；2 个：混合
     return keys[0] === '512' ? '1/512' : '1/256';
   }
 
@@ -870,14 +835,35 @@
       maxEl.classList.toggle('is-danger', xp === '1.3');
     }
     if (badgeEl) {
-      // 「原厂」的数值按当前选中机型判定（stockMinLabel）：X3 系 1/512、X2T/XProII 1/256，
-      // 多机型混选或无选中时只显示「原厂」，不猜单一数字。
+      // 「原版」的数值按当前选中机型判定（stockMinLabel）：X3 系 1/512、X2T/XProII 1/256，
+      // 多机型混选或无选中时只显示「原版」，不猜单一数字。
       var minTxt = (mp === 'stock') ? stockMinLabel(Array.from(state.selected)) : ('1/' + mp);
       var maxTxt = xp === 'stock' ? '1/1' : (xp + '/1');
       badgeEl.textContent = minTxt + ' ~ ' + maxTxt;
       badgeEl.classList.toggle('is-danger', xp === '1.3' || isExpMin);
     }
     if (warn8192) warn8192.classList.toggle('hidden', !isExpMin);
+  }
+
+  function previewPowerRange(axis, value) {
+    var ids = Array.from(new Set(Array.from(state.selected).concat(state.flasher.queue || [])));
+    function apply() {
+      setGlobalPowerRange(axis === 'min_power' ? value : null, axis === 'max_power' ? value : null);
+    }
+    if (!ids.length) { apply(); return; }
+    // Restore the controls before opening so Esc, backdrop and Cancel are all inert.
+    syncPowerRangeDOM();
+    syncFlasherUnifiedDOM();
+    var rows = ids.map(function (id) {
+      var d = deviceById(id);
+      return '<p>' + esc((d && d.name) || id) + ' · ' + esc(powerLabel(axis, powerResolution(d, axis, value))) + '</p>';
+    });
+    openModal('<div class="modal-head"><h3>预览' + (axis === 'min_power' ? '最低' : '最高') +
+      '功率</h3></div><div class="modal-body"><div style="max-height:50vh;overflow:auto">' +
+      rows.join('') + '</div><div class="modal-actions"><button class="btn btn-ghost" data-cancel>取消</button>' +
+      '<button class="btn btn-primary" data-apply>应用</button></div></div>');
+    els.modalRoot.querySelector('[data-cancel]').onclick = closeModal;
+    els.modalRoot.querySelector('[data-apply]').onclick = function () { closeModal(); apply(); };
   }
 
   function setGlobalPowerRange(minP, maxP) {
@@ -887,7 +873,7 @@
     saveFlasherPrefs();
     syncPowerRangeDOM();
     if (typeof syncFlasherUnifiedDOM === 'function') syncFlasherUnifiedDOM();
-    applyPowerRangeToSelected(state.flasher.unified.min_power, state.flasher.unified.max_power);
+    applyPowerRangeToSelected(minP, maxP);
     if (typeof renderFlasherQueue === 'function') renderFlasherQueue();
     if (typeof renderFlasherCompatibility === 'function') renderFlasherCompatibility();
   }
@@ -953,7 +939,7 @@
       '<div class="dev-options-head">' +
         '<div class="dev-options-head-left">' +
           '<span class="dev-options-title">设备增强选项</span>' +
-          '<span class="dev-options-hint">' + (state.compactOptions ? '简洁样式（悬停看说明）' : '详情模式 · 默认与原厂一致') + '</span>' +
+          '<span class="dev-options-hint">' + (state.compactOptions ? '简洁样式（悬停看说明）' : '详情模式 · 默认与原版一致') + '</span>' +
         '</div>' +
         '<button type="button" class="dev-options-mode-btn" id="dev-opt-mode-toggle" aria-pressed="' + (state.compactOptions ? 'true' : 'false') + '">' +
           (state.compactOptions ? '显示详情' : '简洁样式') +
@@ -1008,7 +994,7 @@
           ? '<div class="dev-opt-danger-note" role="alert">' + ico('alert', 13) + ' <strong>1.3/1 娱乐超频提醒：</strong>拉长 IGBT 导通压榨余电，严禁高频连闪，烧机自负。</div>'
           : '';
         var p8192Warn = has8192Flash
-          ? '<div class="dev-opt-danger-note" role="alert">' + ico('alert', 13) + ' <strong>1/4096 &amp; 1/8192 实验功能特殊提醒：</strong>极短微脉宽逼近硬件与灯管极限。若刷入后出现黑屏不开机、仅响一声无显示、按键无响应或屏幕背面芯片位置异常发热，请<strong>立即拔出电池彻底断电</strong>（切勿持续通电以防损坏主板），随后改刷关闭 1/8192 的稳定固件或原厂固件，风险自担。</div>'
+          ? '<div class="dev-opt-danger-note" role="alert">' + ico('alert', 13) + ' <strong>1/4096 &amp; 1/8192 实验功能特殊提醒：</strong>极短微脉宽逼近硬件与灯管极限。若刷入后出现黑屏不开机、仅响一声无显示、按键无响应或屏幕背面芯片位置异常发热，请<strong>立即拔出电池彻底断电</strong>（切勿持续通电以防损坏主板），随后改刷关闭 1/8192 的稳定固件或原版固件，风险自担。</div>'
           : (has8192Trig
             ? '<div class="dev-opt-danger-note" role="alert">' + ico('alert', 13) + ' <strong>1/2048~1/8192 实验档位提醒：</strong>需搭配支持对应档位的闪光灯实验固件；灯端试刷如遇黑屏或主板发热请立即拔电池断电并回刷稳定版。</div>'
             : '');
@@ -1251,7 +1237,7 @@
     }
     var publicValues = (rules.public_sync_values || []).map(function (x) { return String(x).toUpperCase(); });
     if (publicValues.indexOf('0X' + text) >= 0) {
-      return { error: '0x' + text + ' 与原厂 ID 同步字冲突，会破坏隔离性', suggest: suggestFor(text) };
+      return { error: '0x' + text + ' 与原版 ID 同步字冲突，会破坏隔离性', suggest: suggestFor(text) };
     }
     return { value: value };
   }
@@ -1773,8 +1759,8 @@
   function openUploadModal(dev) {
     if (!dev) return;
     openModal(
-      '<div class="modal-head"><h3>上传 ' + esc(dev.model || dev.name) + ' 原厂固件</h3>' +
-        '<p>文件会被校验 sha256（只接受原厂版本），保存在 <code>' + esc((dev.firmware || {}).path || '') + '</code>。</p></div>' +
+      '<div class="modal-head"><h3>上传 ' + esc(dev.model || dev.name) + ' 原版固件</h3>' +
+        '<p>文件会被校验 sha256（只接受原版版本），保存在 <code>' + esc((dev.firmware || {}).path || '') + '</code>。</p></div>' +
       '<div class="modal-body">' +
         '<div class="drop-hint" id="upload-drop"><span>' + svg(ICON.upload) + '</span>' +
           '<strong>点击选择或拖拽 .bin 文件到这里</strong></div>' +
@@ -1807,8 +1793,8 @@
   function uploadFirmware(dev, file) {
     if (!dev) return;
     if (!/\.bin$/i.test(file.name)) {
-      if (dev.__showUploadError) dev.__showUploadError('请选择 .bin 原厂固件文件');
-      else toast('error', '文件类型不正确', '请选择 .bin 原厂固件');
+      if (dev.__showUploadError) dev.__showUploadError('请选择 .bin 原版固件文件');
+      else toast('error', '文件类型不正确', '请选择 .bin 原版固件');
       return;
     }
     var reader = new FileReader();
@@ -1882,7 +1868,7 @@
     if (!deviceId || state.fetchingDeviceIds[deviceId] || state.fetchingFirmware) return;
     state.fetchingDeviceIds[deviceId] = true;
     renderDevices();
-    updateFwSyncStatus('正在从神牛官网拉取 ' + deviceId + '...', 'busy');
+    updateFwSyncStatus('正在从Godox官网拉取 ' + deviceId + '...', 'busy');
     apiPost('/api/firmware/fetch', { devices: [deviceId], force: false }).then(function (res) {
       delete state.fetchingDeviceIds[deviceId];
       var okCnt = Number(res.downloaded || 0) + Number(res.already_ready || 0);
@@ -1922,17 +1908,17 @@
         var total = st.total != null ? st.total : state.devices.length;
         var ready = st.ready != null ? st.ready : total;
         updateFwSyncStatus('已就绪 ' + ready + '/' + total, ready === total ? 'ok' : 'warn');
-        toast('success', '固件已全部就绪', '已就绪 ' + ready + '/' + total + ' 台设备原厂固件。');
+        toast('success', '固件已全部就绪', '已就绪 ' + ready + '/' + total + ' 台设备原版固件。');
       }).catch(function () {
         state.fetchingFirmware = false;
         updateFwSyncStatus();
-        toast('info', '固件状态同步完成', '当前 ' + state.devices.length + ' 台设备原厂固件均已就绪。');
+        toast('info', '固件状态同步完成', '当前 ' + state.devices.length + ' 台设备原版固件均已就绪。');
       });
       return;
     }
 
     state.fetchingFirmware = true;
-    updateFwSyncStatus('正在从神牛官网拉取...', 'busy');
+    updateFwSyncStatus('正在从Godox官网拉取...', 'busy');
     renderDevices();
     apiPost('/api/firmware/fetch', { devices: 'missing', force: false }).then(function (res) {
       state.fetchingFirmware = false;
@@ -1983,12 +1969,12 @@
           '<div class="progress-head">' +
             '<span class="spinner-lg spinning" aria-hidden="true"></span>' +
             '<div><h3>正在生成固件…</h3><p class="progress-note">' +
-              (hasAutoFetch ? '含缺失原厂固件自动从神牛官网拉取、SHA-256 校验、补丁与打包，请稍候。' : '补丁、打包与离线验证在服务端完成，请稍候。') +
+              (hasAutoFetch ? '含缺失原版固件自动从Godox官网拉取、SHA-256 校验、补丁与打包，请稍候。' : '补丁、打包与离线验证在服务端完成，请稍候。') +
             '</p></div>' +
           '</div>' +
           '<ul class="progress-steps" id="progress-steps">' +
             '<li class="progress-step is-done" data-step="0"><span class="step-dot"></span>校验密钥</li>' +
-            '<li class="progress-step" data-step="1"><span class="step-dot"></span>' + (hasAutoFetch ? '拉取并校验原厂固件' : '读取原厂固件') + '</li>' +
+            '<li class="progress-step" data-step="1"><span class="step-dot"></span>' + (hasAutoFetch ? '拉取并校验原版固件' : '读取原版固件') + '</li>' +
             '<li class="progress-step" data-step="2"><span class="step-dot"></span>原位打补丁</li>' +
             '<li class="progress-step" data-step="3"><span class="step-dot"></span>验证并导出</li>' +
           '</ul>' +
@@ -2036,7 +2022,7 @@
       if (fetchedList.length) loadDevices().catch(function () {});
       gotoStep(3);
       var msg = fetchedList.length
-        ? ('自动拉取 ' + fetchedList.length + ' 台官网原厂固件并生成 ' + data.build.files.length + ' 个文件。')
+        ? ('自动拉取 ' + fetchedList.length + ' 台官网原版固件并生成 ' + data.build.files.length + ' 个文件。')
         : (data.build.files.length + ' 个文件，向下查看下载与刷写步骤。');
       toast('success', '固件生成完成', msg);
     }).catch(function (err) {
@@ -2123,7 +2109,7 @@
               '<span>01 G3 刷入 .bin</span>' +
               '<span>02 开启密钥开关</span>' +
               '<span>03 同 CH 实拍</span>' +
-              '<span>04 原厂可回滚</span>' +
+              '<span>04 原版可回滚</span>' +
             '</div>' +
           '</div>' +
         '</header>' +
@@ -2260,7 +2246,7 @@
             (build.ar_security && build.ar_security.fingerprint
               ? ('<span class="badge badge-green">' + ico('shieldCheck', 12) + '<span>AR 加密 · ' + esc(build.ar_security.label) + ' (s' + esc(build.ar_security.fingerprint) + ')</span></span>')
               : '') +
-            (build.fetched && build.fetched.length ? ('<span class="badge badge-green">' + ico('cloudDownload', 12) + '<span>自动拉取 ' + esc(build.fetched.length) + ' 台原厂固件</span></span>') : '') +
+            (build.fetched && build.fetched.length ? ('<span class="badge badge-green">' + ico('cloudDownload', 12) + '<span>自动拉取 ' + esc(build.fetched.length) + ' 台原版固件</span></span>') : '') +
           '</div>' +
           '<p class="build-meta">密钥 <b class="mono">' + esc(keyText) + '</b> · ' +
             esc(build.files.length) + ' 个文件 · <span class="build-time">' + esc(fmtDateTime(build.created)) + '</span></p>' +
@@ -2715,12 +2701,12 @@
     var optMaxPwr = $('opt-max-power');
     if (optMinPwr) {
       optMinPwr.addEventListener('change', function () {
-        setGlobalPowerRange(optMinPwr.value, undefined);
+        previewPowerRange('min_power', optMinPwr.value);
       });
     }
     if (optMaxPwr) {
       optMaxPwr.addEventListener('change', function () {
-        setGlobalPowerRange(undefined, optMaxPwr.value);
+        previewPowerRange('max_power', optMaxPwr.value);
       });
     }
     if (els.btnRefreshHistory) els.btnRefreshHistory.addEventListener('click', function () {
@@ -2751,10 +2737,10 @@
       return dev.feature_summary;
     }
     var usage = getDeviceUsage(dev) || {};
-    var side = (usage.side_effect || '').trim() || '无（采用独立新增菜单槽位，原厂全部功能 100% 保留）';
+    var side = (usage.side_effect || '').trim() || '无（采用独立新增菜单槽位，原版全部功能 100% 保留）';
     return {
       added_features: [
-        { name: '独立 KEY 私有同步字 (KEY^ID)', effect: '防现场陌生引闪器误触，保留 CH+ID 双维度隔离，随时切回原厂。' },
+        { name: '独立 KEY 私有同步字 (KEY^ID)', effect: '防现场陌生引闪器误触，保留 CH+ID 双维度隔离，随时切回原版。' },
         { name: '三层抗重放 / 功率与分组增强 (V9.1.2)', effect: (dev && dev.notes) ? String(dev.notes) : '支持独立抗重放开关、16 分组与功率扩展。' }
       ],
       original_impact: side,
@@ -2810,7 +2796,7 @@
         '<div class="cat-stat"><span>全系支持</span><b>' + all.length + ' 款</b></div>' +
         '<div class="cat-stat"><span>闪光灯</span><b>' + flashes + ' 款</b></div>' +
         '<div class="cat-stat"><span>引闪器 / 接收器</span><b>' + triggers + ' 款</b></div>' +
-        '<div class="cat-stat is-ok"><span>原厂功能零占用</span><b>' + zeroCount + ' 款</b></div>';
+        '<div class="cat-stat is-ok"><span>原版功能零占用</span><b>' + zeroCount + ' 款</b></div>';
     }
 
     var q = catalogState.query;
@@ -2840,7 +2826,7 @@
       var fs = fallbackFeatureSummary(d);
       var kindLabel = d.kind === 'flash' ? '闪光灯' : '引闪器 / 接收器';
       var impactBadge = fs.zero_impact
-        ? '<span class="badge badge-green">原厂功能零占用</span>'
+        ? '<span class="badge badge-green">原版功能零占用</span>'
         : '<span class="badge badge-amber">含硬件/功能说明</span>';
       var featHtml = fs.added_features.map(function (item) {
         return '<li><b>' + esc(item.name) + '</b><span>' + esc(item.effect) + '</span></li>';
@@ -2988,7 +2974,7 @@
     },
     {
       id: 'x2ts', name: 'Godox X2T-S (Z01 / CM4)', kind: 'trigger', model: 'X2T-S Z01', firmware_version: 'V9.1.2', patched_fw_version: 'V9.1.2',
-      base: '0x08003000', notes: 'V9.1.2 · X2T-S Z01 (CM4) · C.Fn 新增独立 KEY 项 + 5 槽位预设（原厂 BEEP 100% 保留）· 16 分组 A-F/0-9 · ID锁 00–99 · 1/256..1/8192 & 1/1..1.3/1',
+      base: '0x08003000', notes: 'V9.1.2 · X2T-S Z01 (CM4) · C.Fn 新增独立 KEY 项 + 5 槽位预设（原版 BEEP 100% 保留）· 16 分组 A-F/0-9 · ID锁 00–99 · 1/256..1/8192 & 1/1..1.3/1',
       out_name: 'X2T-S_V1.4_key{key:04X}.bin',
       original_sha256: '478476447ff8d55496180facf578662dcbf9a1af0cf21f79df048b7df0a76efc',
       firmware: { present: true, size: 58628, matches: true, path: 'devices/x2ts/firmware/X2T-S_V1.4.bin' }
@@ -3002,7 +2988,7 @@
     },
     {
       id: 'x2tc', name: 'Godox X2T-C (Z02)', kind: 'trigger', model: 'X2T-C Z02', firmware_version: 'V9.1.2', patched_fw_version: 'V9.1.2',
-      base: '0x08005000', notes: 'V9.1.2 · X2T-C Z02 · C.Fn 新增独立 KEY 项 + 5 槽位预设（原厂 LIGHT 背光 100% 保留）· 16 分组 A-F/0-9 · ID锁 00–99 · 1/256..1/8192 & 1/1..1.3/1',
+      base: '0x08005000', notes: 'V9.1.2 · X2T-C Z02 · C.Fn 新增独立 KEY 项 + 5 槽位预设（原版 LIGHT 背光 100% 保留）· 16 分组 A-F/0-9 · ID锁 00–99 · 1/256..1/8192 & 1/1..1.3/1',
       out_name: 'X2TC_Z02_V1.01_key{key:04X}.bin',
       original_sha256: 'd185e4101ad61422f2ac2bc9ee7ade1e6c245c6002361dfd50ed5f9e7b90210b',
       firmware: { present: true, size: 79748, matches: true, path: 'devices/x2tc/firmware/X2TC_Z02_V1.01.bin' }
@@ -3023,28 +3009,28 @@
     },
     {
       id: 'v1c', name: 'Godox V1C', kind: 'flash', model: 'V1C', firmware_version: 'V9.1.2', patched_fw_version: 'V9.1.2',
-      base: '0x08003000', notes: 'V9.1.2 · C.Fn 新增独立 KEY 项 + 屏蔽光控（原厂 LIGHT 保留）· TX/RX 标识 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组',
+      base: '0x08003000', notes: 'V9.1.2 · C.Fn 新增独立 KEY 项 + 屏蔽光控（原版 LIGHT 保留）· TX/RX 标识 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组',
       out_name: 'V1C_V2.0_key{key:04X}.bin',
       original_sha256: '4435dda84903cb97cfaf34f7eeb15ecb6168771d60b57da1c346e6a9ca36edfb',
       firmware: { present: true, size: 88032, matches: true, path: 'devices/v1c/firmware/V1C_V2.0.bin' }
     },
     {
       id: 'v1s', name: 'Godox V1S', kind: 'flash', model: 'V1S', firmware_version: 'V9.1.2', patched_fw_version: 'V9.1.2',
-      base: '0x08003000', notes: 'V9.1.2 · C.Fn 新增独立 KEY 项 + 屏蔽光控（原厂 LIGHT 保留）· TX/RX 标识 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组',
+      base: '0x08003000', notes: 'V9.1.2 · C.Fn 新增独立 KEY 项 + 屏蔽光控（原版 LIGHT 保留）· TX/RX 标识 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组',
       out_name: 'V1S_V1.8_key{key:04X}.bin',
       original_sha256: '87a0600046e1b7c2198a7ac8fac15959bb3a5d582edf44d8e0df38706dcb917a',
       firmware: { present: true, size: 78500, matches: true, path: 'devices/v1s/firmware/V1S_V1.8.bin' }
     },
     {
       id: 'v860iiis', name: 'Godox V860III-S', kind: 'flash', model: 'V860III-S', firmware_version: 'V9.1.2', patched_fw_version: 'V9.1.2',
-      base: '0x08003000', notes: 'V9.1.2 · C.Fn 新增独立 KEY 项 + 屏蔽光控（原厂 LIGHT 保留）· TX/RX 标识 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组',
+      base: '0x08003000', notes: 'V9.1.2 · C.Fn 新增独立 KEY 项 + 屏蔽光控（原版 LIGHT 保留）· TX/RX 标识 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组',
       out_name: 'V860IIIS_V1.1_key{key:04X}.bin',
       original_sha256: 'bdc8f3547808d121f15a6c58b9363c5792c957c2dce2a16b203276ab078d0b20',
       firmware: { present: true, size: 79300, matches: true, path: 'devices/v860iiis/firmware/V860IIIS_V1.1.bin' }
     },
     {
       id: 'v860iiic', name: 'Godox V860III-C', kind: 'flash', model: 'V860III-C', firmware_version: 'V9.1.2', patched_fw_version: 'V9.1.2',
-      base: '0x08003000', notes: 'V9.1.2 · C.Fn 新增独立 KEY 项 + 屏蔽光控（原厂 LIGHT 保留）· TX/RX 标识 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组',
+      base: '0x08003000', notes: 'V9.1.2 · C.Fn 新增独立 KEY 项 + 屏蔽光控（原版 LIGHT 保留）· TX/RX 标识 · 正常/RX 双模式 1/1024..1.1/1 · 16 分组',
       out_name: 'V860IIIC_V1.3_key{key:04X}.bin',
       original_sha256: '8530a7e85ce1098d64d72d7ea4a28f3fdfb489e3d39da49be1ffa166f6ba270d',
       firmware: { present: true, size: 87612, matches: true, fetchable: true, path: 'devices/v860iiic/firmware/V860IIIC_V1.3.bin' }
@@ -3094,7 +3080,7 @@
     }
     return {
       width: 4, forbidden: forbidden, public_sync_values: publicValues,
-      note: '密钥必须是 16 位值（4 位十六进制），且不能等于原厂 ID 能产生的同步字或保留值。'
+      note: '密钥必须是 16 位值（4 位十六进制），且不能等于原版 ID 能产生的同步字或保留值。'
     };
   }
 
@@ -3129,7 +3115,7 @@
       return { ok: false, error: '0x' + t + ' 是保留/危险同步字', suggest: suggestFor(t) };
     }
     if (rules.public_sync_values.indexOf('0x' + t) >= 0) {
-      return { ok: false, error: '0x' + t + ' 与原厂 ID 同步字冲突', suggest: suggestFor(t) };
+      return { ok: false, error: '0x' + t + ' 与原版 ID 同步字冲突', suggest: suggestFor(t) };
     }
     return { ok: true, key: keyObj };
   }
@@ -3224,7 +3210,7 @@
           { ok: true, msg: '固件长度 ' + fsize + ' 字节，原位补丁保持不变' },
           { ok: true, msg: '补丁点逐字节比对通过' },
           { ok: true, msg: 'Unicorn 调用级测试：SYNC1=' + keyObj.sync1 + ' SYNC0=' + keyObj.sync0 },
-          { ok: true, msg: '整机回归：与原厂镜像运行路径一致' }
+          { ok: true, msg: '整机回归：与原版镜像运行路径一致' }
         ] : [],
         warnings: [],
         extra_files: body.container ? [d.id.toUpperCase().replace('X3C', 'X3C') + '_container.bin'] : [],
@@ -3309,7 +3295,7 @@
               supports: [
                 'X3 / X2T / XProII 全系 (Type-C USB HID 亚毫秒手机直连引闪)',
                 'X3 Pro 全系 (BLE 蓝牙直连引闪)',
-                '神牛 BLE Mesh / 智云 ZYBL / 斯丹德 SIS & Nor_Photo',
+                'Godox BLE Mesh / 智云 ZYBL / 斯丹德 SIS & Nor_Photo',
                 'Group A-F 绑定 + 闪光同步 + 16 步编程'
               ]
             });
@@ -3943,7 +3929,7 @@
         var legacyPwr = saved.unified.power_ext !== false;
         var minP = String(saved.unified.min_power || (legacyPwr ? '1024' : 'stock'));
         // 统一配置保留 512，落实到各机型时再按其 choices 映射。
-        if (['stock', '512', '1024', '2048', '4096', '8192'].indexOf(minP) === -1) minP = '1024';
+        if (['stock', '256', '512', '1024', '2048', '4096', '8192'].indexOf(minP) === -1) minP = '1024';
         var maxP = String(saved.unified.max_power || (legacyPwr ? '1.1' : 'stock'));
         if (['stock', '1.1', '1.3'].indexOf(maxP) === -1) maxP = '1.1';
         state.flasher.unified = {
@@ -4093,7 +4079,7 @@
       return;
     }
     var modeTxt = state.flasher.directKind === 'stock'
-      ? '原厂恢复'
+      ? '原版恢复'
       : ('0x' + (state.flasher.directKey || '').toUpperCase());
     el.classList.remove('hidden');
     el.innerHTML =
@@ -4261,7 +4247,7 @@
   function flasherEffectiveCapsForDevice(dev) {
     if (!dev) return [];
     if (state.flasher.directKind === 'stock') {
-      return [{ text: '原厂恢复', cls: '' }];
+      return [{ text: '原版恢复', cls: '' }];
     }
     var u = state.flasher.unified || {};
     var opts = normalizeDeviceOptions(dev);
@@ -4269,40 +4255,14 @@
     opts.forEach(function (o) { has[optionIdOf(o)] = o; });
     var caps = [];
 
-    // 最低功率
-    var minP = u.min_power || '1024';
-    if (has.min_power) {
-      // 「原厂」档的数值按机型实际 choices 决定：声明 stock 的机型原厂下限是 1/512。
-      // 兜底值保留 256 仅用于 choices 里既无 stock、也无从判定的极端情况。
-      var hasStockChoice = Array.isArray(has.min_power.choices) && has.min_power.choices.some(function (c) {
-        return String((c && typeof c === 'object') ? c.value : c) === 'stock';
-      });
-      var x3Min = (minP === 'stock') ? (hasStockChoice ? '512' : '256') : minP;
-      var x3Cls = (x3Min === '2048' || x3Min === '4096' || x3Min === '8192') ? 'is-hot' : ((x3Min === '256' || x3Min === '512') ? '' : 'is-pwr');
-      caps.push({ text: '1/' + x3Min + ((minP === 'stock') ? ' 原厂' : ''), cls: x3Cls });
-    } else if ((minP === '2048' || minP === '4096' || minP === '8192') && has.unlock_8192) {
-      caps.push({ text: '1/8192 实验', cls: 'is-hot' });
-    } else if ((minP === '2048' || minP === '4096' || minP === '8192' || minP === '1024') && has.unlock_1024) {
-      caps.push({ text: '1/1024', cls: 'is-pwr' });
-    } else if (minP === '512' && has.unlock_512) {
-      caps.push({ text: '1/512', cls: 'is-pwr' });
-    } else if (minP === '512' && NATIVE_512_IDS[String(dev.id || '').toLowerCase()]) {
-      caps.push({ text: '1/512 原生', cls: 'is-pwr' });
-    } else if (minP === '512' && has.unlock_1024) {
-      caps.push({ text: '1/1024 (含512)', cls: 'is-pwr' });
-    } else if (has.unlock_1024 || has.unlock_512 || has.unlock_8192) {
-      caps.push({ text: '原厂最低', cls: '' });
-    }
-
-    // 最高功率
-    var maxP = u.max_power || '1.1';
-    if (maxP === '1.3' && has.overdrive_level) {
-      caps.push({ text: '1.3/1', cls: 'is-hot' });
-    } else if (maxP === 'stock' && (has.overdrive_level || has.overdrive_11)) {
-      caps.push({ text: '1/1', cls: '' });
-    } else if ((maxP === '1.3' || maxP === '1.1') && (has.overdrive_11 || has.overdrive_level)) {
-      caps.push({ text: '1.1/1', cls: 'is-pwr' });
-    }
+    ['min_power', 'max_power'].forEach(function (axis) {
+      var value = u[axis];
+      var result = powerResolution(dev, axis, value);
+      if (result.status === 'unmapped' && value === 'stock') return;
+      var label = powerLabel(axis, result);
+      if (result.status === 'unmapped') label = (axis === 'min_power' ? '下限' : '上限') + '保持';
+      caps.push({text: label, cls: ['8192', '1.3'].indexOf(result.actual) >= 0 ? 'is-hot' : 'is-pwr'});
+    });
 
     // 抗重放 + TX_ID
     if (has.anti_replay && u.anti_replay !== false) {
@@ -4555,12 +4515,13 @@
       var el = $(item[0]);
       if (!el) return;
       el.addEventListener('change', function () {
+        if (item[1] === 'min_power' || item[1] === 'max_power') {
+          previewPowerRange(item[1], el.value);
+          return;
+        }
         state.flasher.unified[item[1]] = item[2] === 'bool' ? !!el.checked : String(el.value || '');
         saveFlasherPrefs();
         syncFlasherUnifiedDOM();
-        if (item[1] === 'min_power' || item[1] === 'max_power') {
-          applyPowerRangeToSelected(state.flasher.unified.min_power, state.flasher.unified.max_power);
-        }
         renderFlasherQueue();
         renderFlasherCompatibility();
       });
@@ -4930,7 +4891,7 @@
           devs.length ? 'success' : 'info',
           'USB 扫描完成',
           devs.length
-            ? ('检测到 ' + devs.length + ' 台神牛升级设备')
+            ? ('检测到 ' + devs.length + ' 台Godox升级设备')
             : '未发现处于升级模式的 G1/G2/G3 设备'
         );
       }
@@ -5071,7 +5032,7 @@
             '</div>';
         } else if (m.confidence === 'hardware_exact' && m.hardware_verified) {
           var actionTxt = state.flasher.directKind === 'stock'
-            ? ('恢复原厂 ' + m.matched_model)
+            ? ('恢复原版 ' + m.matched_model)
             : ('立即刷入 ' + m.matched_model);
           matchHtml =
             '<div class="fl-match-box is-exact">' +
@@ -5089,7 +5050,7 @@
             '</div>';
         } else if (m.confidence === 'queue_exact' && m.matched_device_id) {
           var qActionTxt = state.flasher.directKind === 'stock'
-            ? ('核对并恢复原厂 ' + m.matched_model)
+            ? ('核对并恢复原版 ' + m.matched_model)
             : ('核对型号并刷入 ' + m.matched_model);
           matchHtml =
             '<div class="fl-match-box is-confirm">' +
@@ -5342,7 +5303,7 @@
       if (isPatch && !isFlasherUnifiedReady()) {
         level = 'warning';
         canStart = false;
-        lines.push('请先在顶部输入 1-4 位十六进制密钥（或点「随机」），或切换为「原厂固件恢复」');
+        lines.push('请先在顶部输入 1-4 位十六进制密钥（或点「随机」），或切换为「原版固件恢复」');
         btnText = '请先填写密钥';
       } else if (res.kind === 'mismatch') {
         level = 'error';
@@ -5362,16 +5323,16 @@
         } else if (res.kind === 'hardware_exact') {
           lines.push(
             '硬件直报核验通过 · ' + modelDev.model + ' (' + res.usbDev.protocol + ' V2.0 · ' +
-            (isPatch ? ('密钥 0x' + keyRaw.toUpperCase()) : '原厂恢复') + ')'
+            (isPatch ? ('密钥 0x' + keyRaw.toUpperCase()) : '原版恢复') + ')'
           );
-          btnText = isPatch ? ('一键直刷 ' + modelDev.model) : ('恢复原厂 ' + modelDev.model);
+          btnText = isPatch ? ('一键直刷 ' + modelDev.model) : ('恢复原版 ' + modelDev.model);
         } else {
           level = 'warning';
           lines.push(
             '协议匹配（' + res.usbDev.protocol + ' 硬件不上报具体机型）· 目标：' + modelDev.model +
             ' · 点击下方按钮后将弹窗核对机身铭牌型号与卡口防变砖'
           );
-          btnText = isPatch ? ('核对型号并刷入 ' + modelDev.model) : ('核对并恢复原厂 ' + modelDev.model);
+          btnText = isPatch ? ('核对型号并刷入 ' + modelDev.model) : ('核对并恢复原版 ' + modelDev.model);
         }
       } else if (res.kind === 'dry' && modelDev) {
         var dryProto = deviceExpectedProtocol(modelDev);
@@ -5518,7 +5479,7 @@
         '</div>' +
         '<div class="fl-confirm-warn">' +
           '<span>' + ico('alert', 16) + '</span>' +
-          '<div><strong>严防刷砖警告：</strong>请亲眼核对闪光灯/引闪器<strong>机身铭牌印刷型号与卡口（C 佳能 / N 尼康 / S 索尼 / F 富士 / O 奥林巴斯 / L 徕卡）</strong>，以及硬件版本（如 Z01 / Z02 / VerA），确保与右侧目标固件 100% 完全一致！刷错型号或卡口将直接导致设备变砖。</div>' +
+          '<div><strong>严防刷砖警告：</strong>请亲眼核对闪光灯/引闪器<strong>机身铭牌印刷型号与卡口（C Canon / N Nikon / S Sony / F Fujifilm / O Olympus / L 徕卡）</strong>，以及硬件版本（如 Z01 / Z02 / VerA），确保与右侧目标固件 100% 完全一致！刷错型号或卡口将直接导致设备变砖。</div>' +
         '</div>' +
         '<div class="modal-actions">' +
           '<button type="button" class="btn btn-ghost" data-close-modal>取消</button>' +
@@ -5541,7 +5502,7 @@
   function flasherRunDirect(explicitDeviceId, explicitUsbId, devOpts, userConfirmed) {
     if (flasherIsJobActive()) return;
     if (!isFlasherUnifiedReady()) {
-      toast('warning', '请先配置统一密钥', '请输入 1-4 位十六进制密钥，或切换为「原厂固件恢复」。');
+      toast('warning', '请先配置统一密钥', '请输入 1-4 位十六进制密钥，或切换为「原版固件恢复」。');
       return;
     }
     cancelFlasherCountdown(false);
@@ -5576,7 +5537,7 @@
     if (!dryRun && !isHwExact && !userConfirmed) {
       var catDev = deviceById(devId);
       var modeTxt = state.flasher.directKind === 'stock'
-        ? '原厂固件恢复'
+        ? '原版固件恢复'
         : ('私有密钥补丁 · 0x' + (state.flasher.directKey || '').toUpperCase());
       openFlasherConfirmModal(
         {
@@ -5969,7 +5930,7 @@
     applyProfileToWizard: applyProfileToWizard,
     getState: function () { return state; },
     /* 测试钩子（只读）：供 studio/tests/probe_min_power_ui.mjs 在 Node 无 DOM 环境下
-       校验「原厂下限文案按机型区分」的纯函数与两张演示/提示表，不参与运行时逻辑。 */
+       校验「原版下限文案按机型区分」的纯函数与两张演示/提示表，不参与运行时逻辑。 */
     stockMinLabel: stockMinLabel,
     deriveArSecretFromBytes: deriveArSecretFromBytes,
     deriveArSecretFromFile: deriveArSecretFromFile,

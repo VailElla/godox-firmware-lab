@@ -24,7 +24,7 @@ import hashlib
 import importlib
 import os
 
-# 已注册的设备 id（顺序 = CLI / studio 里的展示顺序；覆盖全部 124 款官方公开固件）。
+# 已注册的设备 id（顺序 = CLI / studio 里的展示顺序；覆盖全部 125 款官方公开固件）。
 DEVICE_IDS = [
     # ---- AD 外拍灯 / 影室灯系列（20 台）----
     "ad100", "ad100proii", "ad200", "ad200a", "ad200_v1", "ad200proii_mask",
@@ -195,6 +195,8 @@ def list_devices() -> list[dict]:
     - `kind` / `model` / `firmware_version` 原样透传 DEVICE 字段，缺省为 None，由 studio 兜底；
     - 加载失败的设备不出现，错误见 `list_load_errors()`。
     """
+    import feature_config
+
     del ERRORS[:]
     out: list[dict] = []
     for device_id in DEVICE_IDS:
@@ -205,7 +207,7 @@ def list_devices() -> list[dict]:
             raw = getattr(mod, "DEVICE", None)
             if not isinstance(raw, dict):
                 raise TypeError("DEVICE 不是 dict")
-            info = dict(raw)
+            info = feature_config.project(dict(raw, id=device_id))
         except Exception as exc:  # noqa: BLE001
             _record_error(device_id, "metadata", exc)
             continue
@@ -235,6 +237,8 @@ def list_devices() -> list[dict]:
                 "notes": info.get("notes") or "",
                 "usage": usage_info,
                 "options": options_list,
+                "capabilities": info["capabilities"],
+                "power": info["power"],
                 # 现在就能生成补丁：模块在 + 固件在 + sha256 对得上（未声明 sha256 时只要求存在）
                 "available": bool(present and matches is not False),
                 "firmware": firmware,

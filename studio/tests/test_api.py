@@ -485,8 +485,8 @@ class StudioApiTest(unittest.TestCase):
             return [{k: v for k, v in o.items() if k not in ("label", "description", "desc")}
                     for o in options]
 
-        tx = {"x3c", "x3s", "x3n", "x3f", "x3o", "x3l", *self.X3_PRO, *self.IT_GR, *self.V100_GR}
-        rx = {*self.IT_GR, *self.V100_GR}
+        tx = {"it32", "it32r", "x3c", "x3s", "x3n", "x3f", "x3o", "x3l", *self.X3_PRO, *self.IT_GR, *self.V100_GR}
+        rx = {"it32", "it32r", *self.IT_GR, *self.V100_GR}
         self.assertTrue(tx.issubset(self.devices))
         for model, row in self.devices.items():
             with self.subTest(model=model):

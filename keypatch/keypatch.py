@@ -35,6 +35,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 
@@ -44,6 +45,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import antireplay  # noqa: E402
+import feature_config
 import common  # noqa: E402
 import container as container_lib  # noqa: E402
 import devices as devs  # noqa: E402
@@ -324,7 +326,7 @@ def cmd_verify(args) -> int:
 
 def cmd_info(args) -> int:
     mod = _load(args.device)
-    info = dict(mod.DEVICE)
+    info = feature_config.project(mod.DEVICE)
     print("设备     : %s (%s)" % (info.get("name"), info.get("id")))
     print("原版固件 : %s" % info.get("image"))
     print("基址     : 0x%08X" % info.get("base", 0))
@@ -348,7 +350,7 @@ def cmd_info(args) -> int:
             default = spec.get("default")
             risk = spec.get("risk", "low")
             label = spec.get("label") or oid
-            desc = spec.get("desc") or ""
+            desc = spec["description"]
             if otype == "enum":
                 ch = []
                 for c in (spec.get("choices") or []):
@@ -359,6 +361,15 @@ def cmd_info(args) -> int:
             print("  - %-16s (%s, 默认=%s, 风险=%s) %s" % (oid, type_hint, default, risk, label))
             if desc:
                 print("    %s" % desc)
+    return 0
+
+
+def cmd_preview(args) -> int:
+    info = _load(args.device).DEVICE
+    current, _ = common.parse_opt_specs(args.opt, allow_device_prefix=False)
+    record = feature_config.preview(info, current, minimum=args.minimum, maximum=args.maximum)
+    caps = feature_config.catalog.capabilities(args.device, record["after"])
+    print(json.dumps(dict(record, device=args.device, capabilities=caps), ensure_ascii=False))
     return 0
 
 
@@ -417,6 +428,13 @@ def main(argv=None) -> int:
     p = sub.add_parser("ar-from-file", help="从文件派生 128-bit AR 密钥（SHA-256 前 128 位）")
     p.add_argument("file", help="包含口令/密钥文本的文件；按原始字节计算，不规范化换行")
     p.set_defaults(fn=cmd_ar_from_file)
+
+    p = sub.add_parser("preview", help="只读预览逐机型功率映射与机内入口")
+    p.add_argument("--device", required=True)
+    p.add_argument("--opt", action="append", help="当前构建设置 KEY=VALUE，可重复")
+    p.add_argument("--minimum", choices=feature_config.MINIMUM)
+    p.add_argument("--maximum", choices=feature_config.MAXIMUM)
+    p.set_defaults(fn=cmd_preview)
 
     p = sub.add_parser("info", help="显示设备信息")
     p.add_argument("--device", required=True)

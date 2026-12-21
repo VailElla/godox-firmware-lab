@@ -193,7 +193,7 @@ class SimApiFullTest(unittest.TestCase):
             created_ids.append(node["node_id"])
 
             if dev_id == "ad200proii_mask":
-                # 无原厂 bin 时应平滑降级为 protocol_model，且同步字正确
+                # 无原版 bin 时应平滑降级为 protocol_model，且同步字正确
                 self.assertIn(node["exec_mode"], ("protocol_model", "unicorn_func"))
             elif dev_id in ("ad100", "ad200", "x3c", "x3s"):
                 self.assertEqual(node["exec_mode"], "unicorn_full", dev_id)
@@ -206,7 +206,7 @@ class SimApiFullTest(unittest.TestCase):
             self.assertEqual(node["sync_hex"], EXPECTED_ID5_KEY, "%s 密钥开 SYNC 错误: %r" % (dev_id, node))
             self.assertTrue(node["last_uc_trace"], "%s 缺少 uc_trace" % dev_id)
 
-            # 关闭密钥 -> 真实同步字切回原厂 50024 // (5+1) = 0x2091
+            # 关闭密钥 -> 真实同步字切回原版 50024 // (5+1) = 0x2091
             st, res_off, _, _ = http_req(
                 self.port,
                 "/api/sim/nodes/%s/config" % node["node_id"],
@@ -220,7 +220,7 @@ class SimApiFullTest(unittest.TestCase):
                 "%s 密钥关 SYNC 错误: %r" % (dev_id, res_off["node"]),
             )
 
-            # 切换原厂固件模式 -> 即使 key_enabled 试图开启也保持原厂公式 0x2091
+            # 切换原版固件模式 -> 即使 key_enabled 试图开启也保持原版公式 0x2091
             st, res_orig, _, _ = http_req(
                 self.port,
                 "/api/sim/nodes/%s/config" % node["node_id"],
@@ -259,7 +259,7 @@ class SimApiFullTest(unittest.TestCase):
         self.assertEqual(st, 200, preset)
         self.assertEqual(len(preset["nodes"]), 4)
 
-        # 1) 路人原厂 X2T-C (ID=5 -> 0x2091) 发 TEST 引闪
+        # 1) 路人原版 X2T-C (ID=5 -> 0x2091) 发 TEST 引闪
         st, act, _, _ = http_req(
             self.port, "/api/sim/nodes/x2tc-stranger/action", "POST", {"action": "test_fire"}
         )
@@ -387,7 +387,7 @@ class SimApiFullTest(unittest.TestCase):
         )
         self.assertEqual(st, 200, preset)
 
-        # X2T-S 单发 -> 仅 1 帧 (0x6B21 ^ 5 = 0x6B24) -> 只闪密钥灯 AD100，原厂 AD200 被拦截
+        # X2T-S 单发 -> 仅 1 帧 (0x6B21 ^ 5 = 0x6B24) -> 只闪密钥灯 AD100，原版 AD200 被拦截
         st, x2t_act, _, _ = http_req(
             self.port, "/api/sim/nodes/x2ts-single/action", "POST", {"action": "test_fire"}
         )
@@ -490,7 +490,7 @@ class SimApiFullTest(unittest.TestCase):
         self.assertGreater(sb["nonzero_bytes"], 0, "AD200 真机段码缓冲 RAM 0x20000408 不应全零")
         self.assertEqual(len(sb["matrix_4x32"]), 4)
         self.assertEqual(len(sb["matrix_4x32"][0]), 32)
-        # AD200 已升级为独立 F9 密钥槽 (0x20000420)，保留原厂 F8 (0x2000041F) 不被劫持
+        # AD200 已升级为独立 F9 密钥槽 (0x20000420)，保留原版 F8 (0x2000041F) 不被劫持
         self.assertEqual(scr2["screen"]["status_panel"]["f9_key_ram"], 1)
 
         st, _, png2, hdrs2 = http_req(self.port, "/api/sim/nodes/ad200-public/screen?format=png")
@@ -647,7 +647,7 @@ class SimApiFullTest(unittest.TestCase):
         mgr = StudioSimManager(default_key=0xD798)
         orig_get = mgr.store.get_original
         try:
-            # 模拟 ad200proii_mask 缺原厂固件时的平滑降级
+            # 模拟 ad200proii_mask 缺原版固件时的平滑降级
             mgr.store.get_original = lambda dev_id: None if dev_id == "ad200proii_mask" else orig_get(dev_id)
             res = mgr.add_node({
                 "node_id": "mask-fallback",
@@ -781,7 +781,7 @@ class SimApiFullTest(unittest.TestCase):
                 crc = kp_dfuse.calc_crc(wo_crc)
                 return wo_crc + struct.pack("<I", crc)
 
-            # 写入虚拟原厂固件文件
+            # 写入虚拟原版固件文件
             v100_path = os.path.join(tmp_dir, "V100C.bin")
             dfu_path = os.path.join(tmp_dir, "XPro2N.dfu")
             ad600_path = os.path.join(tmp_dir, "AD600ProII.bin")
@@ -795,7 +795,7 @@ class SimApiFullTest(unittest.TestCase):
             # A) v100c_dyn: 带标准 sim_eval_sync 的 AMOLED 触屏闪光灯
             m_v100 = types.ModuleType("devices.v100c_dyn")
             m_v100.DEVICE = {
-                "id": "v100c_dyn",
+                "id": "v100c_dyn", "panel_style": "amoled_touch",
                 "name": "Godox V100 C",
                 "model": "V100 C",
                 "kind": "flash",
@@ -832,7 +832,7 @@ class SimApiFullTest(unittest.TestCase):
             # C) ad600proii_dyn: 纯 DEVICE 元数据（无 Unicorn 钩子 -> 自动 Tier-3 protocol_model）
             m_ad600 = types.ModuleType("devices.ad600proii_dyn")
             m_ad600.DEVICE = {
-                "id": "ad600proii_dyn",
+                "id": "ad600proii_dyn", "panel_style": "color_lcd",
                 "name": "Godox AD600 Pro II",
                 "model": "AD600 Pro II",
                 "kind": "flash",
@@ -845,7 +845,7 @@ class SimApiFullTest(unittest.TestCase):
             # D) x1rc_dyn: 微型接收器
             m_x1r = types.ModuleType("devices.x1rc_dyn")
             m_x1r.DEVICE = {
-                "id": "x1rc_dyn",
+                "id": "x1rc_dyn", "panel_style": "mini_receiver",
                 "name": "Godox X1R-C Receiver",
                 "model": "X1R-C",
                 "kind": "flash",
@@ -1049,7 +1049,7 @@ class SimApiFullTest(unittest.TestCase):
         self.assertEqual(set(by_id["x3c-mine"]["groups_state"].keys()), set(protocol.GROUP_NAMES))
         self.assertEqual(by_id["x3c-mine"]["patched_fw_version"], "V9.1.2")
         self.assertEqual(by_id["ad100-mine"]["patched_fw_version"], "V9.1.2")
-        # 原厂模式应返回原厂基础版本号（非 V9.1.2），切为 patched 后统一返回 V9.1.2
+        # 原版模式应返回原版基础版本号（非 V9.1.2），切为 patched 后统一返回 V9.1.2
         self.assertNotEqual(by_id["ad200-public"]["patched_fw_version"], "V9.1.2")
         st, ad200_p, _, _ = http_req(
             self.port, "/api/sim/nodes/ad200-public/config", "POST", {"firmware_mode": "patched", "key_enabled": True}

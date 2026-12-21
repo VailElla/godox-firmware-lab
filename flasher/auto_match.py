@@ -155,7 +155,7 @@ def _inspect_catalog_fw_cached(row: dict[str, Any], repo_root: str = "") -> tupl
 
 
 def infer_catalog_g1_pid(row: dict[str, Any], repo_root: str = "") -> int | None:
-    """若该机型为 G1 且本地原厂 .fri 可读，解析其精确目标芯片 PID（0x2FEA 或 0x2FED）。"""
+    """若该机型为 G1 且本地原版 .fri 可读，解析其精确目标芯片 PID（0x2FEA 或 0x2FED）。"""
     if infer_catalog_protocol(row) != "G1":
         return None
     exp_pid, _v2, _g2 = _inspect_catalog_fw_cached(row, repo_root=repo_root)
@@ -176,144 +176,25 @@ def infer_catalog_g3_is_v2(row: dict[str, Any], repo_root: str = "") -> bool | N
 
 
 def infer_catalog_g2_ranges(row: dict[str, Any], repo_root: str = "") -> tuple[tuple[int, int], ...]:
-    """若该机型为 G2 且本地原厂 .dfu 可读，返回其各 Element 的 (address, size) 列表。"""
+    """若该机型为 G2 且本地原版 .dfu 可读，返回其各 Element 的 (address, size) 列表。"""
     if infer_catalog_protocol(row) != "G2":
         return ()
     _pid, _v2, g2_ranges = _inspect_catalog_fw_cached(row, repo_root=repo_root)
     return g2_ranges
 
 
-# 原厂已原生支持 1/512 的 Pro II / BM II 机型（选择统一 1/512 时无需强制启用 unlock_1024）
-_NATIVE_512_IDS = frozenset({
-    "ad200proii_mask",
-    "ad300proii",
-    "ad400proii",
-    "ad600proii",
-    "ad600bmii",
-})
-
-
 def map_unified_options(
     device_meta: dict[str, Any],
     unified_cfg: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """将统一刷机配置自动映射为目标机型支持的 options 字典。
-
-    unified_cfg 支持字段：
-    - `min_power`   (str,  默认 "1024") -> "stock" | "512" | "1024" | "2048" | "4096" | "8192"
-    - `max_power`   (str,  默认 "1.1")  -> "stock" | "1.1" | "1.3"
-    - `anti_replay` (bool, 默认 True)   -> anti_replay
-    - `touch_ui`    (bool, 默认 True)   -> touch_ui / ui_redesign
-    - `led_suite`   (bool, 默认 True)   -> led_mgr / led_prog / led_flash_mode
-    - `usb_trigger` (bool, 默认 True)   -> usb_trigger
-    - `tx_id`       (str,  默认 "0")    -> tx_id
-
-    注：`devinfo_batt`（X3-S 设备信息页电量行）**不由统一配置映射** ——
-    它只在「单独设备设置」里提供开关；统一刷入时不传该键，走设备选项默认值。
-    - `power_ext`   (bool, 向后兼容旧字段，仅当未显式传 min_power/max_power 时生效)
-    """
-    if not isinstance(unified_cfg, dict) or not unified_cfg:
-        return {}
-    specs = device_meta.get("options") or []
-    if not isinstance(specs, list) or not specs:
-        return {}
-
-    dev_id = str(device_meta.get("id") or "").strip().lower()
-    has_unlock_512 = any(
-        isinstance(o, dict) and str(o.get("id") or "") == "unlock_512"
-        for o in specs
-    )
-    mapped: dict[str, Any] = {}
-    ar_on = bool(unified_cfg.get("anti_replay", True))
-    touch_on = bool(unified_cfg.get("touch_ui", True))
-    led_on = bool(unified_cfg.get("led_suite", True))
-    usb_trig_on = bool(unified_cfg.get("usb_trigger", True))
-    tx_id = str(unified_cfg.get("tx_id", "0")).strip()
-
-    legacy_pwr = unified_cfg.get("power_ext", True)
-    min_pwr = str(unified_cfg.get("min_power") or ("1024" if legacy_pwr else "stock")).strip().lower()
-    if min_pwr not in ("stock", "512", "1024", "2048", "4096", "8192"):
-        min_pwr = "1024"
-    max_pwr = str(unified_cfg.get("max_power") or ("1.1" if legacy_pwr else "stock")).strip().lower()
-    if max_pwr not in ("stock", "1.1", "1.3"):
-        max_pwr = "1.1"
-
-    for opt in specs:
-        if not isinstance(opt, dict):
-            continue
-        oid = str(opt.get("id") or "")
-        otype = str(opt.get("type") or "").lower()
-        choices_raw = opt.get("choices") or []
-        is_enum = otype == "enum" or bool(choices_raw)
-        is_bool = (not is_enum) and (
-            otype in ("bool", "boolean") or (not otype and isinstance(opt.get("default"), bool))
-        )
-        if not oid:
-            continue
-
-        if oid == "anti_replay" and is_bool:
-            mapped[oid] = ar_on
-        elif oid in ("touch_ui", "ui_redesign") and is_bool:
-            mapped[oid] = touch_on
-        elif oid in ("led_mgr", "led_prog", "led_flash_mode") and is_bool:
-            mapped[oid] = led_on
-        elif oid == "usb_trigger" and is_bool:
-            mapped[oid] = usb_trig_on
-        elif oid == "devinfo_batt" and is_bool:
-            # 统一刷入不映射该键：仅单独设备设置提供开关，这里不写 = 走设备默认值
-            pass
-        elif oid == "min_power" and is_enum:
-            choices = {
-                str(c.get("value") if isinstance(c, dict) else c)
-                for c in choices_raw
-            }
-            # X3 系原版 1/512 用 stock 表示，X2T/XProII 则有独立的 256、512 档。
-            if min_pwr == "stock":
-                want_min = "stock" if "stock" in choices else "256"
-            elif min_pwr == "512" and "512" not in choices and "stock" in choices:
-                want_min = "stock"
-            else:
-                want_min = min_pwr
-            if want_min in choices:
-                mapped[oid] = want_min
-        elif oid == "unlock_8192" and is_bool:
-            mapped[oid] = min_pwr in ("2048", "4096", "8192")
-        elif oid == "unlock_1024" and is_bool:
-            if min_pwr in ("1024", "2048", "4096", "8192"):
-                mapped[oid] = True
-            elif min_pwr == "512":
-                # 无独立 unlock_512 且非原生 1/512 机型：启用 unlock_1024（含 1/512），避免静默回退原厂 1/128 或 1/256
-                mapped[oid] = (not has_unlock_512) and (dev_id not in _NATIVE_512_IDS)
-            else:
-                mapped[oid] = False
-        elif oid == "unlock_512" and is_bool:
-            if min_pwr == "stock":
-                mapped[oid] = False
-            elif min_pwr == "512":
-                mapped[oid] = True
-            else:
-                mapped[oid] = bool(opt.get("default", False))
-        elif oid == "overdrive_11" and is_bool:
-            mapped[oid] = max_pwr in ("1.1", "1.3")
-        elif oid == "overdrive_level" and is_enum:
-            choices = {
-                str(c.get("value") if isinstance(c, dict) else c)
-                for c in choices_raw
-            }
-            if max_pwr == "stock" and "off" in choices:
-                mapped[oid] = "off"
-            else:
-                want_lv = "1.3" if max_pwr == "1.3" else "1.1"
-                if want_lv in choices:
-                    mapped[oid] = want_lv
-        elif oid == "tx_id" and is_enum:
-            choices = {
-                str(c.get("value") if isinstance(c, dict) else c)
-                for c in choices_raw
-            }
-            if tx_id in choices:
-                mapped[oid] = tx_id
-    return mapped
+    """Backward-compatible entry for direct flash. Missing axes stay untouched."""
+    try:
+        from feature_config import map_unified_options as resolve
+    except ModuleNotFoundError as exc:
+        if exc.name != "feature_config":
+            raise
+        from keypatch.feature_config import map_unified_options as resolve
+    return resolve(device_meta, unified_cfg)
 
 
 def _exact_match_by_hardware_name(
@@ -555,7 +436,7 @@ def match_connected_device(
             "candidates": [str(r["id"]) for r in q_hits],
         }
 
-    # 3. 队列中无待刷匹配项：给出同协议/同芯片候选（若队列有原厂 G3 V2.0 但接的是 G3 Legacy，明确提示原因！）
+    # 3. 队列中无待刷匹配项：给出同协议/同芯片候选（若队列有原版 G3 V2.0 但接的是 G3 Legacy，明确提示原因！）
     all_proto = [r for r in catalog_rows if _matches_hw(r)]
     v2_only_in_queue = [
         r for r in pending_queue

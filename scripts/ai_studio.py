@@ -808,7 +808,8 @@ def execute(args):
             if "choices" in opt:
                 spec["choices"] = server.common._enum_choices(opt)
             options.append(spec)
-        return {"ok": True, "device": device, "options": options}
+        return {"ok": True, "device": device, "options": options,
+                "capabilities": row["capabilities"], "power": row["power"]}
     return build(server, rows, args)
 
 

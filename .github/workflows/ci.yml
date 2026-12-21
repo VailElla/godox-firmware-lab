@@ -34,8 +34,10 @@ jobs:
       - name: Update center manual release retention
         run: python openflash_server/test_github_sync.py -v
 
-      - name: Device registry
-        run: python keypatch/keypatch.py list
+      - name: Device registry and cross-client feature contract
+        run: |
+          python keypatch/keypatch.py list
+          python keypatch/verify_feature_contract.py -v
 
       - name: Menu transitions, C.Fn branches and LCD layout
         run: python keypatch/verify_panel_ui.py -v

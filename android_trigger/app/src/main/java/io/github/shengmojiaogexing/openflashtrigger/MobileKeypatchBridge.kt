@@ -40,6 +40,8 @@ object MobileKeypatchBridge {
         val expectedFilename: String,
         val urls: List<String>,
         val containerBuiltin: Boolean,
+        val power: JSONObject,
+        val capabilities: JSONObject,
         val options: List<DeviceOptionSpec>
     ) {
         fun toCatalogItem(): FirmwarePatcher.DeviceCatalogItem =
@@ -126,6 +128,8 @@ object MobileKeypatchBridge {
                     expectedFilename = o.optString("expected_filename", ""),
                     urls = urls,
                     containerBuiltin = o.optBoolean("container_builtin", false),
+                    power = o.getJSONObject("power"),
+                    capabilities = o.getJSONObject("capabilities"),
                     options = opts
                 )
             )
@@ -134,19 +138,25 @@ object MobileKeypatchBridge {
         return out
     }
 
-    fun mapUnifiedPower(context: Context, deviceId: String, minPower: String, maxPower: String): Map<String, Any> {
-        val jsonStr = pyModule(context)
-            .callAttr("map_unified_power_json", deviceId, minPower, maxPower)
-            .toString()
-        val obj = JSONObject(jsonStr)
-        val out = LinkedHashMap<String, Any>()
-        val it = obj.keys()
-        while (it.hasNext()) {
-            val k = it.next()
-            val v = obj.get(k)
-            if (v != JSONObject.NULL) out[k] = v
+    data class PowerChange(val patch: Map<String, Any>, val summary: String)
+
+    /** Both clients consume the same tables. No Python/UI race while editing a device. */
+    fun powerChange(meta: FullDeviceMeta, axis: String, value: String): PowerChange {
+        val item = meta.power.getJSONObject(axis).getJSONObject(value)
+        val patch = item.getJSONObject("patch")
+        val fields = patch.keys().asSequence().associateWith { patch.get(it) }
+        val actual = item.optString("actual")
+        val label = when {
+            actual == "stock" -> if (axis == "min_power") "原生下限" else "1/1"
+            axis == "min_power" -> "1/$actual"
+            else -> "$actual/1"
         }
-        return out
+        val summary = when (item.getString("status")) {
+            "exact" -> label
+            "range" -> "开放到 $label（包含请求档）"
+            else -> "没有对应选项，保持当前值"
+        }
+        return PowerChange(fields, summary)
     }
 
     fun generateFirmware(

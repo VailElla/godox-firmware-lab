@@ -42,7 +42,11 @@ android {
 chaquopy {
     defaultConfig {
         version = "3.12"
-        buildPython("C:/Program Files/Python312/python.exe")
+        buildPython(providers.gradleProperty("buildPython").orElse(
+            providers.environmentVariable("PYTHON").orElse(
+                if (System.getProperty("os.name").startsWith("Windows")) "py" else "python3.12"
+            )
+        ).get())
     }
 }
 

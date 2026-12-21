@@ -333,8 +333,9 @@
                 <div class="pwr-range-grid">
                   <label class="pwr-range-field">
                     <span class="pwr-range-lbl">最低功率</span>
-                    <select id="opt-min-power" class="dev-opt-select mono" title="批量设定已选设备的最低输出功率下限（不支持更低档的机型自动回落）">
+                    <select id="opt-min-power" class="dev-opt-select mono" title="批量设定已选设备的最低输出功率下限（无法映射时保持当前值）">
                       <option value="stock">原版（按机型）</option>
+                      <option value="256">1/256（仅明确支持的机型）</option>
                       <option value="512">1/512</option>
                       <option value="1024" selected>1/1024（默认）</option>
                       <option value="2048">1/2048（实验·高风险）</option>
@@ -351,7 +352,7 @@
                     </select>
                   </label>
                 </div>
-                <p class="pwr-range-hint">即时同步已选设备与「G1-G3 直刷」台；下方单机选项仍可独立微调。</p>
+                <p class="pwr-range-hint">预览后同步已选设备与「G1-G3 直刷」台；下方单机选项仍可独立微调。</p>
                 <div class="dev-opt-danger-note hidden" id="opt-8192-warn" role="alert">
                   <span data-ico="alert" data-size="13"></span>
                   <span><strong>1/2048~1/8192 实验超低功率特殊提醒：</strong>属高风险实验功能（AD200 / AD200 Pro / AD100 Pro 等灯端请谨慎试刷）。刷后若出现黑屏不开机、仅响一声无显示、按键无响应或屏幕背面主板芯片异常发热，请<strong>立即拔出电池彻底断电</strong>（切勿持续通电以防损坏主板），随后改刷 1/1024 稳定固件或原版固件；一切风险自担。</span>
@@ -363,6 +364,7 @@
                   <summary>哪些机型可以切换 TTL 协议？</summary>
                   <p><strong>X3 / X3 Pro</strong> 生成时开启「TTL 发射」。X3 Pro 还需启用触摸屏入口。</p>
                   <p><strong>iT30 Pro</strong> 开启「主控 Gr 滑动选组」后可设置「TTL 接收」。同时开启「TTL 发射」才能在机内切换发射协议。</p>
+                  <p><strong>iT32 / iT32R</strong> 在内置双列菜单分别选择发射与接收协议。WZ 版单独核对。</p>
                   <p><strong>V100</strong> 在设置中分别选择「TTL 发射」和「TTL 接收」，无需开启 Gr 选组。</p>
                   <p><strong>V480 / V1mid</strong> 在生成固件时选择「精准线性协议与测光修正」，机内没有切换入口。</p>
                   <p>生成时关闭「TTL 发射」仍可用标准原版协议。所有接收灯都支持线性指令时，可选 <strong>TTL 发射 → 精准线性协议</strong>。</p>
@@ -505,9 +507,10 @@
 
             <div class="fl-param-group">
               <label class="fl-param-lbl" for="fl-cfg-minpwr">最低功率</label>
-              <select id="fl-cfg-minpwr" class="fl-select fl-select-compact mono" title="最低输出功率档位（不支持更低档的机型自动回落到支持档位）">
+              <select id="fl-cfg-minpwr" class="fl-select fl-select-compact mono" title="最低输出功率档位（无法映射时保持当前值）">
                 <option value="stock">原版</option>
-                <option value="512">1/512</option>
+                <option value="256">1/256（仅明确支持的机型）</option>
+                      <option value="512">1/512</option>
                 <option value="1024" selected>1/1024</option>
                 <option value="2048">1/2048 实验</option>
                 <option value="4096">1/4096 实验</option>
