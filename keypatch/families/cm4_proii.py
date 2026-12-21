@@ -49,7 +49,7 @@ import antireplay  # noqa: E402
 import common  # noqa: E402
 import container  # noqa: E402
 import native_ttl_rx as nttl_rx  # noqa: E402
-from families import hss_cm4, hss_touch, shoot_touch  # noqa: E402
+from families import hss_cm4, hss_touch, proii_fonts, proii_rx, shoot_touch  # noqa: E402
 import speedlite_cm4_native_ttl as sl_nttl  # noqa: E402
 from families.lvgl_menu_font import AR_KANG_BMP, AR_FANG_BMP, AR_ZHONG_BMP, build_menu_font  # noqa: E402
 
@@ -2225,6 +2225,12 @@ def _plan_proii_ext(
                     _off(pva), struct.pack("<I", pold), struct.pack("<I", pnew),
                     "去重内联副本函数指针重定向 0x%08X: 0x%08X → 0x%08X" % (pva, pold, pnew),
                 ))
+    has_rx = not ext.mtask_is_bm and spec.device_id in proii_fonts.FACES
+    if has_rx:
+        space, fonts = proii_fonts.arrange(spec.device_id, orig_data)
+        for address, data, note in fonts:
+            patches.append((_off(address), orig_at(address, len(data)), data, note))
+        cave_chunks.append(space)
     assert len(cave_chunks) >= 4
 
     units: list[tuple[str, object]] = []
@@ -2305,6 +2311,8 @@ def _plan_proii_ext(
                 a.bcc("hi", direct["standard"])
                 a.push([4], lr=False)
                 a.ldr_lit(4, EXT_RAM_NTTL)
+                if has_rx:
+                    proii_rx.filter_extensions(a, EXT_RAM_NTTL)
                 a.cmp_i(3, 1)
                 a.bcc16("ls", "nttl_st_idx")
                 a.cmp_i(3, nttl_rx.KEY_EFF - nttl_rx.KEY_MIN)
@@ -2430,6 +2438,10 @@ def _plan_proii_ext(
             a.push([0, 1, 2, 3, 4, 5, 6, 7], lr=True)
             a.sub_sp(16)
             # 1) 创建行容器 box_create(parent, align=2, x=0, y=row15_y, w=row_w, h=row_h)
+            if has_rx:
+                a.movw(3, ext.row15_y)
+                a.str_sp(3, 12)
+                a.label("next_setting")
             a.movw(0, ext.row_w)
             a.movs(1, ext.row_h)
             a.str_sp(0, 0)
@@ -2437,7 +2449,10 @@ def _plan_proii_ext(
             a.ldr_sp(0, 52 + ext.menu_parent_sp)
             a.movs(1, 2)
             a.movs(2, 0)
-            a.movw(3, ext.row15_y)
+            if has_rx:
+                a.ldr_sp(3, 12)
+            else:
+                a.movw(3, ext.row15_y)
             a.bl(ext.box_create_va)
             a.mov_r(6, 0)                   # r6 = row15 container
             # 2) 设置与原版一致的圆角深灰行样式（默认未选中边框透明）
@@ -2494,18 +2509,47 @@ def _plan_proii_ext(
                 a.str_i(7, 4, 4)
                 a.str_i(0, 4, 8)
             else:
+                if has_rx:
+                    a.ldr_sp(3, 12)
+                    a.movw(2, ext.row15_y)
+                    a.cmp_r(3, 2)
+                    a.bcc16("ne", "bind_rx")
                 a.ldr_lit(4, ext.menu_sb)
                 a.str_i(6, 4, 0x44)
                 a.str_i(7, 4, 0x84)
                 a.str_i(0, 4, 0xC4)
+                if has_rx:
+                    a.adds_i(3, ext.row_h + 4)
+                    a.str_sp(3, 12)
+                    a.b16("next_setting")
+                    a.label("bind_rx")
+                    a.ldr_lit(4, proii_rx.ROW)
+                    a.str_i(6, 4, 0)
+                    a.str_i(7, 4, 4)
+                    a.str_i(0, 4, 8)
+                    a.mov_r(0, 7)
+                    a.adr(1, "mk_rx_t")
+                    a.bl(ext.lv_label_set_text_va)
             a.add_sp(16)
             a.pop([0, 1, 2, 3, 4, 5, 6, 7], pc=True)
             a.cstr("mk_init_t", "KEY")
             a.cstr("mk_init_v", "Off")
+            if has_rx:
+                a.cstr("mk_rx_t", "TTL RX")
 
         def u_menu_set_d0(a: _ThumbAsm, _s: dict[str, int]) -> None:
             # 1) SET 按键一键切换第 16 行 (cursor==15): 0 -> 1 -> (2 if ar) -> 0，同时清除 ATK 告警
             a.label("set_d0_hook")
+            if has_rx:
+                a.cmp_i(0, 16)
+                a.bcc16("ne", "sd_key")
+                proii_rx.toggle(a, EXT_RAM_NTTL)
+                # The native task repaints when the KEY shadow differs.
+                a.ldr_lit(2, EXT_RAM_MENU_KEY_SH)
+                a.movs(3, 0xFF)
+                a.strb_i(3, 2)
+                a.b(ext.set_done_va)
+                a.label("sd_key")
             a.cmp_i(0, 15)
             a.bcc16("ne", "sd_orig")
             a.ldr_lit(2, spec.settings_addr)
@@ -2604,6 +2648,8 @@ def _plan_proii_ext(
         def u_menu_refresh(a: _ThumbAsm, _s: dict[str, int]) -> None:
             # menu_refresh 尾挂钩：更新 title15 与 val15（中英文零豆腐块 + 金/青色区分）后恢复栈并返回
             a.label("menu_refresh_key")
+            if has_rx:
+                a.bl(_s.get("rx_refresh", 0x08020000))
             if ext.mtask_is_bm:
                 a.ldr_lit(4, EXT_RAM_BM_TITLE15)
                 a.ldr_i(6, 4, 0)            # title15
@@ -2699,6 +2745,9 @@ def _plan_proii_ext(
         if ext.mtask_is_bm:
             units.append(("menu_bm_focus", u_menu_bm_focus))
         units.append(("menu_refresh", u_menu_refresh))
+        if has_rx:
+            units.append(("rx_refresh", lambda a, _: proii_rx.refresh(a, spec, EXT_RAM_NTTL)))
+            units.append(("rx_focus", lambda a, _: proii_rx.focus(a, ext)))
 
     # --- C) EEPROM 持久化 (eep[0x1A] <-> settings[0x15]) + 恢复出厂清零 ---
     if ext.eep_pack_va:
@@ -2713,11 +2762,23 @@ def _plan_proii_ext(
                 a.push([2], lr=False)
                 a.ldrb_i(2, 1, spec.mask_off)
                 a.strb_i(2, 0, 0x1A)
+                if has_rx:
+                    a.ldr_lit(2, EXT_RAM_NTTL)
+                    a.ldrb_i(2, 2, proii_rx.OFFSET)
+                    a.strb_i(2, 0, proii_rx.EEPROM)
                 a.pop([2], pc=False)
             a.raw(ext.eep_pack_orig4)
             a.bx_lr()
 
             a.label("eep_dirty_hook")
+            if has_rx:
+                a.ldrb_i(1, 2, proii_rx.EEPROM)
+                a.ldr_lit(3, EXT_RAM_NTTL)
+                a.ldrb_i(3, 3, proii_rx.OFFSET)
+                a.cmp_r(1, 3)
+                a.bcc16("eq", "ed_rx_same")
+                a.movs(0, 1)
+                a.label("ed_rx_same")
             if ext.mtask_is_bm:
                 a.ldrb_i(1, 3, 0x1A)
                 a.ldrb_i(2, 6, spec.mask_off)
@@ -2743,6 +2804,8 @@ def _plan_proii_ext(
             a.label("el_ok")
             a.ldr_lit(3, spec.settings_addr)
             a.strb_i(2, 3, spec.mask_off)
+            if has_rx:
+                proii_rx.restore(a, ext.eep_load_reg, proii_rx.EEPROM, 2, 3, EXT_RAM_NTTL)
             a.pop([2, 3], pc=False)
             a.bx_lr()
 
@@ -2753,6 +2816,8 @@ def _plan_proii_ext(
             a.ldr_lit(3, EXT_RAM_BASE)
             a.strb_i(0, 3, 0x00)            # EXT_RAM_OD11 = 0
             a.strb_i(0, 3, 0x0D)            # EXT_RAM_ATK_ALARM = 0
+            if has_rx:
+                a.strb_i(0, 3, EXT_RAM_NTTL + proii_rx.OFFSET - EXT_RAM_BASE)
             a.pop([3], pc=False)
             a.bx_lr()
 
@@ -3849,8 +3914,8 @@ def _plan_proii_ext(
     # 3C) 独立第 16 行 KEY 菜单（不占用 Mask 蒙版）+ EEPROM 持久化 + 恢复出厂
     if ext.row14_va:
         patches.append((
-            _off(ext.dial_max_va), b"\x0e", b"\x0f",
-            "菜单光标上限 0x0E → 0x0F（支持滚轮定位至独立第 16 行 KEY）",
+            _off(ext.dial_max_va), b"\x0e", bytes([16 if has_rx else 15]),
+            "菜单光标上限包含 KEY 与 TTL RX" if has_rx else "菜单光标上限包含 KEY",
         ))
         patches.append((
             _off(ext.row14_va), ext.row14_orig12,
@@ -3899,6 +3964,11 @@ def _plan_proii_ext(
                 _off(ext.mtask_bclr_va), b"\x0f", b"\x10",
                 "menu_task 清边框循环上限 15 → 16（覆盖第 16 行 KEY）",
             ))
+
+    if has_rx:
+        for site, reg, name in proii_rx.focus_sites(ext):
+            patches.append((_off(site), proii_rx.row_address(reg), t32_bl(site, syms[name]),
+                            "TTL RX selection without indexing the native arrays"))
 
     if ext.eep_pack_va:
         patches.append((
@@ -7565,6 +7635,8 @@ def _verify_proii_ext(
             return (ok and is_ph == 0 and bpp >= 1 and bmp_ok), adv_w, bw, bpp
 
         cn_chars = "KEY模式开关" + ("抗重放" if ar else "")
+        if not ext.mtask_is_bm:
+            cn_chars += "TTLRX自动标准AutoStd"
         cn_bad = []
         for ch in cn_chars:
             gok, adv, _bw, _bpp = _query_glyph(ext.font_cn_va, ch)
@@ -7612,7 +7684,9 @@ def _verify_proii_ext(
             if addr == ext.box_create_va:
                 c15["parent"] = _uc.reg_read(UC_ARM_REG_R0)
                 c15["y"] = _uc.reg_read(UC_ARM_REG_R3)
-                _uc.reg_write(UC_ARM_REG_R0, 0x20009000)
+                if c15["lbls"]:
+                    nxt_o[0] += 0x10
+                _uc.reg_write(UC_ARM_REG_R0, nxt_o[0])
             elif addr == ext.lbl_create_va:
                 c15["lbls"] += 1
                 nxt_o[0] += 0x10
@@ -7620,7 +7694,8 @@ def _verify_proii_ext(
             _uc.reg_write(UC_ARM_REG_PC, _uc.reg_read(UC_ARM_REG_LR))
 
         for st in (ext.box_create_va, ext.lbl_create_va, ext.style_bg_col_va, ext.style_bg_opa_va,
-                   ext.style_rad_va, ext.style_b_opa_va, ext.style_b_col_va, ext.style_b_w_va):
+                   ext.style_rad_va, ext.style_b_opa_va, ext.style_b_col_va, ext.style_b_w_va,
+                   ext.lv_label_set_text_va):
             u.hook_add(UC_HOOK_CODE, hc15, begin=st, end=st)
         u.emu_start(syms["create_row15_hook"] | 1, sent, count=1000)
         if ext.mtask_is_bm:
@@ -7629,8 +7704,12 @@ def _verify_proii_ext(
             r15 = struct.unpack_from("<I", bytes(u.mem_read(ext.menu_sb + 0x44, 4)), 0)[0]
             t15 = struct.unpack_from("<I", bytes(u.mem_read(ext.menu_sb + 0x84, 4)), 0)[0]
             v15 = struct.unpack_from("<I", bytes(u.mem_read(ext.menu_sb + 0xC4, 4)), 0)[0]
+        if not ext.mtask_is_bm:
+            row16 = struct.unpack("<III", u.mem_read(proii_rx.ROW, 12))
+            check(row16 == (0x20009030, 0x20009040, 0x20009050), "TTL RX 保存独立控件")
+        expected_y = ext.row15_y + (0 if ext.mtask_is_bm else ext.row_h + 4)
         check(
-            c15["parent"] == 0x20007777 and c15["y"] == ext.row15_y and c15["lbls"] == 2
+            c15["parent"] == 0x20007777 and c15["y"] == expected_y and c15["lbls"] == (2 if ext.mtask_is_bm else 4)
             and r15 == 0x20009000 and t15 == 0x20009010 and v15 == 0x20009020,
             "Unicorn 独立第 16 行菜单创建: parent=0x%08X y=%d row=0x%08X title=0x%08X val=0x%08X（Mask 完全未占用）"
             % (c15["parent"], c15["y"], r15, t15, v15),
@@ -7707,6 +7786,8 @@ def _verify_proii_ext(
         eep_buf = 0x2001C000
         test_v = 2 if ar else 1
         u.mem_write(spec.settings_addr + spec.mask_off, bytes([test_v]))
+        if not ext.mtask_is_bm:
+            u.mem_write(EXT_RAM_NTTL + 5, bytes([0xA5]))
         if ext.mtask_is_bm:
             u.reg_write(UC_ARM_REG_R0, spec.settings_addr)
             u.reg_write(UC_ARM_REG_R2, eep_buf)
@@ -7715,11 +7796,24 @@ def _verify_proii_ext(
             u.reg_write(UC_ARM_REG_R1, spec.settings_addr)
         u.emu_start(syms["eep_pack_hook"] | 1, sent, count=200)
         packed_v = u.mem_read(eep_buf + 0x1A, 1)[0]
+        saved_rx = u.mem_read(eep_buf + 0x1B, 1)[0]
+        choices = []
+        if not ext.mtask_is_bm:
+            dirty = []
+            for old in (saved_rx, 0):
+                u.mem_write(eep_buf + 0x1B, bytes([old]))
+                u.reg_write(UC_ARM_REG_R0, 0)
+                u.reg_write(UC_ARM_REG_R2, eep_buf)
+                u.reg_write(UC_ARM_REG_R6, spec.settings_addr)
+                u.reg_write(UC_ARM_REG_LR, sent | 1)
+                u.emu_start(syms["eep_dirty_hook"] | 1, sent, count=200)
+                dirty.append(u.reg_read(UC_ARM_REG_R0))
+            check(dirty == [0, 1], "TTL RX 标记独立触发设置保存")
 
         # eep_load 有效值 + 0xFF 擦除态复位为 0
-        def run_eload(raw_b: int) -> int:
+        def run_eload(raw_b: int, rx: int = 0) -> int:
             ue, st, _ = _make_uc(payload, flash_size=0x00080000)
-            ue.mem_write(eep_buf + 0x1A, bytes([raw_b]))
+            ue.mem_write(eep_buf + 0x1A, bytes([raw_b, rx]))
             ue.mem_write(spec.settings_addr + spec.mask_off, b"\x55")
             reg_map = {1: UC_ARM_REG_R1, 7: UC_ARM_REG_R7, 9: UC_ARM_REG_R9, 11: UC_ARM_REG_R11}
             ue.reg_write(reg_map[ext.eep_load_reg], eep_buf)
@@ -7728,14 +7822,18 @@ def _verify_proii_ext(
             ue.reg_write(UC_ARM_REG_R8, spec.settings_addr)
             ue.reg_write(UC_ARM_REG_R12, spec.settings_addr)
             ue.emu_start(syms["eep_load_hook"] | 1, st, count=200)
+            choices.append(ue.mem_read(EXT_RAM_NTTL + 5, 1)[0])
             return ue.mem_read(spec.settings_addr + spec.mask_off, 1)[0]
 
-        ld_ok = run_eload(test_v)
-        ld_ff = run_eload(0xFF)
+        ld_ok = run_eload(test_v, saved_rx)
+        ld_ff = run_eload(0xFF, 0xFF)
+        run_eload(0, 0xA4)
         # fac_rst 清零 KEY/OD11/ATK
         uf, stf, _ = _make_uc(payload, flash_size=0x00080000)
         uf.mem_write(spec.settings_addr + spec.mask_off, bytes([test_v]))
         uf.mem_write(EXT_RAM_OD11, b"\x01")
+        if not ext.mtask_is_bm:
+            uf.mem_write(EXT_RAM_NTTL + 5, b"\xa5")
         uf.mem_write(EXT_RAM_ATK_ALARM, b"\x01")
         uf.reg_write(UC_ARM_REG_R0, 0)
         uf.reg_write(UC_ARM_REG_R1, spec.settings_addr)
@@ -7743,6 +7841,9 @@ def _verify_proii_ext(
         fr_ok = (uf.mem_read(spec.settings_addr + spec.mask_off, 1)[0] == 0
                  and uf.mem_read(EXT_RAM_OD11, 1)[0] == 0
                  and uf.mem_read(EXT_RAM_ATK_ALARM, 1)[0] == 0)
+        if not ext.mtask_is_bm:
+            check(saved_rx == 0xA5 and choices == [0xA5, 0, 0] and uf.mem_read(EXT_RAM_NTTL + 5, 1)[0] == 0,
+                  "TTL RX 保存、重启、擦除与无效值回退、复位")
         check(
             packed_v == test_v and ld_ok == test_v and ld_ff == 0 and fr_ok,
             "Unicorn EEPROM & 恢复出厂: pack=%d, load=%d, 0xFF→%d, fac_rst全清=%s" % (packed_v, ld_ok, ld_ff, fr_ok),
@@ -8242,6 +8343,22 @@ def _verify_proii_ext(
                 check(good, f"{name}: D8 group, range, dim and lamp state")
         nttl_ok = True
         for p_fn in (nttl["p1_fn"], nttl["p2_fn"]):
+            if nttl["brand"]:
+                u, end, _ = _make_uc(payload, flash_size=0x80000)
+                u.mem_write(nttl["grp_s"] + nttl["grp_off"], bytes(1))
+                u.mem_write(EXT_RAM_NTTL + 5, bytes([0xA5]))
+                u.mem_write(nttl["brand"], bytes([2]))
+                for group, prop, value in [(10, 0xB9, 0x88)] + [
+                    (g, k, 0xAF) for g in (10, 0x50) for k in range(0xE0, 0xE6)
+                ]:
+                    u.reg_write(UC_ARM_REG_R0, group)
+                    u.reg_write(UC_ARM_REG_R1, prop)
+                    u.reg_write(UC_ARM_REG_R2, value)
+                    u.reg_write(UC_ARM_REG_LR, end | 1)
+                    u.emu_start(p_fn | 1, end, count=500)
+                check(u.mem_read(nttl["ttl"], 1)[0] == 0x88 and u.mem_read(nttl["brand"], 1)[0] == 2
+                      and u.mem_read(EXT_RAM_NTTL, 4) == bytes(4),
+                      f"TTL RX 仅标准接收 B9，过滤 E0..E5 {p_fn:#x}")
             # (a) 0xE0 6 品牌 + HSS 会话头
             for hdr in nttl_rx.TEST_BRAND_HDRS + nttl_rx.TEST_BRAND_HDRS_HSS:
                 tv, bv, st = run_proii_rx(p_fn, nttl_rx.GRP_ALL, nttl_rx.KEY_HDR, hdr)
@@ -9854,6 +9971,10 @@ def verify_spec(
     if isinstance(spec, ProIIStudioSpec):
         payload = patched
         patches, syms = _plan_proii(spec, key, orig_data=orig_file, opts=norm_opts)
+        if spec.device_id in proii_fonts.FACES:
+            face = proii_fonts.FACES[spec.device_id]
+            check(proii_fonts.read(payload, face) == proii_fonts.read(orig_file, face),
+                  "209 个菜单字形保留尺寸、字距与每个像素")
     else:
         cinfo = container.verify(patched)
         check(

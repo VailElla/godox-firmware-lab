@@ -4,7 +4,7 @@ import base64
 import struct
 import zlib
 
-from . import ttl_labels
+from . import compact_preferences, ttl_labels
 from .lvgl_menu_font import build_menu_font
 
 DELETE = 33
@@ -133,8 +133,14 @@ def fonts(ext, payload, gr):
         resources.append((POWER, 0x080CE000, ext.menu_font, 56, 10, v100_menu_glyphs.POWER))
     for start, end, parent, height, baseline, glyphs in resources:
         desc, bitmap = struct.unpack_from("<II", payload, parent - BASE)
+        shapes = {row[0]: row for row in _glyphs(glyphs)}
+        if start == COMPACT:
+            # Both fonts have the same 22 px em and 5 px baseline.
+            for row in _glyphs(v100_menu_glyphs.SMALL):
+                if chr(row[0]) in "发射接收标准仅自动线性":
+                    shapes.setdefault(row[0], row)
         font = bytearray(
-            build_menu_font(start, desc, bitmap, height, baseline, 4, tuple(_glyphs(glyphs)))
+            build_menu_font(start, desc, bitmap, height, baseline, 4, tuple(sorted(shapes.values())))
         )
         struct.pack_into("<I", font, 20, parent)  # lv_font_t.fallback
         if start + len(font) > end:
@@ -323,6 +329,8 @@ def emit_cleanup(a, ext, topbar, gr, ar_row, ar_value, *, ct=False):
     elif not ext.is_v100:
         for off in (0x34, 0x38, 0x3C):  # Shoot
             a.str_i(1, 0, off)
+        for off in compact_preferences.POINTERS:
+            a.str_w_i(1, 0, off)
         if ct:
             for off in (0x124, 0x128, 0x12C):  # V480 S CT row, value and title
                 a.str_w_i(1, 0, off)
@@ -369,12 +377,12 @@ def verify(spec, payload, labels, gr, check):
 
     # A delayed deletion from another screen must leave the whole new
     # screen intact. Match the owner and check all bytes, including flags.
-    seed = bytes(range(256)) + bytes(range(48))
+    seed = bytes(range(256)) + bytes(range(84))
     slots = [*range(0x14, 0x34, 4), 0xC4, 0xC8]
     if gr:
         slots += [4, 8, 12, 0x34, 0x38, 0x3C]
     elif not ext.is_v100:
-        slots += [0x34, 0x38, 0x3C]
+        slots += [0x34, 0x38, 0x3C, *compact_preferences.POINTERS]
         if spec.device_id == "v480s":
             slots += [0x124, 0x128, 0x12C]
     cases = [("v100_menu_deleted", slots)]

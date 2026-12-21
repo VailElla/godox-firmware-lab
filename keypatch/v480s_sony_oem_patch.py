@@ -2036,7 +2036,9 @@ def verify_v480s_sony_oem(
             and m_ui.mem_read(MAIN_SAVE_FLAG_ADDR, 1)[0] == 1
         )
         if shoot:
-            shoot_row, shoot_title, shoot_value = rows[-2]
+            # Extra settings may follow Shoot. Check its actual object binding.
+            shoot_ptr, = struct.unpack("<I", m_ui.mem_read(MAIN_EXT_SRAM + shoot_touch.ROW, 4))
+            (shoot_row, shoot_title, shoot_value), = [row for row in rows if row[0] == shoot_ptr]
             m_ui.reg_write(UC_ARM_REG_SP, 0x2007EFE8)
             m_ui.mem_write(0x2007EFE8 + 20, struct.pack("<I", main_stop | 1))
             m_ui.reg_write(UC_ARM_REG_R4, shoot_row)
