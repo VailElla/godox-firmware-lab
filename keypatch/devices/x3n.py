@@ -4,7 +4,7 @@
 基于 `keypatch/families/x3_family.py`：
 - 主固件区（0x08004800..0x080F7FFF）与 X3-S V1.25 逐字节一致，仅 0x080F8000 起热靴子固件为 Nikon 版；
 - 100% 保留原版「设置 → 引闪距离 (Trigger Dist: 0-30m / 1-100m)」及其原生 CC2500 PA 衰减行为；
-- 默认启用 `touch_ui=True` + `led_mgr=True`：在设置网格独立新增「LED灯 / LED Lamp」（全 16 组 ALL/A..F/0..9）
+- 开启独立常亮灯管理 `led_mgr=True` 时：在设置网格独立新增「LED灯 / LED Lamp」（全 16 组 ALL/A..F/0..9）
   与「KEY模式 / KEY Mode（KEY ON / KEY OFF）」磁贴，独立持久化至影子区 `0x20000E09` (`save_shadow+0x89`)；
 - 长按拨轮/M/C（PA9, mask 0x200）≈1.5s 与独立触屏页、主屏顶部金色 KEY 徽章 100% 实时联动；
 - 机内设备信息页固件版本表原位更新为 `v9.1.2`（8B 槽零移位）。
