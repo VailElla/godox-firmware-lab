@@ -22,6 +22,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
+from families import lighting  # noqa: E402
 from families.cm4_v100 import (  # noqa: E402
     BASE,
     ORIG_S1_10,
@@ -73,7 +74,7 @@ DEVICE = {
     "out_name": "V480S_V1.03_key{key:04X}.bin",
     "container_builtin": True,
     "notes": '设置菜单末尾新增独立 KEY(OFF/ON/ON+AR) 开关(RAM 0x2005D220)、抗重放 Anti-Replay(OFF/ON，重放告警红底 ATK) 与 No Optical/关闭光控 开关，100% 保留原版 Units(m/ft)：KEY ON -> SYNC=KEY^(ID&0x7F)；KEY OFF -> 原版 50024/(ID+1)。双同步字点(S1+S2)保留原版 SCAL/延时 + Flash 持久化 + 本机版本 V9.1.2 + 16 组(A..F, 0..9) + 机顶/2.4G 接收引闪/主控全支持 1/1024..1.1/1(0xFE)。原版文件为 G3 V2.0 容器，输出等长容器并自动重算 MD5。',
-    "options": make_speedlight_options() + [dict(OPT_SONY_OEM_FIX)],
+    "options": make_speedlight_options() + [lighting.option("control", "dual")] + [dict(OPT_SONY_OEM_FIX)],
     "usage": {
         "on": '设置菜单末尾 -> 点击 KEY 开启密钥模式，点击紧邻的 Anti-Replay 开启抗重放（机内显示 AR，重放告警显示红底 ATK；也可点按顶栏 KEY/AR/ATK 胶囊直控或消警）',
         "tip": '再次点击 KEY 切回 OFF 恢复原版同步字；同菜单末尾提供 No Optical/关闭光控 开关，开启后隐藏光控引闪（S1/S2）；原版 Units(m/ft) 100% 保留',
