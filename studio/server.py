@@ -223,7 +223,7 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
         add(catalog.RX_LABEL, rx)
     elif caps["ttl_rx"]:
         add("TTL 指令兼容", "支持标准和线性接收路径。接收行为取决于当前构建。")
-    for key in ("tx_id", "tx_gr_scroll", "group_controls", "led_mgr", "led_prog",
+    for key in ("tx_id", "tx_gr_scroll", "group_controls", "led_mgr",
                 "led_flash_mode", "usb_trigger", "devinfo_batt", "touch_ui", "ui_redesign"):
         if key in opts:
             o = opts[key]

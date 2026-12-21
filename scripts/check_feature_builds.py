@@ -49,6 +49,11 @@ def run(inputs, scratch, phone=None):
         assert sha(raw) == info["sha256"], did
         defaults = common.normalize_options(rows[did])
         cases = {"new": (defaults, None)}
+        if "led_mgr" in defaults:
+            assert defaults["led_mgr"] is False, did
+            cases["standalone_lights"] = ({**defaults, "led_mgr": True}, None)
+        if "led_flash_mode" in defaults:
+            assert defaults["led_flash_mode"] is True, did
         if "tx_id" in defaults:
             cases["keep_tx"] = ({**defaults, "tx_id": "2"}, "stock")
         if any(s["id"] == "min_power" and "256" in common._enum_choices(s)
@@ -60,6 +65,8 @@ def run(inputs, scratch, phone=None):
             else:
                 change = rows[did]["power"]["min_power"][minimum]["patch"] if minimum else {}
             options = common.normalize_options(info, {**current, **change})
+            if case == "standalone_lights":
+                assert options == {**defaults, "led_mgr": True}, did
             if case == "keep_tx":
                 assert options["tx_id"] == "2", did
             elif case == "explicit_256":

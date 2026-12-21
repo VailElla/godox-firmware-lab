@@ -212,6 +212,10 @@ class X3ProLedSpec:
     cct_patches: Tuple[Tuple[int, str, str, str], ...] = ()
 
 
+class ModelingPatch(tuple):
+    """Flash modelling lamp control. Shares the group editor, not the timeline."""
+
+
 def _make_cct_patches(
     led_ren: int,
     ld_ren: int,
@@ -295,7 +299,21 @@ def _make_cct_patches(
         (rot_cw_m1[0],  rot_cw_m1[1], rot_cw_m1[2], "旋钮CW 造型灯上限#1 6000K->10000K"),
         (rot_cw_m2[0],  rot_cw_m2[1], rot_cw_m2[2], "旋钮CW 造型灯上限#2 6000K->10000K"),
     ])
-    return tuple(items)
+    # Keep wire commands separate from the user interface target. Flash
+    # modelling temperature is group field 8. Field 9 is the pulse colour
+    # for the stand-alone lamp mode. No matching on translated display text.
+    modeling = {
+        ld_ren, ld_ren + 8, click_mod_min, click_mod_max, drag_mod_max,
+        drag_mod_max + 6, drag_mod_min, drag_mod_min + 10,
+        ld_dmax1, ld_dmax1 + 4, ld_dmax2, ld_dmax2 + 4, ld_dmin1,
+        ld_dmin2, ld_dmin3, ld_clk_min, ld_clk_max, rot_ccw_m1[0],
+        rot_ccw_m2[0], rot_cw_m1[0], rot_cw_m2[0],
+    }
+    if c_mod_card:
+        modeling.update((0x0807A05A, 0x0807A06A, 0x0807A094, 0x0807A1D6, 0x0807A1E6, 0x0807A294))
+    if len(items) != len(modeling) + 11 or not modeling <= {p[0] for p in items}:
+        raise ValueError("Incomplete classification of X3 Pro lamp controls")
+    return tuple(ModelingPatch(item) if item[0] in modeling else item for item in items)
 
 
 SPECS: Dict[str, X3ProLedSpec] = {
@@ -2413,6 +2431,28 @@ def engine_code_ranges(symbols: Dict[str, int]) -> List[Tuple[int, int]]:
 # ===========================================================================
 # 补丁区域总表与原位应用引擎
 # ===========================================================================
+def modeling_regions(ver_id: str) -> List[Tuple[int, bytes, bytes, str]]:
+    """Built-in flash light controls only. No BLE, SYNC, timer or programme hooks."""
+    spec = SPECS[ver_id]
+    start = 0x081D8000
+    a = Thumb2Asm(start)
+    _emit_modeling_drag(a, spec)
+    blob = a.build()
+    if not blob or len(blob) > 0x1000:
+        raise ValueError("X3 Pro modelling drag exceeds reserved space")
+    items = [
+        (va, bytes.fromhex(orig), bytes.fromhex(new), desc)
+        for item in spec.cct_patches if isinstance(item, ModelingPatch)
+        for va, orig, new, desc in (item,)
+    ]
+    for va, orig, name, desc in _DRAG[ver_id].hooks():
+        before = bytes.fromhex(orig)
+        after = Thumb2Asm.enc_bw(va, a.labels[name]) + b"\x00\xbf" * ((len(before) - 4) // 2)
+        items.append((va, before, after, desc))
+    items.append((start, b"\xff" * len(blob), blob, "造型灯色温拖动"))
+    return items
+
+
 def build_patch_plan(spec: X3ProLedSpec) -> Tuple[List[Tuple[int, bytes, bytes, str]], Dict[str, int]]:
     """返回 ([(va, before, after, desc), ...], symbols)。"""
     inj_blob, syms = build_engine_injection(spec)

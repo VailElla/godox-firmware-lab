@@ -128,9 +128,8 @@ def map_unified_options(info: dict, request: dict | None) -> dict:
             if tx_id not in _choices(opt):
                 raise common.PatchError("机位编号不在可选范围内")
             patch[k] = tx_id
-        elif k in ("touch_ui", "ui_redesign", "anti_replay", "led_mgr", "led_prog", "led_flash_mode", "usb_trigger"):
-            name = {"ui_redesign": "touch_ui", "led_mgr": "led_suite",
-                    "led_prog": "led_suite", "led_flash_mode": "led_suite"}.get(k, k)
+        elif k in ("touch_ui", "ui_redesign", "anti_replay", "led_mgr", "usb_trigger"):
+            name = {"ui_redesign": "touch_ui", "led_mgr": "led_suite"}.get(k, k)
             if name in req:
                 patch[k] = req[name]
     return patch
