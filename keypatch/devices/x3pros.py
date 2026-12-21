@@ -292,7 +292,7 @@ ORD_SYNC_ID99 = common.ID_NUMERATOR // (ID_KEY_MODE + 1)  # 0x01F4
 # ===========================================================================
 # 旧版 ID=99 兼容回退引擎（复用 x3pro_family 全部公共组件，保留 v9.1.2 与 1/1024 缩放）
 # ===========================================================================
-def _build_id99_injection(key: int, led_mgr: bool = True,
+def _build_id99_injection(key: int, led_mgr: bool = False,
                           base_image: bytes | None = None,
                           min_power: str = "1024",
                           overdrive_level: str = "1.1") -> tuple[bytes, dict]:
@@ -473,7 +473,7 @@ def _build_id99_injection(key: int, led_mgr: bool = True,
     }
 
 
-def _id99_regions(key: int, led_mgr: bool = True,
+def _id99_regions(key: int, led_mgr: bool = False,
                   base_image: bytes | None = None,
                   min_power: str = "1024",
                   overdrive_level: str = "1.1") -> list[tuple[int, bytes, bytes, str]]:
@@ -496,6 +496,9 @@ def _id99_regions(key: int, led_mgr: bool = True,
         (SPEC.rf_pump_c3, SPEC.rf_pump_c3_orig, _bw(SPEC.rf_pump_c3, lay["inj_pump_c3"], 2), "RF_PUMP c3 (id99)"),
         (SPEC.sync_patch_addr, SPEC.sync_orig_10, _bw(SPEC.sync_patch_addr, lay["inj_sync"], 3), "SYNC -> KEY^99 (id99)"),
     ]
+    if not led_mgr:
+        import x3pro_led_prog
+        regs += x3pro_led_prog.modeling_regions(SPEC.extras.ver_id)
     if led_mgr:
         regs += x3pro_family.build_led_mgr_strings(
             SPEC.fm_str_patches,
@@ -563,8 +566,8 @@ def _apply_base(data: bytes, key: int, opts: dict) -> tuple[bytes, list[dict]]:
         raise ValueError("固件长度不符")
     if common.sha256_hex(data) != SPEC.sha256:
         raise ValueError("固件 sha256 不符")
-    led_mgr = bool(opts.get("led_mgr", True))
-    led_prog = bool(opts.get("led_prog", True))
+    led_mgr = bool(opts.get("led_mgr", False))
+    led_prog = led_mgr
     min_power = str(opts.get("min_power", "1024"))
     overdrive_level = str(opts.get("overdrive_level", "1.1"))
     buf = bytearray(data)
@@ -612,8 +615,8 @@ def _verify_base(patched: bytes, key: int, opts: dict | None) -> list[tuple[bool
         if mode == "keybtn":
             fam_opts = {k: v for k, v in opts.items() if k != "mode"}
             return x3pro_family.verify(SPEC, patched, key, options=fam_opts)
-        led_mgr = bool(opts.get("led_mgr", True))
-        led_prog = bool(opts.get("led_prog", True))
+        led_mgr = bool(opts.get("led_mgr", False))
+        led_prog = led_mgr
         min_power = str(opts.get("min_power", "1024"))
         overdrive_level = str(opts.get("overdrive_level", "1.1"))
 

@@ -14,7 +14,7 @@
    - 在原生设置网格末尾独立追加全新设置格 **「KEY模式 / KEY Mode」**（与「LED灯」并列独立，互不占用），
      点击进入独立 KEY 开关页（`KEY ON` / `KEY OFF` + `<` 返回），状态持久化于原生 Flash `0x080F7800`
      设置影子区空闲字节 `save_shadow_ram + 0x89`，启动时自动校验（未写态 `0xFF` 归一为 `0`），掉电永久记忆。
-3. **机内 AMOLED「常亮灯灯具管理（LED Lamp Management）」（`led_mgr=True`，默认）**：
+3. **机内 AMOLED「常亮灯灯具管理（LED Lamp Management）」（`led_mgr=True`，需开启）**：
    - 在原生设置菜单新增独立格 **「LED灯 / LED Lamp」** 入口（Page 14），采用原版 `lv_obj` / `lbl_create` 生命周期零崩溃构建；
    - 完整支持全部 16 组 + ALL（`ALL=0x50`、`A..F=0x0A..0x0F`、`0..9=0x00..0x09`）、开关、手动亮度 DIM（`0..100%`）、
      色温 CCT（`2800K..6500K`）与 HYBRID 闪光同步；
@@ -37,7 +37,7 @@ if _KEYPATCH_DIR not in sys.path:
 import antireplay  # noqa: E402
 import common  # noqa: E402
 import ext_8192  # noqa: E402
-from families import ttl_labels  # noqa: E402
+from families import lighting, ttl_labels  # noqa: E402
 from families.lvgl_menu_font import decode_ar_cn_glyphs  # noqa: E402
 
 RAM_DIST = 0x20000056
@@ -521,19 +521,7 @@ def make_device_dict(spec: X3Spec) -> dict:
             "default": True,
             "filename_tag": {False: "notouch"},
         },
-        {
-            "id": "led_mgr",
-            "label": "机内常亮灯灯具管理与闪光联动 (LED Lamp 全 16 组 + HYBRID)",
-            "description": (
-                "默认启用：在设置菜单独立新增「LED灯 / LED Lamp」页（Page 14），"
-                "支持全部 16 组与 ALL 组（ALL / A-F / 0-9 -> 0x50 / 0x0A-0x0F / 0x00-0x09）、"
-                "常亮灯开关、亮度 DIM(0-100%)、色温 CCT(2800K-6500K) 及「闪灯:开/关 (Flash:ON/OFF)」HYBRID 闪光联动；"
-                "同时启用主屏顶部状态栏金色 KEY 徽章与 1/1024~1/1~1.1/1 全功率调节；KEY 开启时全部以 KEY^eff_id + 原版同步字双发"
-            ),
-            "type": "bool",
-            "default": True,
-            "filename_tag": {False: "noled"},
-        },
+        lighting.option("control", "hybrid"),
         dict(antireplay.ANTI_REPLAY_OPTION),
         {
             "id": antireplay.TX_ID_OPTION["id"],
@@ -631,7 +619,7 @@ def make_device_dict(spec: X3Spec) -> dict:
             "100% 保留原版「引闪距离 / Trigger Dist」功能不占用，"
             "触摸「设置 -> KEY模式 (KEY Mode) -> KEY ON / KEY OFF / 抗重放」或长按拨轮/M/C (PA9) ≈1.5s 实时联动；"
             "开启「抗重放」后切换 12 字节 SPECK-64/128 滚动码 + 32-bit MAC + CC2500 白化 + 密钥频偏 + 严格单发；"
-            "设置页独立新增「LED灯 / LED Lamp」支持 ALL / A-F / 0-9 全部 16 组控制与 HYBRID 闪光联动；"
+            "开启常亮灯管理后，设置页增加「LED灯 / LED Lamp」，支持 ALL / A-F / 0-9 全部 16 组控制与 HYBRID 闪光联动；"
             "新增 8 槽位预设（设置网格「预设 / Preset」与下拉快捷栏一键直达，双 2KB 扇区 A/B 掉电原子保护 + CRC16，绝不覆盖语言/亮度/KEY/抗重放）；"
             "功率支持 1/1024 ~ 1/1 ~ 1.1/1（0.0 ~ 10.1，1/1024 自动缩小字号防溢出），设备信息页显示版本 v9.1.2"
         ),
@@ -5054,10 +5042,10 @@ def _patched_regions(spec: X3Spec, key: int,
     preset_font_addr = 0
     if use_preset:
         preset_page_id = LED_PAGE_ID + int(use_led) + int(use_ui)
-        _pr_code, pr_layout = x3_preset.build_preset_injection(spec, preset_page_id=preset_page_id)
+        _pr_code, pr_layout = x3_preset.build_preset_injection(spec, preset_page_id=preset_page_id, led_mgr=use_led)
         preset_page_addr = pr_layout["build_preset_page"]
         preset_font_addr = pr_layout["font_preset_cn"]
-        regions.extend(x3_preset.preset_patched_regions(spec, preset_page_id=preset_page_id))
+        regions.extend(x3_preset.preset_patched_regions(spec, preset_page_id=preset_page_id, led_mgr=use_led))
     bttl_page_addr = 0
     bttl_font_addr = 0
     if use_bttl:
@@ -5098,7 +5086,7 @@ def apply(spec: X3Spec, data: bytes, key: int,
     key = common.validate_key(key)
     norm = normalize_x3_options(make_device_dict(spec), options)
     touch_ui = bool(norm.get("touch_ui", True))
-    led_mgr = bool(norm.get("led_mgr", True))
+    led_mgr = bool(norm.get("led_mgr", False))
     anti_replay = bool(norm.get("anti_replay", True))
     tx_id = int(norm.get("tx_id", 0)) & 0x03
     usb_trigger = bool(norm.get("usb_trigger", True))
@@ -6022,7 +6010,7 @@ def verify_led_suite(spec: X3Spec, patched: bytes, key: int,
     pr_pg_a, pr_fnt_a = 0, 0
     if has_pr:
         pr_pg_id = LED_PAGE_ID + 1 + int(use_ui)
-        _, pr_lo = x3_preset.build_preset_injection(spec, preset_page_id=pr_pg_id)
+        _, pr_lo = x3_preset.build_preset_injection(spec, preset_page_id=pr_pg_id, led_mgr=True)
         pr_pg_a, pr_fnt_a = pr_lo["build_preset_page"], pr_lo["font_preset_cn"]
     has_cttl, cttl_pg_a, cttl_fnt_a = _detect_canon_ttl_info(spec, patched)
     led_code, layout = build_led_injection(
@@ -8919,7 +8907,7 @@ def verify(spec: X3Spec, patched: bytes, key: int,
     else:
         norm = normalize_x3_options(make_device_dict(spec), options)
         touch_ui = bool(norm.get("touch_ui", True) and spec.has_touch_ui)
-        led_mgr = bool(norm.get("led_mgr", True) and spec.has_led_mgr)
+        led_mgr = bool(norm.get("led_mgr", False) and spec.has_led_mgr)
         anti_replay = bool(norm.get("anti_replay", True) and spec.has_anti_replay)
         tx_id = int(norm.get("tx_id", 0)) & 0x03
         usb_trigger = bool(norm.get("usb_trigger", True))
@@ -9217,7 +9205,7 @@ def verify(spec: X3Spec, patched: bytes, key: int,
     # 5n-3) 8 槽位 A/B 原子预设保存/读取/删除 + 下拉快捷栏 + Page 16 UI 全链实测
     if has_pr:
         pr_pg_id = LED_PAGE_ID + int(led_mgr) + int(touch_ui)
-        results.extend(x3_preset.verify_preset_suite(spec, patched, preset_page_id=pr_pg_id))
+        results.extend(x3_preset.verify_preset_suite(spec, patched, preset_page_id=pr_pg_id, led_mgr=led_mgr))
 
     # 5n-4) 五大品牌原版级 TTL 协议（Sony/Nikon/Fuji/OM/Leica）双 MCU Unicorn 验证
     if has_cttl and spec.device_id != "x3c":
