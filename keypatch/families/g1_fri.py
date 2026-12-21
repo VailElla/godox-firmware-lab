@@ -4955,7 +4955,8 @@ class AvrEmu:
 
     def load_data_section(self, df: int) -> None:
         """将镜像尾部 `.data` 初值段载入 SRAM[0x2000..]（与 GCC __do_copy_data 等价）。"""
-        data = self.flash[df:]
+        from families.panel_fri import data_end
+        data = self.flash[df:data_end(self.flash)]
         self.sram[0x2000:0x2000 + len(data)] = data
 
     def _s7(self, x: int) -> int:
