@@ -74,6 +74,8 @@ import common  # noqa: E402
 import native_ttl_rx  # noqa: E402
 from families import studio_direct  # noqa: E402
 
+from families import ad100_panel  # noqa: E402
+
 DEVICE = {
     "id": "ad100",
     "name": "Godox AD100 Pro",
@@ -2475,7 +2477,7 @@ def _all_patches(key: int, options: dict | None = None) -> list[tuple[int, bytes
     return items
 
 
-def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+def _apply_base(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     """把原版镜像 data 打上 AD100 Pro 私有密钥 + 1/512 + OLED UI 重构补丁。"""
     key = common.validate_key(key)
     opts = common.normalize_options(DEVICE, options)
@@ -2771,7 +2773,7 @@ def _check_original(image: bytes, ident: int) -> tuple[bool, str]:
     return ok, msg
 
 
-def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+def _verify_base(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     """离线验证 AD100 Pro 补丁：静态字节 + 边界 + 差异范围 + Unicorn 功能/抗重放/越界/UI 测试。"""
     key = common.validate_key(key)
     if options is not None:
@@ -2802,7 +2804,7 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
     is_od13, patched_chk, od13_res = ext_8192.check_and_revert_ad100_od13(patched)
     if is_od13:
         base_opts = {**opts, "overdrive_level": "1.1"}
-        return verify(patched_chk, key, options=base_opts) + od13_res
+        return _verify_base(patched_chk, key, options=base_opts) + od13_res
     anti_replay = bool(opts["anti_replay"])
     unlock_512 = bool(opts["unlock_512"])
     unlock_1024 = bool(opts["unlock_1024"])
@@ -3868,3 +3870,17 @@ def verify_id0(patched: bytes, key: int) -> list[tuple[bool, str]]:
         ok, msg = _check_original(orig, ident)
         results.append((ok, msg))
     return results
+
+
+_PANEL = ad100_panel.SECTION
+DEVICE["out_size"] = IMAGE_SIZE + _PANEL.size
+DEVICE["notes"] += " C.Fn 第 3 页新增独立 TTL 接收项。初始自动接收。"
+DEVICE["usage"]["tip"] = DEVICE["usage"].get("tip", "") + " 在 TTL 中选择 AUT 或 STD，仅标准只用 B9 读数。"
+
+
+def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+    return _PANEL.apply(DEVICE, _apply_base, data, key, options)
+
+
+def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+    return _PANEL.verify(DEVICE, _verify_base, patched, key, options)
