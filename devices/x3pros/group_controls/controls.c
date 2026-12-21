@@ -35,7 +35,9 @@ _Static_assert(sizeof(Box) == 44 && offsetof(Box, visible) == 0x25, "TouchGFX Bo
 #define PAGE B(0x20000087)
 #define FOCUS B((0x20000fae + RAM_SHIFT))
 #define MASTER B((0x200010d8 + RAM_SHIFT))
-#define FLASH_LED B((0x2000174f + RAM_SHIFT))
+/* The separate flash-colour row is for LED pulse mode only.
+ * Modelling lamp level, PROP and field 8 stay available either way. */
+#define FLASH_LED (LIGHTING && B((0x2000174f + RAM_SHIFT)))
 #define ENGLISH B((0x2000174d + RAM_SHIFT))
 #define DIAL_EDIT B((0x20000fb8 + RAM_SHIFT))
 #define DIAL_IDX B((0x20000fb9 + RAM_SHIFT))
@@ -309,7 +311,7 @@ static u16 *number(u16 *buffer, unsigned n, const u16 *unit) {
 static int dial_row(int extra) {
     int key = DIAL_IDX;
     if (key < 3) return NONE;
-    if (key == 3 && extra) return FLASH;
+    if (LIGHTING && key == 3 && extra) return FLASH;
     key -= extra;
     if (key == 3) return -1; /* mode */
     if (key == 4) return ZOOM;
@@ -365,7 +367,7 @@ static void draw_row(Canvas *c, Panel *panel, int row, int extra, int graphics) 
         label(c, x, y + 1, r.w - 8, ENGLISH ? 27 : 37, INK,
               ENGLISH ? u"Master LED ON" : u"打开总造型灯");
     } else {
-        const u16 *name = row == LAMP ? u"LED" : row == TEMP ? u"CCT" : u"FLASH";
+        const u16 *name = row == LAMP ? u"LED" : !LIGHTING || row == TEMP ? u"CCT" : u"FLASH";
         int yy = y - (extra ? 5 : 7);
         label(c, r.x + (row == FLASH ? 50 : 41), yy, row == FLASH ? 92 : 76, CAPTION_FONT, MUTED, name);
         int off = row == LAMP && !(g[4] & 128);
