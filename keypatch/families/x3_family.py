@@ -563,11 +563,11 @@ def make_device_dict(spec: X3Spec) -> dict:
         },
         {
             "id": "preset",
-            "label": "8 槽位预设 P1-P8（主屏快捷栏 + 设置页）",
+            "label": "4 槽位预设 P1-P4（主屏快捷栏 + 设置页）",
             "description": (
                 "默认启用：设置网格末尾新增「预设 / Preset」页（Page 16），并挂到主屏下拉快捷栏，"
-                "支持 P1..P8 共 8 槽位保存/读取/删除；双 2KB 扇区 A/B 掉电原子保护 + CRC16，"
-                "读取时自动保留亮度/语言/KEY/抗重放状态并直返主屏生效。"
+                "支持 P1..P4 共 4 槽位保存/读取/删除；双 2KB 扇区 A/B 掉电原子保护 + CRC16，"
+                "只恢复 A–F、1–3 的布光与变焦。保留频道、ID、协议、拍摄设置和扩展开关。旧八槽记录不迁移。"
                 "关闭则不注入预设页、快捷栏与对应扇区逻辑，设置菜单与原版一致，仅保留其它已启用增强功能。"
             ),
             "type": "bool",
@@ -627,24 +627,24 @@ def make_device_dict(spec: X3Spec) -> dict:
         "container_name": spec.container_name,
         "notes": (
             "CH+ID 双区分密钥（SYNC = KEY ^ eff_id）+ 独立新增 KEY 设置页（内置「抗重放」开关）+ 物理长按双模 + "
-            "主屏金色 KEY 徽章 + 全 16 组常亮灯管理/HYBRID 闪光模式 + 8 槽位 A/B 原子预设保存/读取 + 1/1024~1/1~1.1/1 全功率扩展 + 版本 v9.1.2："
+            "主屏金色 KEY 徽章 + 全 16 组常亮灯管理/HYBRID 闪光模式 + 4 槽位 A/B 原子预设保存/读取 + 1/1024~1/1~1.1/1 全功率扩展 + 版本 v9.1.2："
             "100% 保留原版「引闪距离 / Trigger Dist」功能不占用，"
             "触摸「设置 -> KEY模式 (KEY Mode) -> KEY ON / KEY OFF / 抗重放」或长按拨轮/M/C (PA9) ≈1.5s 实时联动；"
             "开启「抗重放」后切换 12 字节 SPECK-64/128 滚动码 + 32-bit MAC + CC2500 白化 + 密钥频偏 + 严格单发；"
             "设置页独立新增「LED灯 / LED Lamp」支持 ALL / A-F / 0-9 全部 16 组控制与 HYBRID 闪光联动；"
-            "新增 8 槽位预设（设置网格「预设 / Preset」与下拉快捷栏一键直达，双 2KB 扇区 A/B 掉电原子保护 + CRC16，绝不覆盖语言/亮度/KEY/抗重放）；"
+            "新增 4 槽位预设（设置网格「预设 / Preset」与下拉快捷栏一键直达，双 2KB 扇区 A/B 掉电原子保护 + CRC16，绝不覆盖语言/亮度/KEY/抗重放）；"
             "功率支持 1/1024 ~ 1/1 ~ 1.1/1（0.0 ~ 10.1，1/1024 自动缩小字号防溢出），设备信息页显示版本 v9.1.2"
         ),
         "usage": {
             "on": "触摸屏「设置 -> KEY模式 (KEY Mode) -> 点击 KEY ON」，或长按拨轮 / M / C ≈1.5 秒（主屏顶部点亮金色 KEY 徽章并以 KEY^eff_id 发 [D5 00]）",
-            "tip": "不占 CH/ID 与「引闪距离」；KEY 选框内置独立「抗重放:关/开」开关；支持 1/1024~1/1~1.1/1 功率；独立「LED灯 (全16组)」「KEY模式」与「预设 (P1-P8)」；版本 v9.1.2",
+            "tip": "不占 CH/ID 与「引闪距离」；KEY 选框内置独立「抗重放:关/开」开关；支持 1/1024~1/1~1.1/1 功率；独立「LED灯 (全16组)」「KEY模式」与「预设 (P1-P4)」；版本 v9.1.2",
             "toggle": "设置 -> KEY模式 (KEY Mode) -> 点击 KEY ON / KEY OFF / 抗重放，或长按拨轮/M/C 约 1.5s（触屏、主屏徽章与物理按键 100% 同步）",
-            "preset": "主屏下拉快捷栏点击「预设 / Preset」或进入「设置 -> 预设 (Page 16)」：支持 P1..P8 共 8 槽位保存/读取/删除，A/B 双扇区掉电保护，读取自动保留亮度/语言/KEY/抗重放并直返主屏生效",
+            "preset": "主屏下拉快捷栏点击「预设 / Preset」或进入「设置 -> 预设 (Page 16)」：支持 P1..P4 共 4 槽位保存/读取/删除，A/B 双扇区掉电保护，读取自动保留亮度/语言/KEY/抗重放并直返主屏生效",
             "on_state": "主屏状态栏显示金色 KEY 徽章；普通 KEY 模式双发（KEY^eff_id + 原版）；开启「抗重放」后严格单发 12B SPECK-64/128 滚动码加密白化频偏帧",
             "off_state": "静默关闭，主屏 KEY 徽章隐藏，立即恢复当前 ID 原版同步字 50024/(eff_id+1)（原版单发）",
             "indicator": "主屏状态栏顶部显示金色「KEY」徽章；设置末尾独立新增「LED灯」「KEY模式」与「预设」；设备信息显示 v9.1.2",
             "side_effect": "独立电源键与「引闪距离 / Trigger Dist」100% 保持原版行为，零占用任何原有菜单项",
-            "persistence": "是（KEY/抗重放/Epoch 保存于 0x080F7800 原生设置区；8 槽位预设保存于独立双扇区 0x080F6000/0x080F6800 A/B 掉电原子持久）",
+            "persistence": "是（KEY/抗重放/Epoch 保存于 0x080F7800 原生设置区；4 槽位预设保存于独立双扇区 0x080F6000/0x080F6800 A/B 掉电原子持久）",
         },
         "options": opts,
     }
@@ -5003,7 +5003,7 @@ def _usb_trigger_patched_regions(spec: X3Spec) -> list[tuple[int, bytes, bytes, 
 
 
 def _load_x3_preset():
-    """延迟加载 X3 8 槽位预设引擎（避免循环导入）。"""
+    """延迟加载 X3 4 槽位预设引擎（避免循环导入）。"""
     import x3_preset  # noqa: E402
     return x3_preset
 
@@ -9214,7 +9214,7 @@ def verify(spec: X3Spec, patched: bytes, key: int,
             spec, patched, key, flag_ram=flag_ram,
             anti_replay=anti_replay, tx_id=tx_id))
 
-    # 5n-3) 8 槽位 A/B 原子预设保存/读取/删除 + 下拉快捷栏 + Page 16 UI 全链实测
+    # 5n-3) 4 槽位 A/B 原子预设保存/读取/删除 + 下拉快捷栏 + Page 16 UI 全链实测
     if has_pr:
         pr_pg_id = LED_PAGE_ID + int(led_mgr) + int(touch_ui)
         results.extend(x3_preset.verify_preset_suite(spec, patched, preset_page_id=pr_pg_id))
