@@ -111,7 +111,10 @@ class FirmwareDrag:
         path = Path(__file__).resolve().parents[1] / "devices" / S.device_dir / "firmware" / S.filename
         if not path.is_file():
             raise unittest.SkipTest(f"未放置 {S.filename}")
-        cls.image, _ = lp.apply_led_prog(path.read_bytes(), S.ver_id)
+        from devices import load
+        cls.image, _ = load(S.device_dir).apply(
+            path.read_bytes(), 0x4321, options={"group_controls": False, "led_mgr": cls.lighting}
+        )
 
     def test_full_swipes_and_release(self):
         for inline, mode, y in ROWS:
@@ -160,8 +163,11 @@ class FirmwareDrag:
 
 
 for _vid in SCREENS:
-    _name = f"FirmwareDrag_{_vid}"
-    globals()[_name] = type(_name, (FirmwareDrag, unittest.TestCase), {"spec": lp.SPECS[_vid]})
+    for _enabled in (False, True):
+        _name = f"FirmwareDrag_{_vid}_{int(_enabled)}"
+        globals()[_name] = type(_name, (FirmwareDrag, unittest.TestCase), {
+            "spec": lp.SPECS[_vid], "lighting": _enabled,
+        })
 
 
 if __name__ == "__main__":

@@ -67,7 +67,7 @@ class Verifier:
 UC_FLASH_BASE  = 0x08020000
 UC_FLASH_SIZE  = 0x001E0000     # 覆盖 0x08020000..0x081FFFFF (含注入区 0x081D0000)
 UC_SRAM0_BASE  = 0x20000000
-UC_SRAM0_SIZE  = 0x00020000     # 128 KB (原厂 .data/.bss)
+UC_SRAM0_SIZE  = 0x00020000     # 128 KB (原版 .data/.bss)
 UC_SRAM1_BASE  = 0x20180000
 UC_SRAM1_SIZE  = 0x00010000     # 64 KB (EXT_RAM 引擎状态区)
 UC_GPIO_BASE   = 0x42020000
@@ -360,7 +360,7 @@ def verify_one_version(V: Verifier, spec: lp.X3ProLedSpec, orig: bytes, patched:
     sched_calls = [0]
     goto_orphan_calls = [0]
 
-    # 桩替换外部 HAL / 原厂底层函数，在 code hook 中截获并立刻 bx lr
+    # 桩替换外部 HAL / 原版底层函数，在 code hook 中截获并立刻 bx lr
     FAKE_APP_PTR = 0x20006000
     def engine_hook(uc, addr, sz, ud):
         if addr == spec.rf_tx_scheduler:
@@ -469,7 +469,7 @@ def verify_one_version(V: Verifier, spec: lp.X3ProLedSpec, orig: bytes, patched:
     inject_ble_ext(0xB5, struct.pack("<HBBBBBB", 6, 100, 0x38, 15, 0x20, 1, 0x0A))
     run_5ms_tick(1)
 
-    # G1: TTL 预闪 0x19 / 0x1A / 0x29 严格拦截（但 2.4G 原厂预闪仍 0 延迟照发！）
+    # G1: TTL 预闪 0x19 / 0x1A / 0x29 严格拦截（但 2.4G 原版预闪仍 0 延迟照发！）
     tx2_hw_log.clear()
     preflash_ok = True
     for pcmd in (0x19, 0x1A, 0x29):
@@ -675,33 +675,28 @@ def verify_keypatch_overlay(V: Verifier, key: int = 0xD798) -> None:
         spec = lp.SPECS[lp_id]
         orig = open(lp.find_official_firmware(spec), "rb").read()
 
-        # 1) 单独打 keypatch（显式关闭内置 led_prog，以测试与独立 x3pro_led_prog.apply_led_prog 叠加 0 冲突）
-        kp_opts = {"led_prog": False}
-        kp_bin, _ = mod.apply(orig, key, options=kp_opts)
-        kp_diffs = {i for i in range(len(orig)) if kp_bin[i] != orig[i]}
-
-        # 2) 单独打 led_prog
+        # Modelling-light controls ship in both modes. They use a separate
+        # drag routine when there is no standalone timeline. Only compare
+        # disjoint hooks after checking this shared subset byte for byte.
+        kp_bin, _ = mod.apply(orig, key, options={"led_mgr": False})
+        combo, _ = mod.apply(orig, key, options={"led_mgr": True})
         lp_bin, _ = lp.apply_led_prog(orig, lp_id)
+        plain = bytearray(kp_bin)
+        for va, before, after, desc in lp.modeling_regions(lp_id):
+            off = va - mod.SPEC.base
+            if plain[off:off+len(after)] != after:
+                raise AssertionError(desc)
+            plain[off:off+len(after)] = before
+        kp_diffs = {i for i in range(len(orig)) if plain[i] != orig[i]}
         lp_diffs = {i for i in range(len(orig)) if lp_bin[i] != orig[i]}
-
-        # 3) 零冲突断言
-        overlap = kp_diffs & lp_diffs
-        V.check(len(overlap) == 0,
-                f"{lp_id} + {kp_id}(0x{key:04X}): 差异字节 0 冲突 "
-                f"(keypatch={len(kp_diffs)}B, led_prog={len(lp_diffs)}B, overlap={len(overlap)}B)")
-
-        # 4) 在 keypatch 镜像上二次叠加 led_prog
-        combo, meta = lp.apply_led_prog(kp_bin, lp_id)
-        V.check(meta["input_kind"] == "overlay_keypatch_or_custom" and len(combo) == len(orig),
-                f"{lp_id} + {kp_id}: 二次叠加构建成功且长度不变 ({len(combo)}B)")
-
-        # 5) 在四合一镜像上直接跑原仓库 keypatch 模块 verify()!
-        kp_res = mod.verify(combo, key, options=kp_opts)
-        non_sha_fails = [desc for ok, desc in kp_res if (not ok) and ("sha256" not in desc)]
-        from families import x3pro_family  # noqa: E402
-        unpatched_kp = x3pro_family._unpatch(mod.SPEC, combo, key, kp_opts)
-        V.check(len(non_sha_fails) == 0 and unpatched_kp == lp_bin,
-                f"{lp_id} + {kp_id}: 四合一镜像通过 {kp_id}.verify 全部功能/Unicorn ({len(kp_res)}项) 且正交还原==led_prog PASS")
+        V.check(not kp_diffs & lp_diffs,
+                f"{lp_id} + {kp_id}: 造型灯以外的补丁地址不重叠")
+        V.check(all(combo[i] == lp_bin[i] for i in lp_diffs),
+                f"{lp_id} + {kp_id}: 开启独立灯管理后完整包含编程引擎")
+        for state, image in ((False, kp_bin), (True, combo)):
+            results = mod.verify(image, key, options={"led_mgr": state})
+            V.check(all(ok for ok, _ in results),
+                    f"{lp_id} + {kp_id}: 造型灯回验，独立常亮灯管理={state}")
 
         # 6) 全 5 版四合一成品打包与 Unicorn 联合穿透仿真：
         #    KEY_ON=1 时调用 RF_Send2B(0x09) -> 穿越 Hook_RF_Send2B -> keypatch inj_tx2 ->
