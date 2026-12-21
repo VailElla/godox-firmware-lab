@@ -25,7 +25,7 @@ def flags(opts):
         | (int(opts["unlock_1024"]) << 1)
         | (int(opts["overdrive_11"]) << 2)
         | (int(opts["anti_replay"]) << 3)
-        | (int(opts["tx_id"]) << 4)
+        | ((int(opts["tx_id"]) if opts["anti_replay"] else 0) << 4)
     )
 
 
