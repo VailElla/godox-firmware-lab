@@ -26,7 +26,7 @@ from unicorn.arm_const import (
 import dfuse
 import trigger_usb_hid as usb
 from devices import load
-from families import cm4_proii, cm4_v100, compact_preferences, step_display, v100_menu
+from families import cm4_proii, cm4_v100, compact_preferences, proii_fonts, step_display, v100_menu
 from verify_hss import _original
 
 F, R, END = 0x08000000, 0x20000000, 0x080FF000
@@ -193,6 +193,14 @@ class GeneratedMenus(unittest.TestCase):
                 boot = compact_preferences.LAYOUT[device][3] - base
                 image[boot:boot + 4] = bytes.fromhex("01f01f01")
                 compact_preferences.verify_storage(spec, bytes(image), self.assertTrue)
+
+    def test_shared_pixels(self):
+        words = [b"12345", b"456", b"34", b"", b"12345"]
+        tape, positions = proii_fonts.pack([(s,) for s in words], range(len(words)))
+        self.assertEqual(tape, b"123456")
+        self.assertEqual(positions, [0, 3, 2, 0, 0])
+        with self.assertRaises(ValueError):
+            proii_fonts.pack([(s,) for s in words], range(2))
 
     def test_panel_cleanup(self):
         for device in _COMPACT:
@@ -520,6 +528,28 @@ class NativeDisplays(unittest.TestCase):
                         b.set(R + 0x141, tick)
                         b.call(refresh)
                         self.assertEqual(b.word(icon + 36) & 1, hidden)
+
+    def test_ad200_icons(self):
+        d = "ad200proii_mask"
+        board = load(d)
+
+        def glyphs(image):
+            u, end = board._make_uc(image)
+            out = 0x2000D000
+            result = []
+            for code in range(0xE697, 0xE6A9):
+                u.mem_write(out, bytes(32))
+                ok = board._call(u, end, board.FN_LV_GET_GLYPH_DSC,
+                                 {0: 0x0806A03C, 1: out, 2: code, 3: 0})
+                self.assertTrue(ok)
+                dsc = bytes(u.mem_read(out, 15))
+                font, _, w, h = struct.unpack_from("<IHHH", dsc)
+                bitmap = board._call(u, end, board.FN_LV_GET_BITMAP_FMT, {0: font, 1: code})
+                self.assertTrue(bitmap)
+                result.append((dsc, bytes(u.mem_read(bitmap, (w * h + 1) // 2))))
+            return result
+
+        self.assertEqual(glyphs(_original(d)), glyphs(_image(d, unlock_1024=True, unlock_8192=True)))
 
     def test_ad200_pro_ii(self):
         d = "ad200proii_mask"
