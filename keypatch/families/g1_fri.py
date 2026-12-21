@@ -521,7 +521,7 @@ def make_device_info(spec: dict) -> dict:
                     "tip": (
                         f"原版 C.Fn BEEP 100% 完整保留；新增独立 C.Fn-{k_idx:02d} (KEY: {ar_key_txt}) 开关私有密钥并即时生效，"
                         f"新增独立 C.Fn-{g_idx:02d} (GR: -A..-F/-0..-9) 扩展 16 组发射（ALL=0x50 不变）；"
-                        f"功率挡位与 2.4G 发射全面解锁至 1/1024(0x64)..1/512(0x5A)..1/1(0x00)..1.1/1(0xFE)（屏幕显示 1/51、1/10、1/11）；"
+                        f"GR 后三项分别启用精准线性发射、低档和 OD。开启功率扩展后可选 1/1024(0x64)..1/512(0x5A)..1/1(0x00)..1.1/1(0xFE)（屏幕显示 1/51、1/10、1/11）；"
                         f"无线 ID (C.Fn-{spec['id_idx']:02d}, 00..99) 完整保留；版本显示 9.1"
                     ),
                     "toggle": (
@@ -537,14 +537,14 @@ def make_device_info(spec: dict) -> dict:
                     "off_state": "恢复原版公式 50024/(ID+1)，原版 BEEP / CH / ID 完整保留",
                     "indicator": f"C.Fn-{k_idx:02d} 显示 --/On/Ar；C.Fn-{g_idx:02d} 显示起始组 -A..-F/-0..-9；版本显示 9.1" if has_ar else f"C.Fn-{k_idx:02d} 显示 On/--；C.Fn-{g_idx:02d} 显示起始组 -A..-F/-0..-9；版本显示 9.1",
                     "side_effect": "无（原版 BEEP 等全部出厂 C.Fn 项 100% 保留，KEY 与 GR 独立存放在 EEPROM Page 1）",
-                    "persistence": "是（自动持久化于独立 EEPROM Page 1 槽位 [0]/[1]，断电重启保持，恢复出厂同步清零）",
+                    "persistence": "EEPROM 第 1 页的 [0]/[1] 保存 KEY 和 GR，[2]/[3] 保存三项偏好，复位清零",
                 }
                 notes = (
-                    f"G1 .fri 容器原位补丁（ATxmega AVR）：保留原版 BEEP，C.Fn 扩展为 {n_orig + 2} 项 —— "
+                    f"G1 .fri 容器（ATxmega AVR）保留原版 BEEP，C.Fn 扩展为 {n_orig + 5} 项 —— "
                     f"独立 C.Fn-{k_idx:02d} (KEY: {ar_key_txt}, SRAM 0x{xe['key_ram']:04X}, EEPROM Page1[0]) + "
                     f"独立 C.Fn-{g_idx:02d} (16 组起始偏移 A..F/0..9, SRAM 0x{xe['gr_ram']:04X}, EEPROM Page1[1], "
                     f"2.4G 0xA9 线协议 0x0A..0x0F / 0x00..0x09 / ALL 0x50) + "
-                    f"功率全解锁 1/1024(0x64)..1/1(0x00)..1.1/1(0xFE)（单组与 ALL 同步支持 + 段码屏 1/51, 1/10, 1/11）"
+                    f"功率扩展开启后提供 1/1024(0x64)..1/1(0x00)..1.1/1(0xFE)（单组与 ALL 同步支持 + 段码屏 1/51, 1/10, 1/11）"
                     + (" + 三层纵深抗重放 (AVR SPECK-64/128 12B 滚动码+MAC+白化+8B前导+频偏+SFTX 600us PA保护)" if has_ar else "")
                     + " + 版本显示 9.1；输出保持原版 .fri 格式。"
                 )
@@ -4955,7 +4955,8 @@ class AvrEmu:
 
     def load_data_section(self, df: int) -> None:
         """将镜像尾部 `.data` 初值段载入 SRAM[0x2000..]（与 GCC __do_copy_data 等价）。"""
-        data = self.flash[df:]
+        from families.panel_fri import data_end
+        data = self.flash[df:data_end(self.flash)]
         self.sram[0x2000:0x2000 + len(data)] = data
 
     def _s7(self, x: int) -> int:
