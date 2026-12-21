@@ -78,6 +78,7 @@ _LAYOUT = {
         0x4DEC4,
         0x4C282,
         0x2C7F0,
+        0x20044,
     ),
 }
 F = 0x8000000
@@ -362,7 +363,7 @@ class TouchPower(unittest.TestCase):
                                         _Slider(
                                             d, region, hss, step, image, opts.get("tx_gr_scroll")
                                         ),
-                                        limit,
+                                        70 if d == "it32_wz" and region == "T" else limit,
                                         step,
                                         hss,
                                         hss and not opts,
