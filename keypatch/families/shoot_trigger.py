@@ -128,6 +128,16 @@ def _display(d, va, draw):
 def _extra(d, va, settings, send, emit=0):
     family = _family(d)
     is_p = d.endswith("p")
+    if family == "x2t":
+        from .x2t_panel_code import ENTRIES
+        a = Asm(va)
+        a.push(0x180)
+        a.bl(ENTRIES["panel_all"])
+        a.mov(6, 5)
+        a.subs_imm8(6, 64)
+        a.movs(4, 10)
+        a.pop(0x180)
+        return a.finish()
     first = 13 if is_p else 15
     a = Asm(va)
     mask = 0x1F8 if d == "xproc" else 0x1A8 if d == "xpro2c" else 0x180

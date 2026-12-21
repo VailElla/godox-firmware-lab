@@ -895,6 +895,25 @@ def _emit_native_ttl_engine(a: _T1Asm, sp: TriggerNativeTTLSpec) -> None:
     a.uxtb(5, 2)                      # r5 = fixed_b9 (0..255)
     a.mov(6, 3)                       # r6 = is_hss (0/1)
 
+    if sp.device_id.startswith("x2t"):
+        # A standard emitter retains the calibrated B9 path. Do not emit
+        # even a global extension header until the user selects Linear.
+        ram = 0x20020000 if sp.device_id in ("x2ts", "x2tc_z01", "x2tn_z01") else 0x20000000
+        a.ldr_lit(0, ram + 0x3000)
+        a.ldrb_imm(1, 0)
+        a.cmp_imm(1, 0x3D)
+        a.bcc("bne", "panel_standard")
+        a.ldrb_imm(0, 0, 1)
+        a.lsls(0, 0, 31)
+        a.bcc("bne", "panel_linear")
+        a.label("panel_standard")
+        a.mov(0, 4)
+        a.movs(1, 0xB9)
+        a.mov(2, 5)
+        a.bl(sp.send_prop)
+        a.pop(0x170)
+        a.label("panel_linear")
+
     # (a) 先发品牌会话头：(0x50, 0xE0, proto_hi | is_hss)
     a.movs(0, _nttl_rx.GRP_ALL)
     a.movs(1, _nttl_rx.KEY_HDR)
@@ -1285,6 +1304,8 @@ def verify_trigger_native_ttl(
         mu.mem_map(flash_base, flash_sz)
         mu.mem_map(ram_base, 0x10000)
         mu.mem_write(spec.base, img)
+        if spec.x2t_enabled:
+            mu.mem_write(ram_base + 0x3000, bytes((0x3D, 1)))
         mu.reg_write(UC_ARM_REG_SP, ram_base + 0xF000)
         mu.reg_write(UC_ARM_REG_LR, sentinel)
         return mu
