@@ -17,7 +17,7 @@
      * 0xF0 0xB9 (LEN=12): 引擎状态遥测
      * 0xF0 0xBA (LEN=12): 16 步时间轴步进或 0xB1/0xB2 实时广播帧
    - 并发扇出三品牌原生 BLE 报文并反向解码核验：
-     * 神牛 Godox BLE Mesh：Proxy PDU (0x1828/0x2ADD) + ADV Bearer (AD Type 0x2A)，支持 V3 0xF7 硬件单次闪光
+     * Godox Godox BLE Mesh：Proxy PDU (0x1828/0x2ADD) + ADV Bearer (AD Type 0x2A)，支持 V3 0xF7 硬件单次闪光
      * 智云 Zhiyun ZYBL：0xFEE9 19B 极速亮度脉冲 (0x1001) + CCT (0x1002) + Combo HSI (0x100A)
      * 斯丹德 Sidande SIS / Nor_Photo：0xA002 55 AA (5B/13B, 修复 hue=256, 含 1~24Hz 频闪) 与 NUS 6B XOR
 3. 双模式运行：
@@ -52,6 +52,8 @@ from protocols.x3pro_uart import (
     B8EventFlashPulse,
     B9TelemetryStatus,
     BAEventTimelineDrive,
+    BDLighting,
+    BDTimeline,
     BrandMask,
     EngineEnableFlags,
     FlashSyncFlags,
@@ -157,6 +159,15 @@ class CompiledX3Command:
     frame: bytes
 
 
+def _flash_temperature(data: dict, field: str, linked: int) -> int:
+    if field not in data:
+        return linked
+    kelvin = data[field]
+    if type(kelvin) is not int or (kelvin and (kelvin % 100 or not 1800 <= kelvin <= 10000)):
+        raise ValueError(f"{field} requires a 100 K step from 1800 to 10000 K or 0 to hold")
+    return kelvin // 100
+
+
 def compile_program_json(cfg: Dict[str, Any]) -> List[CompiledX3Command]:
     """
     将灯光编程 JSON 编译为严格对齐 STM32U5 实机固件的 0xF0 0xB0..0xB6 帧序列（全部 LEN<=16）：
@@ -203,7 +214,7 @@ def compile_program_json(cfg: Dict[str, Any]) -> List[CompiledX3Command]:
         base_cct = kelvin_to_cct_100k(int(fsc.get("base_cct_k", 5600)))
         flags = int(FlashSyncFlags.BLOCK_PREFLASH) if fsc.get("block_preflash", True) else 0
         sync_gid = int(fsc.get("sync_gid", 0x0A))
-        f = B5FlashSyncConfig(
+        sync = B5FlashSyncConfig(
             pulse_ticks=pulse_ticks,
             peak_dim=peak_dim,
             peak_cct_100k=peak_cct,
@@ -211,10 +222,18 @@ def compile_program_json(cfg: Dict[str, Any]) -> List[CompiledX3Command]:
             base_cct_100k=base_cct,
             flags=flags,
             sync_gid=sync_gid,
-        ).encode()
+        )
+        split_sync = "peak_flash_cct_k" in fsc or "base_flash_cct_k" in fsc
+        if split_sync:
+            f = BDLighting(
+                sync, _flash_temperature(fsc, "peak_flash_cct_k", peak_cct),
+                _flash_temperature(fsc, "base_flash_cct_k", base_cct),
+            ).encode()
+        else:
+            f = sync.encode()
         out.append(
             CompiledX3Command(
-                "0xB5",
+                "0xBD" if split_sync else "0xB5",
                 f"闪光同步配置 pulse={pulse_ticks*5}ms({pulse_ticks}t), peak={peak_dim}%/{peak_cct*100}K, "
                 f"base={base_dim}%/{base_cct*100}K, gid=0x{sync_gid:02X}",
                 f,
@@ -227,13 +246,20 @@ def compile_program_json(cfg: Dict[str, Any]) -> List[CompiledX3Command]:
         steps = tl_cfg.get("steps", [])
         if not (1 <= len(steps) <= 16):
             raise ValueError(f"时间轴步数必须为 1..16，实际 {len(steps)}")
-        out.append(
-            CompiledX3Command(
-                "0xB4",
-                "停止时间轴以便写入自定义步进表 (op=STOP)",
-                B4TimelineCtrl(op=TimelineOp.STOP, preset_id=0xFF, loop_cnt=0, total_steps=0).encode(),
+        split = any("flash_cct_k" in step for step in steps)
+        if split:
+            loops = int(tl_cfg.get("loop_count", 1))
+            out.append(CompiledX3Command(
+                "0xBD", "开始上传独立色温时间轴", BDTimeline(0, len(steps), loops).encode()
+            ))
+        else:
+            out.append(
+                CompiledX3Command(
+                    "0xB4",
+                    "停止时间轴以便写入自定义步进表 (op=STOP)",
+                    B4TimelineCtrl(op=TimelineOp.STOP, preset_id=0xFF, loop_cnt=0, total_steps=0).encode(),
+                )
             )
-        )
         for idx, s in enumerate(steps):
             step_idx = int(s.get("step_idx", idx))
             dur_ticks = ms_to_ticks(int(s.get("dur_ms", 500)))
@@ -270,16 +296,32 @@ def compile_program_json(cfg: Dict[str, Any]) -> List[CompiledX3Command]:
                 fx_grp=fx_grp,
                 fx_sub=fx_sub,
             )
-            f = st_obj.encode(length=14)
+            note = ""
+            if split:
+                if step_idx != idx:
+                    raise ValueError("Split lighting steps must be contiguous and in order")
+                flash = _flash_temperature(s, "flash_cct_k", cct_100k)
+                if "flash_cct_k" in s and flash and not bmask & BrandMask.GODOX_24G:
+                    raise ValueError("flash_cct_k needs godox_24g in the step's brands")
+                f = BDLighting(st_obj, flash).encode()
+                note = f"flash={flash*100}K, " if flash else "flash=hold, "
+            else:
+                f = st_obj.encode(length=14)
             out.append(
                 CompiledX3Command(
-                    "0xB3",
+                    "0xBD" if split else "0xB3",
                     f"写入步 #{step_idx:02d} ({mode.name}, dim={dim}%, cct={cct_100k*100}K, "
-                    f"hue={hue}, sat={sat}, dur={dur_ticks*5}ms, fx=({fx_grp},{fx_sub}), flags=0x{flags:02X})",
+                    f"{note}hue={hue}, sat={sat}, dur={dur_ticks*5}ms, fx=({fx_grp},{fx_sub}), flags=0x{flags:02X})",
                     f,
                 )
             )
-        if tl_cfg.get("auto_play", True):
+        if split:
+            play = tl_cfg.get("auto_play", True)
+            out.append(CompiledX3Command(
+                "0xBD", "提交并播放" if play else "提交并保持停止",
+                BDTimeline(1 if play else 2, len(steps), loops).encode(),
+            ))
+        elif tl_cfg.get("auto_play", True):
             loop_cnt = int(tl_cfg.get("loop_count", 1))
             f_play = B4TimelineCtrl(
                 op=TimelineOp.PLAY,
@@ -329,7 +371,7 @@ class DispatchedPacket:
 
 @dataclass
 class TriBrandConfig:
-    # 神牛 Mesh 参数（默认采用公开验证测试密钥，与 ESP32 协处理器默认参数 100% 一致）
+    # Godox Mesh 参数（默认采用公开验证测试密钥，与 ESP32 协处理器默认参数 100% 一致）
     godox_net_key: bytes = field(default_factory=lambda: bytes.fromhex("bc6bf99f840f9ca379562468a110d2a9"))
     godox_app_key: bytes = field(default_factory=lambda: bytes.fromhex("9f360e3d7d27a7e9aa56ab7342f1e3e4"))
     godox_iv_index: int = 0
@@ -487,7 +529,7 @@ class TriBrandTranslator:
         rising = (evt.phase == 1)
         mask = evt.brand_mask
 
-        # 1) 神牛 BLE Mesh
+        # 1) Godox BLE Mesh
         if mask & BrandMask.GODOX_MESH:
             if rising:
                 if self.cfg.godox_use_v3_flash:
@@ -500,17 +542,17 @@ class TriBrandTranslator:
                         option_value=kelvin // 100,
                     )
                     packets.extend(
-                        self._pack_godox(v3_fire, f"神牛 V3 0xF7 硬件单次闪光触发 ({evt.dim}%, {kelvin}K)")
+                        self._pack_godox(v3_fire, f"Godox V3 0xF7 硬件单次闪光触发 ({evt.dim}%, {kelvin}K)")
                     )
                 else:
                     v2_peak = godox_mesh.godox_cmd_cct(evt.dim, kelvin, curve=0)
                     packets.extend(
-                        self._pack_godox(v2_peak, f"神牛 V2 0xF0 单包脉冲上升沿 ({evt.dim}%, {kelvin}K)")
+                        self._pack_godox(v2_peak, f"Godox V2 0xF0 单包脉冲上升沿 ({evt.dim}%, {kelvin}K)")
                     )
             else:
                 v2_base = godox_mesh.godox_cmd_cct(evt.dim, kelvin, curve=0)
                 packets.extend(
-                    self._pack_godox(v2_base, f"神牛脉冲到期回暗基线 ({evt.dim}%, {kelvin}K)")
+                    self._pack_godox(v2_base, f"Godox脉冲到期回暗基线 ({evt.dim}%, {kelvin}K)")
                 )
 
         # 2) 智云 ZYBL (0xFEE9)
@@ -613,17 +655,17 @@ class TriBrandTranslator:
         mode = LightMode(evt.mode)
         kelvin = cct_100k_to_kelvin(evt.cct_100k) if evt.cct_100k >= 0x12 else 5600
 
-        # 1) 神牛 BLE Mesh
+        # 1) Godox BLE Mesh
         if mask & BrandMask.GODOX_MESH:
             if mode == LightMode.OFF or evt.dim == 0:
                 app_f = godox_mesh.godox_cmd_power(False)
-                desc = "神牛 Mesh 关灯 (0xFE 0x01)"
+                desc = "Godox Mesh 关灯 (0xFE 0x01)"
             elif mode == LightMode.CCT:
                 app_f = godox_mesh.godox_cmd_cct(evt.dim, kelvin, curve=0)
-                desc = f"神牛 Mesh CCT ({evt.dim}%, {kelvin}K)"
+                desc = f"Godox Mesh CCT ({evt.dim}%, {kelvin}K)"
             elif mode == LightMode.HSI:
                 app_f = godox_mesh.godox_cmd_hsi(evt.dim, evt.hue, evt.sat)
-                desc = f"神牛 Mesh HSI ({evt.dim}%, H={evt.hue}°, S={evt.sat}%)"
+                desc = f"Godox Mesh HSI ({evt.dim}%, H={evt.hue}°, S={evt.sat}%)"
             else:
                 if evt.fx_grp == 4:
                     app_f = godox_mesh.godox_cmd_fx_v3_color_chase(
@@ -635,7 +677,7 @@ class TriBrandTranslator:
                         ],
                         speed=min(100, max(1, evt.fx_sub * 5 or 50)),
                     )
-                    desc = f"神牛 Mesh V3 RGB Chase 编程 ({evt.dim}%)"
+                    desc = f"Godox Mesh V3 RGB Chase 编程 ({evt.dim}%)"
                 else:
                     spd = min(100, max(1, evt.fx_sub * 10 if evt.fx_sub else 50))
                     app_f = godox_mesh.godox_cmd_fx_v3_flash(
@@ -646,7 +688,7 @@ class TriBrandTranslator:
                         option=0,
                         option_value=kelvin // 100,
                     )
-                    desc = f"神牛 Mesh V3 FX Flash ({evt.dim}%, spd={spd})"
+                    desc = f"Godox Mesh V3 FX Flash ({evt.dim}%, spd={spd})"
             packets.extend(self._pack_godox(app_f, desc))
 
         # 2) 智云 ZYBL (0xFEE9)
@@ -831,6 +873,8 @@ def run_simulation(program_path: Optional[Path] = None, *, verbose: bool = True)
     for idx, (cc, mf) in enumerate(zip(compiled, parsed_on_mcu)):
         assert len(cc.frame) <= 20 and len(mf.payload) <= 16
         obj = decode_ext_payload(mf)
+        if isinstance(obj, BDLighting):
+            obj = obj.source
         if isinstance(obj, B5FlashSyncConfig):
             sync_cfg = obj
         elif isinstance(obj, B3TimelineWriteStep):
@@ -982,7 +1026,7 @@ async def scan_ble_devices(timeout: float = 6.0) -> List[Dict[str, Any]]:
             print(f"  + [{brand:20s}] {name:18s} ({addr}, RSSI={adv.rssi}dBm) {detail}")
 
     if not matched:
-        print("  (未发现已开机的神牛/智云/斯丹德设备)")
+        print("  (未发现已开机的Godox/智云/斯丹德设备)")
     return matched
 
 
@@ -1113,7 +1157,7 @@ async def run_live_gateway(
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="gateway.py",
-        description="神牛 X3 Pro 三品牌蓝牙常亮灯桥接网关与灯光编程 CLI（轨道 A，对齐 STM32U5 0xB0..0xBA）",
+        description="Godox X3 Pro 三品牌蓝牙常亮灯桥接网关与灯光编程 CLI（轨道 A，对齐 STM32U5 0xB0..0xBA）",
     )
     p.add_argument("--simulate", action="store_true", help="运行完整离线仿真（无需物理硬件）")
     p.add_argument("--program", type=Path, default=None, help="自定义灯光编程 JSON 路径")
@@ -1124,7 +1168,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_comp.add_argument("json_file", type=Path, help="灯光编程 JSON 文件路径")
     p_comp.add_argument("--out", type=Path, default=None, help="可选：将纯十六进制帧逐行输出至文件")
 
-    p_scan = sub.add_parser("scan", help="实机 BLE 扫描附近神牛/智云/斯丹德灯具与 X3 Pro")
+    p_scan = sub.add_parser("scan", help="实机 BLE 扫描附近Godox/智云/斯丹德灯具与 X3 Pro")
     p_scan.add_argument("--timeout", type=float, default=6.0, help="扫描秒数（默认 6.0）")
 
     p_run = sub.add_parser("run", help="启动实机 BLE/串口桥接网关")
