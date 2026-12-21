@@ -556,10 +556,16 @@ def make_device_dict(spec: TriggerSpec) -> dict:
         usage["preset"] = "C.Fn → SAVE 或 LOAD → SET，拨盘循环选择 P1–P3，SET 确认，覆盖须再次确认。"
         usage["indicator"] = "GROUP 6，A–E 可用组键，拨盘从 A 反向一格到 F。SET 进出编辑。"
     elif spec.device_id in _XPRO2_PRESET_LOAD_BL:
-        notes += " 预设加固与扩展功率：原生 5 槽位 PRE SETTING（SAVE 1..5 / LOAD 1..5，按 MENU 后逆时针 3 格直达）已接入加载保护钩子，完整保留 1/8192 与 1.3/1，自动保护 KEY 与 AR_Epoch 绝不回滚并强制同步 CC2500；已修复开机校验回退功率问题，支持自定义最低功率（1/256 ~ 1/8192，主屏与 Zoom 大字同步 -1.0 ~ -3.0）及最高超频上限（1/1 / 1.1/1 / 1.3/1）。"
-        usage["preset"] = "按 MENU 逆时针转 3 格进入原生 PRE SETTING -> SAVE/LOAD 1..5（已加固：1/8192 与 1.3/1 原样保留，加载绝不回滚 KEY/AR_Epoch，并即时刷新 CC2500）"
+        notes += (
+            " PRE SETTING 保留五套布光。只载入当前分组范围内的灯光参数，不覆盖设备设置。"
+            "C.Fn 在 KEY 后增加 TTL TX、LOW 和 OD。初值为标准发射，低功率扩展和超频均关闭。"
+            "主屏和单组放大保留常规 1/1，低档上限可选 1/256 至 1/8192，超频上限按构建配置。"
+        )
     if spec.x2t_enabled:
         usage["native_ttl"] = "C.Fn → TTL TX 选择 STD 或 LIN，SET 确认。接收能力按灯端处理。"
+    elif spec.xpro_kind == "xpro2":
+        usage["native_ttl"] = "允许在 C.Fn 的 TTL TX 中选择精准线性。初次开机和复位选择标准，切换不改变配对。"
+        usage["preset"] = "MENU → PRE SETTING → SAVE 或 LOAD → 1–5。五组和十六组分开使用，载入只改变布光。"
     elif spec.device_id in trigger_native_ttl.SUPPORTED_DEVICE_IDS:
         _nttl_sp = trigger_native_ttl.TRIGGER_NATIVE_TTL_SPECS[spec.device_id]
         notes += (
@@ -599,6 +605,9 @@ def make_device_dict(spec: TriggerSpec) -> dict:
     if spec.x2t_enabled:
         from . import x2t_panel
         d["out_size"] = x2t_panel.size(spec)
+    elif spec.xpro_kind == "xpro2":
+        from . import xpro2_panel
+        d["out_size"] = xpro2_panel.size(spec)
     if spec.xpro_cc_init_fn or spec.x2t_enabled:
         opts_list = [antireplay.ANTI_REPLAY_OPTION, _TX_ID_ENUM_OPTION]
         if _supports_custom_power(spec):
@@ -2466,24 +2475,6 @@ def _build_xpro_patches(
     xprop_unpack_key_addr = 0
     xprop_pack_lbls: dict[str, int] = {}
     cc_tbl_ext_addr = 0
-    preset_load_safe_addr = 0
-    xpro2_pl_bl = _XPRO2_PRESET_LOAD_BL.get(spec.device_id, 0) if not is_p else 0
-
-    def _emit_xpro2_preset_hook(asm: _Thumb1Asm) -> None:
-        asm.label("preset_load_safe")
-        asm.push(0x170)                                 # push {r4, r5, r6, lr}
-        asm.ldr_lit(4, spec.flag_addr)                  # 复用已有 flag_addr 常量池（flag_addr == settings[19]）
-        asm.subs_imm3(4, 4, 1)                          # r4 = &settings[18] (AR_Epoch), [r4,#1] = settings[19] (KEY)
-        asm.ldrb_imm(5, 4, 0)                           # 保护 settings[18] (AR_Epoch)
-        asm.ldrb_imm(6, 4, 1)                           # 保护 settings[19] (KEY 模式)
-        asm.bl(spec.xpro_unpack_fn)                     # unpack_fn(r0=pack_buf)
-        asm.strb_imm(5, 4, 0)
-        asm.strb_imm(6, 4, 1)
-        asm.ldr_lit(0, spec.xpro_ch_addr); asm.ldrb_imm(0, 0, 0)
-        asm.bl(spec.xpro_rf_ch_fn)
-        asm.ldr_lit(0, spec.id_addr); asm.ldrb_imm(0, 0, 0)
-        asm.bl(spec.sync_fn)
-        asm.pop(0x170)
 
     def _emit_xpro2_ver912(asm: _Thumb1Asm) -> None:
         asm.label("draw_ver912")
@@ -2744,7 +2735,7 @@ def _build_xpro_patches(
         ))
 
     else:
-        # xpro2* unpack_fn 7×16 B 循环压缩 cave（574 B）-> 寄宿 draw_zoom_ext + cfn_puts + (AR: speck64 + ar_apply_phy；非 AR: draw_ver912 + preset_load_safe)
+        # xpro2* unpack_fn 7×16 B 循环压缩 cave（574 B）-> 寄宿 draw_zoom_ext + cfn_puts + (AR: speck64 + ar_apply_phy；非 AR: draw_ver912)
         uc_orig = bytes.fromhex(spec.xpro_unpack_cave_orig_hex)
         uc_end = spec.xpro_unpack_cave_addr + len(uc_orig)
         uc = _Thumb1Asm(spec.xpro_unpack_cave_addr)
@@ -2924,8 +2915,6 @@ def _build_xpro_patches(
             uc.data_bytes("phy_tbl", bytes([6, 4, 8, 0, 0x13, 0x22, 6, 12, 8, 0x40, 0x13, 0x42]))
         else:
             _emit_xpro2_ver912(uc)
-            if xpro2_pl_bl:
-                _emit_xpro2_preset_hook(uc)
 
         uc.data_bytes("dst7", b"".join(struct.pack("<I", d) for d in spec.xpro_unpack_dsts))
         z_od_b = (
@@ -2954,8 +2943,6 @@ def _build_xpro_patches(
             ar_apply_phy_addr = uc_lbls["ar_apply_phy"]
         else:
             draw_ver912_addr = uc_lbls["draw_ver912"]
-            if xpro2_pl_bl:
-                preset_load_safe_addr = uc_lbls["preset_load_safe"]
         patches.append((
             spec.xpro_unpack_cave_addr, uc_orig, bytes(uc_pad),
             "unpack_fn 7×16 B 压缩 + draw_zoom_ext(1/%s..%s) + cfn_puts%s（%d/%d B）"
@@ -3409,8 +3396,6 @@ def _build_xpro_patches(
 
         if not is_p:
             _emit_xpro2_ver912(cc)
-        if xpro2_pl_bl:
-            _emit_xpro2_preset_hook(cc)
 
         if is_p:
             cc.data_bytes("phy_std", bytes([6, 4, 8, 0, 0x13, 0x22]))
@@ -3428,8 +3413,6 @@ def _build_xpro_patches(
             ar_apply_phy_addr = cc_lbls["ar_apply_phy"]
         else:
             draw_ver912_addr = cc_lbls["draw_ver912"]
-            if xpro2_pl_bl:
-                preset_load_safe_addr = cc_lbls["preset_load_safe"]
         patches.append((
             spec.xpro_cc_init_fn, cc_orig, bytes(cc_pad),
             "CC2500_Init 压缩 + 12B SPECK-64/128 抗重放发包引擎(TX_ID=%d, %d/%d B)"
@@ -3700,12 +3683,6 @@ def _build_xpro_patches(
                 _t_bl(bc_addr, vlbls["boot_pwr_ok"]) + b"\xc0\x46",
                 "开机功率校验保留 1/%s(0x%02X)%s 不被重置（仍重置空白 Flash 0xFF）"
                 % (min_pwr_key, max_pwr_code, " 与 %s(0xFE)" % od_label if overdrive_en else ""),
-            ))
-        if xpro2_pl_bl and preset_load_safe_addr:
-            patches.append((
-                xpro2_pl_bl, _t_bl(xpro2_pl_bl, spec.xpro_unpack_fn),
-                _t_bl(xpro2_pl_bl, preset_load_safe_addr),
-                "PRE SETTING 预设加载加固 -> 保护 KEY/AR_Epoch 不回滚，加载后即时同步 CC2500 CH/SYNC/AR PHY",
             ))
 
     return patches
@@ -5352,6 +5329,9 @@ def _compute_patches(
         for eaddr, eorig, enew, edesc in spec.extra_patches:
             patches.append((eaddr, bytes.fromhex(eorig), bytes.fromhex(enew), edesc))
 
+    if spec.xpro_kind == "xpro2":
+        from . import xpro2_panel
+        xpro2_panel.install(spec, patches, nttl_on, max_pwr_code, overdrive_en)
     if spec.device_id in legacy_direct.RECEIVERS:
         patches.extend(legacy_direct.receiver_patches(spec.device_id))
 
@@ -5401,6 +5381,9 @@ def apply(
         if spec.base + len(payload) > LIMIT:
             raise ValueError("X2T input exceeds declared application boundary")
         payload.extend(b"\xff" * (LIMIT - spec.base - len(payload)))
+    elif spec.xpro_kind == "xpro2":
+        from . import xpro2_panel
+        payload.extend(b"\xff" * (xpro2_panel.size(spec) - len(payload)))
 
     patches = _compute_patches(spec, key, options)
     log: list[dict] = []
@@ -6879,55 +6862,38 @@ def _run_unicorn_suite(
                     % (tx_id, "" if ar_ok else " 失败: " + "; ".join(ar_det[:3])),
                 ))
 
-            # (8) XPro II 原生 5 槽位 PRE SETTING 加载加固实测（保留 1/1024+1.1/1、保护 KEY/AR_Epoch 0 回滚、即时刷新 CC2500 CH+SYNC）
-            pl_bl = _XPRO2_PRESET_LOAD_BL.get(spec.device_id, 0) if not is_p else 0
-            if pl_bl:
-                pl_ok = True
-                pl_det: list[str] = []
+            # (8) Execute a real PRE SETTING load. Only the scene fields
+            # may change. The loader does not need to retune the radio.
+            if not is_p:
+                from .xpro2_panel import SITES, STATE
                 mu_pl, ev_pl = make_emu(patched_payload, rf_stubs)
-                pbuf = 0x20002000
-                # 先打包一组含 1/min_pwr(max_pwr_code) + top_code + CH=11 + ID=42 + 旧 KEY=0 + 旧 Epoch=1 的预设快照
-                mu_pl.mem_write(spec.xpro_settings_base, bytes([0] * 20))
-                mu_pl.mem_write(spec.flag_addr - 1, bytes([1, 0]))
-                mu_pl.mem_write(spec.xpro_ch_addr, bytes([11]))
-                mu_pl.mem_write(spec.id_addr, bytes([42]))
-                mu_pl.mem_write(spec.xpro_unpack_dsts[2], bytes([max_pwr_code, top_code] + [0x20] * 14))
-                mu_pl.reg_write(UC_ARM_REG_SP, stack_top)
-                mu_pl.reg_write(UC_ARM_REG_R0, pbuf)
-                mu_pl.reg_write(UC_ARM_REG_LR, sentinel | 1)
-                mu_pl.emu_start(spec.pack_fn | 1, sentinel, count=50000)
-                snap_old = bytes(mu_pl.mem_read(pbuf, 0xB8))
-
-                # 切换到当前新状态：Epoch=7, KEY=key_max, CH=2, ID=5, MPwr=0x10
-                mu_pl.mem_write(pbuf, snap_old)
+                scene = bytearray(184)
+                scene[:2] = b"\xA5\x5A"
+                scene[4:20] = bytes([1] * 16)
+                scene[20:36] = bytes([24] * 16)
+                scene[36:52] = bytes([max_pwr_code, top_code] + [0x20] * 14)
+                scene[116:132] = bytes([50] * 16)
+                scene[160:164] = bytes([11, 42, 0, 1])
+                mu_pl.mem_write(0x0801E800, bytes(scene))
+                mu_pl.mem_write(STATE, bytes([0x73, 6]))
+                mu_pl.mem_write(spec.xpro_settings_base + 4, bytes([2]))  # native 1/512 STEP
                 mu_pl.mem_write(spec.flag_addr - 1, bytes([7, key_max]))
-                mu_pl.mem_write(spec.xpro_ch_addr, bytes([2]))
-                mu_pl.mem_write(spec.id_addr, bytes([5]))
+                mu_pl.mem_write(spec.xpro_ch_addr, bytes([2, 5, 0, 0, 1]))
                 mu_pl.mem_write(spec.xpro_unpack_dsts[2], bytes([0x10] * 16))
-                ev_pl.clear()
                 mu_pl.reg_write(UC_ARM_REG_SP, stack_top)
-                mu_pl.reg_write(UC_ARM_REG_R0, pbuf)
+                mu_pl.reg_write(UC_ARM_REG_R0, 0)
+                pl_bl = rom_base + SITES[spec.device_id][0][0]
                 mu_pl.emu_start(pl_bl | 1, pl_bl + 4, count=60000)
-                got_mp = bytes(mu_pl.mem_read(spec.xpro_unpack_dsts[2], 2))
-                got_ep = mu_pl.mem_read(spec.flag_addr - 1, 1)[0]
-                got_ky = mu_pl.mem_read(spec.flag_addr, 1)[0]
-                got_ch = mu_pl.mem_read(spec.xpro_ch_addr, 1)[0]
-                got_id = mu_pl.mem_read(spec.id_addr, 1)[0]
-                wr_pl = {e[1]: e[2] for e in ev_pl if e[0] == "WriteReg"}
-                sv_pl = (wr_pl.get(4, -1) << 8) | wr_pl.get(5, -1)
-                want_sv = common.private_sync(key, 42)
-                if (got_mp != bytes([max_pwr_code, top_code]) or got_ep != 7 or got_ky != key_max
-                        or got_ch != 11 or got_id != 42 or sv_pl != want_sv
-                        or (anti_replay and (wr_pl.get(6) != 12 or wr_pl.get(8) != 0x40))):
-                    pl_ok = False
-                    pl_det.append(
-                        "mp=%s ep=%d ky=%d ch=%d id=%d sv=0x%04X(want 0x%04X) r6=%r"
-                        % (got_mp.hex(), got_ep, got_ky, got_ch, got_id, sv_pl, want_sv, wr_pl.get(6))
-                    )
+                pl_ok = (
+                    mu_pl.mem_read(spec.xpro_unpack_dsts[2], 16) == scene[36:52]
+                    and mu_pl.mem_read(spec.flag_addr - 1, 2) == bytes([7, key_max])
+                    and mu_pl.mem_read(spec.xpro_ch_addr, 5) == bytes([2, 5, 0, 0, 1])
+                    and mu_pl.mem_read(STATE, 3) == bytes([0x73, 6, 2])
+                    and not any(e[0] == "WriteReg" for e in ev_pl)
+                )
                 results.append((
                     pl_ok,
-                    "Unicorn XPro II PRE SETTING 预设加载加固实测（1/1024+1.1/1 还原、AR_Epoch/KEY 0 回滚、CC2500 CH+SYNC+AR PHY 即时同步）%s"
-                    % ("" if pl_ok else " 失败: " + "; ".join(pl_det)),
+                    "Unicorn XPro II PRE SETTING 从旧槽读取布光，设备设置与无线参数保持不变",
                 ))
 
     elif spec.profile == "cm0_x1r":
@@ -7703,7 +7669,14 @@ def _detect_options(spec: TriggerSpec, payload: bytes, key: int) -> dict | None:
             if eorig == "02e0502700e05a27":
                 mp_code = payload[eaddr - spec.base]
             elif eorig == "002a":
-                od_en = (payload[eaddr - spec.base] == 0xFE)
+                # The new ALL range check is a call, not a constant.
+                # The profile records capability, never the saved choice.
+                from .xpro2_panel import PROFILE
+                at = PROFILE - spec.base
+                if payload[at:at + 4] == struct.pack("<I", spec.xpro_settings_base):
+                    od_en = bool(payload[at + 64] & 4)
+                else:
+                    od_en = payload[eaddr - spec.base] == 0xFE
         detected["min_power"] = _MAX_CODE_TO_MIN_POWER.get(mp_code, "1024")
         if not od_en:
             detected["overdrive_level"] = "off"
