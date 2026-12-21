@@ -48,7 +48,7 @@ void x3p_room(u16 *down, u16 *up) {
             int p = g->power == BOOST ? -1 : ticks(g->power);
             d = ticks(*BOARD->minimum) - p;
             u = p + overdrive();
-        } else if (g->mode == 1 && i < BOARD->metered && g->fec <= 60) {
+        } else if (g->mode == 1 && i < ttl_addresses(BOARD->metered) && g->fec <= 60) {
             d = ticks(g->fec);
             u = ticks(60 - g->fec);
         } else continue;
@@ -70,14 +70,18 @@ void x3p_enforce(unsigned floor) {
         if (!supported(i)) {
             g->flags &= ~(ENABLED | VISIBLE);
             g->lamp &= 127;
-        } else if (g->mode == 1 && i >= BOARD->metered) {
-            g->mode = 0;
+        } else if (g->mode == 1 && i >= ttl_addresses(BOARD->metered)) {
+            if (i >= 5) g->mode = 0;
             g->flags &= ~ENABLED;
         } else if (!g->mode && !within(g->power))
             g->flags &= ~ENABLED;
     }
     if (IN_RAM(0x20000065u) > *BOARD->minimum)
         IN_RAM(0x20000034u) &= 0x80;
+}
+
+unsigned x3p_ttl_limit(void) {
+    return ttl_addresses(BOARD->metered);
 }
 
 void x3p_restore(void) {

@@ -26,6 +26,7 @@ BTTL_INJ_BASE = 0x080ED000
 BTTL_INJ_SIZE = 0x1000              # 4 KiB 原生全 0xFF 洞
 BTTL_FONT_BASE = 0x080F0780
 BTTL_FONT_SIZE = 0x0880             # 2,176 B 原生全 0xFF 字库洞
+N_D0_CACHE = 0x2005FC40         # D and E: mode/FEC from the main to shoe configuration
 BTTL_STATE_RAM = 0x2005FC00         # 128 B 零冲突高区 SRAM（与 Page 17 旋钮编码器共享）
 HS_MAIN_VA_BASE = 0x080F8000
 HS_MCU_BASE = 0x08002000
@@ -614,6 +615,24 @@ def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
     _strb_w_reg(a, 0, 13, 0x13)           # [sp, #0x13] = D0 byte 8 -> HS mode_ram
     a.bx_lr()
 
+    if brand == "nikon":
+        # The N shoe maps D/E to M before it builds BA. Save the two
+        # outgoing mode/FEC pairs before that loss, with the same D0
+        # snapshot as the radio settings. Never apply FEC twice.
+        a.label("cache_d0_fec")
+        a.movs(0, 0xd1)
+        _strb_w_reg(a, 0, 13, 0x23)
+        a.push(6, lr=True)
+        _emit_addr(a, 1, N_D0_CACHE)
+        a.movs(2, 0)
+        a.strb_imm(2, 1, 4)
+        for j in range(4):
+            a.ldrb(2, 6, 19 + j)
+            a.strb_imm(2, 1, j)
+        a.ldrb(2, 6, 7)
+        a.strb_imm(2, 1, 4)
+        a.pop(6, pc=True)
+
     a.label("hook_sync_a0_mode")
     a.strb_imm(0, 3, 7)
     _emit_addr(a, 0, proto_ram)
@@ -852,6 +871,21 @@ def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
     # 读 raw (Nikon 原生 3 组 A/B/C，D/E 镜像 A 组实现全 5 组 TTL 解锁)
     if brand == "nikon":
         a.mov(0, 4); a.cmp_imm(0, 3); a.blo("nk_raw_g")
+        # An echoed TTL row has valid BA compensation. For an M echo
+        # use only a recorded TTL request from the same linear D0 path.
+        a.movs(0, 5); a.adds_reg(0, 0, 4)
+        _ldrb_w_idx(a, 1, 11, 0)
+        a.cmp_imm(1, 1); a.bne("nk_use_a")
+        _emit_addr(a, 0, N_D0_CACHE)
+        a.ldrb(1, 0, 4)
+        a.cmp_imm(1, 1); a.bne("nk_use_a")
+        a.cmp_imm(4, 3); a.beq("nk_pair")
+        a.adds_imm(0, 0, 2)
+        a.label("nk_pair")
+        a.ldrb(1, 0, 0)
+        a.cmp_imm(1, 0); a.bne("nk_use_a")
+        a.ldrb(2, 0, 1); a.str_sp(2, 12)
+        a.label("nk_use_a")
         a.movs(0, 0)
         a.label("nk_raw_g")
         a.adds_imm(0, 0, raw_base_off - 7); a.adds_imm(0, 0, 7)
@@ -1197,6 +1231,7 @@ def build_main_brand_ttl_injection(spec) -> tuple[bytes, dict]:
     if len(code) > BTTL_INJ_SIZE:
         raise ValueError("%s 主控 Native TTL 注入 %d B 超出 %d B" % (spec.device_id, len(code), BTTL_INJ_SIZE))
     return code, {
+        "cache_d0_fec": a.labels.get("cache_d0_fec"),
         "hook_sync_d0_mode": a.labels["hook_sync_d0_mode"],
         "hook_sync_a0_mode": a.labels["hook_sync_a0_mode"],
         "hook_spi_rx_hdr": a.labels["hook_spi_rx_hdr"],
@@ -1235,7 +1270,13 @@ def brand_ttl_patched_regions(spec) -> list[tuple[int, bytes, bytes, str]]:
     def _bw(src: int, dst: int) -> bytes:
         b = _Asm(src); b.b_w(dst); return b.build()
 
-    return [
+    extra = []
+    if spec.device_id == "x3n":
+        site = 0x08012BFE
+        extra.append((site, bytes.fromhex("d1208df82300"),
+                      _bl(site, mlo["cache_d0_fec"]) + b"\x00\xbf",
+                      "X3 N linear D/E group compensation snapshot"))
+    return extra + [
         (BTTL_INJ_BASE, b"\xff" * len(main_code), main_code,
          "主控 %s 原版 TTL 引擎 + 线性 TCM + Page 17 AMOLED UI (%d/%d B)"
          % (bcfg["brand"].upper(), len(main_code), BTTL_INJ_SIZE)),

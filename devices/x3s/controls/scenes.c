@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "detail.h"
+#include "eligibility.h"
 
 typedef uint8_t u8;
 typedef uint16_t u16;
@@ -110,7 +111,7 @@ static int allowed(const Scene *s) {
         if (!valid_zoom(s->manual[i])) return 0;
         if (s->cct[i] && (*HW->has_cct != 1 || s->cct[i] < 28 || s->cct[i] > 60))
             return 0;
-        if (g->mode > TTL || (g->mode == TTL && i >= HW->ttl_groups) || g->prop > 1) return 0;
+        if (g->mode > TTL || (g->mode == TTL && i >= ttl_addresses(HW->ttl_groups)) || g->prop > 1) return 0;
         if (g->fec > 60 || (g->lamp & 127) < 10 || (g->lamp & 127) > 100) return 0;
         if (g->power == 254 && (*HW->has_od != 1 || (*HW->od_choice & 254) != 0xb4))
             return 0;

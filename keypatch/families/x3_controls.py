@@ -121,6 +121,32 @@ def _glue(spec, limit, od, sender):
     a.pop(0x10, pc=True)
 
     a.label("permit")
+    if spec.device_id == "x3n":
+        # A saved D/E TTL row can outlive a change of protocol. Do not
+        # emit the N shoe's placeholder B9=0 as a real exposure command.
+        a.cmp_imm(0, 13)
+        a.blo("checked_n")
+        a.cmp_imm(0, 15)
+        a.bhs("checked_n")
+        a.cmp_imm(1, 0xB9)
+        a.beq("guard_n")
+        a.cmp_imm(1, 0xE5)
+        a.beq("guard_n")
+        a.cmp_imm(1, 0xB1)
+        a.bne("checked_n")
+        a.cmp_imm(2, 0)
+        a.bne("checked_n")
+        a.label("guard_n")
+        a.push(0x1F, lr=True)
+        a.bl(POWER["x3p_ttl_limit"])
+        a.cmp_imm(0, 5)
+        a.pop(0x1F)
+        a.emit(bytes.fromhex("5df804eb"))
+        a.beq("checked_n")
+        a.movs(1, 0xBC)
+        a.movs(2, 255)
+        a.b_w("send")
+        a.label("checked_n")
     a.cmp_imm(1, 0xBC)
     a.beq("manual")
     for code in (0xB3, 0xB4, 0xB9, 0xE5):
@@ -178,6 +204,17 @@ def _glue(spec, limit, od, sender):
     a.ldrb(0, 0, 3)
     x3._emit_addr(a, 5, 0x20041AD8 + {"x3o": -4, "x3c": 4}.get(spec.device_id, 0))
     a.pop(0x10, pc=True)
+
+    if spec.device_id == "x3n":
+        a.label("ttl_select")
+        a.push(0x1F, lr=True)
+        a.bl(POWER["x3p_ttl_limit"])
+        a.ldr_sp(1, 4)
+        a.cmp_reg(1, 0)
+        a.pop(0x1F)
+        a.emit(bytes.fromhex("5df804eb"))
+        a.bhs_far(0x0800BA10)
+        a.b_w(0x0800B9BE)
 
     a.label("all_inc")
     a.push(0x1F, lr=True)
@@ -311,7 +348,8 @@ def _regions(spec, image, installed):
         raise ValueError("X3 detail overlaps hardware bindings")
     yield 0x080F5100, b"\xff" * len(blob), blob, "X3 zoom and continuous CCT controls"
     if spec.device_id == "x3n":
-        yield 0x0800B9BA, b"\x05\x29", b"\x03\x29", "X3 N A-C TTL eligibility"
+        yield 0x0800B9BA, bytes.fromhex("052928d2"), (
+            _branch(0x0800B9BA, hook["ttl_select"])), "X3 N protocol-specific TTL selection"
     yield 0x0800528C, bytes.fromhex("4ff08008"), bytes.fromhex("4ff06708"), "X3 tile height"
     yield 0x0800539E, bytes.fromhex("6023"), bytes.fromhex("5423"), "X3 colour line"
     place = 0x080052BA
@@ -343,6 +381,10 @@ def _regions(spec, image, installed):
             (0, f"{start}~9组仅用于M模式", f"{groups} 仅 M 模式"),
             (48, f"GR {start}-9 for M mode only", f"{groups} M only"),
         ):
+            if spec.device_id == "x3n" and start == "D":
+                after = "D/E LIN  F/1-3 M" if offset else "D/E 线性 F/1-3 M"
+            if len(after.encode()) > len(before.encode()):
+                raise ValueError("X3 mode hint too long")
             yield at + offset, before.encode(), after.encode().ljust(len(before.encode()), b"\0"), "X3 manual groups"
     tail = 0x08005880 - shift // 2
     yield tail, bytes.fromhex("09b0bde8f08f"), _branch(tail, hook["footer"]) + b"\x00\xbf", "X3 footer"
