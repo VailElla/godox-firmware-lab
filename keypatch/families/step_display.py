@@ -7,7 +7,6 @@ compact list of (column, glyph) pairs in place of the unrolled draw calls.
 
 # XPro and XPro P share the same row, including the opening parenthesis.
 # Keep the 0 and 2 separated, and one blank column before the step size.
-XPRO_1024 = bytes((74, 1, 80, 0x44, 85, 1, 91, 0, 98, 2, 105, 4, 112, 0x48, 116, 0))
 
 # Start of the last 0.3 EV choice. The other two choices share their
 # offsets and native continuations within each of the three layouts.
@@ -63,43 +62,13 @@ def _pairs(columns, codes):
     return bytes(v for pair in zip(columns, codes, strict=True) for v in pair)
 
 
-def _xpro_p(spec):
-    from .trigger_cm0_m4 import _Thumb1Asm
-
-    # P has the six-choice menu and a fixed 1/1024 extension. The native
-    # code already saved the first digit and step size at sp+4 and sp+7.
-    start = 0x0800394E
-    a = _Thumb1Asm(start)
-    a.ldr_sp(0, 4)
-    a.uxtb(0, 0)
-    a.cmp_imm(0, 1)
-    a.beq("standard")
-    a.adr(0, "low")
-    a.movs(1, 8)
-    a.b("emit")
-    a.label("standard")
-    a.adr(0, "normal")
-    a.movs(1, 7)
-    a.label("emit")
-    a.bl("draw")
-    a.b(0x080039A6)
-    _drawer(a, spec.xpro_cfn_chr_fn)
-    a.data_bytes("low", XPRO_1024)
-    a.data_bytes("normal", _pairs((77, 83, 89, 96, 103, 111, 116), (1, 68, 1, 2, 8, 72, 0)))
-    body, _ = a.finish()
-    assert start + len(body) <= 0x080039A6
-    return [
-        (start, (len(body), bytes.fromhex("002301222846")), body, "XPro P STEP 1/1024"),
-        (0x080039DC, b"\x02\x22", b"\x00\x22", "XPro P STEP 0.0"),
-    ]
-
-
 def patches(spec, minimum):
     from .trigger_cm0_m4 import _Thumb1Asm
 
     d = spec.device_id
     if d == "xprop":
-        return _xpro_p(spec)
+        # Keep the native STEP scale. The additional LOW row reports 1/1024.
+        return []
     xp = d in XPRO_II
     if xp:
         third = XPRO_II[d]

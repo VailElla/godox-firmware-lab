@@ -26,7 +26,7 @@ from unicorn.arm_const import (
 import dfuse
 import trigger_usb_hid as usb
 from devices import load
-from families import cm4_proii, cm4_v100, step_display, v100_menu
+from families import cm4_proii, cm4_v100, compact_preferences, proii_fonts, step_display, v100_menu
 from verify_hss import _original
 
 F, R, END = 0x08000000, 0x20000000, 0x080FF000
@@ -177,6 +177,32 @@ class GeneratedMenus(unittest.TestCase):
                         suffix_x = (84 if xp else 95) if expected == dec else (100 if xp else 111)
                         self.assertLess(logs[-1][0] + 6, suffix_x)
 
+    def test_compact_preference_word(self):
+        for device in _COMPACT:
+            with self.subTest(device=device):
+                spec = load(device).SPEC
+                asm = cm4_v100.T2Asm(F + 0x8400)
+                compact_preferences.emit_storage(asm, spec)
+                image = bytearray(b"\xff" * spec.payload_size)
+                base = load(device).DEVICE["base"]
+                code = asm.finalize()
+                offset = F + 0x8400 - base
+                image[offset:offset + len(code)] = code
+                for addr, _, hook, _ in compact_preferences.patches(device, asm.labels, cm4_v100._t_bw):
+                    image[addr - base:addr - base + 4] = hook
+                boot = compact_preferences.LAYOUT[device][3] - base
+                image[boot:boot + 4] = bytes.fromhex("01f01f01")
+                image[boot+28:boot + 32] = bytes.fromhex("10f01f00")
+                compact_preferences.verify_storage(spec, bytes(image), self.assertTrue)
+
+    def test_shared_pixels(self):
+        words = [b"12345", b"456", b"34", b"", b"12345"]
+        tape, positions = proii_fonts.pack([(s,) for s in words], range(len(words)))
+        self.assertEqual(tape, b"123456")
+        self.assertEqual(positions, [0, 3, 2, 0, 0])
+        with self.assertRaises(ValueError):
+            proii_fonts.pack([(s,) for s in words], range(2))
+
     def test_panel_cleanup(self):
         for device in _COMPACT:
             with self.subTest(device=device):
@@ -243,7 +269,7 @@ class NativeMenus(unittest.TestCase):
 
                     b.hook(draw, record)
                     b.call(entry)
-                    row = list(zip(step_display.XPRO_1024[::2], step_display.XPRO_1024[1::2]))
+                    row = [(77, 1), (83, 0x44), (89, 2), (96, 5), (103, 6), (111, 0x48), (116, 0)]
                     row.extend(((123, 0x40), (126, step)))
                     self.assertTrue(any(calls[i:i + len(row)] == row for i in range(len(calls))), calls)
 
@@ -331,8 +357,10 @@ _COMPACT = {
 
 
 class _Compact(_Panel):
-    def __init__(self, d, role):
-        super().__init__(d, _image(d, anti_replay=True, touch_ui=True, ui_redesign=True))
+    def __init__(self, d, role, *, image=None, manual=False):
+        if image is None:
+            image = _image(d, anti_replay=True, touch_ui=True, ui_redesign=True)
+        super().__init__(d, image)
         spec = load(d).SPEC
         self.ext = ext = spec.ext_sl
         self.ram = ext.ext_sram
@@ -352,8 +380,11 @@ class _Compact(_Panel):
         self.set(spec.settings_base + ext.lang_off, 0)
         self.set(spec.rf_cfg_base, role)
         self.set(spec.rf_cfg_base + 1, 10)
-        self.uc.mem_write(ext.mode_byte_ram, bytes([2 if role == 3 else 1] + [1] * 5))
+        self.uc.mem_write(ext.mode_byte_ram, bytes([2 if role == 3 and not manual else 1] + [1] * 5))
         self.uc.mem_write(ext.m_arr_ram, bytes([100, 100, 90, 80, 10, 0]))
+        if manual:
+            self.uc.mem_write(0x40020810, struct.pack("<I", 0x20))
+            self.uc.mem_write(ext.m_arr_ram, bytes([50] * 5))
         self.call(init)
         self.advance()
 
@@ -386,6 +417,13 @@ class _Compact(_Panel):
         self.lv(0x3EEDC, scroll, self.rect(self.word(self.ram + 0x14))[1] - 4, 0)
         self.layout()
 
+    def reveal(self, offset):
+        scroll = self.word(self.ext.menu_ui_struct + self.ext.menu_cont_off)
+        self.lv(0x3EEDC, scroll, 0, 0)
+        self.layout()
+        self.lv(0x3EEDC, scroll, self.rect(self.word(self.ram + offset))[1] - 4, 0)
+        self.layout()
+
     def tap(self, offset):
         y = self.rect(self.word(self.ram + offset))[1] + 24
         for pressed in (0, 1, 1, 0):
@@ -404,6 +442,27 @@ _STUDIO = {
 
 
 class NativeDisplays(unittest.TestCase):
+    def test_compact_ttl_rows(self):
+        for device in _COMPACT:
+            with self.subTest(device=device):
+                b = _Compact(device, 3)
+                b.open_menu()
+                for slot, title, default, active, expected in (
+                    (0x130, "TTL 发射", "标准", "线性", bytes([1, 0])),
+                    (0x13C, "TTL 接收", "自动", "仅标准", bytes([1, 1])),
+                ):
+                    b.reveal(slot)
+                    title_obj, value = b.word(b.ram + slot + 4), b.word(b.ram + slot + 8)
+                    self.assertEqual((b.text(title_obj), b.text(value)), (title, default))
+                    self.assertLess(b.rect(title_obj)[2], b.rect(value)[0])
+                    self.assertTrue(0 <= b.rect(b.word(b.ram + slot))[1] + 24 < 320)
+                    b.tap(slot)
+                    self.assertEqual(b.text(value), active)
+                    self.assertLess(b.rect(title_obj)[2], b.rect(value)[0])
+                    self.assertEqual(b.uc.mem_read(b.ram + 0x118, 2), expected)
+                b.lv(0x3DA34, b.screen)
+                b.render()
+
     def test_return_to_master_and_receiver(self):
         for device in _COMPACT:
             for role, target in ((3, 1), (4, 2)):
@@ -424,10 +483,64 @@ class NativeDisplays(unittest.TestCase):
                         b.render()
                         b.call(b.select, target, 1)
                         b.advance()
-                        for slot in (0x14, 0x34, 0xC4, 0xC8):
+                        for slot in (0x14, 0x34, 0xC4, 0xC8, *compact_preferences.POINTERS):
                             self.assertEqual(b.word(b.ram + slot), 0)
                         b.lv(0x3DA34, b.screen)
                         b.render()
+
+    def test_studio_receiver_rows(self):
+        entries = {"ad300proii": (0x1DA84, 0xA5), "ad400proii": (0x1DF80, 0x32),
+                   "ad600proii": (0x1D9B0, 0xAA)}
+        for device, (menu, cursor) in entries.items():
+            end, init, driver, _, display, _, _ = _STUDIO[device]
+            spec = load(device).SPEC
+            e = spec.ext
+            image = _image(device)
+            for lang, auto, standard in ((0, "自动", "标准"), (1, "Auto", "Std")):
+                with self.subTest(device=device, language=lang):
+                    b = _Panel(device, image)
+                    b.call(b.word(e.reset_main_lit_va), end=end)
+                    b.call(init)
+                    b.call(driver)
+                    b.display(b.call(display), wide=True)
+                    b.set(spec.settings_addr + 12, lang)
+                    b.set(spec.settings_addr + spec.mask_off, 1)
+                    b.set(R + cursor, 16)
+                    b.call(menu)
+                    b.render()
+                    row, title, value = struct.unpack("<III", b.uc.mem_read(0x2001FF50, 12))
+                    previous = b.word(e.menu_sb + 0x44)
+                    key = b.word(e.menu_sb + 0xC4)
+                    self.assertEqual((b.text(title), b.text(value)), ("TTL RX", auto))
+                    self.assertLess(b.rect(previous)[3], b.rect(row)[1])
+                    self.assertTrue(0 < b.rect(row)[1] < b.rect(row)[3] < 240)
+                    scrolls = []
+                    b.hook(e.scroll_to_view_va, lambda u, *_: scrolls.append(u.reg_read(R0)))
+                    # Run the task's own clear, highlight and scroll loop
+                    # across both ends of the native widget arrays.
+                    small = device == "ad300proii"
+                    for target in (15, 16, 0, 16):
+                        b.set(R + 0x1E00E, target)
+                        b.uc.reg_write(R4, e.menu_sb)
+                        b.uc.reg_write(R0 + 8, R + 0x1E000)
+                        b.call(e.mtask_bclr_va - 20, end=e.mtask_bclr_va + (38 if small else 56))
+                    self.assertEqual(scrolls, [previous, row, b.word(e.menu_sb + 8), row])
+                    # The physical forward detent must stop at 16.
+                    b.set(R + cursor, 15)
+                    for _ in range(2):
+                        if small:
+                            b.uc.reg_write(R4, R + cursor - 0x31)
+                        b.call(e.dial_max_va, b.uc.mem_read(R + cursor, 1)[0], R + cursor - 0x32,
+                               end={"ad300proii": 0xE2A0, "ad400proii": 0x14276, "ad600proii": 0x13E02}[device])
+                        self.assertEqual(b.uc.mem_read(R + cursor, 1)[0], 16)
+                    for want, saved in ((standard, 0xA5), (auto, 0)):
+                        b.call(e.set_d0_va, 16, end=e.set_done_va)
+                        b.call(e.menu_refresh_va)
+                        b.render()
+                        self.assertEqual(b.text(value), want)
+                        self.assertEqual(b.text(key), "On" if lang else "开")
+                        self.assertLess(b.rect(title)[2], b.rect(value)[0])
+                        self.assertEqual(b.uc.mem_read(0x2001FF95, 1)[0], saved)
 
     def test_studio_headers(self):
         for device, (end, init, driver, home, display, refresh, alt) in _STUDIO.items():
@@ -475,6 +588,59 @@ class NativeDisplays(unittest.TestCase):
                         b.set(R + 0x141, tick)
                         b.call(refresh)
                         self.assertEqual(b.word(icon + 36) & 1, hidden)
+
+    def test_ad200_icons(self):
+        d = "ad200proii_mask"
+        board = load(d)
+
+        def glyphs(image):
+            u, end = board._make_uc(image)
+            out = 0x2000D000
+            result = []
+            for code in range(0xE697, 0xE6A9):
+                u.mem_write(out, bytes(32))
+                ok = board._call(u, end, board.FN_LV_GET_GLYPH_DSC,
+                                 {0: 0x0806A03C, 1: out, 2: code, 3: 0})
+                self.assertTrue(ok)
+                dsc = bytes(u.mem_read(out, 15))
+                font, _, w, h = struct.unpack_from("<IHHH", dsc)
+                bitmap = board._call(u, end, board.FN_LV_GET_BITMAP_FMT, {0: font, 1: code})
+                self.assertTrue(bitmap)
+                result.append((dsc, bytes(u.mem_read(bitmap, (w * h + 1) // 2))))
+            return result
+
+        self.assertEqual(glyphs(_original(d)), glyphs(_image(d, unlock_1024=True, unlock_8192=True)))
+
+    def test_ad200_receiver_row(self):
+        device = "ad200proii_mask"
+        for lang, auto, standard in ((0, "自动", "标准"), (1, "Auto", "Std")):
+            b = _Panel(device, _image(device))
+            b.call(0xC188, end=0xC248)
+            for routine in (0x2DDA8, 0x3373C, 0x3377C):
+                b.call(routine)
+            b.display(b.call(0x28F80))
+            for offset, value in ((4, 1), (16, 70), (0x93, 1), (0x95, 6), (0x9C2, 1), (0x17, 16), (0x9C0, lang)):
+                b.set(R + offset, value)
+            b.call(0x38FA0, end=0x38FCE)
+            b.call(0x3B6EC)
+            b.call(0x29084, b.word(R + 0x344))
+            b.render()
+            row, title, value = struct.unpack("<III", b.uc.mem_read(R + 0x1D5D0, 12))
+            self.assertEqual((b.text(title), b.text(value)), ("TTL RX", auto))
+            self.assertTrue(0 <= b.rect(row)[1] < b.rect(row)[3] < 240)
+            for want, state in ((standard, 0xA5), (auto, 0)):
+                u = b.uc
+                u.reg_write(SP, b.stack - 24)
+                u.mem_write(b.stack - 24, struct.pack("<6I", 0, 0, 0, 0, 0, END | 1))
+                for index, arg in ((0, 0), (4, row), (5, 0), (6, R + 0x30C), (7, R + 0x40C), (8, R + 0x95)):
+                    u.reg_write(R0 + index, arg)
+                u.emu_start(F + 0x1888B, END, count=1_200_000)
+                self.assertEqual((u.reg_read(PC), u.reg_read(SP)), (END, b.stack))
+                self.assertEqual(b.text(value), want)
+                self.assertLess(b.rect(title)[2], b.rect(value)[0])
+                self.assertEqual(b.uc.mem_read(R + 0x1D5CD, 1)[0], state)
+                self.assertEqual(b.uc.mem_read(R + 0x1AC, 2), struct.pack("<H", 400))
+                self.assertEqual(b.uc.mem_read(R + 0x9C2, 1)[0], 1)
 
     def test_ad200_pro_ii(self):
         d = "ad200proii_mask"

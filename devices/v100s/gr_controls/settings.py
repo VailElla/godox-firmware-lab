@@ -1,5 +1,6 @@
 """End-to-end settings regressions for the V100 RC9 images, with and without Gr."""
 
+from families import ttl_labels
 from lvgl import Board, S
 from targets import hw
 from unicorn import UC_HOOK_CODE
@@ -183,11 +184,12 @@ def verify_languages(image, screens=None):
         )
         q.show_row(q.key_row - 3)
         captions = q.protocols()
-        assert [c.lstrip("+") for c in captions] == (
-            ["TTL RX OEM Only", "TTL RX Auto", "Godox", "TTL TX Linear"]
-            if lang
-            else ["标准TTL接收", "自动TTL接收", "标准TTL发送", "线性TTL发送"]
-        )
+        assert tuple(c.lstrip("+") for c in captions) == ttl_labels.buttons(bool(lang))
+        for row in q.children(q.rd(hw.menu))[q.key_row - 2:q.key_row]:
+            for button in q.children(row):
+                x, y, right, bottom = q.rect(button)
+                x1, y1, x2, y2 = q.rect(q.child(button, 0))
+                assert x <= x1 <= x2 <= right and y <= y1 <= y2 <= bottom, captions
         if screens and not lang:
             q.render(screens / "settings-protocols.png")
     # Cover the failed-save path as well as a successful storage operation.

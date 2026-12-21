@@ -3,19 +3,19 @@
 
 私有密钥原理
 ------------
-神牛 2.4G 链路使用 TI CC2500 兼容收发芯片。固件把 "ID" 编码成 16 位硬件同步字
+Godox 2.4G 链路使用 TI CC2500 兼容收发芯片。固件把 "ID" 编码成 16 位硬件同步字
 (SYNC1/SYNC0)：
 
-    sync = 50024 // (ID + 1)        # 原厂固件公式, ID = 0..99
+    sync = 50024 // (ID + 1)        # 原版固件公式, ID = 0..99
 
-因此原厂引闪器能发出的同步字只有 100 个公开取值。本工具把固件里的这条公式替换成
+因此原版引闪器能发出的同步字只有 100 个公开取值。本工具把固件里的这条公式替换成
 "同步字 = 固定 16 位私有密钥"，灯和引闪器都用同一把密钥，于是：
 
 * 你的引闪器（已打补丁）发出的帧带私有同步字，你的灯（已打补丁）能收到并引闪；
-* 其他人的任意原厂神牛引闪器只能发那 100 个公开同步字，灯不会解出同步字，
+* 其他人的任意原版Godox引闪器只能发那 100 个公开同步字，灯不会解出同步字，
   硬件层直接丢弃 -> 无法引闪。
 
-注意：这是 16 位硬件同步字级别的"密钥"，能挡住正常原厂设备，但不是密码学级别的
+注意：这是 16 位硬件同步字级别的"密钥"，能挡住正常原版设备，但不是密码学级别的
 认证（用 SDR 抓包理论上可克隆）。不要把它当作防专业攻击手段。
 """
 from __future__ import annotations
@@ -29,14 +29,14 @@ import sys
 # 工具修订号独立于各机型屏幕可显示的固件版本。
 TOOL_VERSION = "9.1.2-r3"
 
-# 原厂固件 ID 编码公式里的分子
+# 原版固件 ID 编码公式里的分子
 ID_NUMERATOR = 50024
-# 原厂 ID 允许范围 0..99 -> 100 个公开同步字
+# 原版 ID 允许范围 0..99 -> 100 个公开同步字
 PUBLIC_IDS = range(0, 100)
 
 
 def public_sync(ident: int) -> int:
-    """原厂 16 位同步字公式：floor(50024 / ((id & 0x7F) + 1))。"""
+    """原版 16 位同步字公式：floor(50024 / ((id & 0x7F) + 1))。"""
     return ID_NUMERATOR // ((int(ident) & 0x7F) + 1)
 
 
@@ -51,7 +51,7 @@ def private_sync(key: int, ident: int) -> int:
 
 
 def public_sync_values() -> set[int]:
-    """原厂设备能够产生的全部同步字（100 个）。私有密钥必须避开这些值。"""
+    """原版设备能够产生的全部同步字（100 个）。私有密钥必须避开这些值。"""
     return {ID_NUMERATOR // (i + 1) for i in PUBLIC_IDS}
 
 
@@ -68,7 +68,7 @@ class PatchError(RuntimeError):
 def validate_key(key: int) -> int:
     """校验私有密钥（16 位同步字）。返回规范化后的 int，非法则抛 PatchError。
 
-    同时校验全部 ID (0..99) 经 `KEY ^ ID` 派生的 100 个私有同步字均不与原厂公开表
+    同时校验全部 ID (0..99) 经 `KEY ^ ID` 派生的 100 个私有同步字均不与原版公开表
     及危险保留图案冲突，确保密钥模式下 CH + ID 自由切换 100% 物理隔离。
     """
     if not isinstance(key, int):
@@ -80,7 +80,7 @@ def validate_key(key: int) -> int:
     pub = public_sync_values()
     if key in pub:
         raise PatchError(
-            "key 0x%04X 与原厂 ID 同步字冲突（原厂设备能产生该值，会破坏隔离性）；"
+            "key 0x%04X 与原版 ID 同步字冲突（原版设备能产生该值，会破坏隔离性）；"
             "请换一个密钥（可运行 keypatch.py keygen）" % key)
     for ident in PUBLIC_IDS:
         ps = private_sync(key, ident)
@@ -90,7 +90,7 @@ def validate_key(key: int) -> int:
                 "请换一个密钥（可运行 keypatch.py keygen）" % (key, ident, ps))
         if ps in pub:
             raise PatchError(
-                "key 0x%04X 在 ID=%02d 下派生同步字 0x%04X 与原厂公开同步字冲突；"
+                "key 0x%04X 在 ID=%02d 下派生同步字 0x%04X 与原版公开同步字冲突；"
                 "请换一个密钥（可运行 keypatch.py keygen）" % (key, ident, ps))
     return key
 
@@ -152,11 +152,11 @@ def key_from_text(text: str) -> int:
 
 
 def find_original(path_candidates: list[str]) -> str:
-    """在若干候选中找存在的原厂固件路径。"""
+    """在若干候选中找存在的原版固件路径。"""
     for p in path_candidates:
         if os.path.isfile(p):
             return p
-    raise PatchError("找不到原厂固件，尝试过: %r" % (path_candidates,))
+    raise PatchError("找不到原版固件，尝试过: %r" % (path_candidates,))
 
 
 # ==============================================================================
@@ -215,6 +215,12 @@ def normalize_options(device_info: dict | None, raw: dict | None = None) -> dict
     for spec in specs:
         oid = str(spec["id"])
         spec_by_id[oid] = spec
+
+    # Read old profiles, but never publish multiple lighting switches.
+    # The explicit suite value wins, including an explicit false.
+    lighting = spec_by_id.get("led_mgr", {}).get("lighting_features", ())
+    if "program" in lighting and "led_prog" in raw_dict and "led_prog" not in spec_by_id:
+        raw_dict.setdefault("led_mgr", _parse_bool_value("led_prog", raw_dict.pop("led_prog")))
 
     unknown = [k for k in raw_dict.keys() if str(k) not in spec_by_id]
     if unknown:
@@ -427,11 +433,11 @@ def parse_opt_specs(opt_args: list[str] | None, *, allow_device_prefix: bool = F
 
 
 def resolve_repo_path(rel_path: str, fallback_root: str | None = None) -> str:
-    """解析原厂固件等相对路径，兼容源码运行与 PyInstaller 独立打包（Windows .exe / macOS .app）。
+    """解析原版固件等相对路径，兼容源码运行与 PyInstaller 独立打包（Windows .exe / macOS .app）。
 
     查找优先级（首个实际存在的文件命中即返回）：
     1. 绝对路径直接返回；
-    2. `GODOX_DATA_DIR` 环境变量指定的数据根目录（桌面版/打包版下载或上传的原厂固件所在位置）；
+    2. `GODOX_DATA_DIR` 环境变量指定的数据根目录（桌面版/打包版下载或上传的原版固件所在位置）；
     3. `sys.frozen` 模式下可执行文件所在目录；
     4. `fallback_root` 或 `keypatch/` 的上级仓库目录（源码开发模式）；
     5. 当前工作目录。

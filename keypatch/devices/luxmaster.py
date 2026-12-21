@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Godox Lux Master V1.02 —— 私有密钥（CC2500 16 位硬件同步字）与增强功能补丁模块。
 
-独立设置按钮 **KEY（ON / OFF）**（设置子菜单第 3 页空闲区 (36, 124) 独立圆形按钮，绝不占用标准 Auto Off）：
+独立设置按钮 **KEY（ON / OFF）**（与 TTL RX 共用第 3 页，支持 AR 的构建另有 AR 按钮，绝不占用标准 Auto Off）：
 * ``KEY ON``（RAM ``0x20029620 = 1``）-> CC2500 同步字 = 私有 ``KEY ^ (ID & 0x7F)``；
 * ``KEY OFF``（RAM ``0x20029620 = 0``，出厂默认）-> 标准 ``50024 // (ID + 1)``。
 标准 **Auto Off（自动关机）** 100% 保留原始功能与行为；独立 KEY 状态通过 Flash 打包持久化并在恢复出厂设置时自动归零，点击即置 ``prev_id`` @ ``0x200000D7`` = 0xFF 触发即时生效。
@@ -56,17 +56,17 @@ DEVICE = {
     "sha256": '79e6e1ceb482b26a8aba1b4ccce64890ad7d7ab22fee403455c8103795cd3130',
     "out_name": "Lux_Master_V1.02_key{key:04X}.bin",
     "container_name": "Lux_Master_V1.02_key{key:04X}_container.bin",
-    "notes": '设置子菜单第 3 页新增独立圆形 KEY(ON/OFF) 与抗重放 AR(ON/OFF) 双按钮(RAM 0x20029620 / 0x200296D0)，100% 保留标准 Auto Off 自动关机功能：KEY ON -> SYNC=KEY^(ID&0x7F)；AR ON -> 12B SPECK-64/128 滚动码+32位MAC+CC2500白化/8B前导/密钥频偏/重放ATK告警；KEY OFF -> 标准 50024/(ID+1)。含 Flash 持久化、版本号 V9.1.2、16 组(A..F, 0..9，字库 0x0804DA78 零豆腐块)、1/1024..1/1..1.1/1(含 2.4G 接收 0xFE 与 HSS 下溢保护)。',
+    "notes": '设置第 3 页提供 KEY、可选 AR 和独立 TTL 接收选择，默认 AUT，可改为 STD。保留 Auto Off 自动关机功能：KEY ON -> SYNC=KEY^(ID&0x7F)；AR ON -> 12B SPECK-64/128 滚动码+32位MAC+CC2500白化/8B前导/密钥频偏/重放ATK告警；KEY OFF -> 标准 50024/(ID+1)。含 Flash 持久化、版本号 V9.1.2、16 组(A..F, 0..9，字库 0x0804DA78 零豆腐块)、1/1024..1/1..1.1/1(含 2.4G 接收 0xFE 与 HSS 下溢保护)。',
     "options": make_luxmaster_options(),
     "usage": {
-        "on": '设置菜单第 3 页 -> 点击独立圆形 KEY 按钮开启密钥模式，点击右侧 AR 按钮开启抗重放（机内显示 AR，重放告警显示红底 ATK）',
-        "tip": '点 KEY 或 AR 切换并保存。红色 KEY ATK 出现时，第一次点 KEY 只确认告警。',
-        "toggle": '设置菜单第 3 页 -> 独立 KEY 按钮与 AR 抗重放按钮（ON/OFF 即时切换并自动保存）',
+        "on": '设置菜单第 3 页 -> 点击独立圆形 KEY 按钮开启密钥模式，支持 AR 时点击中间按钮开启抗重放（机内显示 AR，重放告警显示红底 ATK）',
+        "tip": '点 TTL 在 AUT 自动接收与 STD 仅标准之间切换并保存。红色 KEY ATK 出现时，第一次点 KEY 只确认告警。',
+        "toggle": '设置菜单第 3 页 -> KEY、可选 AR 及 TTL 接收按钮，分别保存',
         "on_state": 'CC2500 同步字切换为私有 KEY^(ID&0x7F)，开启 AR 后升级 12B SPECK-64/128 滚动码+白化+密钥频偏+重放拦截，支持 16 组与 1/1024..1.1/1(含 0xFE)',
         "off_state": '恢复标准公式 50024/(ID+1) 与标准 4B 协议，可与使用标准模式的引闪器配合',
         "indicator": '设置第 3 页的 AR PAUSE 表示已关闭 KEY，保护偏好仍保留。主屏模式栏上方显示绿色 KEY、青色 AR 或红色 ATK 告警。',
         "side_effect": '保留自动关机、频道、ID 和无线模式设置。',
-        "persistence": '是（随标准参数页自动持久化保存，恢复出厂设置自动复位为 KEY OFF 与 AR OFF）',
+        "persistence": '是（随标准参数页自动持久化保存，恢复出厂设置自动复位为 KEY OFF、AR OFF 与 TTL AUT）',
     },
 }
 
@@ -244,4 +244,19 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     """静态校验 + Unicorn Cortex-M4 真机器码调用级验证。"""
+    if options is None:
+        # Each of these four original instructions changes independently.
+        # These hints only select a layout. The full patch and reconstructed
+        # source digest must still agree before emulation.
+        ext = SPEC.ext_lm
+        sites = {
+            "unlock_1024": (ext.hss_rsb50_va, bytes.fromhex("c0f15000")),
+            "overdrive_11": (ext.m_render_set1_va, ext.m_render_set1_orig8[:4]),
+            "ui_redesign": (ext.topbar_create_va, bytes.fromhex("2de9f041")),
+            "anti_replay": (ext.ar.rx_1a_va, ext.ar.rx_1a_orig6[:4]),
+        }
+        options = {
+            name: patched[site - BASE:site - BASE + 4] != original
+            for name, (site, original) in sites.items()
+        }
     return verify_spec(SPEC, DEVICE, patched, key, options=options)

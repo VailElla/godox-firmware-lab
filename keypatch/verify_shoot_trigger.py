@@ -147,7 +147,7 @@ def _shoot(u, d, cfg, hss, groups):
         u.mem_write(R + addr, bytes([x]))
 
     if d.startswith("x2t"):
-        u.mem_write(cfg + 12, bytes([{3: 1, 5: 0, 16: 2}[groups]]))
+        u.mem_write(cfg + 12, bytes([{3: 1, 6: 0, 16: 2}[groups]]))
     elif d.startswith("xpro2"):
         set_byte(0x1C7 if d == "xpro2l" else 0x1BF, int(groups == 16))
     else:
@@ -215,7 +215,7 @@ class ShootTrigger(unittest.TestCase):
                     data = m.apply(raw, 0x5261, options=options)[0]
                     if data.startswith(b"DfuSe"):
                         data = unpack_dfu(data)["payload"]
-                    for groups in (3, 5, 16) if d.startswith("x2t") else (5, 16):
+                    for groups in (3, 6, 16) if d.startswith("x2t") else (5, 16):
                         with self.subTest(groups=groups, options=options):
                             self._check(
                                 d,

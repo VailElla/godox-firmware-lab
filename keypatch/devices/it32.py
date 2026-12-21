@@ -25,6 +25,7 @@ if _KEYPATCH_DIR not in sys.path:
 
 import common  # noqa: E402
 from devices import it32_pr3_delta  # noqa: E402
+from families import it32_panel  # noqa: E402
 from families.cm4_proii import (  # noqa: E402
     BASE,
     IT_OPTIONS,
@@ -320,7 +321,8 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
         "after": "T.hiery X5 Gr Test3 baseline (%d chunks, %d B)" % (it32_pr3_delta.PR3_CHUNK_COUNT, it32_pr3_delta.PR3_DIFF_BYTES),
         "desc": "应用 T.hiery (@ggssghatsys-beep) 开发的 iT32 V1.18 X5 联动与 TTL 刷新版基线 (it32-v1.18-x5-gr-test3 · ff7c4ed)",
     }]
-    return patched, pr3_entry + log
+    patched, controls = it32_panel.transform(SPEC, patched)
+    return patched, pr3_entry + log + controls
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
@@ -328,4 +330,7 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
     eff = _effective_opts(options) if options is not None else _effective_opts({})
     stock_file = cm4_proii._resolve_original(DEVICE)
     pr3_base = it32_pr3_delta.apply_pr3_baseline(stock_file) if stock_file is not None else None
-    return verify_spec(SPEC, _APPLY_DEVICE, patched, key, options=eff, orig_image=pr3_base)
+    image, checks = it32_panel.restore(SPEC, patched)
+    if not all(ok for ok, _ in checks):
+        return checks
+    return checks + verify_spec(SPEC, _APPLY_DEVICE, image, key, options=eff, orig_image=pr3_base)

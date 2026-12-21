@@ -3,13 +3,13 @@
 
 固件格式
 --------
-* 原厂文件：``devices/x1to/firmware/X1T-O_V06.dfu``（41,105 B，ST DfuSe v1.1a 容器，
+* 原版文件：``devices/x1to/firmware/X1T-O_V06.dfu``（41,105 B，ST DfuSe v1.1a 容器，
   裸 Cortex-M0 payload 40,796 B，加载基址 ``0x08003000``）。
-* 输出保持 ST DfuSe v1.1a 容器格式与总长度并重算 USB DFU CRC32，可直接用官方 Godox G2 刷入。
+* 保留 ST DfuSe v1.1a 格式，增长 848 字节并更新长度和 CRC。设备升级待实测。
 
 核心改造
 --------
-* 恢复原厂 ``C.Fn-07 (BEEP)`` 无线蜂鸣遥控，菜单项由 11 项扩至 12 项，末尾新增独立 ``C.Fn-11``（KEY，
+* 恢复原版 ``C.Fn-07 (BEEP)`` 无线蜂鸣遥控，菜单项由 11 项扩至 12 项，末尾新增独立 ``C.Fn-11``（KEY，
   RAM ``0x200003A3`` / EEPROM ``0x35``）：``--``(OFF) / ``on``(ON) / ``Ar``(抗重放)，改值即时刷新 SYNC 与 PHY；
 * SPECK-64/128 抗重放（KEY=Ar）：12B 滚动码 + 32-bit MAC + CC2500 白化 + 8B 前导 + 密钥频偏 + 1000us TX 等待 + 单发防重；
 * 功率全程解锁 ``1/1024 (0x64) <-> 1/512 (0x5A) <-> ... <-> 1/1 (0x00) <-> 1.1/1 (0xFE)``（单组/ALL/Multi，永不跳过 1/1）；
@@ -27,6 +27,7 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 from families import cm0_dfuse as fam  # noqa: E402
+from families import x1t_panel  # noqa: E402
 
 DEVICE = {
     "id": "x1to",
@@ -43,20 +44,20 @@ DEVICE = {
     "options": fam.X1T_OPTIONS,
     "notes": (
         "独立 C.Fn-11 (KEY) 项 (RAM 0x200003A3 / EEPROM 0x35)：--(OFF) / on(ON) / Ar(SPECK-64/128 抗重放)，"
-        "原厂 C.Fn-07 (BEEP) 100% 恢复；版本号改为 U- 9.1；"
+        "原版 C.Fn-07 (BEEP) 100% 恢复；版本号改为 U- 9.1；"
         "解锁 1/1024(0x64, 屏显 1/102) 与 1/512(0x5A, 屏显 1/51) 及 1.1/1(0xFE, 屏显 1.1 去 1/) 单组/ALL/Multi 全步进与 0xA9 发射；"
         "C.Fn-06 组银行扩展 03(A..C)/05(A..E)/bF(B..F, 无线 0x0B..0x0F)+ALL(0x50)"
         "（说明：X1T-O 实体定制星型段码玻璃的左右侧为整体不可拆电极，硬件物理无法绘制数字 2/4/5/6/7/9，仅原生支持 A..F 字母与 ALL 全组）；"
-        "完整保留原厂 Wireless ID (00..99)。ST DfuSe .dfu 原位重封 + CRC32 重算。"
+        "完整保留原版 Wireless ID (00..99)。ST DfuSe .dfu 扩展重封 + CRC32 重算。"
     ),
     "usage": {
-        "on": "进入 C.Fn 翻至末尾独立 C.Fn-11 项：-- (原厂) / on (私有密钥) / Ar (SPECK-64/128 抗重放)",
-        "tip": "改值即时刷新 SYNC 与 CC2500 物理层并自动保存至 EEPROM；原厂 C.Fn-07 (BEEP) 与 ID 01..99 全部完好；C.Fn-06 可选 03/05/bF 切换 B..F 组",
+        "on": "进入 C.Fn 翻至末尾独立 C.Fn-11 项：-- (原版) / on (私有密钥) / Ar (SPECK-64/128 抗重放)",
+        "tip": "改值即时刷新 SYNC 与 CC2500 物理层并自动保存至 EEPROM；原版 C.Fn-07 (BEEP) 与 ID 01..99 全部完好；C.Fn-06 可选 03/05/bF 切换 B..F 组",
         "toggle": "C.Fn-11 (KEY)：-- (OFF) / on (ON) / Ar (抗重放)",
         "on_state": "on: SYNC = KEY ^ (ID & 0x7F)；Ar: 启用 12B SPECK-64/128 滚动码加密 + 白化 + 8B 前导 + 密钥频偏 + 单发防重",
-        "off_state": "恢复原厂 50024/(ID+1) 标准协议，兼容未改固件设备",
+        "off_state": "恢复原版 50024/(ID+1) 标准协议，兼容未改固件设备",
         "indicator": "开机版本号显示 U- 9.1；C.Fn-11 显示 -- / on / Ar",
-        "side_effect": "无（原厂 C.Fn-07 蜂鸣器与全部菜单项均完整保留）",
+        "side_effect": "无（原版 C.Fn-07 蜂鸣器与全部菜单项均完整保留）",
         "persistence": "是（独立 EEPROM 0x35 槽位，恢复出厂同步清零）",
     },
 }
@@ -232,9 +233,14 @@ SPEC = fam.ModelSpec(
 )
 
 
+_PANEL = x1t_panel.Panel(SPEC, X1T_SPEC)
+DEVICE["out_size"] = SPEC.dfu_size + x1t_panel.SIZE
+DEVICE["notes"] += " C.Fn tL 默认标准，Lo 和 od 默认关闭，保留 C.Fn-05。增加 848 字节，升级兼容性待实机确认。"
+
+
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    return fam.apply_model(SPEC, data, key, options=options)
+    return _PANEL.apply(data, key, options)
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
-    return fam.verify_model(SPEC, patched, key, options=options)
+    return _PANEL.verify(patched, key, options)

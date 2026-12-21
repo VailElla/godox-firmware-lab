@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0b0d12">
 <meta name="robots" content="noindex, nofollow">
-<title>神牛密钥工坊 · Aurora Godox Studio</title>
+<title>Godox 密钥工坊 · Aurora Godox Studio</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <style>
   html, body { margin:0; background:#0b0d12; color:#f3f4f6; }
@@ -55,7 +55,7 @@
 <div class="boot" id="boot" role="status" aria-live="polite">
   <div class="boot-card">
     <span class="boot-pill"><i></i>AURORA STUDIO</span>
-    <strong>神牛密钥工坊</strong>
+    <strong>Godox 密钥工坊</strong>
     <span class="boot-bar" aria-hidden="true"><i></i></span>
     <p id="boot-msg">连接本地引擎…</p>
   </div>
@@ -67,7 +67,7 @@
 <div id="app" class="app">
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand-pill" href="./" aria-label="神牛密钥工坊">
+      <a class="brand-pill" href="./" aria-label="Godox 密钥工坊">
         <span class="brand-pill-dot" aria-hidden="true"></span>
         <span>Aurora · Godox Studio</span>
       </a>
@@ -278,13 +278,13 @@
                   <span data-ico="chevronDown" data-size="15"></span>
                 </summary>
                 <div class="rules-body">
-                  <p id="rules-note">自动避开保留字与原厂公开公式 50024/(ID+1)。</p>
+                  <p id="rules-note">自动避开保留字与原版公开公式 50024/(ID+1)。</p>
                   <div class="rules-group">
                     <span class="rules-label">保留字</span>
                     <div class="chip-row" id="forbidden-chips"></div>
                   </div>
                   <div class="rules-group">
-                    <span class="rules-label">原厂同步字</span>
+                    <span class="rules-label">原版同步字</span>
                     <div class="chip-row chip-row-scroll" id="public-chips"></div>
                   </div>
                 </div>
@@ -324,8 +324,9 @@
                 <div class="pwr-range-grid">
                   <label class="pwr-range-field">
                     <span class="pwr-range-lbl">最低功率</span>
-                    <select id="opt-min-power" class="dev-opt-select mono" title="批量设定已选设备的最低输出功率下限（不支持更低档的机型自动回落）">
-                      <option value="stock">原厂（按机型）</option>
+                    <select id="opt-min-power" class="dev-opt-select mono" title="批量设定已选设备的最低输出功率下限（无法映射时保持当前值）">
+                      <option value="stock">原版（按机型）</option>
+                      <option value="256">1/256（仅明确支持的机型）</option>
                       <option value="512">1/512</option>
                       <option value="1024" selected>1/1024（默认）</option>
                       <option value="2048">1/2048（实验·高风险）</option>
@@ -335,18 +336,31 @@
                   </label>
                   <label class="pwr-range-field">
                     <span class="pwr-range-lbl">最高功率</span>
-                    <select id="opt-max-power" class="dev-opt-select mono" title="批量设定已选设备的最高输出功率上限（选 1/1 原厂可彻底关闭超频）">
-                      <option value="stock">1/1 原厂（关闭超频）</option>
+                    <select id="opt-max-power" class="dev-opt-select mono" title="批量设定已选设备的最高输出功率上限（选 1/1 原版可彻底关闭超频）">
+                      <option value="stock">1/1 原版（关闭超频）</option>
                       <option value="1.1" selected>1.1/1（默认）</option>
                       <option value="1.3">1.3/1（高风险·娱乐）</option>
                     </select>
                   </label>
                 </div>
-                <p class="pwr-range-hint">即时同步已选设备与「G1-G3 直刷」台；下方单机选项仍可独立微调。</p>
+                <p class="pwr-range-hint">预览后同步已选设备与「G1-G3 直刷」台；下方单机选项仍可独立微调。</p>
                 <div class="dev-opt-danger-note hidden" id="opt-8192-warn" role="alert">
                   <span data-ico="alert" data-size="13"></span>
-                  <span><strong>1/2048~1/8192 实验超低功率特殊提醒：</strong>属高风险实验功能（AD200 / AD200 Pro / AD100 Pro 等灯端请谨慎试刷）。刷后若出现黑屏不开机、仅响一声无显示、按键无响应或屏幕背面主板芯片异常发热，请<strong>立即拔出电池彻底断电</strong>（切勿持续通电以防损坏主板），随后改刷 1/1024 稳定固件或原厂固件；一切风险自担。</span>
+                  <span><strong>1/2048~1/8192 实验超低功率特殊提醒：</strong>属高风险实验功能（AD200 / AD200 Pro / AD100 Pro 等灯端请谨慎试刷）。刷后若出现黑屏不开机、仅响一声无显示、按键无响应或屏幕背面主板芯片异常发热，请<strong>立即拔出电池彻底断电</strong>（切勿持续通电以防损坏主板），随后改刷 1/1024 稳定固件或原版固件；一切风险自担。</span>
                 </div>
+              </div>
+              <div id="ttl-switch-hint" class="ttl-hint">
+                <p>混用未修改固件的灯时，两端使用普通无线模式（<span>KEY OFF</span>，关闭抗重放）。主控选 <strong>TTL 发射 → 标准原版协议</strong>，并核对频道、无线 ID 和组别。</p>
+                <details>
+                  <summary>哪些机型可以切换 TTL 协议？</summary>
+                  <p><strong>X3 / X3 Pro</strong> 生成时开启「TTL 发射」。X3 Pro 还需启用触摸屏入口。</p>
+                  <p><strong>iT30 Pro</strong> 开启「主控 Gr 滑动选组」后可设置「TTL 接收」。同时开启「TTL 发射」才能在机内切换发射协议。</p>
+                  <p><strong>iT32 / iT32R</strong> 在内置双列菜单分别选择发射与接收协议。WZ 版单独核对。</p>
+                  <p><strong>V100</strong> 在设置中分别选择「TTL 发射」和「TTL 接收」，无需开启 Gr 选组。</p>
+                  <p><strong>V480 / V1mid</strong> 在生成固件时选择「精准线性协议与测光修正」，机内没有切换入口。</p>
+                  <p>生成时关闭「TTL 发射」仍可用标准原版协议。所有接收灯都支持线性指令时，可选 <strong>TTL 发射 → 精准线性协议</strong>。</p>
+                  <p>有接收菜单的灯选 <strong>TTL 接收 → 自动</strong> 即可兼容两种协议。选「仅标准」只接收标准指令，不改变发射设置。</p>
+                </details>
               </div>
               <div id="device-options-root" class="dev-options-root hidden" aria-live="polite"></div>
             </section>
@@ -465,7 +479,7 @@
             </button>
             <button type="button" class="fl-kind-btn" data-fl-kind="stock" id="btn-fl-kind-stock">
               <span data-ico="refresh" data-size="13"></span>
-              <span>原厂固件恢复</span>
+              <span>原版固件恢复</span>
             </button>
           </div>
 
@@ -484,8 +498,9 @@
 
             <div class="fl-param-group">
               <label class="fl-param-lbl" for="fl-cfg-minpwr">最低功率</label>
-              <select id="fl-cfg-minpwr" class="fl-select fl-select-compact mono" title="最低输出功率档位（不支持更低档的机型自动回落到支持档位）">
-                <option value="stock">原厂</option>
+              <select id="fl-cfg-minpwr" class="fl-select fl-select-compact mono" title="最低输出功率档位（无法映射时保持当前值）">
+                <option value="stock">原版</option>
+                <option value="256">1/256（仅明确支持的机型）</option>
                 <option value="512">1/512</option>
                 <option value="1024" selected>1/1024</option>
                 <option value="2048">1/2048 实验</option>
@@ -497,7 +512,7 @@
             <div class="fl-param-group">
               <label class="fl-param-lbl" for="fl-cfg-maxpwr">最高功率</label>
               <select id="fl-cfg-maxpwr" class="fl-select fl-select-compact mono" title="最高输出功率上限（1.3/1 仅部分机型支持，严禁高频连闪）">
-                <option value="stock">1/1 原厂</option>
+                <option value="stock">1/1 原版</option>
                 <option value="1.1" selected>1.1/1</option>
                 <option value="1.3">1.3/1 极限</option>
               </select>
@@ -543,7 +558,7 @@
           <div class="fl-feature-chips" id="fl-feature-chips">
             <label class="fl-feat-chip"><input type="checkbox" id="fl-cfg-ar" checked><span>抗重放</span></label>
             <label class="fl-feat-chip"><input type="checkbox" id="fl-cfg-touch" checked><span>独立/触摸 KEY</span></label>
-            <label class="fl-feat-chip"><input type="checkbox" id="fl-cfg-led" checked><span>常亮灯/造型灯</span></label>
+            <label class="fl-feat-chip hidden" title="对队列中支持独立常亮灯的机型生效。闪光灯自带的造型灯不受影响。"><input type="checkbox" id="fl-cfg-led" disabled><span>独立常亮灯管理</span></label>
             <label class="fl-feat-chip"><input type="checkbox" id="fl-cfg-usbtrig" checked><span>Type-C 触发</span></label>
           </div>
           <div class="fl-opts-bar">
@@ -567,7 +582,7 @@
         </div>
         <div class="fl-od-warn hidden" id="fl-cfg-8192-warn" role="alert">
           <span data-ico="alert" data-size="13"></span>
-          <span><strong>1/2048~1/8192 实验超低功率特殊提醒：</strong>仅对支持机型生效（AD200 / AD200 Pro / AD100 Pro / X3 / X3 Pro / X2T / XPro II）。实机刷入后若遇黑屏不开机、仅响一声无显示或屏幕/主板芯片位置发热，请<strong>立即拔出电池断电</strong>（切勿持续通电以防损坏主板），随后改刷 1/1024 稳定固件或原厂固件。</span>
+          <span><strong>1/2048~1/8192 实验超低功率特殊提醒：</strong>仅对支持机型生效（AD200 / AD200 Pro / AD100 Pro / X3 / X3 Pro / X2T / XPro II）。实机刷入后若遇黑屏不开机、仅响一声无显示或屏幕/主板芯片位置发热，请<strong>立即拔出电池断电</strong>（切勿持续通电以防损坏主板），随后改刷 1/1024 稳定固件或原版固件。</span>
         </div>
       </section>
 
@@ -774,7 +789,7 @@
             </button>
             <button type="button" class="btn btn-soft btn-sm" data-add-brand="godox_mesh">
               <span data-ico="plus" data-size="13"></span>
-              <span>神牛 Mesh</span>
+              <span>Godox Mesh</span>
             </button>
             <button type="button" class="btn btn-soft btn-sm" data-add-brand="zhiyun_zybl">
               <span data-ico="plus" data-size="13"></span>
@@ -841,7 +856,7 @@
   </main>
 
   <footer class="footer">
-    <p class="footer-muted">非官方开源研究工具 · 仅限本人自持设备，刷写请保留原厂备份</p>
+    <p class="footer-muted">非官方开源研究工具 · 仅限本人自持设备，刷写请保留原版备份</p>
   </footer>
 </div>
 

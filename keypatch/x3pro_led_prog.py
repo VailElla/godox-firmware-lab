@@ -42,6 +42,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import container  # noqa: E402
+import x3pro_cct_program as dual  # noqa: E402
 
 # ===========================================================================
 # 常量与内存地图（全 5 版统一）
@@ -113,7 +114,7 @@ STEP_STRIDE            = 16
 OFF_CMDQ_BASE          = 0x140  # 8 slots × 32 B = 256 B (0x140..0x23F)
 CMDQ_STRIDE            = 32
 OFF_UART_TXBUF         = 0x240  # 64 B UART TX 拼装缓冲 (0x240..0x27F)
-EXT_RAM_CLEAR_SIZE     = 0x280  # 冷启动清零大小 (640 B)
+EXT_RAM_CLEAR_SIZE     = dual.END
 
 # Step 内部偏移（16 B）
 SOFF_BRAND_MASK = 0x00
@@ -211,6 +212,10 @@ class X3ProLedSpec:
     cct_patches: Tuple[Tuple[int, str, str, str], ...] = ()
 
 
+class ModelingPatch(tuple):
+    """Flash modelling lamp control. Shares the group editor, not the timeline."""
+
+
 def _make_cct_patches(
     led_ren: int,
     ld_ren: int,
@@ -294,7 +299,21 @@ def _make_cct_patches(
         (rot_cw_m1[0],  rot_cw_m1[1], rot_cw_m1[2], "旋钮CW 造型灯上限#1 6000K->10000K"),
         (rot_cw_m2[0],  rot_cw_m2[1], rot_cw_m2[2], "旋钮CW 造型灯上限#2 6000K->10000K"),
     ])
-    return tuple(items)
+    # Keep wire commands separate from the user interface target. Flash
+    # modelling temperature is group field 8. Field 9 is the pulse colour
+    # for the stand-alone lamp mode. No matching on translated display text.
+    modeling = {
+        ld_ren, ld_ren + 8, click_mod_min, click_mod_max, drag_mod_max,
+        drag_mod_max + 6, drag_mod_min, drag_mod_min + 10,
+        ld_dmax1, ld_dmax1 + 4, ld_dmax2, ld_dmax2 + 4, ld_dmin1,
+        ld_dmin2, ld_dmin3, ld_clk_min, ld_clk_max, rot_ccw_m1[0],
+        rot_ccw_m2[0], rot_cw_m1[0], rot_cw_m2[0],
+    }
+    if c_mod_card:
+        modeling.update((0x0807A05A, 0x0807A06A, 0x0807A094, 0x0807A1D6, 0x0807A1E6, 0x0807A294))
+    if len(items) != len(modeling) + 11 or not modeling <= {p[0] for p in items}:
+        raise ValueError("Incomplete classification of X3 Pro lamp controls")
+    return tuple(ModelingPatch(item) if item[0] in modeling else item for item in items)
 
 
 SPECS: Dict[str, X3ProLedSpec] = {
@@ -1409,7 +1428,7 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.ldrb(2, 6, 7)                     # rx_buf[2] = LEN
     a.cmp_imm(2, 16)
     a.bls_w("ble_ext_len_ok")
-    a.movs(2, 16)
+    a.b_w("ble_ext_done")
     a.label("ble_ext_len_ok")
     a.strb(2, 5, 1)                     # slot.len = len
     a.cmp_imm(2, 0)
@@ -1475,7 +1494,7 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     # -----------------------------------------------------------------------
     a.label("Init_Engine_Once")
     a.push(0xE0, lr=True)               # push {r5, r6, r7, lr} (16B, 8B 对齐)
-    # 清零 EXT_RAM[0..0x27F]
+    # 清零引擎和独立色温上传区
     a.movs(0, 0)
     a.movw(1, EXT_RAM_CLEAR_SIZE)
     a.movs(2, 0)
@@ -1614,10 +1633,19 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.bl(spec.rf_queue_frame)
     a.movs(0, 0xA9); a.mov(1, 5); a.movs(2, 0xD1); a.mov(3, 7)
     a.bl(spec.rf_queue_frame)
-    a.movs(0, 0xA9); a.mov(1, 5); a.movs(2, 0xD8); a.mov(3, 8)
+    a.movs(0, 0xA9); a.mov(1, 5); a.movs(2, 0xD8); a.mov(3, 8); a.uxtb(3, 3)
     a.bl(spec.rf_queue_frame)
-    a.movs(0, 0xA9); a.mov(1, 5); a.movs(2, 0xC3); a.mov(3, 8)
+    a.mov(3, 8)
+    a.lsrs_imm(3, 3, 8)
+    a.cmp_imm(3, 255)
+    a.beq_w("s24_hold_c3")
+    a.cmp_imm(3, 0)
+    a.bne_w("s24_send_c3")
+    a.mov(3, 8)  # linked legacy scene
+    a.label("s24_send_c3")
+    a.movs(0, 0xA9); a.mov(1, 5); a.movs(2, 0xC3)
     a.bl(spec.rf_queue_frame)
+    a.label("s24_hold_c3")
     # 记录 last_rf_packed = 0xA9 | (gid<<8) | (0xD1<<16) | (dim<<24)
     a.movs(0, 0xA9)
     a.lsls_imm(1, 5, 8); a.orrs(0, 1)
@@ -1796,7 +1824,10 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.cmp_imm(6, 0xB4); a.beq_w("cmd_b4")
     a.cmp_imm(6, 0xB5); a.beq_w("cmd_b5")
     a.cmp_imm(6, 0xB6); a.beq_w("cmd_b6")
+    a.cmp_imm(6, 0xBD); a.beq_w("cmd_bd")
     a.b_w("dq_loop")
+
+    dual.emit_commands(a, loops=OFF_TL_LOOP_REM, count=OFF_TL_TOTAL_STEPS, steps=OFF_STEPS_BASE)
 
     # --- 0xB0: 设置引擎全局使能/模式 [enable, brand_mask, (sync_mode), (fl_mode)] ---
     a.label("cmd_b0")
@@ -1820,6 +1851,9 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.label("cmd_b1")
     a.cmp_imm(7, 6)
     a.bcc_w("dq_loop")
+    a.movs(0, 0)
+    a.strb_w(0, 4, dual.CURRENT)
+    a.label("b1_apply")
     a.ldrb(0, 5, 0); a.strb(0, 4, OFF_CUR_BRAND_ID)
     a.ldrb(1, 5, 1); a.strb(1, 4, OFF_CUR_CH_GRP)
     a.ldrb(2, 5, 2); a.strb(2, 4, OFF_CUR_POWER_ON)
@@ -1838,10 +1872,11 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.ldrb(0, 4, OFF_CUR_BRAND_ID)
     a.tst_imm8(0, 0x01)
     a.beq_w("b1_check_uart")
-    a.ldrb(0, 4, OFF_CUR_CH_GRP)
     a.ldrb(1, 4, OFF_CUR_POWER_ON)
     a.ldrb(2, 4, OFF_CUR_DIM)
     a.ldrb(3, 4, OFF_CUR_CCT)
+    dual.add_flash_temperature(a, 4, dual.CURRENT)
+    a.ldrb(0, 4, OFF_CUR_CH_GRP)
     a.bl("Send_24G_Led")
     a.label("b1_check_uart")
     a.ldrb(0, 4, OFF_ENGINE_ENABLE)
@@ -1885,6 +1920,11 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.lsls_imm(0, 0, 4)                 # * 16
     a.addw(6, 4, OFF_STEPS_BASE)
     a.add_reg(6, 0)                     # r6 = &steps[step_idx]
+    a.movs(0, 0)
+    a.strb_w(0, 4, dual.TOTAL)
+    a.strb(0, 6, dual.STEP_FLASH)
+    a.strb(0, 6, dual.STEP_VERSION)
+    a.label("b3_write")
     a.ldrb(0, 5, 1);  a.strb(0, 6, SOFF_BRAND_MASK)
     a.ldrb(0, 5, 2);  a.strb(0, 6, SOFF_GID)
     a.ldrb(0, 5, 3);  a.strb(0, 6, SOFF_MODE)
@@ -1916,6 +1956,8 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.label("cmd_b4")
     a.cmp_imm(7, 1)
     a.bcc_w("dq_loop")
+    a.movs(0, 0)
+    a.strb_w(0, 4, dual.TOTAL)
     a.ldrb(6, 5, 0)                     # op
     # 可选加载预设 (仅当 len>=2 且 preset_id <= 3 且 op in {3,4} 或 preset_id != 0xFF)
     a.cmp_imm(7, 2)
@@ -1948,6 +1990,7 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.cmp_imm(6, 3); a.beq_w("b4_stop")
     a.cmp_imm(6, 2); a.beq_w("b4_pause")
     # op=1 或 op=4: PLAY
+    a.label("b4_play")
     a.movs(0, 1); a.strb_w(0, 4, OFF_TL_STATE)
     a.movs(0, 0)
     a.strb_w(0, 4, OFF_TL_CUR_STEP)
@@ -1969,6 +2012,10 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.label("cmd_b5")
     a.cmp_imm(7, 7)
     a.bcc_w("dq_loop")
+    a.movs(0, 0)
+    a.strb_w(0, 4, dual.PEAK)
+    a.strb_w(0, 4, dual.BASELINE)
+    a.label("b5_apply")
     a.ldrb(0, 5, 0); a.ldrb(1, 5, 1)
     a.lsls_imm(1, 1, 8); a.orrs(0, 1)
     a.cmp_imm(0, 0); a.bne_w("b5_p_ok"); a.movs(0, 1)
@@ -2020,7 +2067,6 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.ldrb(0, 4, OFF_SYNC_BRAND_MASK)
     a.tst_imm8(0, 0x01)
     a.beq_w("fs_end_uart")
-    a.ldrb(0, 4, OFF_SYNC_GID)
     a.ldrb(2, 4, OFF_SYNC_BASE_DIM)
     a.movs(1, 0)
     a.cmp_imm(2, 0)
@@ -2028,6 +2074,8 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.movs(1, 1)
     a.label("fs_end_dim0")
     a.ldrb(3, 4, OFF_SYNC_BASE_CCT)
+    dual.add_flash_temperature(a, 4, dual.BASELINE)
+    a.ldrb(0, 4, OFF_SYNC_GID)
     a.bl("Send_24G_Led")
     a.label("fs_end_uart")
     a.ldrb(0, 4, OFF_ENGINE_ENABLE)
@@ -2070,10 +2118,11 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.ldrb(0, 4, OFF_SYNC_BRAND_MASK)
     a.tst_imm8(0, 0x01)
     a.beq_w("fs_fire_uart")
-    a.ldrb(0, 4, OFF_SYNC_GID)
     a.movs(1, 1)                        # power_on = 1
     a.ldrb(2, 4, OFF_SYNC_PEAK_DIM)
     a.ldrb(3, 4, OFF_SYNC_PEAK_CCT)
+    dual.add_flash_temperature(a, 4, dual.PEAK)
+    a.ldrb(0, 4, OFF_SYNC_GID)
     a.bl("Send_24G_Led")
     a.label("fs_fire_uart")
     # 若开启 UART 推送使能，立即发 0xF0 0xB8 (phase=1)
@@ -2116,7 +2165,6 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.ldrb(0, 5, SOFF_BRAND_MASK)
     a.tst_imm8(0, 0x01)
     a.beq_w("tl_uart_ba")
-    a.ldrb(0, 5, SOFF_GID)
     a.ldrb(1, 5, SOFF_MODE)             # mode==0 -> power_on=0, else 1
     a.cmp_imm(1, 0)
     a.beq_w("tl_24_go")
@@ -2124,6 +2172,8 @@ def build_engine_injection(spec: X3ProLedSpec) -> Tuple[bytes, Dict[str, int]]:
     a.label("tl_24_go")
     a.ldrb(2, 5, SOFF_DIM)
     a.ldrb(3, 5, SOFF_CCT)
+    dual.add_flash_temperature(a, 5, dual.STEP_FLASH)
+    a.ldrb(0, 5, SOFF_GID)
     a.bl("Send_24G_Led")
     a.label("tl_uart_ba")
     a.ldrb(0, 4, OFF_ENGINE_ENABLE)
@@ -2381,6 +2431,28 @@ def engine_code_ranges(symbols: Dict[str, int]) -> List[Tuple[int, int]]:
 # ===========================================================================
 # 补丁区域总表与原位应用引擎
 # ===========================================================================
+def modeling_regions(ver_id: str) -> List[Tuple[int, bytes, bytes, str]]:
+    """Built-in flash light controls only. No BLE, SYNC, timer or programme hooks."""
+    spec = SPECS[ver_id]
+    start = 0x081D8000
+    a = Thumb2Asm(start)
+    _emit_modeling_drag(a, spec)
+    blob = a.build()
+    if not blob or len(blob) > 0x1000:
+        raise ValueError("X3 Pro modelling drag exceeds reserved space")
+    items = [
+        (va, bytes.fromhex(orig), bytes.fromhex(new), desc)
+        for item in spec.cct_patches if isinstance(item, ModelingPatch)
+        for va, orig, new, desc in (item,)
+    ]
+    for va, orig, name, desc in _DRAG[ver_id].hooks():
+        before = bytes.fromhex(orig)
+        after = Thumb2Asm.enc_bw(va, a.labels[name]) + b"\x00\xbf" * ((len(before) - 4) // 2)
+        items.append((va, before, after, desc))
+    items.append((start, b"\xff" * len(blob), blob, "造型灯色温拖动"))
+    return items
+
+
 def build_patch_plan(spec: X3ProLedSpec) -> Tuple[List[Tuple[int, bytes, bytes, str]], Dict[str, int]]:
     """返回 ([(va, before, after, desc), ...], symbols)。"""
     inj_blob, syms = build_engine_injection(spec)

@@ -16,10 +16,10 @@ from families.legacy_direct import Master, _master_code
 SUPPORTED_MODELS = compact.SUPPORTED_MODELS
 NATIVE_TTL_OPTION = {
     **compact.NATIVE_TTL_OPTION,
-    "label": "TTL 线性协议与测光修正",
+    "label": "精准线性协议与测光修正",
     "description": (
         "主控保留标准 B9，随后发送每 EV 8 级的 E5。TT350/V350 从灯按本机功率表换算。"
-        "此选项在生成时生效，关闭后使用标准协议。"
+        "此选项在生成固件时生效，关闭后使用标准原版协议。机内没有切换入口。"
     ),
 }
 _BASE = compact.BASE

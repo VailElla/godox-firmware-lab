@@ -496,14 +496,15 @@ def verify(spec, payload, syms, check):
             put(0x200000CF, count)
         put(slots.mode, 1)
         put(slots.mode + 1 + first, *(0, 1, 2, 1, 1)[:count])
-        put(slots.power + first, *(12, 100, 27, 63, 52)[:count])
+        limit = 80 if device in _V_HOOKS else 100
+        put(slots.power + first, *(12, limit, 27, 63, 52)[:count])
         put(s.enabled + first, *(1, 0, 1, 0, 1)[:count])
         put(slots.multi, 57)
         prefix = [(80, 0xC0, 3)] if "modes" in sites else []
         expected = prefix + [
             (10, 0xB1, 0),
             (11, 0xB1, 1),
-            (11, 0xBC, 100),
+            (11, 0xBC, limit),
             (12, 0xB1, 1),
             (12, 0xBC, 255),
         ]

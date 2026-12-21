@@ -24,7 +24,7 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 import common  # noqa: E402
-from families import x3pro_family, x3pros_group
+from families import x3pro_battery, x3pro_family, x3pros_group, x3pro_panel, x3pro_scene
 
 SPEC = x3pro_family.X3ProSpec(
     device_id="x3pros",
@@ -272,6 +272,7 @@ DEVICE["options"] = [
     },
     *_BASE_DEVICE["options"],
     x3pros_group.OPTION,
+    x3pro_battery.OPTION,
 ]
 
 # 兼容 verify_x3pro_led_prog.py 外部常量引用
@@ -292,7 +293,7 @@ ORD_SYNC_ID99 = common.ID_NUMERATOR // (ID_KEY_MODE + 1)  # 0x01F4
 # ===========================================================================
 # 旧版 ID=99 兼容回退引擎（复用 x3pro_family 全部公共组件，保留 v9.1.2 与 1/1024 缩放）
 # ===========================================================================
-def _build_id99_injection(key: int, led_mgr: bool = True,
+def _build_id99_injection(key: int, led_mgr: bool = False,
                           base_image: bytes | None = None,
                           min_power: str = "1024",
                           overdrive_level: str = "1.1") -> tuple[bytes, dict]:
@@ -473,7 +474,7 @@ def _build_id99_injection(key: int, led_mgr: bool = True,
     }
 
 
-def _id99_regions(key: int, led_mgr: bool = True,
+def _id99_regions(key: int, led_mgr: bool = False,
                   base_image: bytes | None = None,
                   min_power: str = "1024",
                   overdrive_level: str = "1.1") -> list[tuple[int, bytes, bytes, str]]:
@@ -496,6 +497,9 @@ def _id99_regions(key: int, led_mgr: bool = True,
         (SPEC.rf_pump_c3, SPEC.rf_pump_c3_orig, _bw(SPEC.rf_pump_c3, lay["inj_pump_c3"], 2), "RF_PUMP c3 (id99)"),
         (SPEC.sync_patch_addr, SPEC.sync_orig_10, _bw(SPEC.sync_patch_addr, lay["inj_sync"], 3), "SYNC -> KEY^99 (id99)"),
     ]
+    if not led_mgr:
+        import x3pro_led_prog
+        regs += x3pro_led_prog.modeling_regions(SPEC.extras.ver_id)
     if led_mgr:
         regs += x3pro_family.build_led_mgr_strings(
             SPEC.fm_str_patches,
@@ -547,7 +551,12 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
     key = common.validate_key(key)
     opts = common.normalize_options(DEVICE, options)
     controls = opts.pop("group_controls")
+    battery = opts.pop("devinfo_batt")
     patched, log = _apply_base(data, key, opts)
+    if battery:
+        patched = x3pro_battery.install(SPEC, patched, log)
+    patched = x3pro_panel.install(SPEC, patched, log)
+    patched = x3pro_scene.install(SPEC, patched, log, x3pro_panel.ENTRIES["panel_main_screen"])
     if controls:
         patched = x3pros_group.apply(patched, log)
     return patched, log
@@ -562,8 +571,8 @@ def _apply_base(data: bytes, key: int, opts: dict) -> tuple[bytes, list[dict]]:
         raise ValueError("固件长度不符")
     if common.sha256_hex(data) != SPEC.sha256:
         raise ValueError("固件 sha256 不符")
-    led_mgr = bool(opts.get("led_mgr", True))
-    led_prog = bool(opts.get("led_prog", True))
+    led_mgr = bool(opts.get("led_mgr", False))
+    led_prog = led_mgr
     min_power = str(opts.get("min_power", "1024"))
     overdrive_level = str(opts.get("overdrive_level", "1.1"))
     buf = bytearray(data)
@@ -591,7 +600,19 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
     base, checks = x3pros_group.verify_and_restore(patched, controls)
     if not all(ok for ok, _ in checks):
         return checks
-    return checks + _verify_base(base, key, opts)
+    base, scene_checks = x3pro_scene.restore(SPEC, base, x3pro_panel.ENTRIES["panel_main_screen"])
+    checks.extend(scene_checks)
+    if not all(ok for ok, _ in scene_checks):
+        return checks
+    base, panel_checks = x3pro_panel.restore(SPEC, base)
+    checks.extend(panel_checks)
+    if not all(ok for ok, _ in panel_checks):
+        return checks
+    battery = opts.pop("devinfo_batt") if opts is not None else None
+    base, level = x3pro_battery.restore(SPEC, base, battery)
+    if not all(ok for ok, _ in level):
+        return checks + level
+    return checks + level + _verify_base(base, key, opts)
 
 
 def _verify_base(patched: bytes, key: int, opts: dict | None) -> list[tuple[bool, str]]:
@@ -607,8 +628,8 @@ def _verify_base(patched: bytes, key: int, opts: dict | None) -> list[tuple[bool
         if mode == "keybtn":
             fam_opts = {k: v for k, v in opts.items() if k != "mode"}
             return x3pro_family.verify(SPEC, patched, key, options=fam_opts)
-        led_mgr = bool(opts.get("led_mgr", True))
-        led_prog = bool(opts.get("led_prog", True))
+        led_mgr = bool(opts.get("led_mgr", False))
+        led_prog = led_mgr
         min_power = str(opts.get("min_power", "1024"))
         overdrive_level = str(opts.get("overdrive_level", "1.1"))
 

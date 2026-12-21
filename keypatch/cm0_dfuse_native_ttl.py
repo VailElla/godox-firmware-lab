@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Godox 17 款单 MCU Cortex-M0（XPro×6 + TT350×6 + V350×5）各品牌原厂 TTL 协议升级引擎。
+"""Godox 17 款单 MCU Cortex-M0（XPro×6 + TT350×6 + V350×5）各品牌原版 TTL 协议升级引擎。
 
 覆盖全部 17 款固件（15 款 ``cm0_dfuse`` ST DfuSe + ``xprop`` + ``tt350p``）：
 - **XPro×6 引闪器**：``xproc`` / ``xpros`` / ``xpron`` / ``xprof`` / ``xproo`` / ``xprop``
@@ -8,10 +8,10 @@
 
 核心特性（全实证、零越界、100% 独立于抗重放/1024 选项、镜像长度严格不变且 100% 可逆还原）
 ----------------------------------------------------------------------------
-1. **重复 ``delay_us`` 代码洞安全去重回收**（保留原厂 ``spec.delay_us`` 完整不动，将 1~5 份
+1. **重复 ``delay_us`` 代码洞安全去重回收**（保留原版 ``spec.delay_us`` 完整不动，将 1~5 份
    同字节重复副本的全部调用方 ``BL`` 重定向至 ``spec.delay_us``，静态确认洞体 ``ext_refs == []``
    且与既有 KEY/AR/1024/UI 补丁零字节重叠），在 64 KB Flash 顶内安全释放 28~160 B 连续代码洞。
-2. **六大品牌真实原厂 TTL 缺陷根治（无线主控 + 机顶热靴双路径全覆盖）**：
+2. **六大品牌真实原版 TTL 缺陷根治（无线主控 + 机顶热靴双路径全覆盖）**：
    - **Canon** (``xproc``/``tt350c``/``v350c``): ``pre_ref`` 32 位 ``[0, 0xFF]`` 饱和钳位、
      去除硬编码机身 ID 偏置（``xproc cam_id==9 -0x0B``、``tt350c/v350c NORM_CAM_TBL/HSS_CAM_TBL``）、
      机顶 Normal/HSS ``bhs->bge`` 有符号防下溢爆闪、无线主控 ``0xB9`` 饱和减法。
@@ -26,8 +26,8 @@
 3. **2.4G RF ``0xE0..0xE5`` 多品牌原生收发（全 17 款主控发射 + 全 11 款热靴灯从属接收）**：
    - **11 款从灯 RX**（``TT350×6`` + ``V350×5``）：挂钩 ``rx_a9`` ``switch8`` 入口，干净消费 ``0xE0..0xE4``
      及 ``0xE5(group=0x50)`` 预闪掩码（记录于空闲顶端 SRAM ``0x20000FF8..0x20000FFE``），
-     在 ``key==0xE5`` 且 ``group!=0x50`` 时写入 ``NTTL_EFF`` 并直接路由至原厂 ``case 0xB9`` TTL 功率处理；
-     原厂 ``0xB9`` 100% 零回归。
+     在 ``key==0xE5`` 且 ``group!=0x50`` 时写入 ``NTTL_EFF`` 并直接路由至原版 ``case 0xB9`` TTL 功率处理；
+     原版 ``0xB9`` 100% 零回归。
    - **17 款主控 TX**（含 ``xproc``、``xprop``、``tt350p``）：在全部 ``0xB9`` 发射点（对与 ``0xBC``
      分支合并站点严格过滤 ``r1 == 0xB9``，绝不干扰 M 档功率帧）发射
      ``0xE0(proto_hi | is_hss)`` + ``0xE5(eff)`` + 修复后的 ``0xB9(eff)``。
@@ -63,11 +63,10 @@ NATIVE_TTL_OPTION = {
     "id": "native_ttl",
     "type": "bool",
     "default": True,
-    "label": "原厂品牌 TTL 协议升级（六大品牌缺陷根治 + 2.4G 0xE0..0xE5 多品牌原生收发）",
+    "label": "精准线性协议与测光修正",
     "description": (
-        "根治 Canon(去机身偏置+饱和防爆闪) / Sony(+3EV下溢爆闪) / Nikon(ISO>0x60归零+HSS有符号防爆闪) / "
-        "Fuji(Gen1暗部+0.67EV跳变) / OM(+3EV爆闪+uxtb溢出黑片) / Pentax(误丢FEC) 真实原厂缺陷；"
-        "并在全部 17 款 XPro/TT350/V350 主控发射 0xE0+0xE5+0xB9、全部 11 款 TT350/V350 从灯原生接收 0xE0..0xE5"
+        "主控可发送标准 B9 和精准线性协议的 E5 指令。TT350 和 V350 还可接收线性指令。"
+        "此选项在生成固件时生效，关闭后使用标准原版协议。机内没有切换入口。"
     ),
     "filename_tag": {False: "nonttl"},
 }
@@ -1066,7 +1065,7 @@ def build_native_ttl_patches(model_id: str, norm_opts: dict | None = None) -> li
     lay = _assemble_model_layout(model_id)
     regions: list[tuple[int, bytes, bytes, str]] = []
 
-    # 1) 重复 delay_us 调用方 BL 重定向至原厂 spec.delay_us
+    # 1) 重复 delay_us 调用方 BL 重定向至原版 spec.delay_us
     canon_dly = s["canon_dly"]
     for dup_va, callers in s["dly_dups"].items():
         for cva in callers:
@@ -1147,7 +1146,7 @@ def detect_native_ttl(model_id: str, payload: bytes) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Unicorn A/B 原厂缺陷修复 + RX 0xE0..0xE5 + TX 0xE0/0xE5/0xB9 完整验证套件
+# Unicorn A/B 原版缺陷修复 + RX 0xE0..0xE5 + TX 0xE0/0xE5/0xB9 完整验证套件
 # ---------------------------------------------------------------------------
 def _uc_make_cm0(payload: bytes, ram_init: dict[int, bytes] | None = None, sp: int = 0x20000F00):
     from unicorn import UC_ARCH_ARM, UC_MODE_MCLASS, UC_MODE_THUMB, Uc
@@ -1194,7 +1193,7 @@ def _uc_call(payload: bytes, entry: int, regs: dict[int, int] | None = None,
 
 
 def _verify_brand_ab(model_id: str, patched_pay: bytes, orig_pay: bytes) -> list[tuple[bool, str]]:
-    """逐品牌原厂 vs 补丁 Unicorn A/B 缺陷根治实测。"""
+    """逐品牌原版 vs 补丁 Unicorn A/B 缺陷根治实测。"""
     from unicorn.arm_const import (
         UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
         UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
@@ -1262,7 +1261,7 @@ def _verify_brand_ab(model_id: str, patched_pay: bytes, orig_pay: bytes) -> list
             ))
         else:
             # tt350c / v350c: on-cam NORM/HSS CAM_TBL 去偏置 + on-cam FEC 有符号防爆闪 + Master sat_sub
-            # cam_id=0x07 在原厂表中偏置 +3
+            # cam_id=0x07 在原版表中偏置 +3
             n_tbl_va = vm["oncam_norm_tbl_va"]
             h_tbl_va = vm["oncam_hss_tbl_va"]
             nt_o = _uc_call(orig_pay, n_tbl_va, {UC_ARM_REG_R0: 0x80, UC_ARM_REG_R3: vm["norm_tbl_base"] + 0x0B, UC_ARM_REG_R4: 0x07}, stop_va=n_tbl_va + 4).reg_read(UC_ARM_REG_R0) & 0xFF
@@ -1351,7 +1350,7 @@ def _verify_brand_ab(model_id: str, patched_pay: bytes, orig_pay: bytes) -> list
 
 
 def _verify_slave_rx(model_id: str, patched_pay: bytes) -> list[tuple[bool, str]]:
-    """热靴灯从属 RX 0xE0..0xE5 + 原厂 0xB9 回归 Unicorn 全项实测。"""
+    """热靴灯从属 RX 0xE0..0xE5 + 原版 0xB9 回归 Unicorn 全项实测。"""
     from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2
 
     s = _MODEL_SPECS[model_id]
@@ -1404,18 +1403,18 @@ def _verify_slave_rx(model_id: str, patched_pay: bytes) -> list[tuple[bool, str]
     nt_m, tv_m = run_a9(GRP_ALL, KEY_EFF, 0x21)
     mask_ok = (nt_m[NTTL_OFF_MASK] == 0x21 and nt_m[NTTL_OFF_EFF] == 0x00 and tv_m == 0x33)
 
-    # 4) 0xE5(group=0x0A 匹配本灯) -> NTTL_RAM[5]=eff 且经原厂 case 0xB9 写入 ttl_ram[1]=eff!
+    # 4) 0xE5(group=0x0A 匹配本灯) -> NTTL_RAM[5]=eff 且经原版 case 0xB9 写入 ttl_ram[1]=eff!
     eff_ok = True
     for eff in (0xB8, 0x98, 0x58):
         nt_e, tv_e = run_a9(0x0A, KEY_EFF, eff)
         if nt_e[NTTL_OFF_EFF] != eff or tv_e != eff:
             eff_ok = False
 
-    # 5) 错组 0xE5(group=0x0B != A) 被原厂组过滤拦截 -> NTTL_RAM[5] & ttl_ram 均不变
+    # 5) 错组 0xE5(group=0x0B != A) 被原版组过滤拦截 -> NTTL_RAM[5] & ttl_ram 均不变
     nt_w, tv_w = run_a9(0x0B, KEY_EFF, 0xAA)
     wrong_ok = (nt_w[NTTL_OFF_EFF] == 0x00 and tv_w == 0x33)
 
-    # 6) 原厂 0xB9 回归 -> 直接写 ttl_ram[1], 不污染 NTTL_RAM
+    # 6) 原版 0xB9 回归 -> 直接写 ttl_ram[1], 不污染 NTTL_RAM
     nt_b9, tv_b9 = run_a9(0x0A, 0xB9, 0x77)
     b9_ok = (tv_b9 == 0x77 and nt_b9 == b"\x00" * 8)
 
@@ -1423,7 +1422,7 @@ def _verify_slave_rx(model_id: str, patched_pay: bytes) -> list[tuple[bool, str]
     return [(
         all_ok,
         f"Slave RX 0xE0..0xE5 Unicorn (NTTL_RAM=0x{NTTL_RAM_ADDR:08X}): "
-        f"7品牌E0={hdr_ok}, E1..E4={tel_ok}, E5掩码隔离={mask_ok}, E5->case0xB9={eff_ok}, 错组拦截={wrong_ok}, 原厂0xB9={b9_ok}",
+        f"7品牌E0={hdr_ok}, E1..E4={tel_ok}, E5掩码隔离={mask_ok}, E5->case0xB9={eff_ok}, 错组拦截={wrong_ok}, 原版0xB9={b9_ok}",
     )]
 
 
@@ -1503,7 +1502,7 @@ def verify_native_ttl(model_id: str, patched_pay: bytes, orig_pay: bytes,
     results: list[tuple[bool, str]] = []
 
     if not enabled:
-        # 确认 native_ttl=False 时全部原厂 TTL 与 delay_us 字节 100% 未改动
+        # 确认 native_ttl=False 时全部原版 TTL 与 delay_us 字节 100% 未改动
         regs = build_native_ttl_patches(model_id, {"native_ttl": True})
         untouched = all(
             patched_pay[va - BASE:va - BASE + len(before)] == before
@@ -1511,7 +1510,7 @@ def verify_native_ttl(model_id: str, patched_pay: bytes, orig_pay: bytes,
         )
         results.append((
             untouched and (not detect_native_ttl(model_id, patched_pay)),
-            f"native_ttl=False 校验：{len(regs)} 处原厂 TTL 与 delay_us 区域 100% 保持原厂未改动",
+            f"native_ttl=False 校验：{len(regs)} 处原版 TTL 与 delay_us 区域 100% 保持原版未改动",
         ))
         return results
 

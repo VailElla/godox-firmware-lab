@@ -4,7 +4,7 @@
 基于 `keypatch/families/x3_family.py`：
 - 本版（V1.09）部分 RAM 变量相对 X3-S/N/F 平移 -4 字节：`SAVE_SHADOW_RAM=0x20000D7C`，独立持久化 KEY 字节为 `0x20000E05`；
 - 100% 保留原版「设置 → 引闪距离 (Trigger Dist: 0-30m / 1-100m)」及其原生 PA(0x3E) 衰减（`0x8D`）；
-- 默认启用 `touch_ui=True` + `led_mgr=True`：在设置网格独立新增「LED灯 / LED Lamp」（全 16 组 ALL/A..F/0..9）
+- 开启独立常亮灯管理 `led_mgr=True` 时：在设置网格独立新增「LED灯 / LED Lamp」（九组 ALL/A..F/1..3）
   与「KEY模式 / KEY Mode（KEY ON / KEY OFF）」磁贴；
 - 长按拨轮/M/C（PA9, mask 0x200）≈1.5s 与独立触屏页、主屏顶部金色 KEY 徽章 100% 实时联动；
 - 机内设备信息页固件版本表原位更新为 `v9.1.2`（8B 槽零移位）。
@@ -119,6 +119,65 @@ SPEC = x3_family.X3Spec(
     topbar_hook_bw_orig=bytes.fromhex("2af02fb8"),
     topbar_update=0x080382A8,
     topbar_update_pop=0x08038444,
+    # ---- 顶栏图标等间隙重排（2026-12-15 移植）----
+    # ★ x3o 顶栏函数 0x0800E0D4..0x0800E246（比 x3s 短，仅段内指令密度不同）：
+    #   8 条坐标立即数（43/78/204/172/138/239/267/299）**逐条一致**；
+    #   句柄表 **0x200422F4**（比 x3s 小 4）；align 0x0802D9E8；图标资源整体 -0x44。
+    # ★★ 可见性模型与 x3s/x3c 不同：ic138 **无条件创建**（无 flag 分支），
+    #   仅 ic172(0x2000005A, ==0 显示) 与 ic204(0x200003DC[+0xb]==1 隐藏) 受控。
+    #   => 存在「5 个可移动图标全可见」的真实可达态（ic138+ic172+ic204+ic239+ic267），
+    #      由实现的 count==5 回退原版契约覆盖（读对象自身 flags，与可见性来源无关）。
+    topbar_reflow=True,
+    topbar_icon_geom=(
+        ("ic138", 0x0C, 138, 25, 0),
+        ("ic172", 0x10, 172, 22, 1),
+        ("ic204", 0x08, 204, 27, 1),
+        ("ic239", 0x14, 239, 16, 0),
+        ("ic267", 0x18, 267, 23, 0),
+    ),
+    topbar_batt_x=299,
+    topbar_batt_box_w=30,
+    topbar_key_x=112,
+    topbar_key_w=38,
+    topbar_icon_gap=8,
+    topbar_gap_to_key=3,
+    topbar_reflow_align_fn=0x0802D9E8,
+    topbar_reflow_ram=0x20012B40,
+    topbar_handle_tab=0x200422F4,                # ★ 比 x3s/x3c/x3f/x3l/x3n 小 4
+    topbar_hide68_flag=0x2000005A,
+    topbar_hideB_flag=0x200003DC,
+    # ---- 设备信息页「Battery: NN%」行（2026-12-15 移植）----
+    # ★★★ parent 取 **r6**（不是 r7！）：构建函数 0x08006FD8 `mov r6,r0`，
+    #    与 X3-C 同一套函数体；若套用 x3s 的 r7 模板，parent 会取到无关值
+    #    → 重演「三行都在、升级按钮整块空白」。
+    devinfo_build_fn=0x08006FD4,
+    devinfo_build_hook=0x0800731E,
+    devinfo_build_hook_orig=bytes.fromhex("04b02046"),
+    devinfo_build_resume=0x08007322,
+    # ★ 每帧段 0x08015234（比 x3s 早 0x38），r0==0 分支目标 0x08014AD2。
+    devinfo_frame_hook=0x08015234,
+    devinfo_frame_hook_orig=bytes.fromhex("f0790028"),
+    devinfo_frame_resume=0x0801523C,
+    devinfo_frame_zero_target=0x08014AD2,
+    devinfo_page_ram=0x2000050C,
+    devinfo_lbl_ram=0x20012B00,
+    devinfo_last_ram=0x20012B04,
+    devinfo_buf_ram=0x20012B08,
+    devinfo_permille_ram=0x20012B20,
+    devinfo_permille_hook=0x08005E90,
+    devinfo_permille_hook_orig=bytes.fromhex("43490a78"),
+    devinfo_permille_resume=0x08005E94,
+    devinfo_x_ofs=20,
+    devinfo_y_ofs=144,
+    devinfo_font_addr=0x0804EBEC,                # font_en（ink 实测 'Battery: 100%'=172.81px 同全系）
+    devinfo_inj_base=0x080F5A00,
+    devinfo_inj_size=0x600,
+    devinfo_parent_reg=6,                        # ★★ 与 X3-C 同：页面根容器在 r6
+    # ★ batt_snprintf 16 B 与全系逐字节同；门控 literal 同 0x20000068。
+    batt_snprintf=0x08004C48,
+    batt_gate_ram=0x20000068,
+    batt_ratio_hook=0,
+    batt_ratio_hook_orig=bytes.fromhex("43490a78"),
     lv_obj_is_valid=0x0803025C,
     lv_obj_add_flag=0x0802D8C6,
     lv_obj_clear_flag=0x0802E176,

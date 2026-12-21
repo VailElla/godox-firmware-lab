@@ -51,6 +51,9 @@ from families import hss_cm0  # noqa: E402
 import common  # noqa: E402
 import antireplay  # noqa: E402
 import native_ttl_rx  # noqa: E402
+from families import studio_direct  # noqa: E402
+
+from families import strobe_segment  # noqa: E402
 
 DEVICE = {
     "id": "ad300",
@@ -1697,8 +1700,8 @@ def _extra_patch_list(key: int, full: bool, unlock_1024: bool, ui_redesign: bool
     )
     assert len(gr_hook) == 16
 
-    nttl_blob = native_ttl_rx.build_cm0_nttl_ad300_single(
-        NTTL_CAVE_VA, lbl2["rf_grp_match16"], NTTL_STATE_RAM, 0x200001B1
+    nttl_blob = studio_direct.receive(
+        "ad300", NTTL_CAVE_VA, lbl2["rf_grp_match16"], NTTL_STATE_RAM, 0x200001B1
     )
     assert len(nttl_blob) <= 96, len(nttl_blob)
     rf_grp_hook = (
@@ -1737,6 +1740,7 @@ def _extra_patch_list(key: int, full: bool, unlock_1024: bool, ui_redesign: bool
          "10 段 VA 组别显示映射钩子（原生查表 0x0800CBAC 显示 A..F 与 0..9）"),
         (0x0800ADF4, bytes.fromhex("02d009308342"), rf_grp_hook,
          "2.4G RX 0xA9 统一 16 组 + 多品牌 Native TTL (0xE0..0xE5) 入口钩子"),
+        *studio_direct.patches("ad300"),
         (NTTL_CAVE_VA, (native_ttl_rx.CM0_DELAY_US_ORIG48 * 2)[:len(nttl_blob)], nttl_blob,
          "多品牌 Native TTL RX 引擎 @0x%08X (%d/96 B, 复用 delay_us 副本洞)" % (NTTL_CAVE_VA, len(nttl_blob))),
         # 固件版本号 U - 1 . 3 -> U - 9 . 1
@@ -1888,7 +1892,7 @@ def _extra_patch_list(key: int, full: bool, unlock_1024: bool, ui_redesign: bool
     return patches, sync0_mode_addr
 
 
-def apply(data: bytes, key: int, full: bool = True,
+def _apply_base(data: bytes, key: int, full: bool = True,
           options: dict | None = None) -> tuple[bytes, list[dict]]:
     """把原版镜像打上独立 F9 KEY(OFF/On/Ar) + 三层抗重放 + 16 组 + U-9.1 + 1/1024 + 1.1/1 + 段码 UI 补丁。"""
     key = common.validate_key(key)
@@ -2339,7 +2343,7 @@ def _uc_record_load(image: bytes, rec: bytes) -> bytes:
 # ---------------------------------------------------------------------------
 # 离线验证
 # ---------------------------------------------------------------------------
-def verify(patched: bytes, key: int, full: bool = True,
+def _verify_base(patched: bytes, key: int, full: bool = True,
            options: dict | None = None) -> list[tuple[bool, str]]:
     """离线验证 AD300 Pro 补丁：静态字节/零触碰 CT 表/差异范围 + Unicorn 同步字/F9 KEY(OFF/On/Ar)/抗重放/F8 COLOR/16 组/U-9.1/1-1024/1.1-1/UI 全量验证。"""
     key = common.validate_key(key)
@@ -2748,6 +2752,15 @@ def verify(patched: bytes, key: int, full: bool = True,
             uc_n.mem_read(0x200001B1, 1)[0],
             bytes(uc_n.mem_read(NTTL_STATE_RAM, 4)),
         )
+
+    for group, value, expected in ((11, 45, 55), (10, 23, 30), (10, 43, 45),
+                                   (10, 47, 45), (10, 48, 50), (10, 72, 60), (10, 0xFF, 55)):
+        call, error = _uc_call_ex(patched, 0x0800ADE8, {
+            0x200001A9: bytes([1]), EXT_GRP_ADDR: bytes([1]),
+            0x20000195: bytes([7, 0, 55]),
+        }, {0: group, 1: 0xD8, 2: value})
+        good = error is None and call["uc"].mem_read(0x20000195, 3) == bytes([7, 0, expected])
+        results.append((good, f"AD300 modeling CCT group={group} D8={value} target={expected}"))
 
     nttl_hdr_ok = all(
         (r := _rx_nttl(0x50, native_ttl_rx.KEY_HDR, h)) is not None
@@ -3324,3 +3337,21 @@ def verify(patched: bytes, key: int, full: bool = True,
                            r_compat4["fired"], r_compat4["rx_len"])))
 
     return results
+
+
+_PANEL = strobe_segment.section(DEVICE["id"], 44220)
+DEVICE["out_size"] = _PANEL.source_size + _PANEL.size
+DEVICE["notes"] += " 末项 F0 单独控制 TTL 接收。AU 自动，St 仅标准。"
+DEVICE["usage"]["tip"] = "F0 选择 TTL 接收方式，首次和复位默认为 AU。"
+
+
+def apply(data: bytes, key: int, full: bool = True, options: dict | None = None) -> tuple[bytes, list[dict]]:
+    if not full:
+        return _apply_base(data, key, full=False, options=options)
+    return _PANEL.apply(DEVICE, _apply_base, data, key, options)
+
+
+def verify(patched: bytes, key: int, full: bool = True, options: dict | None = None) -> list[tuple[bool, str]]:
+    if not full:
+        return _verify_base(patched, key, full=False, options=options)
+    return _PANEL.verify(DEVICE, _verify_base, patched, key, options)

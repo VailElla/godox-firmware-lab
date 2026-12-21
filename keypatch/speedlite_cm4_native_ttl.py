@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """双 MCU 现代热靴闪光灯（V100×5 / V480×5 / V1mid N / iT30Pro×6 / iT32 / iT32_WZ）
-机顶原厂热靴 TTL 缺陷根治 + Master 0xE0..0xE5 原生发射 + Unicorn 真机器码验证模块。
+机顶原版热靴 TTL 缺陷根治 + Master 0xE0..0xE5 原生发射 + Unicorn 真机器码验证模块。
 
 架构总览
 --------
@@ -30,7 +30,7 @@
     （22 B 饱和桩置于 `0x080067C4..0x080067D9` 纯 `0xFF` 余量，零碰 `cm4_proii` 尾段 `0x08006800+`）+
     主控侧 Master `0xE0(0x60|hss)` + `0xB9` + `0xE5(eff_b0)`。
 * **iT32 / iT32_WZ（磁吸多品牌 X5 热靴体系，0 字节主控洞占用）**：
-  同步修复内嵌 4 份共享 X5 热靴 Cortex-M0 子固件中的原厂缺陷（Nikon X5N `ISO > 0x60` +
+  同步修复内嵌 4 份共享 X5 热靴 Cortex-M0 子固件中的原版缺陷（Nikon X5N `ISO > 0x60` +
   Fuji X5F Gen1 阶跃/Gen0 回绕 + OM X5O P0 `+3 EV` 及 8 处 `uxtb` + Leica X5L 全 9 处缺陷）。
 
 纯标准库顶层实现（Unicorn 仅在验证函数内惰性导入）。
@@ -40,22 +40,22 @@ from __future__ import annotations
 from dataclasses import dataclass
 import struct
 
+from families import compact_preferences as compact
+
 # ==============================================================================
 # 公共选项元数据（供 cm4_v100.py 与 cm4_proii.py 复用，无 Emoji）
 # ==============================================================================
 
 OPT_NATIVE_TTL: dict = {
     "id": "native_ttl",
-    "label": "机顶原厂 TTL 协议修复与 0xE0..0xE5 主控发射",
+    "label": "精准线性协议与测光修正",
     "type": "bool",
     "default": True,
     "filename_tag": {False: "nonttl"},
     "desc": (
-        "根治各品牌机顶原厂 TTL 固件缺陷（Sony/OM/Leica 负 FEC 下溢 +3EV 爆闪、"
-        "OM/Fuji/Leica 8-bit/16-bit 回绕、Canon 硬编码机身偏置与 FEC 饱和、"
-        "Nikon ISO>3200 强制归零与 HSS 回绕、Fuji 暗部 +0.67EV 阶跃断层），"
-        "并在 Master 主控 2.4G TTL 发射时附带 0xE0 品牌头与 0xE5 统一 8u/EV 协议帧"
-        "（向下 100% 兼容未打补丁原厂从灯）。"
+        "修正机顶 TTL 测光，并支持主控发送精准线性协议。关闭后使用标准原版协议。"
+        "iT30 Pro 同时开启本项和「主控 Gr 滑动选组」后，可在「TTL 发射」中切换协议。"
+        "V480 和 V1 mid N 在设置中分别选择 TTL 发射和接收。默认标准发射、自动接收。"
     ),
 }
 
@@ -690,6 +690,7 @@ SPEEDLITE_NATIVE_TTL_SPECS: dict[str, SpeedliteNativeTTLSpec] = {
         send_prop_va=0x08018774, delay_us_va=0x080279FC,
         hss_ram=0x20000E2D, hss_mode="nz",
         b9_sites=((0x0801CF40, "fbf718fc"), (0x0801D15C, "fbf70afb")),
+        helper0_va=0x0800C788, helper1_va=0x0800C830,
         leica_hs_file_off=0x0A0000, leica_hs_base=0x08002000,
     ),
 }
@@ -698,7 +699,7 @@ IT32_DEVICES = ("it32", "it32_wz")
 
 
 def is_supported(device_id: str) -> bool:
-    """判断 device_id 是否受双 MCU 机顶原厂 TTL 修复与 Master 0xE0..0xE5 发射支持。"""
+    """判断 device_id 是否受双 MCU 机顶原版 TTL 修复与 Master 0xE0..0xE5 发射支持。"""
     return device_id in SPEEDLITE_NATIVE_TTL_SPECS or device_id in IT32_DEVICES
 
 
@@ -778,13 +779,154 @@ def _emit_canon_sat_sub(a: _MiniAsm, dst_reg: int, fec_reg: int, resume_va: int)
     a.bw_abs(resume_va)
 
 
-def _emit_master_tx_b9_hook(a: _MiniAsm, spec: SpeedliteNativeTTLSpec) -> None:
+# The low byte is the compatibility value. The high byte carries any
+# negative compensation lost at the B9 floor to the E5 encoder only.
+# The two V100 slots are also called by the Gr extension for D/E.
+V100_GROUP_METER = 0x080CE100
+V100_HSS_METER = 0x080CE180
+
+
+def _meter_code(spec: SpeedliteNativeTTLSpec, at: int, helper: int, rc9: bool):
+    """Wrap only the per-group FEC call. Leave local and preflash calls alone."""
+    a = _MiniAsm(at)
+    linear = spec.brand in ("sony", "leica")
+    if linear:
+        # A high input plus FEC can exceed the final UXTB. Evaluate 64
+        # units lower in the linear region and saturate after adding back.
+        a.emit(t16_cmp_imm(0, 215 if spec.brand == "sony" else 225))
+        a.bcond_lbl(COND_HI, "high")
+    if rc9:
+        # The RC9 standard-only branch needs only the low byte.
+        a.emit(t32_mov32(2, 0x1000FE88))
+        a.emit(t16_ldrb(2, 2))
+        a.emit(t16_lsls(2, 2, 30))
+        a.bcond_lbl(COND_PL, "ordinary")
+    if linear:
+        a.emit(t16_cmp_imm(0, 30))
+        a.bcond_lbl(COND_HS, "ordinary")
+    a.emit(t16_cmp_imm(1, 0))
+    a.bcond_lbl(COND_EQ, "ordinary")
+    a.emit(t16_cmp_imm(1, 18))  # positive FEC is encoded as a negative byte
+    a.bcond_lbl(COND_HI, "ordinary")
+    a.emit(t16_push([4, 5, 6], lr=True))
+    a.emit(t16_mov_reg(4, 0))
+    a.emit(t16_mov_reg(5, 1))
+    a.bl_abs(helper)
+    if linear:
+        # The ROM helper is pure. Evaluate 30 units higher (30..59),
+        # outside the clipped range. Preserve the native camera control
+        # flag and both sync biases without a second copy of the tables.
+        a.emit(t16_mov_reg(6, 0))
+        a.emit(t16_mov_reg(0, 4))
+        a.emit(t16_adds_imm8(0, 30))
+        a.emit(t16_mov_reg(1, 5))
+        a.bl_abs(helper)
+        a.emit(t16_subs_imm8(0, 30))
+        a.emit(t16_subs_reg(0, 6, 0))
+    else:
+        # F/O use a nonlinear gain curve, followed by symmetric FEC.
+        # Only the zero result needs recovery. Keep gain fixed and use
+        # the native neutral and opposite detents, including any camera
+        # suppression of group compensation. Loss = opposite - 2*neutral.
+        a.emit(t16_cmp_imm(0, 0))
+        a.bcond_lbl(COND_NE, "done")
+        a.emit(t16_mov_reg(0, 4))
+        a.emit(t16_movs(1, 0))
+        a.bl_abs(helper)
+        a.emit(t16_lsls(6, 0, 1))
+        a.emit(t16_mov_reg(0, 4))
+        a.emit(t32_rsb_imm8(1, 5, 0))
+        a.emit(t16_uxtb(1, 1))
+        a.bl_abs(helper)
+        a.emit(t16_subs_reg(0, 0, 6))
+        a.emit(t16_movs(6, 0))
+    a.emit(t16_cmp_imm(0, 30))
+    a.emit(t16_it(COND_HI, 8))
+    a.emit(t16_movs(0, 0))  # no correction outside the valid 0..30 interval
+    a.emit(t16_lsls(0, 0, 8))
+    a.emit(t16_adds_reg(0, 6, 0))
+    a.label("done")
+    a.emit(t16_pop([4, 5, 6], pc=True))
+    a.label("ordinary")
+    a.bw_abs(helper)
+    if linear:
+        a.label("high")
+        a.emit(t16_push([4], lr=True))
+        a.emit(t16_subs_imm8(0, 64))
+        a.bl_abs(helper)
+        a.emit(t16_adds_imm8(0, 64))
+        a.emit(t16_cmp_imm(0, 255))
+        a.emit(t16_it(COND_HI, 8))
+        a.emit(t16_movs(0, 255))
+        a.emit(t16_pop([4], pc=True))
+    return a.finish()[0]
+
+
+def _decode_meter(a: _MiniAsm):
+    # r5 = original compatibility byte, r7 = signed meter for E5.
+    a.emit(bytes.fromhex("2f0a"))  # lsrs r7,r5,#8
+    a.emit(t16_uxtb(5, 5))
+    a.emit(t16_subs_reg(7, 5, 7))
+
+
+def _meter_hooks(spec: SpeedliteNativeTTLSpec, normal: int, high: int):
+    # The first B9 caller is the broadcast preflash. In the group loop
+    # the two sync arms share a single UXTB, except S (one helper).
+    at = spec.b9_sites[1][0]
+    wide = spec.device_id in ("v100f", "v480f", "it30prol")
+    call = at - (14 if wide else 12)
+    helper = spec.helper1_va or spec.helper0_va
+    yield (call, t32_bl(call, helper) + t16_uxtb(2, 0),
+           t32_bl(call, high) + t16_mov_reg(2, 0), "Preserve group FEC through the linear conversion")
+    if spec.helper1_va:
+        site = at + (14 if spec.device_id == "it30prof" else 12)
+        yield (site, t32_bl(site, spec.helper0_va), t32_bl(site, normal), "Normal group compensation")
+    if len(spec.b9_sites) == 3:
+        # O uses a separate normal-only B9 / BC branch. BC skips the call.
+        site = spec.b9_sites[2][0] - 26
+        yield (site, t32_bl(site, spec.helper0_va) + t16_uxtb(2, 0),
+               t32_bl(site, normal) + t16_mov_reg(2, 0), "Group compensation in the mixed mode loop")
+
+
+def v100_meter_patches(device):
+    spec = SPEEDLITE_NATIVE_TTL_SPECS[device]
+    for at, helper in ((V100_GROUP_METER, spec.helper0_va), (V100_HSS_METER, spec.helper1_va)):
+        if not helper:
+            continue
+        blob = _meter_code(spec, at, helper, True)
+        if len(blob) > V100_HSS_METER - V100_GROUP_METER:
+            raise ValueError(f"{device} meter helper overflow")
+        yield at, b"\xff" * len(blob), blob, "Signed group compensation"
+    yield from _meter_hooks(spec, V100_GROUP_METER, V100_HSS_METER if spec.helper1_va else V100_GROUP_METER)
+    a = _MiniAsm(V100_HSS_METER + 128)
+    if device == "v100s":
+        # RC9 S computes E5 before sending B9.
+        _decode_meter(a)
+        a.emit(t16_cmp_imm(6, 0))  # displaced flags for the following ITE
+        site, original = 0x080BCD08, "2f46002e"
+    else:
+        # F/O send B9 first. Keep the full pair in r5 until E5.
+        site = 0x080BCD36 if device == "v100f" else 0x080BCD4C
+        yield site - 10, t16_mov_reg(2, 5), t16_uxtb(2, 5), "Send the compatibility byte only"
+        a.emit(bytes.fromhex("2b0a"))  # lsrs r3,r5,#8
+        a.emit(t16_uxtb(2, 5))
+        a.emit(t16_subs_reg(2, 2, 3))
+        a.emit(t16_subs_reg(2, 2, 6))
+        a.emit(t16_lsls(2, 2, 2))  # displaced sign for the following ITE
+        original = "aa1b9200"
+    a.emit(bytes.fromhex("7047"))
+    blob, _ = a.finish()
+    yield a.base_va, b"\xff" * len(blob), blob, "RC9 signed group meter"
+    yield site, bytes.fromhex(original), t32_bl(site, a.base_va), "RC9 group meter entry"
+
+
+def _emit_master_tx_b9_hook(a: _MiniAsm, spec: SpeedliteNativeTTLSpec, *, gr: bool) -> None:
     """在主控代码洞生成 Master `0xE0` + `0xB9` + `0xE5` 双兼容发射钩子。
 
-    调用约定（完全匹配原厂 `BL send_prop(r0=grp, r1=key, r2=val)`）：
-    1. 若 `r1 != 0xB9`（覆盖 OM 合并 `0xB9/0xBC` 调用点），直接尾跳回原厂 `send_prop`；
+    调用约定（完全匹配原版 `BL send_prop(r0=grp, r1=key, r2=val)`）：
+    1. 若 `r1 != 0xB9`（覆盖 OM 合并 `0xB9/0xBC` 调用点），直接尾跳回原版 `send_prop`；
     2. `TX 1`: `send_prop(0x50, 0xE0, proto_hi | is_hss)` + `delay_us(20)`；
-    3. `TX 2`: `send_prop(grp, 0xB9, fixed_b9)`（原厂未打补丁从灯 100% 兼容）；
+    3. `TX 2`: `send_prop(grp, 0xB9, fixed_b9)`（原版未打补丁从灯 100% 兼容）；
     4. 若 `grp != 0x50`（规避 `(0x50, 0xE5)` 预闪掩码语义冲突）：
        `delay_us(20)` + 精确换算 8 u/EV `eff_b0` + `TX 3`: `send_prop(grp, 0xE5, eff_b0)`。
     """
@@ -792,9 +934,35 @@ def _emit_master_tx_b9_hook(a: _MiniAsm, spec: SpeedliteNativeTTLSpec) -> None:
     a.emit(t16_cmp_imm(1, 0xB9))
     a.bcond_w_abs(COND_NE, spec.send_prop_va)
 
+    if gr:
+        # iT30 Pro: read the explicit choice before preparing extension
+        # headers or waits. Preserve signed meter metadata for linear TX.
+        a.emit(t32_mov32(3, 0x2001FF94))
+        a.emit(t16_ldrb(3, 3))
+        a.emit(t16_lsls(3, 3, 28))
+        a.bcond_lbl(COND_MI, "gr_linear")
+        a.emit(t16_uxtb(2, 2))
+        a.bw_abs(spec.send_prop_va)
+        a.label("gr_linear")
+
     a.emit(t16_push([4, 5, 6, 7], lr=True))
     a.emit(t16_mov_reg(4, 0))                 # r4 = grp
     a.emit(t16_mov_reg(5, 2))                 # r5 = b9_val (0..0xFF)
+
+    if spec.brand in _BRAND_10EV_OFFS:
+        _decode_meter(a)
+
+    if spec.device_id in compact.LAYOUT:
+        # Keep the hot-shoe correction and low B9 byte in either mode.
+        # An uninitialised or invalid byte must never select the extension.
+        a.emit(t32_mov32(3, compact.LAYOUT[spec.device_id][0] + compact.TX))
+        a.emit(t16_ldrb(3, 3))
+        a.emit(t16_cmp_imm(3, 1))
+        a.bcond_lbl(COND_EQ, "mtx_linear")
+        a.emit(t16_mov_reg(2, 5))
+        a.bl_abs(spec.send_prop_va)
+        a.emit(t16_pop([4, 5, 6, 7], pc=True))
+        a.label("mtx_linear")
 
     # 读取 is_hss -> r6 (0 或 1)
     a.emit(t32_mov32(0, spec.hss_ram))
@@ -864,14 +1032,14 @@ def _emit_master_tx_b9_hook(a: _MiniAsm, spec: SpeedliteNativeTTLSpec) -> None:
     else:
         off_n, off_h = _BRAND_10EV_OFFS[spec.brand]
         if off_n == off_h:
-            a.emit(t16_mov_reg(0, 5))
+            a.emit(t16_mov_reg(0, 7))
             a.emit(t16_subs_imm8(0, off_n))
         else:
             a.emit(t16_cmp_imm(6, 0))
             a.emit(t16_it(COND_EQ, 0xC))      # ite eq
             a.emit(t16_movs(1, off_n))        # moveq r1, #off_n
             a.emit(t16_movs(1, off_h))        # movne r1, #off_h
-            a.emit(t16_subs_reg(0, 5, 1))     # r0 = r5 - base_off (signed)
+            a.emit(t16_subs_reg(0, 7, 1))     # signed group reading less sync bias
         a.emit(t16_lsls(0, 0, 2))             # num = x * 4 (sets N)
         a.emit(t16_it(COND_MI, 0xC))          # ite mi (仅测 N 标志，零依赖 V!)
         a.emit(t16_subs_imm8(0, 2))           # submi r0, #2
@@ -1025,7 +1193,7 @@ def _build_it32_x5_nikon_helper(fn_va: int, lit_cam_fec: int, lit_iso: int, is_h
 
 
 def _plan_it32_x5_patches(base: int) -> tuple[list[tuple[int, bytes, bytes, str]], dict[str, int]]:
-    """为 iT32 / iT32_WZ 共享的 4 份嵌入式 X5 热靴固件生成全量原厂 TTL 修复补丁（0 主控洞占用）。"""
+    """为 iT32 / iT32_WZ 共享的 4 份嵌入式 X5 热靴固件生成全量原版 TTL 修复补丁（0 主控洞占用）。"""
     patches: list[tuple[int, bytes, bytes, str]] = []
     hs_base = 0x08002000
 
@@ -1112,8 +1280,8 @@ def _plan_it32_x5_patches(base: int) -> tuple[list[tuple[int, bytes, bytes, str]
     return patches, {"x5l_cave_va": 0x08009300}
 
 
-def plan_patches(device_id: str, base: int) -> tuple[list[tuple[int, bytes, bytes, str]], dict[str, int]]:
-    """为指定设备规划全部机顶原厂 TTL 补丁项 `[(va, orig, new, desc), ...]` 与标签表。"""
+def plan_patches(device_id: str, base: int, *, gr: bool = False) -> tuple[list[tuple[int, bytes, bytes, str]], dict[str, int]]:
+    """为指定设备规划全部机顶原版 TTL 补丁项 `[(va, orig, new, desc), ...]` 与标签表。"""
     if device_id in IT32_DEVICES:
         return _plan_it32_x5_patches(base)
 
@@ -1124,9 +1292,17 @@ def plan_patches(device_id: str, base: int) -> tuple[list[tuple[int, bytes, byte
     asm = _MiniAsm(spec.cave_va)
 
     # 1) 主控代码洞：Master 0xE0 + 0xB9 + 0xE5 双兼容发射钩子
-    _emit_master_tx_b9_hook(asm, spec)
+    _emit_master_tx_b9_hook(asm, spec, gr=gr)
 
     # 2) 按品牌生成代码洞助手及原位补丁
+    if spec.brand in _BRAND_10EV_OFFS:
+        asm.align4()
+        normal = high = asm.pc
+        asm.emit(_meter_code(spec, normal, spec.helper0_va, False))
+        if spec.helper1_va:
+            high = asm.pc
+            asm.emit(_meter_code(spec, high, spec.helper1_va, False))
+        patches.extend(_meter_hooks(spec, normal, high))
     if spec.brand == "sony":
         patches.append((
             spec.p0_3ev_va, bytes.fromhex(spec.p0_3ev_orig10_hex), _P0_3EV_FIX10,
@@ -1274,7 +1450,7 @@ def plan_patches(device_id: str, base: int) -> tuple[list[tuple[int, bytes, byte
     # 4) 写入独立主控代码洞（纯 0xFF 断言）
     patches.append((
         spec.cave_va, b"\xff" * len(cave_blob), cave_blob,
-        "机顶原厂 TTL 与 Master 0xE0/0xE5 代码洞 %d B @ 0x%08X" % (len(cave_blob), spec.cave_va),
+        "机顶原版 TTL 与 Master 0xE0/0xE5 代码洞 %d B @ 0x%08X" % (len(cave_blob), spec.cave_va),
     ))
     return patches, labels
 
@@ -1319,6 +1495,7 @@ def _uc_run_master_tx_hook(
     key_b: int,
     val: int,
     hss_raw_val: int,
+    *, linear=1, rx=0,
 ) -> tuple[list[tuple[int, int, int]], list[int]]:
     """真机器码运行 `master_tx_b9` 钩子，拦截 `send_prop` 与 `delay_us` 并记录完整调用序列。"""
     from unicorn import UC_HOOK_CODE
@@ -1328,7 +1505,13 @@ def _uc_run_master_tx_hook(
 
     sentinel = 0x08FF0100
     uc = _uc_map_cm4(payload, base)
+    if spec.device_id.startswith("it30pro"):
+        uc.mem_write(0x2001FF94, bytes([8]))  # explicit linear mode for the dual-frame vectors
     uc.mem_write(spec.hss_ram, bytes([hss_raw_val & 0xFF]))
+    if spec.device_id in compact.LAYOUT:
+        address = compact.LAYOUT[spec.device_id][0] + compact.TX
+        uc.mem_map(address & ~4095, 4096)
+        uc.mem_write(address, bytes([linear, rx]))
 
     sent: list[tuple[int, int, int]] = []
     delays: list[int] = []
@@ -1379,23 +1562,23 @@ def _verify_leica_cm0_converters(
 
     c1, c2, c3, c4, c5, c6 = conv_vas
 
-    # 1) P0 +3EV 负 FEC (fec=0x12 -> 0 -> -3EV) 下溢实测（原厂返回未扣 0x1E 的大值，修复后归 0）
+    # 1) P0 +3EV 负 FEC (fec=0x12 -> 0 -> -3EV) 下溢实测（原版返回未扣 0x1E 的大值，修复后归 0）
     #    - Conv3: ram_base=0xB0, raw=0x16 -> (0xB0+0x16-0xA1)=0x25 -> 0x25*10/3=123 > 0x6F -> 0x6F-123 下溢!
     #    - Conv3 (纯 +3EV): ram_base=0xA1, raw=0x1B -> 27*10/3=90 -> 0x6F-90=21 (<=0x1E) + fec(0x12)=0 -> 归 0!
-    #    - Conv5: raw=0xF0 -> base=0x65-0x50-0x0A=0x0B + fec(0x12)=0 -> <=0x1E -> 归 0（原厂返 0x0B）!
-    #    - Conv6: ram_base=0, raw=0x33 -> base=(0x39-0x33)*10/3=20 (0x14) + fec(0x12)=0 -> <=0x1E -> 归 0（原厂返 0x14）!
+    #    - Conv5: raw=0xF0 -> base=0x65-0x50-0x0A=0x0B + fec(0x12)=0 -> <=0x1E -> 归 0（原版返 0x0B）!
+    #    - Conv6: ram_base=0, raw=0x33 -> base=(0x39-0x33)*10/3=20 (0x14) + fec(0x12)=0 -> <=0x1E -> 归 0（原版返 0x14）!
     #    - Conv1 & Conv4 正常边界验证（raw=0x6E, fec=0x12 -> Conv1 clamp 0x1E, Conv4 0x28-0x1E=0x0A）
     r_c1 = run_conv(c1, 0x6E, 0x12)
     r_c3_3ev = run_conv(c3, 0x1B, 0x12, ram_base=0xA1)
     r_c4 = run_conv(c4, 0x6E, 0x12)
     r_c5_3ev = run_conv(c5, 0xF0, 0x12)
     r_c6_3ev = run_conv(c6, 0x33, 0x12, ram_base=0x00)
-    # 2) 2× 16-bit (0x6F - val) 无符号下溢实测（原厂返回 0xFFxx 爆闪，修复后饱和 0）
+    # 2) 2× 16-bit (0x6F - val) 无符号下溢实测（原版返回 0xFFxx 爆闪，修复后饱和 0）
     r_c2_under = run_conv(c2, 0x30, 0x00, ram_base=0xB0)  # (0x30+0xB0-0xA1)=0x3F -> q=21 -> 0x6F-210 < 0 -> 0
     r_c3_under = run_conv(c3, 0x30, 0x00, ram_base=0xB0)  # (0x30+0xB0-0xA1)=0x3F -> 630/3=210 -> 0x6F-210 < 0 -> 0
-    # 3) 2× 8-bit uxtb 回绕实测（raw + base >= 0x100，原厂回绕成小值反推成全光爆闪，修复后保持暗部 0）
-    r_c2_wrap = run_conv(c2, 0x70, 0x00, ram_base=0xB0)   # 0x70+0xB0=0x120 -> 原厂 uxtb=0x20 -> clamp 0xA1 -> 0x6F(爆闪!)
-    r_c6_wrap = run_conv(c6, 0x90, 0x00, ram_base=0x80)   # 0x90+0x80=0x110 -> 原厂 uxtb=0x10 -> clamp 0x21 -> 80(爆闪!)
+    # 3) 2× 8-bit uxtb 回绕实测（raw + base >= 0x100，原版回绕成小值反推成全光爆闪，修复后保持暗部 0）
+    r_c2_wrap = run_conv(c2, 0x70, 0x00, ram_base=0xB0)   # 0x70+0xB0=0x120 -> 原版 uxtb=0x20 -> clamp 0xA1 -> 0x6F(爆闪!)
+    r_c6_wrap = run_conv(c6, 0x90, 0x00, ram_base=0x80)   # 0x90+0x80=0x110 -> 原版 uxtb=0x10 -> clamp 0x21 -> 80(爆闪!)
 
     ok = (
         r_c1 == 0x1E
@@ -1432,14 +1615,14 @@ def _verify_it32_x5_unicorn(payload: bytes, base: int, check) -> None:
     uc_n.reg_write(UC_ARM_REG_LR, sentinel | 1)
     uc_n.emu_start(0x080028F8 | 1, sentinel, 0, 2000)
     rn_norm = uc_n.reg_read(UC_ARM_REG_R0) & 0xFFFF
-    # 预期: 0xA0 + 0x3C + 0x24 + (-24) - 0xC8 = 0x20 (原厂强制返回 0!)
+    # 预期: 0xA0 + 0x3C + 0x24 + (-24) - 0xC8 = 0x20 (原版强制返回 0!)
     uc_n.reg_write(UC_ARM_REG_SP, 0x20003800)
     uc_n.reg_write(UC_ARM_REG_R0, 0xA0)
     uc_n.reg_write(UC_ARM_REG_R1, 0x00)
     uc_n.reg_write(UC_ARM_REG_LR, sentinel | 1)
     uc_n.emu_start(0x0800294C | 1, sentinel, 0, 2000)
     rn_hss = uc_n.reg_read(UC_ARM_REG_R0) & 0xFF
-    # 预期: 0xA0 + 0x3C + 0x24 - 24 - 0x38 = 0xB0 -> clamp 0xC0; 改试 raw=0xD0 -> 0xE0 (原厂强制 0xC0!)
+    # 预期: 0xA0 + 0x3C + 0x24 - 24 - 0x38 = 0xB0 -> clamp 0xC0; 改试 raw=0xD0 -> 0xE0 (原版强制 0xC0!)
     uc_n.reg_write(UC_ARM_REG_SP, 0x20003800)
     uc_n.reg_write(UC_ARM_REG_R0, 0xD0)
     uc_n.reg_write(UC_ARM_REG_R1, 0x00)
@@ -1502,7 +1685,7 @@ def _verify_it32_x5_unicorn(payload: bytes, base: int, check) -> None:
     o_hss_bright = run_x5o(0x08002A30, 0xF0, 0x00, sync_v=0x1A, hss_p=0x25)
     check(
         o_3ev == 0 and o_norm_bright == 0x6E and o_hss_bright == 0x64,
-        "Unicorn CM0 X5O(OM): P0 +3EV归0(raw=0,-3EV->%d, 非原厂26爆闪), Normal亮部0xF5->0x%02X, HSS亮部0xF0->0x%02X"
+        "Unicorn CM0 X5O(OM): P0 +3EV归0(raw=0,-3EV->%d, 非原版26爆闪), Normal亮部0xF5->0x%02X, HSS亮部0xF0->0x%02X"
         % (o_3ev, o_norm_bright, o_hss_bright),
     )
 
@@ -1523,19 +1706,20 @@ def verify_unicorn(
     base: int,
     check,
     enabled: bool = True,
+    *, gr: bool = False,
 ) -> None:
-    """对指定设备的机顶原厂 TTL 补丁与 Master 0xE0/0xE5 发射执行 Unicorn 真机器码全路径验证。"""
+    """对指定设备的机顶原版 TTL 补丁与 Master 0xE0/0xE5 发射执行 Unicorn 真机器码全路径验证。"""
     if not is_supported(device_id):
         return
 
-    patches, labels = plan_patches(device_id, base)
+    patches, labels = plan_patches(device_id, base, gr=gr)
     if not enabled:
-        # 选项关闭时断言所有机顶 TTL 补丁点均 100% 保留原厂字节
+        # 选项关闭时断言所有机顶 TTL 补丁点均 100% 保留原版字节
         restored_ok = all(
             payload[va - base : va - base + len(orig)] == orig
             for va, orig, _new, _desc in patches
         )
-        check(restored_ok, "机顶原厂 TTL 补丁已关闭(nonttl)：全部 %d 处钩子保持 100%% 原厂字节" % len(patches))
+        check(restored_ok, "机顶原版 TTL 补丁已关闭(nonttl)：全部 %d 处钩子保持 100%% 原版字节" % len(patches))
         return
 
     if device_id in IT32_DEVICES:
@@ -1553,13 +1737,13 @@ def verify_unicorn(
     sentinel = 0x08FF0100
 
     # ------------------------------------------------------------------
-    # (A) 逐品牌机顶原厂 TTL 缺陷输入 -> 修复后精确安全输出 Unicorn 实测
+    # (A) 逐品牌机顶原版 TTL 缺陷输入 -> 修复后精确安全输出 Unicorn 实测
     # ------------------------------------------------------------------
     if spec.brand == "sony":
         uc = _uc_map_cm4(payload, base)
         uc.mem_write(spec.hss_ram, b"\x1A")
         uc.mem_write(spec.sony_post_mode_ram, b"\x00")
-        # 缺陷输入: raw=0x10, fec=0x12 (-3EV -> add 0 -> sum=0x10 <= 0x1E) -> 修复后归 0（原厂返 0x10 爆闪!）
+        # 缺陷输入: raw=0x10, fec=0x12 (-3EV -> add 0 -> sum=0x10 <= 0x1E) -> 修复后归 0（原版返 0x10 爆闪!）
         uc.reg_write(UC_ARM_REG_R0, 0x10)
         uc.reg_write(UC_ARM_REG_R1, 0x12)
         uc.reg_write(UC_ARM_REG_LR, sentinel | 1)
@@ -1591,7 +1775,7 @@ def verify_unicorn(
             uc.emu_start(fn_va | 1, sentinel, 0, 4000)
             return uc.reg_read(UC_ARM_REG_R0) & 0xFF
 
-        # raw=0, hss_p=0x15 -> r0_pre=(0+0x16-7+6)=21 -> 21*10/8=26(0x1A<=0x1E); fec=0x12(-3EV) -> 归0（原厂返26爆闪!）
+        # raw=0, hss_p=0x15 -> r0_pre=(0+0x16-7+6)=21 -> 21*10/8=26(0x1A<=0x1E); fec=0x12(-3EV) -> 归0（原版返26爆闪!）
         r_3ev = run_om(spec.helper0_va, 0x00, 0x12, sync_v=0x1A, hss_p=0x15)
         r_norm_br = run_om(spec.helper0_va, 0xF5, 0x00, sync_v=0x0A)
         r_hss0_br = run_om(spec.helper0_va, 0xF0, 0x00, sync_v=0x1A, hss_p=0x25)
@@ -1601,7 +1785,7 @@ def verify_unicorn(
         want_hss1_cap = (payload[(spec.uxtb_nop_vas[7] + 2) - base] * 10) // 8
         check(
             r_3ev == 0 and r_norm_br == want_norm_cap and r_hss0_br == want_hss0_cap and r_hss1_br == want_hss1_cap,
-            "Unicorn OM 机顶 TTL 修复: P0 +3EV归0(raw=0,-3EV->%d, 非原厂26爆闪), "
+            "Unicorn OM 机顶 TTL 修复: P0 +3EV归0(raw=0,-3EV->%d, 非原版26爆闪), "
             "亮部uxtb饱和 Normal=0x%02X / HSS0=0x%02X / HSS1=0x%02X(无黑片)"
             % (r_3ev, r_norm_br, r_hss0_br, r_hss1_br),
         )
@@ -1648,13 +1832,13 @@ def verify_unicorn(
             uc.emu_start(fn_va | 1, sentinel, 0, 2000)
             return uc.reg_read(UC_ARM_REG_R0) & 0xFFFF
 
-        # ISO=0x6C (>0x60) Normal: 0xA0 + 0x3C + 0x24 - 24 - 0xC8 = 0x20（原厂返回 0！）
+        # ISO=0x6C (>0x60) Normal: 0xA0 + 0x3C + 0x24 - 24 - 0xC8 = 0x20（原版返回 0！）
         r_hi_n = run_nk(spec.helper0_va, 0xA0, 0x00, 0x00, 0x6C)
-        # ISO=0x30 (回归): 0xA0 + 0x3C + 0x24 + 0x60 - 0xC8 = 0x98（与原厂 100% 一致）
+        # ISO=0x30 (回归): 0xA0 + 0x3C + 0x24 + 0x60 - 0xC8 = 0x98（与原版 100% 一致）
         r_reg_n = run_nk(spec.helper0_va, 0xA0, 0x00, 0x00, 0x30)
         # 极端负 FEC + 高 ISO 饱和不回绕: raw=0x10, grp_fec=+18(0x12), cam_fec=+30(0x1E), iso=0x78 -> 0
         r_sat_n = run_nk(spec.helper0_va, 0x10, 0x12, 0x1E, 0x78)
-        # ISO=0x6C (>0x60) HSS: raw=0xD0 -> 0xD0 + 0x3C + 0x24 - 24 - 0x38 = 0xE0（原厂钳死 0xC0！）
+        # ISO=0x6C (>0x60) HSS: raw=0xD0 -> 0xD0 + 0x3C + 0x24 - 24 - 0x38 = 0xE0（原版钳死 0xC0！）
         r_hi_h = run_nk(spec.helper1_va, 0xD0, 0x00, 0x00, 0x6C) & 0xFF
         # HSS 上限饱和 0x17F -> 0x7F（不回绕到 0x80+）
         r_max_h = run_nk(spec.helper1_va, 0xFF, 0xEE, 0xE2, 0x00) & 0xFF
@@ -1687,7 +1871,7 @@ def verify_unicorn(
         assert c is not None
         uc = _uc_map_cm4(payload, base)
 
-        # (1) Master HSS/Norm 旁路偏置验证：raw=0x88, cam_id=0x3F (原厂有非零表/extra 偏置) -> 保持 r2=0x88
+        # (1) Master HSS/Norm 旁路偏置验证：raw=0x88, cam_id=0x3F (原版有非零表/extra 偏置) -> 保持 r2=0x88
         uc.mem_write(c.cam_id_ram, b"\x3F")
         uc.reg_write(UC_ARM_REG_R0, 0x88)
         uc.reg_write(UC_ARM_REG_R2, 0x00)
@@ -1703,8 +1887,8 @@ def verify_unicorn(
         m_nrm_r2 = uc.reg_read(UC_ARM_REG_R2) & 0xFF
 
         # (2) Master FEC 32-bit 有符号饱和验证：
-        #     下溢 (0x10 - (+0x18) = -8 -> 0x00, 原厂 0xF8 爆闪!),
-        #     上溢 (0xF0 - (-0x18 = 0xE8) = 0x108 -> 0xFF, 原厂 0x08 黑片!)
+        #     下溢 (0x10 - (+0x18) = -8 -> 0x00, 原版 0xF8 爆闪!),
+        #     上溢 (0xF0 - (-0x18 = 0xE8) = 0x108 -> 0xFF, 原版 0x08 黑片!)
         uc.reg_write(UC_ARM_REG_R2, 0x10)
         uc.reg_write(UC_ARM_REG_R0, 0x18)
         uc.emu_start(c.master_fec_va | 1, c.master_fec_va + 6, 0, 100)
@@ -1730,7 +1914,7 @@ def verify_unicorn(
         uc.emu_start(c.hss_fec_va | 1, c.hss_fec_va + 4, 0, 100)
         hfec_over = uc.reg_read(UC_ARM_REG_R0) & 0xFF
 
-        # 机顶第二 HSS cam_class=5 (原厂加 -5/-6/0xFA) -> 旁路后 r0 保持 0
+        # 机顶第二 HSS cam_class=5 (原版加 -5/-6/0xFA) -> 旁路后 r0 保持 0
         if device_id == "v100c":
             uc.mem_write(c.hss2_cam_cls_ram, b"\xF6")
             uc.reg_write(UC_ARM_REG_R0, 0x80)
@@ -1740,7 +1924,7 @@ def verify_unicorn(
             hss2_ok = (hss2_r0 == 0x80)
         else:
             uc.reg_write(UC_ARM_REG_R0, 0x00)
-            uc.reg_write(UC_ARM_REG_R1, 5)        # cam_class = 5 (原厂返回 0xFB / 0xFA!)
+            uc.reg_write(UC_ARM_REG_R1, 5)        # cam_class = 5 (原版返回 0xFB / 0xFA!)
             uc.reg_write(UC_ARM_REG_R2, 0x80)
             uc.reg_write(UC_ARM_REG_R3, c.hss2_cam_cls_ram)
             end2 = 0x08009306 if device_id == "v480c" else 0x0800D2CA
@@ -1779,6 +1963,15 @@ def verify_unicorn(
     test_b9_norm = 0xA0 if spec.brand == "canon" else (0x83 if spec.brand == "nikon" else 0x45)
     test_b9_hss = 0x98 if spec.brand == "canon" else (0x13 if spec.brand == "nikon" else 0x3D)
 
+    if device_id in compact.LAYOUT:
+        for hs, b9 in ((hss_off_raw, test_b9_norm), (hss_on_raw, test_b9_hss)):
+            for rx in (0, 1):
+                for tx in (0, 0xFF):
+                    sent, delays = _uc_run_master_tx_hook(
+                        spec, payload, base, hook_va, 2, 0xB9, b9, hs, linear=tx, rx=rx)
+                    check(sent == [(2, 0xB9, b9)] and not delays,
+                          f"标准发射仅 B9，TX={tx} RX={rx} HSS={hs}")
+
     sent_n, dly_n = _uc_run_master_tx_hook(spec, payload, base, hook_va, grp=1, key_b=0xB9, val=test_b9_norm, hss_raw_val=hss_off_raw)
     want_eff_n = expected_eff_b0(spec.brand, test_b9_norm, is_hss=0)
     want_n = [(0x50, 0xE0, spec.proto_hi), (1, 0xB9, test_b9_norm), (1, 0xE5, want_eff_n)]
@@ -1791,7 +1984,7 @@ def verify_unicorn(
     sent_all, _ = _uc_run_master_tx_hook(spec, payload, base, hook_va, grp=0x50, key_b=0xB9, val=test_b9_norm, hss_raw_val=hss_off_raw)
     want_all = [(0x50, 0xE0, spec.proto_hi), (0x50, 0xB9, test_b9_norm)]
 
-    # 非 0xB9（如 OM 合并调用点的 0xBC Manual 功率）直接直通原厂 send_prop，零额外发帧！
+    # 非 0xB9（如 OM 合并调用点的 0xBC Manual 功率）直接直通原版 send_prop，零额外发帧！
     sent_bc, dly_bc = _uc_run_master_tx_hook(spec, payload, base, hook_va, grp=1, key_b=0xBC, val=0x32, hss_raw_val=hss_off_raw)
     want_bc = [(1, 0xBC, 0x32)]
 

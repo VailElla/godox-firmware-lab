@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-神牛 X3 Pro USART2 协议编解码与流式解析器（零外部依赖纯 Python）
+Godox X3 Pro USART2 协议编解码与流式解析器（零外部依赖纯 Python）
 ===================================================================
 100% 逐字节对齐权威基线：
-1. 原厂 STM32U599/5A9 固件（X3pro_C_v1.22 @ 0x08021D60/0x08021E38/0x08021F18/0x080B2074）：
+1. 原版 STM32U599/5A9 固件（X3pro_C_v1.22 @ 0x08021D60/0x08021E38/0x08021F18/0x080B2074）：
    - 物理接口：USART2 (PA2 TX / PA3 RX, 115200 bps, 8N1, 无流控) + PC3 (BLE_EN) + PA1 (EXTI1 TRIG)
    - 通用帧格式：[0xF0] [CMD] [LEN] [PAYLOAD: LEN bytes] [CRC8_MAXIM_DOW]
      * CRC-8/MAXIM-DOW（反射多项式 0x8C，初值 0x00）覆盖 frame[0 : 3 + LEN]
@@ -50,14 +50,14 @@ X3PRO_FRAME_HEADER = 0xF0
 X3PRO_EXT_MAX_PAYLOAD_LEN = 16
 X3PRO_EXT_MAX_FRAME_LEN = 20
 
-# 原厂有效 CCT 范围（100K 单位）：0x12 (1800K) .. 0x64 (10000K)
+# 原版有效 CCT 范围（100K 单位）：0x12 (1800K) .. 0x64 (10000K)
 X3PRO_CCT_MIN_100K = 0x12
 X3PRO_CCT_MAX_100K = 0x64
 X3PRO_TICK_MS = 5  # STM32U5 主循环节拍 5ms/tick
 
 
 class X3ProCmd(IntEnum):
-    # --- 原厂指令 ---
+    # --- 原版指令 ---
     GLOBAL_CTRL = 0xA0            # BLE->U5: 全局控制参数（10B 标准 / 12B 含 LED 模式与 Multi CCT）
     GROUP_CTRL = 0xA1             # BLE->U5: 单组控制参数（7B 标准 / 10B 含 Mod/LED CCT）
     DEVICE_NAME = 0xC1            # BLE->U5: 上报 9B ASCII 名称（如 "GDBH-1234"）
@@ -75,6 +75,7 @@ class X3ProCmd(IntEnum):
     EVENT_FLASH_PULSE = 0xB8      # U5->Host (LEN=9):      快门闪光脉冲事件（phase=1 开始 / 0 回暗）
     TELEMETRY_STATUS = 0xB9       # U5->Host (LEN=12):     引擎状态遥测回复
     EVENT_TIMELINE_DRIVE = 0xBA   # U5->Host (LEN=12):     步进/实时广播帧（step_idx=0..15 或 0xFF）
+    SPLIT_LIGHTING = 0xBD         # Host->U5, versioned independent D8 and C3
     GROUP_PROP_MIRROR = 0xBB      # U5->Host (LEN=4):      引闪器 2.4G 组属性/全局短命令实时镜像
     GROUP_BIND_SYNC = 0xBC        # BiDir    (LEN=4..8):   引闪器组别 ↔ 蓝牙灯具双向绑定同步
 
@@ -86,7 +87,7 @@ class GroupPropFlags(IntFlag):
 
 
 class GodoxPropKey(IntEnum):
-    """神牛原厂 0xA9 属性键与 0xD5 短命令。"""
+    """Godox原版 0xA9 属性键与 0xD5 短命令。"""
     GRP_MODE_B1 = 0xB1
     GRP_MODE_B2 = 0xB2
     GRP_POWER = 0xBC
@@ -112,7 +113,7 @@ class GroupSyncPolicy(IntEnum):
     HYBRID_BOTH = 2        # 常亮 + 快门闪光
 
 
-# 神牛 2.4G 组号常量
+# Godox 2.4G 组号常量
 X3PRO_GID_A = 0x0A
 X3PRO_GID_B = 0x0B
 X3PRO_GID_C = 0x0C
@@ -137,7 +138,7 @@ _GODOX_PWR_TO_DIM = (
 
 
 def godox_power_to_dim(power_raw: int) -> int:
-    """神牛 0xBC 手动功率码 (0x00=1/1..0x82=1/8192, 0xFE=1.1/1, 0xFF=OFF) -> 常亮灯亮度 (0..100%)。"""
+    """Godox 0xBC 手动功率码 (0x00=1/1..0x82=1/8192, 0xFE=1.1/1, 0xFF=OFF) -> 常亮灯亮度 (0..100%)。"""
     p = power_raw & 0xFF
     if p == 0xFF:
         return 0
@@ -149,7 +150,7 @@ def godox_power_to_dim(power_raw: int) -> int:
 
 
 def dim_to_godox_power(dim: int) -> int:
-    """常亮灯亮度 (0..100%) -> 最接近的神牛 0xBC 功率码。"""
+    """常亮灯亮度 (0..100%) -> 最接近的Godox 0xBC 功率码。"""
     if dim <= 0:
         return 0xFF
     if dim >= 100:
@@ -167,7 +168,7 @@ def dim_to_godox_power(dim: int) -> int:
 
 
 def format_godox_power(power_raw: int) -> str:
-    """格式化神牛 0xBC 功率码为人类可读档位（如 '1/1', '1/4', '1/2+0.3', '1/256', 'OFF'）。"""
+    """格式化Godox 0xBC 功率码为人类可读档位（如 '1/1', '1/4', '1/2+0.3', '1/256', 'OFF'）。"""
     p = power_raw & 0xFF
     if p == 0xFF:
         return "OFF"
@@ -250,7 +251,7 @@ class X3ProVerCode(IntEnum):
     X3PRO_O = 5
 
 
-# 原厂生产常量帧（已通过反汇编 BLE_SendCmd 0x08021D60 逐字节核验）
+# 原版生产常量帧（已通过反汇编 BLE_SendCmd 0x08021D60 逐字节核验）
 RAW_CMD_RESET_BLE = bytes.fromhex("F0E10105E6")
 RAW_CMD_QUERY_NAME = bytes.fromhex("F0E1010604")
 RAW_ACK_RESET_BLE = bytes.fromhex("F0E1")
@@ -314,7 +315,7 @@ def ticks_to_ms(ticks: int) -> int:
 
 
 def encode_ack(cmd: int) -> bytes:
-    """编码 2 字节原厂 ACK 帧：[0xF0, CMD]（无 LEN 与 CRC）。"""
+    """编码 2 字节原版 ACK 帧：[0xF0, CMD]（无 LEN 与 CRC）。"""
     if not (0 <= cmd <= 0xFF):
         raise ValueError(f"cmd 越界: {cmd}")
     return bytes([X3PRO_FRAME_HEADER, cmd])
@@ -366,7 +367,7 @@ def decode_frame(raw: bytes, *, enforce_ext_limit: bool = True) -> X3ProFrame:
 
 
 # =============================================================================
-# 3. 原厂帧编解码（0xE1 / 0xC1 / 0xA0 / 0xA1）
+# 3. 原版帧编解码（0xE1 / 0xC1 / 0xA0 / 0xA1）
 # =============================================================================
 
 def build_query_ble_name() -> bytes:
@@ -402,7 +403,7 @@ def build_original_a0(
     flashlight_mode: Optional[int] = None,
     multi_led_cct_100k: Optional[int] = None,
 ) -> bytes:
-    """原厂 0xA0 全局参数帧（10B 标准 / 12B C_v1.22+回移植扩展）。"""
+    """原版 0xA0 全局参数帧（10B 标准 / 12B C_v1.22+回移植扩展）。"""
     payload = bytearray([
         reserved0 & 0xFF,
         beep & 0xFF,
@@ -436,7 +437,7 @@ def build_original_a1(
     mod_cct_100k: Optional[int] = None,
     led_cct_100k: Optional[int] = None,
 ) -> bytes:
-    """原厂 0xA1 单组参数帧（7B 标准 / 10B C_v1.22+回移植扩展）。"""
+    """原版 0xA1 单组参数帧（7B 标准 / 10B C_v1.22+回移植扩展）。"""
     payload = bytearray([
         raw_group & 0x0F,
         mode & 0x03,
@@ -466,7 +467,7 @@ class B0GlobalConfig:
     - enable: EngineEnableFlags (bit0=编程, bit1=闪光同步, bit2=UART推送, bit3=LED_ONLY静音氙气)
     - brand_mask: BrandMask (同步写入 OFF_BRAND_MASK 与 OFF_SYNC_BRAND_MASK)
     - sync_mode: None(不发) 或 0=OFF, 1=HYBRID, 2=LED_ONLY
-    - fl_mode: None(不发) 或 0/1 或 0xFF(保持原厂 g_sys_cfg[0x0B] 不变)
+    - fl_mode: None(不发) 或 0/1 或 0xFF(保持原版 g_sys_cfg[0x0B] 不变)
     """
     enable: int = int(EngineEnableFlags.DEFAULT_ALL)
     brand_mask: int = int(BrandMask.DEFAULT_FOUR)
@@ -919,9 +920,9 @@ class BAEventTimelineDrive:
 class BBGroupPropMirror:
     """
     0xBB (U5->Host, LEN=4): [gid:1][prop_key:1][prop_val:1][flags:1]
-    - flags & 0x01 == 0: 镜像神牛原厂 0xA9 <gid> <prop_key> <prop_val>
+    - flags & 0x01 == 0: 镜像Godox原版 0xA9 <gid> <prop_key> <prop_val>
       (0xB1/0xB2=组模式使能, 0xBC=功率码, 0xD3=造型灯开关, 0xD1=造型灯亮度, 0xD8/0xC3=色温)
-    - flags & 0x01 == 1: 镜像神牛原厂 0xD5 <prop_key> 全局短命令 (0x89=总开, 0x88=总关)
+    - flags & 0x01 == 1: 镜像Godox原版 0xD5 <prop_key> 全局短命令 (0x89=总开, 0x88=总关)
     """
     gid: int
     prop_key: int
@@ -995,7 +996,87 @@ class BCGroupBindSync:
         return cls(op, gid, slot_idx, policy, brand_mask, mesh_dst, flags)
 
 
+@dataclass(frozen=True)
+class BDLighting:
+    """Version 1 of the optional split lighting commands.
+
+    The leading byte encodes the version in its upper nibble. Flash CCT
+    is expressed in 100 K. Zero leaves flash CCT unchanged. A standalone
+    target command never reuses the last programmed value.
+    """
+
+    source: Union[B1RealtimeLightCtrl, B3TimelineWriteStep, B5FlashSyncConfig]
+    flash_cct_100k: int
+    base_flash_cct_100k: Optional[int] = None
+
+    def to_payload(self) -> bytes:
+        _validate_cct_100k(self.flash_cct_100k)
+        src = self.source
+        raw = src.to_payload()
+        if isinstance(src, B5FlashSyncConfig):
+            if self.base_flash_cct_100k is None or src.sync_gid is None:
+                raise ValueError("Split sync requires a group and both temperatures")
+            _validate_cct_100k(self.base_flash_cct_100k)
+            if not 0 <= src.sync_gid < 16:
+                raise ValueError("Invalid sync group")
+            return bytes([0x15]) + raw + bytes([self.flash_cct_100k, self.base_flash_cct_100k])
+        if self.base_flash_cct_100k is not None:
+            raise ValueError("Unexpected baseline temperature")
+        if isinstance(src, B1RealtimeLightCtrl):
+            tag, gid = 0x11, src.ch_grp
+        elif isinstance(src, B3TimelineWriteStep):
+            _validate_cct_100k(src.cct_100k, allow_zero=False)
+            tag, gid = 0x13, src.gid
+        else:
+            raise ValueError("Unsupported lighting command")
+        if not 0 <= gid < 16:
+            raise ValueError("Invalid lighting group")
+        return bytes([tag]) + raw + bytes([self.flash_cct_100k])
+
+    def encode(self) -> bytes:
+        return encode_frame(X3ProCmd.SPLIT_LIGHTING, self.to_payload())
+
+
+@dataclass(frozen=True)
+class BDTimeline:
+    """One in-order upload. op=0 begin, 1 install and play, 2 install stopped."""
+
+    op: int
+    total: int
+    loops: int = 1
+
+    def to_payload(self) -> bytes:
+        if self.op not in (0, 1, 2) or not 1 <= self.total <= 16 or not 1 <= self.loops <= 255:
+            raise ValueError("Invalid split timeline request")
+        return bytes([0x14, self.op, self.total, self.loops])
+
+    def encode(self) -> bytes:
+        return encode_frame(X3ProCmd.SPLIT_LIGHTING, self.to_payload())
+
+
+def _decode_split(payload: bytes) -> Union[BDLighting, BDTimeline]:
+    if not payload:
+        raise ValueError("Missing split lighting version")
+    tag = payload[0]
+    obj: Union[BDLighting, BDTimeline]
+    if tag == 0x11 and len(payload) == 8:
+        obj = BDLighting(B1RealtimeLightCtrl.from_payload(payload[1:7]), payload[7])
+    elif tag == 0x13 and len(payload) == 16:
+        obj = BDLighting(B3TimelineWriteStep.from_payload(payload[1:15]), payload[15])
+    elif tag == 0x15 and len(payload) == 11:
+        obj = BDLighting(B5FlashSyncConfig.from_payload(payload[1:9]), payload[9], payload[10])
+    elif tag == 0x14 and len(payload) == 4:
+        obj = BDTimeline(*payload[1:])
+    else:
+        raise ValueError("Unsupported split lighting version or length")
+    if obj.to_payload() != payload:
+        raise ValueError("Invalid split lighting encoding")
+    return obj
+
+
 ParsedExtPayload = Union[
+    BDLighting,
+    BDTimeline,
     B0GlobalConfig,
     B1RealtimeLightCtrl,
     B2RealtimeHsiFxFlash,
@@ -1011,6 +1092,7 @@ ParsedExtPayload = Union[
 ]
 
 _EXT_DECODERS = {
+    X3ProCmd.SPLIT_LIGHTING: _decode_split,
     X3ProCmd.GLOBAL_ENABLE_MODE: B0GlobalConfig.from_payload,
     X3ProCmd.REALTIME_LIGHT_CTRL: B1RealtimeLightCtrl.from_payload,
     X3ProCmd.REALTIME_HSI_FX_FLASH: B2RealtimeHsiFxFlash.from_payload,
@@ -1027,7 +1109,7 @@ _EXT_DECODERS = {
 
 
 def decode_ext_payload(frame: X3ProFrame) -> Optional[ParsedExtPayload]:
-    """将已通过 CRC8 校验的 X3ProFrame 解码为强类型扩展载荷对象；ACK 或原厂帧返回 None。"""
+    """将已通过 CRC8 校验的 X3ProFrame 解码为强类型扩展载荷对象；ACK 或原版帧返回 None。"""
     if frame.is_ack:
         return None
     fn = _EXT_DECODERS.get(frame.cmd)
@@ -1051,6 +1133,7 @@ HOST_ACK_CMDS = frozenset({
     X3ProCmd.TIMELINE_CTRL,
     X3ProCmd.FLASH_SYNC_CFG,
     X3ProCmd.QUERY_STATUS,
+    X3ProCmd.SPLIT_LIGHTING,
 })
 
 
@@ -1058,7 +1141,7 @@ class X3ProUartParser:
     """
     X3 Pro 0xF0 双向流式串口/BLE 解析器：
     - role="host": 解析 U5 -> Host/BLE 字节流（2B ACK + 0xE1/E0/B8/B9/BA 完整帧）
-    - role="mcu":  精确复刻 STM32U5 BLE_RxByte（0xF0 0xE1 2B 复位确认 + 0xA0/A1/C1/B0..B6 完整帧）
+    - role="mcu":  精确复刻 STM32U5 BLE_RxByte（0xF0 0xE1 2B 复位确认 + 0xA0/A1/C1/B0..B6/BD 完整帧）
     - role="auto": 通用全双工解析（支持 flush_pending_ack() 与紧邻 0xF0 的 2B ACK 自动探测）
     """
 
@@ -1196,6 +1279,8 @@ __all__ = [
     "BAEventTimelineDrive",
     "BBGroupPropMirror",
     "BCGroupBindSync",
+    "BDLighting",
+    "BDTimeline",
     "GroupPropFlags",
     "GodoxPropKey",
     "GroupBindOp",

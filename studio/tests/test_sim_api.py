@@ -193,7 +193,7 @@ class SimApiFullTest(unittest.TestCase):
             created_ids.append(node["node_id"])
 
             if dev_id == "ad200proii_mask":
-                # 无原厂 bin 时应平滑降级为 protocol_model，且同步字正确
+                # 无原版 bin 时应平滑降级为 protocol_model，且同步字正确
                 self.assertIn(node["exec_mode"], ("protocol_model", "unicorn_func"))
             elif dev_id in ("ad100", "ad200", "x3c", "x3s"):
                 self.assertEqual(node["exec_mode"], "unicorn_full", dev_id)
@@ -206,7 +206,7 @@ class SimApiFullTest(unittest.TestCase):
             self.assertEqual(node["sync_hex"], EXPECTED_ID5_KEY, "%s 密钥开 SYNC 错误: %r" % (dev_id, node))
             self.assertTrue(node["last_uc_trace"], "%s 缺少 uc_trace" % dev_id)
 
-            # 关闭密钥 -> 真实同步字切回原厂 50024 // (5+1) = 0x2091
+            # 关闭密钥 -> 真实同步字切回原版 50024 // (5+1) = 0x2091
             st, res_off, _, _ = http_req(
                 self.port,
                 "/api/sim/nodes/%s/config" % node["node_id"],
@@ -220,7 +220,7 @@ class SimApiFullTest(unittest.TestCase):
                 "%s 密钥关 SYNC 错误: %r" % (dev_id, res_off["node"]),
             )
 
-            # 切换原厂固件模式 -> 即使 key_enabled 试图开启也保持原厂公式 0x2091
+            # 切换原版固件模式 -> 即使 key_enabled 试图开启也保持原版公式 0x2091
             st, res_orig, _, _ = http_req(
                 self.port,
                 "/api/sim/nodes/%s/config" % node["node_id"],
@@ -259,7 +259,7 @@ class SimApiFullTest(unittest.TestCase):
         self.assertEqual(st, 200, preset)
         self.assertEqual(len(preset["nodes"]), 4)
 
-        # 1) 路人原厂 X2T-C (ID=5 -> 0x2091) 发 TEST 引闪
+        # 1) 路人原版 X2T-C (ID=5 -> 0x2091) 发 TEST 引闪
         st, act, _, _ = http_req(
             self.port, "/api/sim/nodes/x2tc-stranger/action", "POST", {"action": "test_fire"}
         )
@@ -387,7 +387,7 @@ class SimApiFullTest(unittest.TestCase):
         )
         self.assertEqual(st, 200, preset)
 
-        # X2T-S 单发 -> 仅 1 帧 (0x6B21 ^ 5 = 0x6B24) -> 只闪密钥灯 AD100，原厂 AD200 被拦截
+        # X2T-S 单发 -> 仅 1 帧 (0x6B21 ^ 5 = 0x6B24) -> 只闪密钥灯 AD100，原版 AD200 被拦截
         st, x2t_act, _, _ = http_req(
             self.port, "/api/sim/nodes/x2ts-single/action", "POST", {"action": "test_fire"}
         )
@@ -490,7 +490,7 @@ class SimApiFullTest(unittest.TestCase):
         self.assertGreater(sb["nonzero_bytes"], 0, "AD200 真机段码缓冲 RAM 0x20000408 不应全零")
         self.assertEqual(len(sb["matrix_4x32"]), 4)
         self.assertEqual(len(sb["matrix_4x32"][0]), 32)
-        # AD200 已升级为独立 F9 密钥槽 (0x20000420)，保留原厂 F8 (0x2000041F) 不被劫持
+        # AD200 已升级为独立 F9 密钥槽 (0x20000420)，保留原版 F8 (0x2000041F) 不被劫持
         self.assertEqual(scr2["screen"]["status_panel"]["f9_key_ram"], 1)
 
         st, _, png2, hdrs2 = http_req(self.port, "/api/sim/nodes/ad200-public/screen?format=png")
@@ -647,7 +647,7 @@ class SimApiFullTest(unittest.TestCase):
         mgr = StudioSimManager(default_key=0xD798)
         orig_get = mgr.store.get_original
         try:
-            # 模拟 ad200proii_mask 缺原厂固件时的平滑降级
+            # 模拟 ad200proii_mask 缺原版固件时的平滑降级
             mgr.store.get_original = lambda dev_id: None if dev_id == "ad200proii_mask" else orig_get(dev_id)
             res = mgr.add_node({
                 "node_id": "mask-fallback",
@@ -781,7 +781,7 @@ class SimApiFullTest(unittest.TestCase):
                 crc = kp_dfuse.calc_crc(wo_crc)
                 return wo_crc + struct.pack("<I", crc)
 
-            # 写入虚拟原厂固件文件
+            # 写入虚拟原版固件文件
             v100_path = os.path.join(tmp_dir, "V100C.bin")
             dfu_path = os.path.join(tmp_dir, "XPro2N.dfu")
             ad600_path = os.path.join(tmp_dir, "AD600ProII.bin")
@@ -795,7 +795,7 @@ class SimApiFullTest(unittest.TestCase):
             # A) v100c_dyn: 带标准 sim_eval_sync 的 AMOLED 触屏闪光灯
             m_v100 = types.ModuleType("devices.v100c_dyn")
             m_v100.DEVICE = {
-                "id": "v100c_dyn",
+                "id": "v100c_dyn", "panel_style": "amoled_touch",
                 "name": "Godox V100 C",
                 "model": "V100 C",
                 "kind": "flash",
@@ -832,7 +832,7 @@ class SimApiFullTest(unittest.TestCase):
             # C) ad600proii_dyn: 纯 DEVICE 元数据（无 Unicorn 钩子 -> 自动 Tier-3 protocol_model）
             m_ad600 = types.ModuleType("devices.ad600proii_dyn")
             m_ad600.DEVICE = {
-                "id": "ad600proii_dyn",
+                "id": "ad600proii_dyn", "panel_style": "color_lcd",
                 "name": "Godox AD600 Pro II",
                 "model": "AD600 Pro II",
                 "kind": "flash",
@@ -845,7 +845,7 @@ class SimApiFullTest(unittest.TestCase):
             # D) x1rc_dyn: 微型接收器
             m_x1r = types.ModuleType("devices.x1rc_dyn")
             m_x1r.DEVICE = {
-                "id": "x1rc_dyn",
+                "id": "x1rc_dyn", "panel_style": "mini_receiver",
                 "name": "Godox X1R-C Receiver",
                 "model": "X1R-C",
                 "kind": "flash",
@@ -985,6 +985,17 @@ class SimApiFullTest(unittest.TestCase):
         st, tcm, _, _ = http_req(
             self.port, "/api/sim/nodes/x3c-mine/action", "POST", {"action": "tcm_convert", "group": "B"}
         )
+        self.assertEqual(tcm["node"]["groups_state"]["B"]["mode"], "TTL")
+        self.assertFalse(tcm["frames"])
+        st, main, _, _ = http_req(
+            self.port, "/api/sim/nodes/x3c-mine/action", "POST",
+            {"action": "shutter_fire", "meter_ev": {"B": "-5/2"}},
+        )
+        self.assertEqual(st, 200, main)
+        st, tcm, _, _ = http_req(
+            self.port, "/api/sim/nodes/x3c-mine/action", "POST", {"action": "tcm_convert", "group": "B"}
+        )
+        self.assertEqual(tcm["node"]["groups_state"]["B"]["power"], "1/8+0.5")
         self.assertEqual(tcm["node"]["groups_state"]["B"]["mode"], "M")
         st, fm, _, _ = http_req(
             self.port, "/api/sim/nodes/x3c-mine/action", "POST",
@@ -1034,9 +1045,9 @@ class SimApiFullTest(unittest.TestCase):
         self.assertEqual(protocol.encode_group_byte("ALL"), 0x50)
         self.assertEqual(protocol.decode_group_byte(0x50), "ALL")
         self.assertEqual(protocol.decode_power_byte(0xFE), 91)
-        self.assertEqual(protocol.decode_power_byte(0x5B), 91)
+        self.assertEqual(protocol.decode_power_byte(0x5B), -1)
         self.assertEqual(protocol.decode_power_byte(0x64), -10)
-        self.assertEqual(protocol.decode_power_byte(0xF6), -10)
+        self.assertIsNone(protocol.decode_power_byte(0xF6))
 
         # 2) 加载影棚并检查 16 分组 + 补丁版本号统一 V9.1.2
         st, _preset, _, _ = http_req(
@@ -1049,7 +1060,7 @@ class SimApiFullTest(unittest.TestCase):
         self.assertEqual(set(by_id["x3c-mine"]["groups_state"].keys()), set(protocol.GROUP_NAMES))
         self.assertEqual(by_id["x3c-mine"]["patched_fw_version"], "V9.1.2")
         self.assertEqual(by_id["ad100-mine"]["patched_fw_version"], "V9.1.2")
-        # 原厂模式应返回原厂基础版本号（非 V9.1.2），切为 patched 后统一返回 V9.1.2
+        # 原版模式应返回原版基础版本号（非 V9.1.2），切为 patched 后统一返回 V9.1.2
         self.assertNotEqual(by_id["ad200-public"]["patched_fw_version"], "V9.1.2")
         st, ad200_p, _, _ = http_req(
             self.port, "/api/sim/nodes/ad200-public/config", "POST", {"firmware_mode": "patched", "key_enabled": True}
@@ -1080,7 +1091,7 @@ class SimApiFullTest(unittest.TestCase):
         self.assertEqual(v1_add["node"]["wireless_mode"], "RX")
         self.assertEqual(v1_add["node"]["group"], "F")
 
-        # 引闪器对 F 组下发 1/1024 (A9 0F D1 F6) -> V1C 无线 RX 同步到 1/1024
+        # 引闪器对 F 组下发 1/1024 (A9 0F BC 64) -> V1C 无线 RX 同步到 1/1024
         st, g_f_min, _, _ = http_req(
             self.port,
             "/api/sim/nodes/x3c-mine/action",
@@ -1088,11 +1099,11 @@ class SimApiFullTest(unittest.TestCase):
             {"action": "set_group_power", "group": "F", "power": "1/1024"},
         )
         self.assertEqual(st, 200, g_f_min)
-        self.assertEqual(g_f_min["frames"][0]["payload_hex"], "A90FD1F6")
+        self.assertEqual(g_f_min["frames"][0]["payload_hex"], "A90FBC64")
         v1_now = {n["node_id"]: n for n in g_f_min["nodes"]}["v1c-rx-test"]
         self.assertEqual(v1_now["power"], "1/1024")
 
-        # 引闪器对 F 组下发 1.1/1 (A9 0F D1 5B) -> V1C 无线 RX 同步到 1.1/1
+        # 引闪器对 F 组下发 1.1/1 (A9 0F BC FE) -> V1C 无线 RX 同步到 1.1/1
         st, g_f_od, _, _ = http_req(
             self.port,
             "/api/sim/nodes/x3c-mine/action",
@@ -1100,25 +1111,25 @@ class SimApiFullTest(unittest.TestCase):
             {"action": "set_group_power", "group": "F", "power": "1.1/1"},
         )
         self.assertEqual(st, 200, g_f_od)
-        self.assertEqual(g_f_od["frames"][0]["payload_hex"], "A90FD15B")
+        self.assertEqual(g_f_od["frames"][0]["payload_hex"], "A90FBCFE")
         v1_now = {n["node_id"]: n for n in g_f_od["nodes"]}["v1c-rx-test"]
         self.assertEqual(v1_now["power"], "1.1/1")
 
-        # 引闪器对 0 组发送真机硬件 RF 码 A9 00 D1 64 (1/1024) -> V1C(0组) 接收并设为 1/1024
+        # 引闪器对 0 组发送真机硬件 RF 码 A9 00 BC 64 (1/1024) -> V1C(0组) 接收并设为 1/1024
         st, _, _, _ = http_req(self.port, "/api/sim/nodes/v1c-rx-test/config", "POST", {"group": "0"})
         self.assertEqual(st, 200)
         st, raw0, _, _ = http_req(
-            self.port, "/api/sim/nodes/x3c-mine/action", "POST", {"action": "send_raw", "hex": "A9 00 D1 64"}
+            self.port, "/api/sim/nodes/x3c-mine/action", "POST", {"action": "send_raw", "hex": "A9 00 BC 64"}
         )
         self.assertEqual(st, 200, raw0)
         v1_now = {n["node_id"]: n for n in raw0["nodes"]}["v1c-rx-test"]
         self.assertEqual(v1_now["power"], "1/1024")
 
-        # 引闪器对 9 组发送真机硬件 RF 码 A9 09 D1 FE (1.1/1) + 触发引闪 -> V1C(9组) 接收 1.1/1 且成功引闪
+        # 引闪器对 9 组发送真机硬件 RF 码 A9 09 BC FE (1.1/1) + 触发引闪 -> V1C(9组) 接收 1.1/1 且成功引闪
         st, _, _, _ = http_req(self.port, "/api/sim/nodes/v1c-rx-test/config", "POST", {"group": "9"})
         self.assertEqual(st, 200)
         st, raw9, _, _ = http_req(
-            self.port, "/api/sim/nodes/x3c-mine/action", "POST", {"action": "send_raw", "hex": "A9 09 D1 FE"}
+            self.port, "/api/sim/nodes/x3c-mine/action", "POST", {"action": "send_raw", "hex": "A9 09 BC FE"}
         )
         self.assertEqual(st, 200, raw9)
         v1_now = {n["node_id"]: n for n in raw9["nodes"]}["v1c-rx-test"]
@@ -1131,15 +1142,22 @@ class SimApiFullTest(unittest.TestCase):
         v1_now = {n["node_id"]: n for n in fire_rx["nodes"]}["v1c-rx-test"]
         self.assertEqual(v1_now["flash_count"], 1)
 
-        # 引闪器 TTL EV 补偿也能作用于第 16 组 (9 组)
+        # 数字组可寻址，不获得额外的 TTL 通道
         st, ev9, _, _ = http_req(
             self.port,
             "/api/sim/nodes/x3c-mine/action",
             "POST",
             {"action": "set_group_ev", "group": "9", "delta": 0.7},
         )
-        self.assertEqual(st, 200, ev9)
-        self.assertAlmostEqual(ev9["node"]["groups_state"]["9"]["ttl_comp"], 0.7, places=1)
+        self.assertEqual(st, 400, ev9)
+        self.assertIn("TTL", ev9["error"])
+        st, ev_a, _, _ = http_req(
+            self.port, "/api/sim/nodes/x3c-mine/action", "POST",
+            {"action": "set_group_ev", "group": "A", "delta": 0.7},
+        )
+        self.assertEqual(st, 200, ev_a)
+        self.assertAlmostEqual(ev_a["node"]["groups_state"]["A"]["ttl_comp"], 0.7, places=1)
+        self.assertEqual(ev_a["node"]["groups_state"]["9"]["ttl_comp"], 0.0)
 
         # 4) 机顶闪光灯切换机顶正常模式 (ONCAM) 同样完整支持 1/1024..1/1..1.1/1，且屏蔽无线帧
         st, to_oncam, _, _ = http_req(

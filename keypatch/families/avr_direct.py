@@ -57,35 +57,112 @@ TX = {
 }
 
 
-def _match(base, profile):
-    # Broadcast branches around this entire hook. For a wrong group,
-    # neither the radio profile nor the energy byte may change.
+def saved_profile(spec, ar_on):
+    """One zeroed byte beyond all group, radio and shooting state."""
+    if spec.get("x1r_ext"):
+        return spec["flag_addr"] + 1
+    if spec["id"] == "ad600":
+        return spec["power_spec"]["od11_flag"] + (spec["ar_ext"]["bss_total_ext"] if ar_on else 4)
+    from . import shoot_avr
+    return shoot_avr.flag(spec, ar_on) + 1
+
+
+def _direct(base, profile, saved):
     a = avr._AvrAsm(base)
-    a.emit(avr._avr_andi(18, 15))
-    a.emit(avr._avr_cp(24, 18))
-    a.brne("done")
-    a.emit(avr._avr_cpi(22, 0xE5))
-    a.brne("done")
+    a.emit(avr._avr_cpi(24, 0x50))
+    a.breq("done")  # global E5 is a mask
+    a.emit(avr._avr_lds(19, profile))
+    a.emit(avr._avr_dec(19))
+    a.breq("keep")  # already on profile 1, including repeated E5
+    a.emit(avr._avr_sts(saved, 19))
+    a.label("keep")
     a.emit(avr._avr_ldi(22, 0xB9))
     a.emit(avr._avr_ldi(19, 1))
     a.emit(avr._avr_sts(profile, 19))
     a.label("done")
-    a.emit(avr._avr_ldi(19, 0))
     a.emit(avr._avr_ret())
     return a.link()
 
 
-def group_code(spec, group, entry):
-    offset = 9 if spec["id"] == "ad600" else 10
-    return avr._avr_lds(18, group) + avr._avr_subi(18, 256 - offset) + avr._avr_call(entry)
+def _dispatch(base, profile, saved, direct):
+    a = avr._AvrAsm(base)
+    a.emit(avr._avr_cpi(22, 0xE5))
+    a.brne("standard")
+    a.emit(avr._avr_jmp(direct))
+    a.label("standard")
+    a.emit(avr._avr_cpi(22, 0xC0))
+    a.breq("restore")
+    a.emit(avr._avr_cpi(22, 0xB9))
+    a.brne("done")
+    a.label("restore")
+    a.emit(avr._avr_lds(19, saved))
+    a.emit(avr._avr_and(19, 19))
+    a.breq("done")
+    a.emit(avr._avr_sts(saved, 1))
+    a.emit(avr._avr_inc(19))
+    a.emit(avr._avr_sts(profile, 19))
+    a.label("done")
+    a.emit(avr._avr_ret())
+    return a.link()
 
 
-def rx_code(spec, pool, *, in_sync=False):
-    if in_sync:
-        return spec["sync_fn"] + 4
-    return pool.alloc_code(
-        lambda addr: _match(addr, RX[spec["id"]][0]), "Direct EV 接收组号与 C0/B9"
-    )
+def _direct_slot(spec):
+    return spec["ar_ext"]["set_ch_body_start"] + 6
+
+
+def group_patch(spec, group, entry):
+    # Earlier layouts branched past the match hook on ALL, so a C0 or
+    # B9 broadcast could not end a directed exposure. Keep the original
+    # reject jump and compare the full wire byte to the wrapped group.
+    fe = spec.get("flash_ext")
+    if fe:
+        at, old = fe["rf_match"], bytes.fromhex(fe["rf_match_orig"])
+    else:
+        at = spec["x1r_ext"]["rf_sbci"] - 8
+        old = (avr._avr_lds(18, group) + avr._avr_ldi(19, 0) +
+               avr._avr_subi(18, 0xF6) + avr._avr_sbci(19, 0xFF))
+    short = spec["id"].startswith(("v860ii", "tt685")) and spec["id"][-1] in "sfo"
+    prefix = "803551f090e0" if short else "803559f0e82ff0e0"
+    suffix = "8217930709f0" if short else "e217f30709f0"
+    before = bytes.fromhex(prefix) + old + bytes.fromhex(suffix)
+    start = at - len(bytes.fromhex(prefix))
+    a = avr._AvrAsm(start)
+    a.emit(avr._avr_lds(18, group))
+    a.emit(avr._avr_subi(18, 247 if spec["id"] == "ad600" else 246))
+    a.emit(avr._avr_andi(18, 15))
+    a.emit(avr._avr_cp(24, 18))
+    a.breq("accept")
+    a.emit(avr._avr_cpi(24, 0x50))
+    a.brne(at + 16)
+    a.label("accept")
+    a.emit(avr._avr_call(entry))
+    a.rjmp(at + 18)
+    return start, before, a.link().ljust(len(before), b"\0"), "A9 group filter and TTL profile handoff"
+
+
+def rx_code(spec, pool, ar_on, patches):
+    profile, _ = RX[spec["id"]]
+    saved = saved_profile(spec, ar_on)
+    if ar_on:
+        # The channel routine has a 30-byte NOP pad following its one
+        # relocated CALL. Retain the call, then branch over this leaf.
+        direct = _direct_slot(spec)
+        for i, (site, old, new, desc) in enumerate(patches):
+            if site != direct - 6:
+                continue
+            code = _direct(direct, profile, saved)
+            if len(new) < 6 + len(code) or any(new[4:]):
+                raise ValueError("missing radio padding for group TTL")
+            branch = avr._avr_rjmp(site + 4, site + len(new))
+            patches[i] = site, old, (new[:4] + branch + code).ljust(len(old), b"\0"), desc + " / directed E5"
+            break
+        else:
+            raise ValueError("missing relocated radio routine")
+        if spec.get("x1r_ext"):
+            return spec["sync_fn"] + 4
+    else:
+        direct = pool.alloc_code(lambda pc: _direct(pc, profile, saved), "Direct EV group energy")
+    return pool.alloc_code(lambda pc: _dispatch(pc, profile, saved, direct), "A9 metering profile")
 
 
 def _original(tx):
@@ -264,7 +341,7 @@ def sync_tail(spec):
     device = spec["id"]
     start = spec["sync_fn"] + 4
     if device in RX and spec.get("x1r_ext"):
-        return _match(start, RX[device][0])
+        return _dispatch(start, RX[device][0], saved_profile(spec, True), _direct_slot(spec))
     if _shared_sync(device, True):
         return _convert(start, TX[device], _mode(spec, True), spec["div_fn"])
     return b""
@@ -297,6 +374,14 @@ def _test_rx(spec, image):
         for v in (0, 0x58, 0x70, 0xA0, 0xC0, 0xFF):
             if not receive(g, 0xE5, v) or (cpu.sram[profile], cpu.sram[energy]) != (1, v):
                 return False
+        if not receive((g + 1) % 16, 0xC0, 1) or not receive(0x50, 0xE5, 31):
+            return False
+        if not receive(g, 0xB9, 0x47) or (cpu.sram[profile], cpu.sram[energy]) != (3, 0x47):
+            return False
+        if not receive(g, 0xE5, 0x98) or not receive(0x50, 0xC0, 1):
+            return False
+        if not receive(0x50, 0xB9, 0x34) or (cpu.sram[profile], cpu.sram[energy]) != (1, 0x34):
+            return False
     return True
 
 

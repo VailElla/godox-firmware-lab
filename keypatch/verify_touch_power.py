@@ -78,6 +78,7 @@ _LAYOUT = {
         0x4DEC4,
         0x4C282,
         0x2C7F0,
+        0x20044,
     ),
 }
 F = 0x8000000
@@ -308,6 +309,27 @@ class TouchPower(unittest.TestCase):
             self.assertEqual(slider.u.mem_read(slider.pow + slider.sel, 1)[0], want)
             self.assertEqual(slider.u.mem_read(slider.hflag, 1)[0], hss)
 
+    def test_remote_native_floor(self):
+        # The physical touch track stays at 100/30 ticks. Without opt-in
+        # the remote gauge and output both stop at the native 1/128.
+        name = "it30proc"
+        if not (Path(__file__).resolve().parents[1] / load(name).DEVICE["image"]).is_file():
+            self.skipTest("no local C image")
+        source = _original(name)
+        self.assertEqual(source[0x08049582 - load(name).DEVICE["base"]], 71)
+        image = load(name).apply(source, 0x5261, options={"tx_gr_scroll": True})[0]
+        for thirds in (0, 1):
+            for hss in (0, 1):
+                s = _Slider(name, "T", hss, thirds, image, True)
+                end, start = (30, 18) if thirds else (100, 60)
+                s.set(s.pow, 40)
+                s.set(s.prev, start)
+                self.assertEqual(s.refresh(), (end, 101, 44, start))
+                self.assertEqual(s.event(0), (70, 1, 0))
+                self.assertEqual(s.event(0, 8), (70, 1, 0))
+                self.assertEqual(s.refresh(), (end, 101, 1, 0))
+                self.assertEqual(s.event(end), (0, 101, end))
+
     def test_v_ranges(self):
         root = Path(__file__).resolve().parents[1]
         if not any((root / load(d).DEVICE["image"]).is_file() for d in _V):
@@ -351,6 +373,7 @@ class TouchPower(unittest.TestCase):
                 if d not in ("it32", "it32r"):
                     variants.append(({"unlock_1024": False}, 70))
                 if d.startswith("it30"):
+                    variants = [({**o, "tx_gr_scroll": False}, n) for o, n in variants]
                     variants.append(({"tx_gr_scroll": True}, 100))
                 for opts, limit in variants:
                     image = load(d).apply(orig, 0x5261, options=opts)[0]
@@ -358,15 +381,13 @@ class TouchPower(unittest.TestCase):
                         for step in (0, 1):
                             for hss in (1, 0):
                                 with self.subTest(opts=opts, role=region, thirds=step, hss=hss):
-                                    self.check_motion(
-                                        _Slider(
-                                            d, region, hss, step, image, opts.get("tx_gr_scroll")
-                                        ),
-                                        limit,
-                                        step,
-                                        hss,
-                                        hss and not opts,
+                                    slider = _Slider(
+                                        d, region, hss, step, image, opts.get("tx_gr_scroll")
                                     )
+                                    if slider.remote:
+                                        slider.set(0x2001FF94, 32)
+                                    cap = 70 if d.startswith("it32") and region == "T" else limit
+                                    self.check_motion(slider, cap, step, hss, hss and not opts)
 
 
 if __name__ == "__main__":

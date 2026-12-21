@@ -117,6 +117,18 @@ class ExportValidationTest(unittest.TestCase):
             _call_apply_with_options(self.mod, b"test", 0x6B21, {"low": True})
         self.assertEqual(len(calls), 2)
 
+    def test_manifest_tracks_loaded_engine_instead_of_installed_pointer(self):
+        with mock.patch.object(studio_server, "REPO", str(self.root)):
+            store = self.root / "openflash" / "content"
+            store.mkdir(parents=True)
+            (store / "current.json").write_text('{"version":"pending"}', encoding="utf-8")
+            for origin, expected in ((self.root, "bundled"), (store / "active", "active")):
+                with self.subTest(origin=expected), mock.patch.object(
+                    studio_server.common, "__file__", str(origin / "keypatch" / "common.py")
+                ):
+                    manifest = studio_server.api_generate(self.payload, str(self.root))
+                    self.assertEqual(manifest["content_version"], expected)
+
     def test_container_matches_cli_and_keeps_one_option_and_secret_tag(self):
         import keypatch as cli
 
@@ -478,19 +490,99 @@ class StudioApiTest(unittest.TestCase):
     V100_GR = ("v100s", "v100c", "v100n", "v100f", "v100o")
     X3_PRO = ("x3pros", "x3pro", "x3pron", "x3prof", "x3proo")
 
+    def test_ttl_menu_coverage_and_build_options(self):
+        """The device card and its switches must describe the same build."""
+        def controls(options):
+            return [{k: v for k, v in o.items() if k not in ("label", "description", "desc")}
+                    for o in options]
+
+        tx = {"it32", "it32r", "x3c", "x3s", "x3n", "x3f", "x3o", "x3l", *self.X3_PRO, *self.IT_GR, *self.V100_GR}
+        rx = {"it32", "it32r", "luxmaster", *self.IT_GR, *self.V100_GR}
+        self.assertTrue(tx.issubset(self.devices))
+        for model, row in self.devices.items():
+            with self.subTest(model=model):
+                features = {f["name"]: f["effect"] for f in row["feature_summary"]["added_features"]}
+                self.assertEqual("TTL 发射" in features, model in tx)
+                self.assertEqual("TTL 接收" in features, model in rx)
+                if model in tx:
+                    for label in ("标准原版协议", "精准线性协议", "KEY OFF", "关闭抗重放"):
+                        self.assertIn(label, features["TTL 发射"])
+                if model in rx:
+                    for label in ("自动", "仅标准"):
+                        self.assertIn(label, features["TTL 接收"])
+                if model in self.X3_PRO:
+                    self.assertIn("触摸屏入口", features["TTL 发射"])
+                if model in self.IT_GR:
+                    for title in ("TTL 发射", "TTL 接收"):
+                        self.assertIn("主控 Gr 滑动选组", features[title])
+                if model in self.V100_GR:
+                    self.assertIn("无需开启 Gr", features["TTL 发射"])
+                raw = studio_server._load_device(model).DEVICE.get("options", [])
+                opts = row.get("options", [])
+                self.assertEqual(controls(opts), json.loads(json.dumps(controls(raw))))
+                for opt in opts:
+                    if opt["id"] in ("canon_ttl", "native_ttl"):
+                        desc = opt.get("description") or opt["desc"]
+                        if model in tx:
+                            self.assertEqual(opt["label"], "TTL 发射")
+                            self.assertEqual(desc, features["TTL 发射"])
+                        else:
+                            self.assertIn("生成固件时", desc)
+                            self.assertIn("标准原版协议", desc)
+                text = json.dumps(row, ensure_ascii=False)
+                self.assertNotRegex(text, r"TTL协议|TTL Proto|仅 X3 / X3 Pro|独立 TTL 收发选择|Godox原版协议")
+
+    def test_ttl_legacy_content_display_is_non_mutating(self):
+        device = {
+            "notes": "设置「TTL协议 / TTL Protocol」",
+            "usage": {"tip": "TTL协议 / TTL Proto", "other": "TTL/M"},
+            "options": [{"id": "native_ttl", "desc": "TTL协议", "default": True},
+                        {"id": "touch_ui", "default": False}],
+        }
+        before = json.dumps(device)
+        row = studio_server._studio_ttl_info("x3pros", device)
+        self.assertEqual(json.dumps(device), before)
+        self.assertEqual(row["notes"], "设置「TTL 发射 / TTL TX」")
+        self.assertEqual(row["usage"], {"tip": "TTL 发射 / TTL TX", "other": "TTL/M"})
+        self.assertIn("触摸屏入口", row["options"][0]["desc"])
+        gr = {"id": "tx_gr_scroll", "desc": "常亮灯管理和独立 TTL 收发选择。"}
+        row = studio_server._studio_ttl_info("it30pros", {"options": [gr, device["options"][0]]})
+        self.assertIn("TTL 发射和 TTL 接收", row["options"][0]["desc"])
+        self.assertIn("独立 TTL 收发选择", gr["desc"])
+        rx_only = studio_server._studio_ttl_info("it30pros", {"options": [gr]})
+        self.assertEqual(rx_only["options"][0]["desc"], "常亮灯管理和 TTL 接收。")
+
+    def test_ttl_batch_help_matches_device_menus(self):
+        # Read the bundled labels even when the active content pack predates them.
+        import runpy
+        menu = runpy.run_path(os.path.join(KEYPATCH, "families", "ttl_labels.py"))
+        status, raw, _ = request(self.port, "/")
+        self.assertEqual(status, 200)
+        text = raw.decode("utf-8").split('id="ttl-switch-hint"', 1)[1].split("</details>", 1)[0]
+        for label in (f"{menu['TX_CN']} → {menu['STANDARD_CN']}", f"{menu['TX_CN']} → {menu['LINEAR_CN']}",
+                      f"{menu['RX_CN']} → {menu['AUTO_CN']}", menu["STANDARD_ONLY_CN"],
+                      "KEY OFF", "关闭抗重放", "X3 Pro", "iT30 Pro", "V100", "V480"):
+            self.assertIn(label, text)
+        self.assertNotIn("仅 X3", text)
+
     def _assert_control_option(self, option, models, suffix):
         import common
 
         for model in models:
             dev = self.devices[model]
-            self.assertIs(common.normalize_options(dev)[option], False)
-            for enabled, end in ((False, "D798.bin"), (True, f"D798_{suffix}.bin")):
+            default = common.normalize_options(dev)[option]
+            self.assertIs(type(default), bool)
+            if option == "group_controls":
+                self.assertTrue(default)
+            for enabled in (False, True):
+                tag = "" if enabled == default else "_" + ("" if enabled else "no") + suffix
+                end = f"D798{tag}.bin"
                 opts = common.normalize_options(dev, {option: enabled})
                 filename = common.format_out_name(dev["out_name"], 0xD798, dev, opts)
                 self.assertTrue(filename.endswith(end), filename)
 
     def test_it30pros_gr_option(self):
-        """All registered mounts must expose exactly one opt-in control layer."""
+        """All registered mounts must expose exactly one group control layer."""
         import hashlib
         from families import it30pros_gr_code as code
 
@@ -551,7 +643,8 @@ class StudioApiTest(unittest.TestCase):
         from families import v100s_gr as gr, v100s_gr_code as code
 
         root = Path(REPO, "devices/v100s/gr_controls")
-        self._assert_control_sources(code, [root / f for f in ("groups.c", "metering.h", "targets.py")])
+        self._assert_control_sources(code, [root / f for f in ("groups.c", "metering.h", "extra_meter.h", "scenes.h", "targets.py", "lamps.h")])
+        self.assertEqual(code.START, 0x080E0000)
         self.assertCountEqual(code.VARIANTS, self.V100_GR[1:])
         for model in self.V100_GR:
             with self.subTest(model=model):
@@ -561,7 +654,7 @@ class StudioApiTest(unittest.TestCase):
                     self.assertEqual(len(old), len(new))
                     self.assertNotEqual(old, new)
                     end = start + len(new)
-                self.assertLessEqual(end, 0x080C6000)
+                self.assertLessEqual(end, 0x080E8000)
         with patch.object(code, "CODE", code.CODE[:-1]), self.assertRaises(ValueError):
             gr.patches()
         with patch.dict(code.ENTRIES, {"gr_mount": code.START - 2}), self.assertRaises(ValueError):
@@ -573,11 +666,11 @@ class StudioApiTest(unittest.TestCase):
         from families.control_code import expand
 
         _, digest, packed = code.VARIANTS["v100c"]
-        payload = expand(code.CODE, packed, digest, 0x4000)
-        for data, expected, limit in ((packed[:-1], digest, 0x4000),
+        payload = expand(code.CODE, packed, digest, 0x8000)
+        for data, expected, limit in ((packed[:-1], digest, 0x8000),
                                       (packed, digest, len(payload) - 1),
-                                      (packed + b"!", digest, 0x4000),
-                                      (packed, code.CODE_SHA256, 0x4000)):
+                                      (packed + b"!", digest, 0x8000),
+                                      (packed, code.CODE_SHA256, 0x8000)):
             with self.assertRaises(ValueError):
                 expand(code.CODE, data, expected, limit)
 
@@ -646,13 +739,17 @@ class StudioApiTest(unittest.TestCase):
                     entry, = parsed["build"]["files"]
                     self.assertTrue(entry["verify_results"])
                     self.assertTrue(all(row["ok"] for row in entry["verify_results"]))
-                    self.assertEqual(f"_{suffix}." in entry["filename"], bool(opts.get(name)))
+                    spec = next(o for o in self.devices[model]["options"] if o["id"] == name)
+                    default = spec["default"]
+                    enabled = opts.get(name, default)
+                    self.assertEqual(f"_{suffix}." in entry["filename"], enabled and not default)
+                    self.assertEqual(f"_no{suffix}." in entry["filename"], not enabled and default)
                     status, raw, _ = request(self.port, entry["download"])
                     self.assertEqual(status, 200)
                     outputs.append(raw)
-                self.assertEqual(outputs[0], outputs[1])
-                self.assertNotEqual(outputs[0], outputs[2])
-                results.append((model, outputs[0], outputs[2], entry["filename"]))
+                self.assertEqual(outputs[0], outputs[1 + default])
+                self.assertNotEqual(outputs[1], outputs[2])
+                results.append((model, outputs[1], outputs[2], entry["filename"]))
         return results
 
     def test_x3pros_single_group_generate(self):
@@ -698,13 +795,11 @@ class StudioApiTest(unittest.TestCase):
             end = start + len(data)
             self.assertEqual(base[start:end], b"\xff" * len(data))
             self.assertEqual(enabled[start:end], data)
-            # The default carousel owns SHT. Gr supplies its own selector,
-            # so the two setting blocks have different code and literals.
-            # Compare each whole block including padding. Keep the previous
-            # byte-for-byte check for the independent TTL code.
+            # Gr adds a runtime protocol selector to the transmitter.
+            # Check each complete reservation against its own plan. Keep
+            # every gap byte-identical to the input, including unused padding.
             limit = 688128 if model == "it30pros" else spec.ext.ext_cave_va - engine.BASE
             ttl = 0x080A8000 - engine.BASE
-            self.assertEqual(base[ttl:limit], enabled[ttl:limit])
             start = spec.ext.ext_cave_va - engine.BASE
             end = start + spec.ext.ext_cave_size
             if model == "it30pros":
@@ -714,7 +809,13 @@ class StudioApiTest(unittest.TestCase):
             original = (Path(REPO) / module.DEVICE["image"]).read_bytes()[:688128]
             for scroll, image in ((False, base), (True, enabled)):
                 opts = common.normalize_options(module.DEVICE, {"tx_gr_scroll": scroll})
-                patches, labels = engine._plan_it_ext(spec, 0xD798, original, opts)
+                patches, labels = engine._plan_it(spec, 0xD798, original, opts)
+                planned = bytearray(original[ttl:limit])
+                for address, _, patch_bytes, _ in patches:
+                    if ttl <= address < limit:
+                        self.assertLessEqual(address + len(patch_bytes), limit)
+                        planned[address - ttl:address - ttl + len(patch_bytes)] = patch_bytes
+                self.assertEqual(image[ttl:limit], planned)
                 (blob,) = [value for pos, _, value, _ in patches if pos == start]
                 self.assertLessEqual(start + len(blob), end)
                 self.assertEqual(image[start:end], blob + original[start + len(blob):end])

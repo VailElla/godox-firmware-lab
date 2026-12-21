@@ -547,12 +547,26 @@ def make_device_dict(spec: TriggerSpec) -> dict:
     notes = spec.notes
     usage = dict(spec.usage)
     if spec.device_id in _X2T_PRESET_TABLE:
-        notes += " 预设与扩展功率：C.Fn 第 5 页 KEY 下方新增独立 5 槽位预设 SAVE / LOAD（P1..P5，每槽独占 1 个 2KB 空闲 Flash 页，与原版配置页零冲突），支持 16 组全参数及 1/8192..1.3/1 掉电保存/读取，读取时自动保护 KEY 与 AR_Epoch 零回滚并即时刷新 CC2500；支持自定义最低功率（1/256 ~ 1/8192，小数同步 -1.0 ~ -3.0）及最高超频上限（1/1 / 1.1/1 / 1.3/1）。"
-        usage["preset"] = "C.Fn 第 5 页选中 SAVE 或 LOAD -> 按 SET 进入 -> 拨盘选择 P1..P5（OK=已存，--=空槽）-> 再按 SET 立即保存/加载（空槽拒绝覆盖，加载自动保护 KEY 与抗重放 Epoch）"
+        notes = (
+            "X2T 三行面板。GROUP 常用六组 A–F，保留 A–C 与 16 组模式。"
+            "标准 TTL 发射为初值，低功率扩展和超频分别记忆，首次与复位均关。"
+            "保留 1/256 和 1/1，LOW 按构建最远至 1/8192，OD 只控制高于 1/1 的请求。"
+            "三槽仅保存布光。应用长度有变化，回刷和实际断电恢复待台架验证。"
+        )
+        usage["preset"] = "C.Fn → SAVE 或 LOAD → SET，拨盘循环选择 P1–P3，SET 确认，覆盖须再次确认。"
+        usage["indicator"] = "GROUP 6，A–E 可用组键，拨盘从 A 反向一格到 F。SET 进出编辑。"
     elif spec.device_id in _XPRO2_PRESET_LOAD_BL:
-        notes += " 预设加固与扩展功率：原生 5 槽位 PRE SETTING（SAVE 1..5 / LOAD 1..5，按 MENU 后逆时针 3 格直达）已接入加载保护钩子，完整保留 1/8192 与 1.3/1，自动保护 KEY 与 AR_Epoch 绝不回滚并强制同步 CC2500；已修复开机校验回退功率问题，支持自定义最低功率（1/256 ~ 1/8192，主屏与 Zoom 大字同步 -1.0 ~ -3.0）及最高超频上限（1/1 / 1.1/1 / 1.3/1）。"
-        usage["preset"] = "按 MENU 逆时针转 3 格进入原生 PRE SETTING -> SAVE/LOAD 1..5（已加固：1/8192 与 1.3/1 原样保留，加载绝不回滚 KEY/AR_Epoch，并即时刷新 CC2500）"
-    if spec.device_id in trigger_native_ttl.SUPPORTED_DEVICE_IDS:
+        notes += (
+            " PRE SETTING 保留五套布光。只载入当前分组范围内的灯光参数，不覆盖设备设置。"
+            "C.Fn 在 KEY 后增加 TTL TX、LOW 和 OD。初值为标准发射，低功率扩展和超频均关闭。"
+            "主屏和单组放大保留常规 1/1，低档上限可选 1/256 至 1/8192，超频上限按构建配置。"
+        )
+    if spec.x2t_enabled:
+        usage["native_ttl"] = "C.Fn → TTL TX 选择 STD 或 LIN，SET 确认。接收能力按灯端处理。"
+    elif spec.xpro_kind == "xpro2":
+        usage["native_ttl"] = "允许在 C.Fn 的 TTL TX 中选择精准线性。初次开机和复位选择标准，切换不改变配对。"
+        usage["preset"] = "MENU → PRE SETTING → SAVE 或 LOAD → 1–5。五组和十六组分开使用，载入只改变布光。"
+    elif spec.device_id in trigger_native_ttl.SUPPORTED_DEVICE_IDS:
         _nttl_sp = trigger_native_ttl.TRIGGER_NATIVE_TTL_SPECS[spec.device_id]
         notes += (
             " 精准线性 TTL 协议升级（Direct EV TTL，适配 %s 卡口，默认开启）：修复原版固件 TTL 测光缺陷（去机身偏置、防负 FEC 下溢爆闪、"
@@ -588,6 +602,12 @@ def make_device_dict(spec: TriggerSpec) -> dict:
         "notes": notes,
         "usage": usage,
     }
+    if spec.x2t_enabled:
+        from . import x2t_panel
+        d["out_size"] = x2t_panel.size(spec)
+    elif spec.xpro_kind == "xpro2":
+        from . import xpro2_panel
+        d["out_size"] = xpro2_panel.size(spec)
     if spec.xpro_cc_init_fn or spec.x2t_enabled:
         opts_list = [antireplay.ANTI_REPLAY_OPTION, _TX_ID_ENUM_OPTION]
         if _supports_custom_power(spec):
@@ -2455,24 +2475,6 @@ def _build_xpro_patches(
     xprop_unpack_key_addr = 0
     xprop_pack_lbls: dict[str, int] = {}
     cc_tbl_ext_addr = 0
-    preset_load_safe_addr = 0
-    xpro2_pl_bl = _XPRO2_PRESET_LOAD_BL.get(spec.device_id, 0) if not is_p else 0
-
-    def _emit_xpro2_preset_hook(asm: _Thumb1Asm) -> None:
-        asm.label("preset_load_safe")
-        asm.push(0x170)                                 # push {r4, r5, r6, lr}
-        asm.ldr_lit(4, spec.flag_addr)                  # 复用已有 flag_addr 常量池（flag_addr == settings[19]）
-        asm.subs_imm3(4, 4, 1)                          # r4 = &settings[18] (AR_Epoch), [r4,#1] = settings[19] (KEY)
-        asm.ldrb_imm(5, 4, 0)                           # 保护 settings[18] (AR_Epoch)
-        asm.ldrb_imm(6, 4, 1)                           # 保护 settings[19] (KEY 模式)
-        asm.bl(spec.xpro_unpack_fn)                     # unpack_fn(r0=pack_buf)
-        asm.strb_imm(5, 4, 0)
-        asm.strb_imm(6, 4, 1)
-        asm.ldr_lit(0, spec.xpro_ch_addr); asm.ldrb_imm(0, 0, 0)
-        asm.bl(spec.xpro_rf_ch_fn)
-        asm.ldr_lit(0, spec.id_addr); asm.ldrb_imm(0, 0, 0)
-        asm.bl(spec.sync_fn)
-        asm.pop(0x170)
 
     def _emit_xpro2_ver912(asm: _Thumb1Asm) -> None:
         asm.label("draw_ver912")
@@ -2733,7 +2735,7 @@ def _build_xpro_patches(
         ))
 
     else:
-        # xpro2* unpack_fn 7×16 B 循环压缩 cave（574 B）-> 寄宿 draw_zoom_ext + cfn_puts + (AR: speck64 + ar_apply_phy；非 AR: draw_ver912 + preset_load_safe)
+        # xpro2* unpack_fn 7×16 B 循环压缩 cave（574 B）-> 寄宿 draw_zoom_ext + cfn_puts + (AR: speck64 + ar_apply_phy；非 AR: draw_ver912)
         uc_orig = bytes.fromhex(spec.xpro_unpack_cave_orig_hex)
         uc_end = spec.xpro_unpack_cave_addr + len(uc_orig)
         uc = _Thumb1Asm(spec.xpro_unpack_cave_addr)
@@ -2913,8 +2915,6 @@ def _build_xpro_patches(
             uc.data_bytes("phy_tbl", bytes([6, 4, 8, 0, 0x13, 0x22, 6, 12, 8, 0x40, 0x13, 0x42]))
         else:
             _emit_xpro2_ver912(uc)
-            if xpro2_pl_bl:
-                _emit_xpro2_preset_hook(uc)
 
         uc.data_bytes("dst7", b"".join(struct.pack("<I", d) for d in spec.xpro_unpack_dsts))
         z_od_b = (
@@ -2943,8 +2943,6 @@ def _build_xpro_patches(
             ar_apply_phy_addr = uc_lbls["ar_apply_phy"]
         else:
             draw_ver912_addr = uc_lbls["draw_ver912"]
-            if xpro2_pl_bl:
-                preset_load_safe_addr = uc_lbls["preset_load_safe"]
         patches.append((
             spec.xpro_unpack_cave_addr, uc_orig, bytes(uc_pad),
             "unpack_fn 7×16 B 压缩 + draw_zoom_ext(1/%s..%s) + cfn_puts%s（%d/%d B）"
@@ -3398,8 +3396,6 @@ def _build_xpro_patches(
 
         if not is_p:
             _emit_xpro2_ver912(cc)
-        if xpro2_pl_bl:
-            _emit_xpro2_preset_hook(cc)
 
         if is_p:
             cc.data_bytes("phy_std", bytes([6, 4, 8, 0, 0x13, 0x22]))
@@ -3417,8 +3413,6 @@ def _build_xpro_patches(
             ar_apply_phy_addr = cc_lbls["ar_apply_phy"]
         else:
             draw_ver912_addr = cc_lbls["draw_ver912"]
-            if xpro2_pl_bl:
-                preset_load_safe_addr = cc_lbls["preset_load_safe"]
         patches.append((
             spec.xpro_cc_init_fn, cc_orig, bytes(cc_pad),
             "CC2500_Init 压缩 + 12B SPECK-64/128 抗重放发包引擎(TX_ID=%d, %d/%d B)"
@@ -3690,12 +3684,6 @@ def _build_xpro_patches(
                 "开机功率校验保留 1/%s(0x%02X)%s 不被重置（仍重置空白 Flash 0xFF）"
                 % (min_pwr_key, max_pwr_code, " 与 %s(0xFE)" % od_label if overdrive_en else ""),
             ))
-        if xpro2_pl_bl and preset_load_safe_addr:
-            patches.append((
-                xpro2_pl_bl, _t_bl(xpro2_pl_bl, spec.xpro_unpack_fn),
-                _t_bl(xpro2_pl_bl, preset_load_safe_addr),
-                "PRE SETTING 预设加载加固 -> 保护 KEY/AR_Epoch 不回滚，加载后即时同步 CC2500 CH/SYNC/AR PHY",
-            ))
 
     return patches
 
@@ -3831,11 +3819,10 @@ def _build_x2t_patches(
     tx_id: int,
     options: dict | None = None,
 ) -> list[tuple]:
-    """构建 X2T 全系列补丁（独立 C.Fn KEY(OFF/ON/AR) + 5 槽位预设 SAVE/LOAD + V9.1.2 + 16 组 + 自定义 1/256..1/8192 & 1/1..1.3/1 + 12B SPECK 抗重放）。"""
+    """构建 X2T 三种分组、C.Fn 选项与独立的三槽布光日志。"""
+    from .x2t_panel import ENTRIES as panel, buttons, install
     min_pwr_key, max_pwr_code, max_s3_idx, od_level, overdrive_en = _parse_power_options(spec, options)
     od_digit = 3 if od_level == "1.3" else (1 if od_level == "1.1" else 0)
-    min_s3_idx = 0 if overdrive_en else 1
-    step3_tbl_bytes = _XPRO_STEP3_TBL_8192[:max_s3_idx + 1]
     od_label = "1.3/1" if od_level == "1.3" else ("1.1/1" if od_level == "1.1" else "1/1")
 
     patches: list[tuple] = []
@@ -3852,18 +3839,19 @@ def _build_x2t_patches(
     preset_info = _X2T_PRESET_TABLE.get(spec.device_id)
     save_idx = key_idx + 1
     load_idx = key_idx + 2
-    preset_slot_addr = spec.x2t_ar_ctr_addr + 4
     c5_lbls: dict[str, int] = {}
     native_ttl = trigger_native_ttl.parse_native_ttl_option(spec.device_id, options)
     usb_trigger = trigger_usb_hid.parse_usb_trigger_option(spec.device_id, options)
     nttl_hooks: list[tuple] = []
+    build = buttons(native_ttl, max_pwr_code, overdrive_en)
+    install(spec, preset_info, patches, build, max_pwr_code)
     # 记录各原位洞 (patch_idx, base_va, cap, used_len, bytearray_buf)，供 Type-C USB HID 多洞精确装箱
     x2t_usb_caves: list[tuple[int, int, int, int, bytearray]] = []
     if native_ttl and preset_info is None:
         raise RuntimeError("%s 开启 native_ttl 需要 Cave 5 (preset_info)" % spec.device_id)
 
     # =========================================================================
-    # Cave 5: unpack_fn 压缩（1,176..1,254 B）+ 5 槽位独立 2KB 页预设保存/读取 + Page 5 UI + SET 钩子
+    # Cave 5: unpack_fn 压缩（1,176..1,254 B）+ 三槽预设 + Page 5 UI + SET 钩子
     # =========================================================================
     if preset_info is not None:
         (unpack_fn, unpack_end, unpack_pref, saved_buf, pack_buf, mcu,
@@ -3905,151 +3893,23 @@ def _build_x2t_patches(
         c5.data_bytes("unpack_tbl", bytes(unpack_raw))
         c5.flush_lits()
 
-        # 5b. preset_save(r0=slot[0..4])：打包当前全部参数写入独立 2KB 页，绝不干扰原版配置页
-        c5.label("preset_save")
-        c5.push(0x1F0)                          # push {r4, r5, r6, r7, lr}
-        c5.cmp_imm(0, 5); c5.blo("ps_go")
-        c5.pop(0x1F0)
-        c5.label("ps_go")
-        c5.mov(4, 0)                            # r4 = slot (0..4)
-        c5.lsls(5, 4, 11)                       # slot * 0x800
-        c5.ldr_lit(0, preset_base)
-        c5.adds_reg(5, 5, 0)                    # r5 = page_addr
-        c5.ldr_lit(6, pack_buf)
-        c5.mov(0, 6); c5.bl(spec.pack_fn)
-        c5.movs(0, 0xA5); c5.strb_imm(0, 6, 0)
-        c5.movs(0, 0x5A); c5.strb_imm(0, 6, 1)
-
-        if mcu == "g0":
-            c5.movs(0, 57); c5.adds_reg(0, 0, 4)
-            c5.bl(f_erase)
-            c5.emit16(0xB672)                   # cpsid i
-            c5.bl(f_unlock)
-            c5.ldr_lit(4, 0x40022000)           # STM32G0 FLASH_BASE
-            c5.movs(7, 0)
-            c5.label("ps_lp")
-            c5.movs(0, 1); c5.lsls(0, 0, 31); c5.str_imm(0, 4, 0x10)
-            c5.lsrs(0, 0, 8); c5.str_imm(0, 4, 0x10)
-            c5.lsrs(0, 0, 8); c5.str_imm(0, 4, 0x10)
-            c5.adds_reg(0, 6, 7)
-            c5.ldr_imm(2, 0, 0); c5.ldr_imm(3, 0, 4)
-            c5.adds_reg(1, 5, 7); c5.movs(0, 1)
-            c5.bl(f_prog)
-            c5.adds_imm8(7, 8); c5.cmp_imm(7, 208); c5.blo("ps_lp")
-            c5.bl(f_lock)
-            c5.emit16(0xB662)                   # cpsie i
-        elif mcu == "f0":
-            # STM32F0 HAL_FLASH_WaitForLastOperation 依赖 SysTick，严禁 cpsid i
-            c5.sub_sp(16)
-            c5.bl(f_unlock)
-            c5.movs(0, 0); c5.str_sp(0, 0); c5.str_sp(5, 4)
-            c5.movs(1, 1); c5.str_sp(1, 8); c5.str_sp(0, 12)
-            c5.mov(0, 13); c5.add_sp_imm(1, 12)
-            c5.bl(f_erase)
-            c5.movs(7, 0)
-            c5.label("ps_lp")
-            c5.ldr_reg(2, 6, 7); c5.movs(3, 0)
-            c5.adds_reg(1, 5, 7); c5.movs(0, 2)
-            c5.bl(f_prog)
-            c5.adds_imm8(7, 4); c5.cmp_imm(7, 220); c5.blo("ps_lp")
-            c5.bl(f_lock)
-            c5.add_sp(16)
-        else:
-            assert mcu == "m4", mcu
-            c5.bl(f_unlock)
-            c5.mov(0, 5); c5.bl(f_erase)
-            c5.movs(7, 0)
-            c5.label("ps_lp")
-            c5.adds_reg(0, 5, 7); c5.ldr_reg(1, 6, 7)
-            c5.bl(f_prog)
-            c5.adds_imm8(7, 4); c5.cmp_imm(7, 220); c5.blo("ps_lp")
-            c5.bl(f_lock)
-        c5.pop(0x1F0)
-
-        # 5c. preset_load(r0=slot[0..4])：校验 0xA5 0x5A 后直接从 Flash 解包，保护 KEY & 16-bit AR_Epoch，刷新 CC2500
-        c5.label("preset_load")
-        c5.push(0x1F0)
-        c5.cmp_imm(0, 5); c5.bhs("pl_ret")
-        c5.lsls(4, 0, 11)
-        c5.ldr_lit(1, preset_base); c5.adds_reg(4, 4, 1)
-        c5.ldrb_imm(0, 4, 0); c5.cmp_imm(0, 0xA5); c5.bne("pl_ret")
-        c5.ldrb_imm(0, 4, 1); c5.cmp_imm(0, 0x5A); c5.bne("pl_ret")
-        c5.ldr_lit(5, settings_base)
-        c5.ldrb_imm(6, 5, key_idx)              # 保护 KEY 模式
-        c5.ldrb_imm(7, 5, key_idx + 1)          # 保护 16-bit AR_Epoch
-        c5.ldrb_imm(0, 5, key_idx + 2); c5.lsls(0, 0, 8); c5.orrs(7, 0)
-        c5.mov(0, 4); c5.bl("unpack_from_buf")  # 不覆写 saved_buf，触发原版 auto_save 与 RF diff 广播
-        c5.strb_imm(6, 5, key_idx)
-        c5.strb_imm(7, 5, key_idx + 1)
-        c5.lsrs(7, 7, 8); c5.strb_imm(7, 5, key_idx + 2)
-        c5.ldr_lit(0, ch_addr); c5.ldrb_imm(0, 0, 0); c5.bl(spec.x2t_rf_ch_fn)
-        c5.ldr_lit(0, spec.id_addr); c5.ldrb_imm(0, 0, 0); c5.bl(spec.sync_fn)
-        c5.label("pl_ret")
-        c5.pop(0x1F0)
-
-        # 5d. preset_set_hook（替换 set_hook 4 B `0a 29 12 d0`，保留紧后 `19 e0`）
+        # SET still owns DIST. Lighting keys and TX rows do not index
+        # native settings when the cursor is beyond the last native item.
         c5.label("preset_set_hook")
-        c5.push(0x1FF)                          # push {r0..r7, lr}; [sp, #32] = lr
-        c5.cmp_imm(1, 10); c5.bne("psh_sv")
+        c5.push(0x1FF)
+        c5.cmp_imm(1, 10); c5.bne("psh_where")
         c5.ldr_sp(0, 32); c5.adds_imm8(0, 0x26); c5.str_sp(0, 32)
         c5.b("psh_ret")
-        c5.label("psh_sv")
-        c5.cmp_imm(1, save_idx); c5.bne("psh_ld")
-        c5.ldr_lit(0, preset_slot_addr); c5.ldrb_imm(0, 0, 0)
-        c5.bl("preset_save")
-        c5.b("psh_ret")
-        c5.label("psh_ld")
-        c5.cmp_imm(1, load_idx); c5.bne("psh_ret")
-        c5.ldr_lit(0, preset_slot_addr); c5.ldrb_imm(0, 0, 0)
-        c5.bl("preset_load")
+        c5.label("psh_where")
+        c5.cmp_imm(1, save_idx); c5.blo("psh_ret")
+        c5.mov(0, 1)
+        c5.sub_sp(4)
+        c5.bl(panel["panel_apply"])
+        c5.add_sp(4)
         c5.label("psh_ret")
         c5.pop(0x0FF)
         c5.pop(0x100)
         c5.flush_lits()
-
-        # 5e. p_puts(r0=y, r5=ptr) & preset_draw_ui(r0=cursor)：Page 5 左侧 SAVE/LOAD + 右侧 > P1 OK/-- + SET + 1-5
-        c5.label("p_puts")
-        c5.push(0x170)
-        c5.mov(4, 0)
-        c5.label("pp_lp")
-        c5.ldrb_imm(1, 5, 0); c5.cmp_imm(1, 0xFF); c5.beq("pp_dn")
-        c5.ldrb_imm(2, 5, 1); c5.adds_imm3(5, 5, 2)
-        c5.mov(0, 4); c5.movs(3, 2); c5.bl(spec.x2t_draw_glyph)
-        c5.b("pp_lp")
-        c5.label("pp_dn")
-        c5.pop(0x170)
-
-        c5.label("preset_draw_ui")
-        c5.push(0x1F0)
-        c5.mov(4, 0)
-        c5.movs(0, y_save_row); c5.adr(5, "s_save"); c5.bl("p_puts")
-        c5.movs(0, y_load_row); c5.adr(5, "s_load"); c5.bl("p_puts")
-        c5.cmp_imm(4, save_idx); c5.blo("pd_ret")
-        c5.ldr_lit(0, preset_slot_addr); c5.ldrb_imm(6, 0, 0)
-        c5.cmp_imm(6, 5); c5.blo("pd_sok"); c5.movs(6, 0)
-        c5.label("pd_sok")
-        c5.movs(0, 5); c5.movs(1, 0x46); c5.movs(2, 0x41); c5.movs(3, 2); c5.bl(spec.x2t_draw_glyph)
-        c5.movs(0, 5); c5.movs(1, 0x53); c5.movs(2, 0x19); c5.movs(3, 2); c5.bl(spec.x2t_draw_glyph)
-        c5.movs(0, 5); c5.movs(1, 0x5B); c5.adds_imm3(2, 6, 1); c5.movs(3, 2); c5.bl(spec.x2t_draw_glyph)
-        c5.lsls(7, 6, 11); c5.ldr_lit(0, preset_base); c5.adds_reg(7, 7, 0)
-        c5.ldrb_imm(0, 7, 0); c5.cmp_imm(0, 0xA5); c5.bne("pd_emp")
-        c5.ldrb_imm(0, 7, 1); c5.cmp_imm(0, 0x5A); c5.bne("pd_emp")
-        c5.movs(0, 5); c5.adr(5, "s_ok"); c5.bl("p_puts"); c5.b("pd_hl")
-        c5.label("pd_emp")
-        c5.movs(0, 5); c5.adr(5, "s_emp"); c5.bl("p_puts")
-        c5.label("pd_hl")
-        c5.movs(0, 0); c5.movs(1, 5); c5.bl(spec.x2t_draw_cfn_hl)
-        c5.movs(0, 3); c5.adr(5, "s_set"); c5.bl("p_puts")
-        c5.movs(0, 1); c5.adr(5, "s_15"); c5.bl("p_puts")
-        c5.label("pd_ret")
-        c5.pop(0x1F0)
-
-        c5.data_bytes("s_save", bytes([0x10, 0x1C, 0x18, 0x0A, 0x20, 0x1F, 0x28, 0x0E, 0xFF]))
-        c5.data_bytes("s_load", bytes([0x10, 0x15, 0x18, 0x18, 0x20, 0x0A, 0x28, 0x0D, 0xFF]))
-        c5.data_bytes("s_ok",   bytes([0x6B, 0x18, 0x73, 0x14, 0xFF]))
-        c5.data_bytes("s_emp",  bytes([0x6B, 0x45, 0x73, 0x45, 0xFF]))
-        c5.data_bytes("s_set",  bytes([0x53, 0x1C, 0x5B, 0x0E, 0x63, 0x1D, 0xFF]))
-        c5.data_bytes("s_15",   bytes([0x53, 0x01, 0x5B, 0x45, 0x63, 0x05, 0xFF]))
 
         c5_bytes, c5_lbls = c5.finish()
         if len(c5_bytes) > unpack_cap:
@@ -4071,7 +3931,7 @@ def _build_x2t_patches(
         x2t_usb_caves.append((len(patches), unpack_fn, unpack_cap, c5_used, c5_pad))
         patches.append((
             unpack_fn, (unpack_cap, bytes.fromhex(unpack_pref)), bytes(c5_pad),
-            "unpack_fn 压缩(精准复现) + 5 槽位独立 2KB 页预设保存/读取(SAVE/LOAD P1..P5, %d/%d B)%s"
+            "unpack_fn 压缩与三槽布光保存/读取 (SAVE/LOAD P1..P3, %d/%d B)%s"
             % (len(c5_bytes), unpack_cap, nttl_desc),
         ))
 
@@ -4115,6 +3975,8 @@ def _build_x2t_patches(
         c1.movs(2, spec.x2t_pack_b2_mask)
         c1.emit16(0x4011)               # ands r1, r2
         c1.strb_imm(1, 0, 2)
+    c1.ldr_sp(0, 0)
+    c1.bl(panel["panel_pack"])
     c1.pop(0x1F1)                       # pop {r0, r4, r5, r6, r7, pc}
 
     # 1b. ar_apply_phy(r0=ch_idx)：写 FREQ2/1/0(+密钥频偏) 与 PKTLEN/PKTCTRL0/MDMCFG1（不含 SIDLE，避免重复 strobe）
@@ -4219,7 +4081,7 @@ def _build_x2t_patches(
     c1.cmp_imm(4, 16); c1.blo("dk_ex")
     c1.movs(0, y_key_row); c1.adr(5, "s_key"); c1.bl("dk_puts")
     if preset_info is not None:
-        c1.mov(0, 4); c1.bl(c5_lbls["preset_draw_ui"])
+        c1.mov(0, 4); c1.bl(panel["panel_slots"])
     c1.cmp_imm(4, key_idx); c1.bne("dk_ex")
     c1.movs(0, 5); c1.adr(5, "s_off"); c1.bl("dk_puts")
     c1.movs(0, 3); c1.adr(5, "s_on"); c1.bl("dk_puts")
@@ -4269,12 +4131,8 @@ def _build_x2t_patches(
     c1.pop(0x100)
     if preset_info is not None:
         c1.label("ci_preset")
-        c1.subs_imm3(4, 4, 1); c1.uxtb(4, 4)
-        c1.ldr_lit(1, settings_base); c1.strb_reg(4, 1, 0)
-        c1.ldr_lit(1, preset_slot_addr); c1.ldrb_imm(2, 1, 0)
-        c1.adds_imm3(2, 2, 1); c1.cmp_imm(2, 5); c1.blo("ci_psok"); c1.movs(2, 0)
-        c1.label("ci_psok")
-        c1.strb_imm(2, 1, 0)
+        c1.movs(1, 1)
+        c1.bl(panel["panel_dial"])
         c1.pop(0x00F)
         c1.mov(5, 4); c1.cmp_reg(4, 5)
         c1.pop(0x100)
@@ -4284,10 +4142,8 @@ def _build_x2t_patches(
     c1.push(0x110)
     if preset_info is not None:
         c1.cmp_imm(1, save_idx); c1.blo("cd_std")
-        c1.ldr_lit(3, preset_slot_addr); c1.ldrb_imm(4, 3, 0)
-        c1.cmp_imm(4, 0); c1.bne("cd_psub"); c1.movs(4, 5)
-        c1.label("cd_psub")
-        c1.subs_imm3(4, 4, 1); c1.strb_imm(4, 3, 0)
+        c1.mov(0, 1); c1.movs(1, 0)
+        c1.bl(panel["panel_dial"])
         c1.pop(0x110)
         c1.label("cd_std")
     c1.ldrb_reg(3, 0, 1)
@@ -4342,8 +4198,7 @@ def _build_x2t_patches(
     c1.label("bv_t")
     if key_idx == 16:
         c1.strb_imm(6, 4, 19)
-    if preset_info is not None:
-        c1.ldr_lit(1, preset_slot_addr); c1.strb_imm(6, 1, 0)
+    c1.bl(panel["panel_boot"])
     c1.movs(0, 0x14)
     c1.pop(0x1FE)
 
@@ -4356,7 +4211,7 @@ def _build_x2t_patches(
     c1.movs(4, 0x0A); c1.cmp_imm(0, 1); c1.bne("rfg_n1")
     c1.movs(0, 0x0D); c1.bx_lr()
     c1.label("rfg_n1")
-    c1.movs(0, 0x0F); c1.bx_lr()
+    c1.movs(0, 0x10); c1.bx_lr()
 
     has_ip_rfgr = any(s[2] == 12 for s in spec.x2t_rf_gr_sites)
     if has_ip_rfgr:
@@ -4368,46 +4223,38 @@ def _build_x2t_patches(
         c1.cmp_imm(0, 1); c1.bne("rfg2_n1")
         c1.movs(0, 0x0A); c1.movs(1, 0x0D); c1.bx_lr()
         c1.label("rfg2_n1")
-        c1.movs(0, 0x0A); c1.movs(1, 0x0F); c1.bx_lr()
+        c1.movs(0, 0x0A); c1.movs(1, 0x10); c1.bx_lr()
 
     c1.label("gr_init_hook")            # 保持 r0（活寄存器！）不变，设置 r5/r6=start, r7=end
     c1.push(0x101)                      # push {r0, lr}
+    c1.bl(panel["panel_before_dial"])
     c1.ldr_lit(0, settings_base); c1.ldrb_imm(0, 0, 12)
     c1.cmp_imm(0, 2); c1.bne("gi_std")
     c1.movs(dgr_start_r, 0); c1.movs(7, 0x10); c1.pop(0x101)
     c1.label("gi_std")
-    c1.movs(dgr_start_r, 0x0A); c1.movs(7, 0x0F); c1.pop(0x101)
+    c1.movs(dgr_start_r, 0x0A)
+    c1.cmp_imm(0, 1); c1.beq("gi_three")
+    c1.movs(7, 0x10); c1.pop(0x101)
+    c1.label("gi_three")
+    c1.movs(7, 0x0D); c1.pop(0x101)
 
-    c1.label("dec_pf_hook")             # 替换 `ldrb r0,[...,#0xc]; cmp r0,#0`
-    c1.push(0x10E)                      # push {r1, r2, r3, lr}
-    c1.ldr_lit(0, settings_base); c1.ldrb_imm(0, 0, 12)
-    c1.cmp_imm(0, 2); c1.bne("dpf_ret")
-    c1.ldr_lit(1, spec.x2t_state_base)
-    c1.ldrb_imm(2, 1, 4); c1.subs_imm3(2, 2, 1); c1.lsls(2, 2, 28); c1.lsrs(2, 2, 28); c1.strb_imm(2, 1, 4)
-    c1.movs(2, 0); c1.ldr_lit(3, spec.x2t_page2_addr); c1.strb_imm(2, 3, 0)
-    c1.movs(2, 0xFF); c1.strb_imm(2, 1, 5)
-    c1.label("dpf_ret")
-    c1.pop(0x00E); c1.cmp_imm(0, 0); c1.pop(0x100)
+    for forward, name, reg, mask in ((0, "dec_pf_hook", 0, 0x0E), (1, "inc_pf_hook", 1, 0x0D)):
+        c1.label(name)
+        c1.push(0x100 | mask)
+        c1.movs(0, forward)
+        c1.bl(panel["panel_turn"])
+        if reg:
+            c1.mov(1, 0)
+        c1.pop(mask)
+        c1.cmp_imm(reg, 0)
+        c1.pop(0x100)
 
-    c1.label("inc_pf_hook")             # 替换 `ldrb r1,[...,#0xc]; cmp r1,#0`
-    c1.push(0x10D)                      # push {r0, r2, r3, lr}
-    c1.ldr_lit(1, settings_base); c1.ldrb_imm(1, 1, 12)
-    c1.cmp_imm(1, 2); c1.bne("ipf_ret")
+    c1.label("set_gr_hook")
+    c1.push(0x11C)
+    c1.bl(panel["panel_select"])
+    c1.mov(1, 0)
     c1.ldr_lit(0, spec.x2t_state_base)
-    c1.ldrb_imm(2, 0, 4); c1.adds_imm3(2, 2, 1); c1.lsls(2, 2, 28); c1.lsrs(2, 2, 28); c1.strb_imm(2, 0, 4)
-    c1.movs(2, 0); c1.ldr_lit(3, spec.x2t_page2_addr); c1.strb_imm(2, 3, 0)
-    c1.movs(2, 0xFF); c1.strb_imm(2, 0, 5)
-    c1.label("ipf_ret")
-    c1.pop(0x00D); c1.cmp_imm(1, 0); c1.pop(0x100)
-
-    c1.label("set_gr_hook")             # r0=state_base; GROUP==2 -> sel=last_sel=top_gr, r1=2; else r1=page2
-    c1.ldr_lit(0, settings_base); c1.ldrb_imm(1, 0, 12)
-    c1.ldr_lit(0, spec.x2t_state_base)
-    c1.cmp_imm(1, 2); c1.bne("sg_std")
-    c1.ldrb_imm(1, 0, 4); c1.strb_imm(1, 0, 5); c1.strb_imm(1, 0, 6)
-    c1.movs(1, 2); c1.bx_lr()
-    c1.label("sg_std")
-    c1.ldr_lit(1, spec.x2t_page2_addr); c1.ldrb_imm(1, 1, 0); c1.bx_lr()
+    c1.pop(0x11C)
 
     c1_bytes, c1_lbls = c1.finish()
     if len(c1_bytes) > pack_cap:
@@ -4429,49 +4276,9 @@ def _build_x2t_patches(
     c2 = _Thumb1Asm(spec.x2t_step_fn)
 
     c2.label("step_m_power")
-    c2.push(0x130)                      # push {r4, r5, lr}
-    c2.mov(4, 0); c2.mov(5, 1)          # r4=dir (0=INC, 1=DEC), r5=cur_pwr
-    c2.ldr_lit(0, settings_base); c2.ldrb_imm(0, 0, 11)
-    c2.cmp_imm(0, step3_max); c2.bhs("s01")
-    # 0.3 档查表（0xFE, 0, 3, ..., max_pwr_code，绝不跳过 1/1）
-    c2.adr(2, "step3_tbl")
-    c2.movs(3, min_s3_idx); c2.cmp_imm(5, 0xFE); c2.beq("s3_f")
-    c2.movs(3, 1)
-    c2.label("s3_lp")
-    c2.ldrb_reg(1, 2, 3); c2.cmp_reg(1, 5); c2.bhs("s3_f")
-    c2.adds_imm3(3, 3, 1); c2.cmp_imm(3, max_s3_idx); c2.blo("s3_lp")
-    c2.label("s3_f")
-    c2.cmp_imm(4, 0); c2.bne("s3_dn")
-    c2.cmp_imm(3, min_s3_idx); c2.beq("s3_ret")
-    c2.subs_imm3(3, 3, 1); c2.b("s3_ret")
-    c2.label("s3_dn")
-    c2.cmp_imm(3, max_s3_idx); c2.bhs("s3_ret")
-    c2.adds_imm3(3, 3, 1)
-    c2.label("s3_ret")
-    c2.ldrb_reg(0, 2, 3); c2.pop(0x130)
-    # 0.1 档（max_pwr_code <-> ... <-> 0x01 <-> 0x00 [<-> 0xFE]，绝不跳过 1/1）
-    c2.label("s01")
-    c2.cmp_imm(4, 0); c2.bne("s1_dn")
-    if overdrive_en:
-        c2.cmp_imm(5, 0xFE); c2.beq("s_fe")
-        c2.cmp_imm(5, 0); c2.beq("s_fe")
-        c2.cmp_imm(5, max_pwr_code); c2.bhi("s_max")
-        c2.subs_imm3(0, 5, 1); c2.pop(0x130)
-        c2.label("s_fe")
-        c2.movs(0, 0xFE); c2.pop(0x130)
-    else:
-        c2.cmp_imm(5, 0xFE); c2.beq("s_0")
-        c2.cmp_imm(5, 0); c2.beq("s_0")
-        c2.cmp_imm(5, max_pwr_code); c2.bhi("s_max")
-        c2.subs_imm3(0, 5, 1); c2.pop(0x130)
-    c2.label("s1_dn")
-    c2.cmp_imm(5, 0xFE); c2.beq("s_0")
-    c2.cmp_imm(5, max_pwr_code); c2.bhs("s_max")
-    c2.adds_imm3(0, 5, 1); c2.pop(0x130)
-    c2.label("s_0")
-    c2.movs(0, 0); c2.pop(0x130)
-    c2.label("s_max")
-    c2.movs(0, max_pwr_code); c2.pop(0x130)
+    c2.push(0x110)
+    c2.bl(panel["panel_step"])
+    c2.pop(0x110)
 
     if anti_replay:
         c2.label("wreg_ar_filter")      # 外部非叶点 BL 调入，AR=2 时锁定 reg 6=12 / reg 8=0x40
@@ -4487,7 +4294,6 @@ def _build_x2t_patches(
         c2.label("speck64")
         c2.raw(antireplay.emit_speck64_128_thumb1())
 
-    c2.data_bytes("step3_tbl", step3_tbl_bytes)
     c2_bytes, c2_lbls = c2.finish()
     if len(c2_bytes) > step_cap:
         raise RuntimeError("%s X2T step cave 超限：%d B > %d B" % (spec.device_id, len(c2_bytes), step_cap))
@@ -4866,7 +4672,7 @@ def _build_x2t_patches(
         "C.Fn GROUP 绘制点 -> 追加第 3 选项 y=1 '16(0-F)'",
     ))
     # 7) C.Fn 光标上限（+KEY +SAVE +LOAD）与 inc/dec/SET 值调节钩子
-    cmax_new = (key_idx + 2) if preset_info is not None else key_idx
+    cmax_new = load_idx + build.bit_count()
     patches.append((
         spec.x2t_inc_cmax_addr, bytes([key_idx - 1]), bytes([cmax_new]),
         "C.Fn CW 光标上限 %d -> %d（包含独立 KEY%s）"
@@ -5523,6 +5329,9 @@ def _compute_patches(
         for eaddr, eorig, enew, edesc in spec.extra_patches:
             patches.append((eaddr, bytes.fromhex(eorig), bytes.fromhex(enew), edesc))
 
+    if spec.xpro_kind == "xpro2":
+        from . import xpro2_panel
+        xpro2_panel.install(spec, patches, nttl_on, max_pwr_code, overdrive_en)
     if spec.device_id in legacy_direct.RECEIVERS:
         patches.extend(legacy_direct.receiver_patches(spec.device_id))
 
@@ -5538,7 +5347,7 @@ def apply(
     key: int,
     options: dict | None = None,
 ) -> tuple[bytes, list[dict]]:
-    """原位打补丁（保持输出文件长度与原版严格一致）。"""
+    """按目标声明的长度生成应用，保留容器层数和内嵌名称。"""
     key = common.validate_key(key)
     if len(data) != spec.image_size:
         raise ValueError(
@@ -5567,7 +5376,19 @@ def apply(
     else:
         payload = bytearray(data)
 
+    if spec.x2t_enabled:
+        from .x2t_panel import LIMIT
+        if spec.base + len(payload) > LIMIT:
+            raise ValueError("X2T input exceeds declared application boundary")
+        payload.extend(b"\xff" * (LIMIT - spec.base - len(payload)))
+    elif spec.xpro_kind == "xpro2":
+        from . import xpro2_panel
+        payload.extend(b"\xff" * (xpro2_panel.size(spec) - len(payload)))
+
     patches = _compute_patches(spec, key, options)
+    if spec.device_id=="xprop":
+        from families import xpro_panel
+        xpro_panel.install(spec,None,patches,options,bytes(payload))
     log: list[dict] = []
     for addr, orig_b, new_b, desc in patches:
         off = addr - spec.base
@@ -5604,12 +5425,12 @@ def apply(
 
     if spec.container_builtin:
         out = rebuild_container(bytes(payload), embedded_name)
-        assert len(out) == len(data), (len(out), len(data))
+        assert len(out) == make_device_dict(spec).get("out_size", len(data))
         log.append({
-            "addr": spec.base + spec.payload_size,
-            "offset": spec.payload_size,
+            "addr": spec.base + len(payload),
+            "offset": len(payload),
             "before": data[spec.payload_size:spec.payload_size + 16].hex(" "),
-            "after": out[spec.payload_size:spec.payload_size + 16].hex(" "),
+            "after": out[len(payload):len(payload) + 16].hex(" "),
             "desc": "重算 G3 V2.0 容器 MD5（内嵌文件名 %s 保持不变，总长 %d B）"
                     % (embedded_name, len(out)),
         })
@@ -6000,6 +5821,8 @@ def _run_unicorn_suite(
         od_label = "1.3/1" if od_level == "1.3" else ("1.1/1" if od_level == "1.1" else "1/1")
         pwr_ok = True
         pwr_det: list[str] = []
+        from . import x2t_panel
+        panel_ram = x2t_panel.state(spec)
         m_st, _ = make_emu(patched_payload, rf_stubs)
 
         def call_step(step_mode: int, direction: int, cur_p: int) -> int:
@@ -6011,6 +5834,12 @@ def _run_unicorn_suite(
             m_st.emu_start(spec.x2t_step_fn | 1, sentinel, count=5000)
             return m_st.reg_read(UC_ARM_REG_R0) & 0xFF
 
+        # New/reset leaves both power permissions off. Enabling the
+        # two independent permissions exposes exactly the build limits.
+        if call_step(0, 0, 0) != 0 or call_step(0, 1, 80) != 80:
+            pwr_ok = False
+            pwr_det.append("fresh range must retain 1/1..1/256")
+        m_st.mem_write(panel_ram, bytes((0x3D, 6)))
         # 0.3 档完整上下行遍历
         up_chain = [max_pwr_code]
         for _ in range(45):
@@ -6111,7 +5940,7 @@ def _run_unicorn_suite(
         # rf_gr_sites
         for rg_addr, rg_oh, rg_sr, rg_er in spec.x2t_rf_gr_sites:
             rg_end = rg_addr + len(bytes.fromhex(rg_oh))
-            for gv, ws, we in ((0, 0x0A, 0x0F), (1, 0x0A, 0x0D), (2, 0x00, 0x10)):
+            for gv, ws, we in ((0, 0x0A, 0x10), (1, 0x0A, 0x0D), (2, 0x00, 0x10)):
                 m_rg, _ = make_emu(patched_payload, rf_stubs)
                 m_rg.mem_write(settings_base + 12, bytes([gv]))
                 m_rg.reg_write(UC_ARM_REG_SP, stack_top)
@@ -6124,7 +5953,7 @@ def _run_unicorn_suite(
                     gr_det.append("rfgr(0x%X,g=%d)=(%d,%d)" % (rg_addr, gv, gs, ge))
         # dec_gr / inc_gr（校验 r0 保持不变！）
         for lbl_g, ginfo in (("dec_gr", spec.x2t_dec_gr), ("inc_gr", spec.x2t_inc_gr)):
-            for gv, ws, we in ((0, 0x0A, 0x0F), (2, 0x00, 0x10)):
+            for gv, ws, we in ((0, 0x0A, 0x10), (1, 0x0A, 0x0D), (2, 0x00, 0x10)):
                 m_gi, _ = make_emu(patched_payload, rf_stubs)
                 m_gi.mem_write(settings_base + 12, bytes([gv]))
                 m_gi.reg_write(UC_ARM_REG_SP, stack_top)
@@ -6157,6 +5986,16 @@ def _run_unicorn_suite(
         if (m_pf.mem_read(spec.x2t_state_base + 5, 2) != bytes([0x0F, 0x0F])
                 or (m_pf.reg_read(UC_ARM_REG_R1) & 0xFF) != 2):
             gr_ok = False; gr_det.append("set_gr G2 fail")
+        # Normal six-group selection wraps in both directions. Page
+        # transitions must not overwrite the native group arrays.
+        m_pf.mem_write(settings_base + 12, bytes([0]))
+        m_pf.mem_write(spec.x2t_state_base + 4, bytes([10, 255, 10]))
+        for pf, target in ((spec.x2t_dec_pf[0], 15), (spec.x2t_inc_pf[0], 10)):
+            m_pf.reg_write(UC_ARM_REG_SP, stack_top)
+            m_pf.emu_start(pf | 1, pf + 4, count=5000)
+            if m_pf.mem_read(spec.x2t_state_base + 4, 3) != bytes((13 if target == 15 else 10, 255, target)):
+                gr_ok = False
+                gr_det.append("A/F wrap")
         # 0xA9 TX in KEY=0 透传 0x0F 组 + 0xFE / 0x64 / 0x5A / 0x00
         for grp_tx, pwr_tx in ((0x0F, 0xFE), (0x00, 0x64), (0x0A, 0x5A), (0x50, 0x00)):
             m_tx, ev_tx = make_emu(patched_payload, rf_stubs)
@@ -6276,14 +6115,14 @@ def _run_unicorn_suite(
                 % (tx_id, "" if ar_ok else " 失败: " + "; ".join(ar_det[:3])),
             ))
 
-        # 4g) 5 槽位预设保存/读取全链仿真（unpack_fn 比特等价 + 虚拟 NOR Flash 隔离擦写 + AR_Epoch/KEY 保护 + CC2500 同步 + Page 5 SAVE/LOAD 渲染）
+        # 4g) Three lighting slots, isolated from pairing and device settings.
         p_info = _X2T_PRESET_TABLE.get(spec.device_id)
         if p_info is not None:
             (u_fn, _u_end, _u_pref, saved_buf, _pack_buf, p_mcu,
              f_unlock, f_erase, f_prog, f_lock, p_base, p_sethook, _u_segs) = p_info
             save_idx = key_idx + 1
             load_idx = key_idx + 2
-            slot_ram = spec.x2t_ar_ctr_addr + 4
+            slot_ram = panel_ram + 2
             pr_ok = True
             pr_det: list[str] = []
 
@@ -6302,7 +6141,7 @@ def _run_unicorn_suite(
                     pr_ok = False
                     pr_det.append("unpack_fn 与原版 RAM 存在字节差异")
 
-            # (2) 虚拟 NOR Flash 5 槽位隔离保存/读取 + AR_Epoch/KEY 保护 + CC2500 CH/SYNC 刷新
+            # (2) Three lighting slots share a journal on the old five pages.
             mu_pr, ev_pr = make_emu(patched_payload, rf_stubs)
             mu_pr.mem_write(p_base, b"\xFF" * (5 * 0x800))
             stock_cfg_page = 0x0803F000 if p_base >= 0x08030000 else 0x0801F000
@@ -6365,63 +6204,46 @@ def _run_unicorn_suite(
             mode_base = settings_base - 0x40
             fec_base = settings_base - 0x20
 
-            # 通过 preset_set_hook (r1=save_idx) 将第 1 组场景存入 P1(slot=0)（覆盖 max_pwr_code 与 top_code）
-            mu_pr.mem_write(slot_ram, bytes([0]))
-            mu_pr.mem_write(mode_base, bytes([1, 1, 0, 2, 2, 1] + [2] * 10))
-            mu_pr.mem_write(mpwr_base, bytes([max_pwr_code, top_code, 0x20, 0x50, 0x5A, 0x00] + [0x30] * 10))
-            mu_pr.mem_write(fec_base, bytes([0x09] * 16))
-            mu_pr.mem_write(ch_addr, bytes([11]))
-            mu_pr.mem_write(spec.id_addr, bytes([42]))
-            mu_pr.mem_write(spec.flag_addr, bytes([0, 0x01, 0x00]))
-            mu_pr.reg_write(UC_ARM_REG_SP, stack_top)
-            mu_pr.reg_write(UC_ARM_REG_R1, save_idx)
-            mu_pr.emu_start(p_sethook | 1, p_sethook + 4, count=120000)
+            mu_pr.mem_write(panel_ram, bytes((0x3D, 6)))
+            mu_pr.mem_write(settings_base + 5, bytes([12, 33]))
+            mu_pr.mem_write(settings_base + 12, bytes([0]))
+            mu_pr.mem_write(settings_base + key_idx, bytes([max_key, 0x42, 0]))
+            mu_pr.mem_write(mode_base, bytes([2] * 10 + [0, 1, 2, 1, 2, 1]))
+            mu_pr.mem_write(fec_base + 10, bytes([5]))
+            mu_pr.mem_write(mode_base - 32, bytes([20] * 16))
+            mu_pr.mem_write(mpwr_base, bytes(range(16)))
+            high = 0xfe if overdrive_en else 0
+            mu_pr.mem_write(mpwr_base + 11, bytes([high]))
 
-            # 修改 RAM 后再存入 P3(slot=2)
-            mu_pr.mem_write(slot_ram, bytes([2]))
-            mu_pr.mem_write(mpwr_base, bytes([0x10] * 16))
-            mu_pr.mem_write(ch_addr, bytes([3]))
-            mu_pr.mem_write(spec.id_addr, bytes([7]))
-            mu_pr.reg_write(UC_ARM_REG_SP, stack_top)
-            mu_pr.reg_write(UC_ARM_REG_R1, save_idx)
-            mu_pr.emu_start(p_sethook | 1, p_sethook + 4, count=120000)
+            def run_set(index):
+                mu_pr.reg_write(UC_ARM_REG_SP, stack_top)
+                mu_pr.reg_write(UC_ARM_REG_R1, index)
+                mu_pr.emu_start(p_sethook | 1, p_sethook + 4, count=400000)
+                return (mu_pr.reg_read(UC_ARM_REG_PC) == p_sethook + 4 and
+                        mu_pr.reg_read(UC_ARM_REG_SP) == stack_top)
 
-            # 推进 KEY=max_key, AR_Epoch=0x0042，篡改 RAM 后尝试加载空槽 P2(slot=1) -> 必须拒绝覆盖
-            mu_pr.mem_write(spec.flag_addr, bytes([max_key, 0x42, 0x00]))
-            mu_pr.mem_write(mpwr_base, bytes([0x33] * 16))
-            mu_pr.mem_write(slot_ram, bytes([1]))
-            mu_pr.reg_write(UC_ARM_REG_SP, stack_top)
-            mu_pr.reg_write(UC_ARM_REG_R1, load_idx)
-            mu_pr.emu_start(p_sethook | 1, p_sethook + 4, count=60000)
-            if bytes(mu_pr.mem_read(mpwr_base, 2)) != b"\x33\x33":
+            for slot in range(3):
+                mu_pr.mem_write(slot_ram, bytes([slot]))
+                mu_pr.mem_write(mpwr_base + 15, bytes([max_pwr_code - slot]))
+                if not run_set(save_idx) or mu_pr.mem_read(panel_ram + 6, 1)[0] != 1:
+                    pr_ok = False
+                    pr_det.append(f"save P{slot + 1}")
+            mu_pr.mem_write(settings_base + 5, bytes([3, 7]))
+            mu_pr.mem_write(mpwr_base, bytes([51] * 16))
+            mu_pr.mem_write(fec_base + 10, bytes([0]))
+            protected = bytes(mu_pr.mem_read(settings_base, 20))
+            for slot in (2, 0, 1):
+                mu_pr.mem_write(slot_ram, bytes([slot]))
+                if (not run_set(load_idx) or mu_pr.mem_read(mpwr_base + 15, 1)[0] != max_pwr_code - slot
+                        or mu_pr.mem_read(fec_base + 10, 1)[0] != 5 or mu_pr.mem_read(mpwr_base + 11, 1)[0] != high
+                        or bytes(mu_pr.mem_read(mpwr_base, 10)) != bytes([51] * 10)
+                        or bytes(mu_pr.mem_read(settings_base, 20)) != protected):
+                    pr_ok = False
+                    pr_det.append(f"load P{slot + 1}")
+            if (f_state["oob"] or f_state["unlocked"] or not f_state["prog_cnt"] or
+                    mu_pr.mem_read(stock_cfg_page, 4096) != canary_4k):
                 pr_ok = False
-                pr_det.append("空槽 P2 误覆盖 RAM")
-
-            # 加载 P1(slot=0)：断言 0x64(1/1024), 0xFE(1.1/1), CH=11, ID=42 精准恢复，KEY & AR_Epoch(0x0042) 0 回滚，且 CC2500 收到新 CH+SYNC!
-            ev_pr.clear()
-            mu_pr.mem_write(slot_ram, bytes([0]))
-            mu_pr.reg_write(UC_ARM_REG_SP, stack_top)
-            mu_pr.reg_write(UC_ARM_REG_R1, load_idx)
-            mu_pr.emu_start(p_sethook | 1, p_sethook + 4, count=120000)
-            got_mp = bytes(mu_pr.mem_read(mpwr_base, 6))
-            got_ch = mu_pr.mem_read(ch_addr, 1)[0]
-            got_id = mu_pr.mem_read(spec.id_addr, 1)[0]
-            got_f3 = bytes(mu_pr.mem_read(spec.flag_addr, 3))
-            wr_pr = {e[1]: e[2] for e in ev_pr if e[0] == "WriteReg"}
-            sv_pr = (wr_pr.get(4, -1) << 8) | wr_pr.get(5, -1)
-            want_sv_pr = common.private_sync(key, 42)
-            if (f_state["oob"] or f_state["erased"] != [p_base, p_base + 2 * 0x800]
-                    or bytes(mu_pr.mem_read(stock_cfg_page, 4096)) != canary_4k
-                    or got_mp != bytes([max_pwr_code, top_code, 0x20, 0x50, 0x5A, 0x00])
-                    or got_ch != 11 or got_id != 42
-                    or got_f3 != bytes([max_key, 0x42, 0x00])
-                    or sv_pr != want_sv_pr):
-                pr_ok = False
-                pr_det.append(
-                    "load P1 fail oob=%s er=%r mp=%s ch=%d id=%d f3=%s sv=0x%04X(want 0x%04X)"
-                    % (f_state["oob"], [hex(x) for x in f_state["erased"]], got_mp.hex(),
-                       got_ch, got_id, got_f3.hex(), sv_pr, want_sv_pr)
-                )
+                pr_det.append("flash ownership")
 
             # (3) preset_set_hook 保留原版 DIST (r1==10) 跳转至 set_hook + 0x2A
             mu_pr.reg_write(UC_ARM_REG_SP, stack_top)
@@ -6431,14 +6253,12 @@ def _run_unicorn_suite(
                 pr_ok = False
                 pr_det.append("DIST 分支跳转偏差 pc=0x%X" % mu_pr.reg_read(UC_ARM_REG_PC))
 
-            # (4) cfn_inc / cfn_dec 在 SAVE/LOAD 切槽 0->1->...->4->0 且 0 破坏 AR_Epoch
+            # (4) SAVE/LOAD wraps P3 to P1 in one click. Run the guarded store too.
             inc_r = UC_ARM_REG_R1 if spec.x2t_inc_item_r == 1 else UC_ARM_REG_R2
-            mu_pr.mem_write(slot_ram, bytes([4]))
-            mu_pr.mem_write(settings_base + save_idx, bytes([0x43]))  # 模拟原版已先 +1 (原 0x42)
+            mu_pr.mem_write(slot_ram, bytes([2]))
             mu_pr.reg_write(UC_ARM_REG_SP, stack_top)
             mu_pr.reg_write(inc_r, save_idx)
-            mu_pr.reg_write(UC_ARM_REG_R4, 0x43)
-            mu_pr.emu_start(spec.x2t_inc_cmp_addr | 1, spec.x2t_inc_cmp_addr + 4, count=5000)
+            mu_pr.emu_start((spec.x2t_inc_cmp_addr - 8) | 1, spec.x2t_inc_cmp_addr + 4, count=5000)
             if mu_pr.mem_read(slot_ram, 1)[0] != 0 or mu_pr.mem_read(settings_base + save_idx, 1)[0] != 0x42:
                 pr_ok = False
                 pr_det.append("cfn_inc preset slot=%d ep=0x%02X"
@@ -6449,11 +6269,11 @@ def _run_unicorn_suite(
             mu_pr.reg_write(UC_ARM_REG_R1, load_idx)
             mu_pr.reg_write(UC_ARM_REG_R2, spec.x2t_cfn_max_tbl)
             mu_pr.emu_start(spec.x2t_dec_hook_addr | 1, dec_e, count=5000)
-            if mu_pr.mem_read(slot_ram, 1)[0] != 4 or mu_pr.mem_read(settings_base + load_idx, 1)[0] != 0x00:
+            if mu_pr.mem_read(slot_ram, 1)[0] != 2 or mu_pr.mem_read(settings_base + load_idx, 1)[0] != 0x00:
                 pr_ok = False
                 pr_det.append("cfn_dec preset slot=%d" % mu_pr.mem_read(slot_ram, 1)[0])
 
-            # (5) LCD 帧缓冲渲染：SAVE(已存 P1 OK) vs SAVE(空槽 P2 --)，零越界且像素可区分
+            # (5) Distinct SAVE/P1 and LOAD/P2 labels, no framebuffer overrun.
             def run_pr_fb(cur_v: int, sl_v: int) -> bytes:
                 mu_pr.mem_write(spec.x2t_fb_addr, b"\x00" * 1344)
                 mu_pr.mem_write(spec.x2t_cursor_addr, bytes([cur_v]))
@@ -6471,7 +6291,7 @@ def _run_unicorn_suite(
 
             results.append((
                 pr_ok,
-                "Unicorn X2T 5 槽位预设(SAVE/LOAD P1..P5)全链实测（unpack 0 差异/独立 2KB 页隔离/空槽防覆盖/1/1024+1.1/1 还原/KEY+AR_Epoch 0 回滚/CC2500 刷新/Page 5 渲染）%s"
+                "Unicorn X2T P1–P3（布光回读、隐藏组和设备设置隔离、拨盘循环和页面边界）%s"
                 % ("" if pr_ok else " 失败: " + "; ".join(pr_det[:3])),
             ))
 
@@ -7045,55 +6865,38 @@ def _run_unicorn_suite(
                     % (tx_id, "" if ar_ok else " 失败: " + "; ".join(ar_det[:3])),
                 ))
 
-            # (8) XPro II 原生 5 槽位 PRE SETTING 加载加固实测（保留 1/1024+1.1/1、保护 KEY/AR_Epoch 0 回滚、即时刷新 CC2500 CH+SYNC）
-            pl_bl = _XPRO2_PRESET_LOAD_BL.get(spec.device_id, 0) if not is_p else 0
-            if pl_bl:
-                pl_ok = True
-                pl_det: list[str] = []
+            # (8) Execute a real PRE SETTING load. Only the scene fields
+            # may change. The loader does not need to retune the radio.
+            if not is_p:
+                from .xpro2_panel import SITES, STATE
                 mu_pl, ev_pl = make_emu(patched_payload, rf_stubs)
-                pbuf = 0x20002000
-                # 先打包一组含 1/min_pwr(max_pwr_code) + top_code + CH=11 + ID=42 + 旧 KEY=0 + 旧 Epoch=1 的预设快照
-                mu_pl.mem_write(spec.xpro_settings_base, bytes([0] * 20))
-                mu_pl.mem_write(spec.flag_addr - 1, bytes([1, 0]))
-                mu_pl.mem_write(spec.xpro_ch_addr, bytes([11]))
-                mu_pl.mem_write(spec.id_addr, bytes([42]))
-                mu_pl.mem_write(spec.xpro_unpack_dsts[2], bytes([max_pwr_code, top_code] + [0x20] * 14))
-                mu_pl.reg_write(UC_ARM_REG_SP, stack_top)
-                mu_pl.reg_write(UC_ARM_REG_R0, pbuf)
-                mu_pl.reg_write(UC_ARM_REG_LR, sentinel | 1)
-                mu_pl.emu_start(spec.pack_fn | 1, sentinel, count=50000)
-                snap_old = bytes(mu_pl.mem_read(pbuf, 0xB8))
-
-                # 切换到当前新状态：Epoch=7, KEY=key_max, CH=2, ID=5, MPwr=0x10
-                mu_pl.mem_write(pbuf, snap_old)
+                scene = bytearray(184)
+                scene[:2] = b"\xA5\x5A"
+                scene[4:20] = bytes([1] * 16)
+                scene[20:36] = bytes([24] * 16)
+                scene[36:52] = bytes([max_pwr_code, top_code] + [0x20] * 14)
+                scene[116:132] = bytes([50] * 16)
+                scene[160:164] = bytes([11, 42, 0, 1])
+                mu_pl.mem_write(0x0801E800, bytes(scene))
+                mu_pl.mem_write(STATE, bytes([0x73, 6]))
+                mu_pl.mem_write(spec.xpro_settings_base + 4, bytes([2]))  # native 1/512 STEP
                 mu_pl.mem_write(spec.flag_addr - 1, bytes([7, key_max]))
-                mu_pl.mem_write(spec.xpro_ch_addr, bytes([2]))
-                mu_pl.mem_write(spec.id_addr, bytes([5]))
+                mu_pl.mem_write(spec.xpro_ch_addr, bytes([2, 5, 0, 0, 1]))
                 mu_pl.mem_write(spec.xpro_unpack_dsts[2], bytes([0x10] * 16))
-                ev_pl.clear()
                 mu_pl.reg_write(UC_ARM_REG_SP, stack_top)
-                mu_pl.reg_write(UC_ARM_REG_R0, pbuf)
+                mu_pl.reg_write(UC_ARM_REG_R0, 0)
+                pl_bl = rom_base + SITES[spec.device_id][0][0]
                 mu_pl.emu_start(pl_bl | 1, pl_bl + 4, count=60000)
-                got_mp = bytes(mu_pl.mem_read(spec.xpro_unpack_dsts[2], 2))
-                got_ep = mu_pl.mem_read(spec.flag_addr - 1, 1)[0]
-                got_ky = mu_pl.mem_read(spec.flag_addr, 1)[0]
-                got_ch = mu_pl.mem_read(spec.xpro_ch_addr, 1)[0]
-                got_id = mu_pl.mem_read(spec.id_addr, 1)[0]
-                wr_pl = {e[1]: e[2] for e in ev_pl if e[0] == "WriteReg"}
-                sv_pl = (wr_pl.get(4, -1) << 8) | wr_pl.get(5, -1)
-                want_sv = common.private_sync(key, 42)
-                if (got_mp != bytes([max_pwr_code, top_code]) or got_ep != 7 or got_ky != key_max
-                        or got_ch != 11 or got_id != 42 or sv_pl != want_sv
-                        or (anti_replay and (wr_pl.get(6) != 12 or wr_pl.get(8) != 0x40))):
-                    pl_ok = False
-                    pl_det.append(
-                        "mp=%s ep=%d ky=%d ch=%d id=%d sv=0x%04X(want 0x%04X) r6=%r"
-                        % (got_mp.hex(), got_ep, got_ky, got_ch, got_id, sv_pl, want_sv, wr_pl.get(6))
-                    )
+                pl_ok = (
+                    mu_pl.mem_read(spec.xpro_unpack_dsts[2], 16) == scene[36:52]
+                    and mu_pl.mem_read(spec.flag_addr - 1, 2) == bytes([7, key_max])
+                    and mu_pl.mem_read(spec.xpro_ch_addr, 5) == bytes([2, 5, 0, 0, 1])
+                    and mu_pl.mem_read(STATE, 3) == bytes([0x73, 6, 2])
+                    and not any(e[0] == "WriteReg" for e in ev_pl)
+                )
                 results.append((
                     pl_ok,
-                    "Unicorn XPro II PRE SETTING 预设加载加固实测（1/1024+1.1/1 还原、AR_Epoch/KEY 0 回滚、CC2500 CH+SYNC+AR PHY 即时同步）%s"
-                    % ("" if pl_ok else " 失败: " + "; ".join(pl_det)),
+                    "Unicorn XPro II PRE SETTING 从旧槽读取布光，设备设置与无线参数保持不变",
                 ))
 
     elif spec.profile == "cm0_x1r":
@@ -7869,7 +7672,14 @@ def _detect_options(spec: TriggerSpec, payload: bytes, key: int) -> dict | None:
             if eorig == "02e0502700e05a27":
                 mp_code = payload[eaddr - spec.base]
             elif eorig == "002a":
-                od_en = (payload[eaddr - spec.base] == 0xFE)
+                # The new ALL range check is a call, not a constant.
+                # The profile records capability, never the saved choice.
+                from .xpro2_panel import PROFILE
+                at = PROFILE - spec.base
+                if payload[at:at + 4] == struct.pack("<I", spec.xpro_settings_base):
+                    od_en = bool(payload[at + 64] & 4)
+                else:
+                    od_en = payload[eaddr - spec.base] == 0xFE
         detected["min_power"] = _MAX_CODE_TO_MIN_POWER.get(mp_code, "1024")
         if not od_en:
             detected["overdrive_level"] = "off"
@@ -7929,10 +7739,11 @@ def verify(
     results: list[tuple[bool, str]] = []
 
     # 1) 总长度校验
-    len_ok = len(patched) == spec.image_size
+    expected_size = make_device_dict(spec).get("out_size", spec.image_size)
+    len_ok = len(patched) == expected_size
     results.append((
         len_ok,
-        "镜像总长度 %d 字节（期望 %d 字节）" % (len(patched), spec.image_size),
+        "镜像总长度 %d 字节（期望 %d 字节）" % (len(patched), expected_size),
     ))
     if not len_ok:
         return results
@@ -7942,7 +7753,7 @@ def verify(
         cinfo = split_container(patched)
         c_ok = (
             cinfo["ok"]
-            and len(cinfo["payload"]) == spec.payload_size
+            and len(cinfo["payload"]) == spec.payload_size + expected_size - spec.image_size
             and cinfo["name"] == spec.embedded_name
         )
         results.append((
@@ -7961,6 +7772,9 @@ def verify(
 
     # 3) 所有补丁位逐字节核对
     patches = _compute_patches(spec, key, options)
+    if spec.device_id=="xprop":
+        from families import xpro_panel
+        xpro_panel.install(spec,None,patches,options,payload,checking=True)
     allowed_offsets: set[int] = set()
     bytes_ok = True
     bad_sites = []
@@ -7988,7 +7802,8 @@ def verify(
             orig_payload = (
                 split_container(orig_raw)["payload"] if spec.container_builtin else orig_raw
             )
-            diff_offs = {i for i in range(len(payload)) if payload[i] != orig_payload[i]}
+            original = orig_payload.ljust(len(payload), b"\xff")
+            diff_offs = {i for i in range(len(payload)) if payload[i] != original[i]}
             unexpected = diff_offs - allowed_offsets
             diff_ok = len(unexpected) == 0 and len(diff_offs) > 0
             results.append((

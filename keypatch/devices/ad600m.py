@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """Godox AD600M/AD600BM V1.9（Godox G1 `.fri` / ATxmega AVR）—— 私有密钥、抗重放与全功能增强补丁模块。
 
-100% 保留原厂 C.Fn `LIGHT`，C.Fn 菜单由 11 项扩展至 12 项，新增独立 `KEY` 项（SRAM `0x338C`，`OFF`/`ON`/`AR` 抗重放三态，
+100% 保留原版 C.Fn `LIGHT`，C.Fn 菜单由 11 项扩展至 12 项，新增独立 `KEY` 项（SRAM `0x338C`，`OFF`/`ON`/`AR` 抗重放三态，
 EEPROM Page 1[0] 持久化），集成三层纵深抗重放（AVR SPECK-64/128 12B 滚动码验签 + 32-bit MAC + 4096 滑动窗 + KeeLoq
 双帧重同步 + CC2500 白化/8B前导/密钥频偏/PKTLEN=12 锁 + [AR]/[ATK] 徽标）、16 组扩展（A..F/0..9，EEPROM Page 1[1]）、
 版本显示 `Ver 9.1.2`、`SLAVE`->`RX`、全发火路径 1/1024 + 途径 A 1.1/1。
-输入与输出均为原厂 Godox G1 `.fri` 容器格式（`container_builtin=True`，原位同长度，自动重算
+输入与输出均为原版 Godox G1 `.fri` 容器格式（`container_builtin=True`，原位同长度，自动重算
 Intel HEX 行校验和与头部 MD5）。
 """
 from __future__ import annotations
@@ -18,6 +18,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
+from families import ad600_receive as _rx  # noqa: E402
 from families import g1_fri as _fam  # noqa: E402
 
 SPEC = {
@@ -341,13 +342,16 @@ SPEC = {
 }
 
 DEVICE = _fam.make_device_info(SPEC)
+DEVICE["out_size"] = SPEC["fri_size"] + _rx.container.extra_length(_rx.SIZES[SPEC["id"]])
+DEVICE["notes"] += " 手动接收版不提供 TTL 菜单。有效手动功率在灯端限幅，保留关闭帧。G1 升级及回退须实测。"
+DEVICE["usage"]["tip"] += " 手动接收版不提供 TTL 菜单。"
 
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """解包 G1 `.fri` -> 原位打上私有密钥补丁 -> 无损重打包 `.fri`。"""
-    return _fam.apply_spec(SPEC, DEVICE, data, key, options=options)
+    """解包 G1 `.fri` -> 构建基础版本并追加接收控制 -> 无损重打包 `.fri`。"""
+    return _rx.apply(SPEC, DEVICE, data, key, options)
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     """校验 `.fri` 容器完整性、静态字节/差异范围与 ATxmega AVR 真机码全链路执行。"""
-    return _fam.verify_spec(SPEC, DEVICE, patched, key, options=options)
+    return _rx.verify(SPEC, DEVICE, patched, key, options)

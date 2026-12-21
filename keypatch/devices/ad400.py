@@ -46,8 +46,11 @@ if _KEYPATCH_DIR not in sys.path:
 
 import antireplay  # noqa: E402
 import native_ttl_rx  # noqa: E402
+from families import studio_direct  # noqa: E402
 from families import hss_cm0  # noqa: E402
 from families import cm0_flash  # noqa: E402
+
+from families import studio_panel  # noqa: E402
 
 DEVICE = {
     "id": "ad400",
@@ -1157,8 +1160,8 @@ def _build_core_cfn_ver_grp16_patches(*, anti_replay: bool = True) -> tuple[tupl
     a_inc_d.emit(cm0_flash.t_pop(0x70, pc=True))
     a_inc_d.emit(cm0_flash.t_nop())
 
-    nttl_c1, nttl_c2 = native_ttl_rx.build_cm0_nttl_grpram_split(
-        _NTTL_C1_VA, _NTTL_C2_VA, 0x20000123, _NTTL_STATE_RAM, 0x20000143
+    nttl_c1, nttl_c2 = studio_direct.receive(
+        "ad400", _NTTL_C1_VA, 0x20000123, _NTTL_STATE_RAM, 0x20000143, second=_NTTL_C2_VA
     )
     rf_nttl_hook = native_ttl_rx.build_cm0_rx_hook10(0x0800C136, _NTTL_C1_VA)
 
@@ -1187,6 +1190,7 @@ def _build_core_cfn_ver_grp16_patches(*, anti_replay: bool = True) -> tuple[tupl
         (0x0800C03C, bytes.fromhex("21488030"), cm0_flash.t_bl(0x0800C03C, a_v26.labels["flash_load_key"]), "Flash 载入：从字 0xBC 恢复独立 KEY 开关并钳位 <=1"),
         (0x0800C06A, bytes.fromhex("26d0"), bytes.fromhex("00bf"), "16 组解锁：Flash 载入无条件保留全部 16 组 (0x00..0x0F)"),
         (0x0800C136, bytes.fromhex("502803d0cf4b1b789842"), rf_nttl_hook, "2.4G RX 0xA9 多品牌 Native TTL (0xE0..0xE5) 入口钩子"),
+        *studio_direct.patches("ad400"),
         (_NTTL_C1_VA, native_ttl_rx.CM0_DELAY_US_ORIG48[:len(nttl_c1)], nttl_c1, f"多品牌 Native TTL RX 洞 #1 @0x{_NTTL_C1_VA:08X} ({len(nttl_c1)}/48 B)"),
         (_NTTL_C2_VA, native_ttl_rx.CM0_DELAY_US_ORIG48[:len(nttl_c2)], nttl_c2, f"多品牌 Native TTL RX 洞 #2 @0x{_NTTL_C2_VA:08X} ({len(nttl_c2)}/48 B)"),
         (0x0800C920, bytes.fromhex("faf7fafc"), cm0_flash.t_bl(0x0800C920, a_v16.labels["flash_save_key"]), "Flash 保存：将独立 KEY 开关写入字 0xBC 掉电保存"),
@@ -1961,9 +1965,23 @@ SPEC = cm0_flash.Cm0FlashSpec(
 )
 
 
-def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+def _apply_base(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     return cm0_flash.apply(SPEC, data, key, options=options)
 
 
-def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+def _verify_base(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     return cm0_flash.verify(SPEC, patched, key, options=options)
+
+
+_PANEL = studio_panel.section(DEVICE["id"], SPEC)
+DEVICE["out_size"] = _PANEL.source_size + _PANEL.size
+DEVICE["notes"] += " C.Fn 第 4 页增加 TTL 接收，默认自动。按本机范围处理手动请求。"
+DEVICE["usage"]["tip"] += " 第 4 页 TTL 的 AUT 按组接收，STD 仅使用标准读数，独立保存。"
+
+
+def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+    return _PANEL.apply(DEVICE, _apply_base, data, key, options)
+
+
+def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+    return _PANEL.verify(DEVICE, _verify_base, patched, key, options)

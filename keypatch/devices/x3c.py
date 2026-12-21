@@ -137,11 +137,80 @@ UI_SPEC = x3_family.X3Spec(
     lv_obj_add_event_cb=0x0802D97A,
     lv_label_set_text=0x0802D33C,
     font_big45_addr=0x0805C9F4,
+    # ---- 设备信息页「电池电量」行（Battery: NN%）----
+    # x3c 与 x3s 结构同源、地址不同。以下每处均已逐条反汇编确认：
+    #   建标收尾 0x0800731E = `add sp,#0x10` + `mov r0,r4`（构建函数 0x08006FD4 收尾）
+    #     其后 0x08007322 = `pop.w {r4,r5,r6,r7,r8,lr}`
+    #   每帧汇合 0x08015384 = `ldrb r0,[r6,#7]` + `cmp r0,#0`，r0!=0 续跑 0x0801538C，
+    #     r0==0 走原版 `beq.w 0x08014C22`
+    #   permille 落盘 0x08005E90 = `ldr r1,[pc,#0x10c]` + `ldrb r2,[r1]`（pool 目标
+    #     0x08005FA0 = 0x20000068），续跑 0x08005E94（与 x3s 同址尾链）
+    # ★★★ parent 寄存器是 **r6**，不是 x3s 的 r7：
+    #     0x08006FD8 `mov r6,r0` 是构建函数里**唯一**写 r6 的指令，到 0x0800731E
+    #     从未被改写 → r6 就是页面根容器。套用 r7 会取到无关值，parent 失效，
+    #     重演「三行都在、升级按钮空白」的跨层缺陷（2026-12-13 x3s 真机回归）。
+    # 屏幕级对象槽 0x2000050C 与 x3s 相同（x3c 引用点 0x08014C7E → `lv_obj_clean`），
+    # 仅作断言诱饵使用，绝不作为 parent。
+    devinfo_parent_reg=6,
+    devinfo_build_fn=0x08006FD4,                  # 页面构建函数入口（端到端守卫完整跑它）
+    devinfo_build_hook=0x0800731E,
+    devinfo_build_hook_orig=bytes.fromhex("04b02046"),
+    devinfo_build_resume=0x08007322,
+    devinfo_frame_hook=0x08015384,
+    devinfo_frame_hook_orig=bytes.fromhex("f0790028"),
+    devinfo_frame_resume=0x0801538C,
+    devinfo_frame_zero_target=0x08014C22,
+    devinfo_page_ram=0x2000050C,
+    # RAM 槽与 x3s 同址：全镜像对 0x20012B00..0x20012B5F 的 4B 字面量引用实测 0 处。
+    devinfo_lbl_ram=0x20012B00,
+    devinfo_last_ram=0x20012B04,
+    devinfo_buf_ram=0x20012B08,
+    devinfo_permille_ram=0x20012B20,
+    devinfo_permille_hook=0x08005E90,
+    devinfo_permille_hook_orig=bytes.fromhex("43490a78"),
+    devinfo_permille_resume=0x08005E94,
+    devinfo_x_ofs=20,
+    devinfo_y_ofs=144,
+    devinfo_font_addr=0x0804ED50,                # x3c font_en（29px；ink 实测与 x3s 同：'Battery: 100%' = 172.81px）
+    devinfo_inj_base=0x080F5A00,                 # 全 0xFF 空闲区（该段 0x080ECF20..0x080F7FFF 连续 44.2KB）
+    devinfo_inj_size=0x600,
+    # 以下三项为设备信息页换算/格式化共用（x3c 原先未配置）
+    batt_gate_ram=0x20000068,                    # 原版 permille pool 目标（门控字节），与 x3s 相同
+    batt_snprintf=0x08004C48,                    # 与 x3s 逐字节相同（0x08004C48 起 16B 完全一致）
+    batt_txt_lo=630,                             # 低电门限 0x276（沿用同平台标定，待真机复核）
+    batt_txt_hi=820,                             # 满格门限 0x334
     led_inj_base=0x080EF000,
     inj_base=0x080EE000,
     btn_inj_base=0x080EE400,
     ui_inj_base=0x080F3000,
     ui_inj_size=0x1000,
+    # ---- 顶栏图标等 ink 间隙重排 ----
+    # 与 x3s 同构、已逐条反汇编确认（顶栏创建函数整体偏移 +0x60）：
+    #   · 8 槽句柄表写入指令序列与槽位偏移完全相同，仅基址差 4：
+    #       x3s `ldr r1,[pc,#0x58]` -> 0x0800E2B8 = 0x200422F8
+    #       x3c 同指令 @0x0800E2BE -> 0x0800E318 = **0x200422FC**
+    #   · 29 条 r2/r3 坐标立即数（43/78/204/172/138/239/267/299）**逐条一致**
+    #   · 图标创建顺序与寄存器分配一致（x=204→r6 / 172→r7 / 138→r8 / 239→sb / 267→sl / 299→r0）
+    #   => 槽位偏移可直接复用 x3s（相对各自基址），几何常量亦相同。
+    topbar_reflow=True,
+    topbar_icon_geom=(
+        ("ic138", 0x0C, 138, 25, 0),
+        ("ic172", 0x10, 172, 22, 1),
+        ("ic204", 0x08, 204, 27, 1),
+        ("ic239", 0x14, 239, 16, 0),
+        ("ic267", 0x18, 267, 23, 0),
+    ),
+    topbar_batt_x=299,                           # 冻结：batt ink 299..329，永不移动
+    topbar_batt_box_w=30,
+    topbar_key_x=112,                            # KEY 徽章 ink 112..150（x3c 徽章同为 x=112）
+    topbar_key_w=38,
+    topbar_icon_gap=8,                           # 唯一档位（等 ink 间隙）
+    topbar_gap_to_key=3,
+    topbar_reflow_align_fn=0x0802DB44,           # x3c lv_obj_align（与 x3s 0x0802DA2C 函数签名逐字节同）
+    topbar_reflow_ram=0x20012B40,                # 全镜像零字面量引用（与 x3s 同址可复用）
+    topbar_handle_tab=0x200422FC,                # ★ 注意：基址比 x3s 大 4（0x200422F8 -> 0x200422FC）
+    topbar_hide68_flag=0x2000005A,               # 控制 ic172：==0 隐藏（!=0 显示）
+    topbar_hideB_flag=0x200003DC,                # 控制 ic204（[+0xb]）：==1 隐藏
     topbar_hook_bw=0x0800E2DA,
     topbar_hook_bw_orig=bytes.fromhex("2af097b8"),
     topbar_update=0x0803840C,
@@ -189,13 +258,13 @@ DEVICE = x3_family.make_device_dict(UI_SPEC)
 DEVICE["options"] = list(DEVICE.get("options") or []) + [dict(x3c_canon_ttl.CANON_TTL_OPTION)]
 DEVICE["notes"] = (
     str(DEVICE.get("notes") or "")
-    + "；【X3-C 专属】精准线性 TTL（Direct EV TTL）双 MCU 协议引擎（机内设置「TTL协议 / TTL Proto」可实时热切换标准原版协议 / 精准线性协议并掉电记忆："
+    + "；【X3-C 专属】精准线性 TTL（Direct EV TTL）双 MCU 协议引擎（机内设置「TTL 发射 / TTL TX」可实时热切换标准原版协议 / 精准线性协议并掉电记忆："
     "移除机身 ID 经验偏置与 8-bit 下溢爆闪，32-bit 饱和运算 + 多组独立顺序预闪 + Gr 混合 + HSS 标定 + 1/1..1/8192 精确线性 TCM + 统一 2.4G 扩展帧 0xE0..0xE5）"
 )
 DEVICE["usage"] = {
     **dict(DEVICE.get("usage") or {}),
     "canon_ttl": (
-        "设置 -> TTL协议 / TTL Proto（Page 17）：点击切换「标准原版协议（RF: 0xB9 Stock，兼容未改机原版灯）」或"
+        "设置 -> TTL 发射 / TTL TX（Page 17）：点击切换「标准原版协议（RF: 0xB9 Stock，兼容未改机原版灯）」或"
         "「精准线性协议（RF: 0xE0-E5 Direct，通用 APEX-8 线性 32-bit 饱和运算 + 精确线性 TCM）」，自动保存并热推热靴 MCU 即时生效"
     ),
 }
@@ -780,7 +849,9 @@ def _patched_regions(key: int, flag_ram: int | None = None,
 # ===========================================================================
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     """默认入口：触屏 KEY Mode 菜单 + 长按 PA9 同步开关 + 掉电记忆 + PA 满功率 + 白名单双发。"""
-    return apply_keys(data, key, mode=DEFAULT_MODE, options=options)
+    from families import x3_controls, x3_program
+    controls = x3_controls.apply(UI_SPEC, *apply_keys(data, key, mode=DEFAULT_MODE, options=options))
+    return x3_program.apply(UI_SPEC, *controls)
 
 
 def apply_legacy_ui(data: bytes, key: int) -> tuple[bytes, list[dict]]:
@@ -1041,7 +1112,12 @@ def _check_prop(patched: bytes, key: int, ident: int, id_off: int,
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     """默认离线验证：对应 apply()（触屏 KEY Mode 菜单 + 长按 PA9 同步 + PA 满功率 + 白名单双发）。"""
-    return verify_keys(patched, key, mode=DEFAULT_MODE, options=options)
+    from families import x3_controls, x3_program
+    try:
+        prior = x3_controls.previous(UI_SPEC, x3_program.transform(UI_SPEC, patched))
+    except ValueError as exc:
+        return [(False, str(exc))]
+    return verify_keys(prior, key, mode=DEFAULT_MODE, options=options)
 
 
 def verify_legacy_ui(patched: bytes, key: int) -> list[tuple[bool, str]]:
@@ -2102,18 +2178,19 @@ def _btn_patched_regions(key: int, mode: str = "keybtn2",
                         "bit2 原版长按阈值 cmp #0x1E -> #0xFF（禁原版长按，改由注入处理）"))
     regions.append((BTN_INJ_BASE, BTN_INJ_ORIG[:len(inj_code)], inj_code,
                     "按键手势注入（%s）：%s" % (mode, " / ".join(cfg["actions"]))))
-    from families import shoot_x3
+    from families import shoot_x3, x3_scan
     regions.extend(shoot_x3.regions(UI_SPEC))
+    regions.extend(x3_scan.regions(UI_SPEC))
     return regions
 
 
 def apply_keys(data: bytes, key: int, mode: str = "keybtn2",
                options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """core 补丁(KEY^eff_id) + 抗重放 12B + 物理按键注入 + 独立 KEY 设置格 + 常亮灯全16组 + v9.1.2，长度不变。"""
+    """core 补丁(KEY^eff_id) + 抗重放 12B + 物理按键注入 + 独立 KEY 设置格 + 常亮灯九组 + v9.1.2，长度不变。"""
     key = common.validate_key(key)
     norm = x3_family.normalize_x3_options(DEVICE, options)
     touch_ui = bool(norm.get("touch_ui", True))
-    led_mgr = bool(norm.get("led_mgr", True))
+    led_mgr = bool(norm.get("led_mgr", False))
     anti_replay = bool(norm.get("anti_replay", True) and UI_SPEC.has_anti_replay)
     tx_id = int(norm.get("tx_id", 0)) & 0x03
     usb_trigger = bool(norm.get("usb_trigger", True))
@@ -2158,10 +2235,10 @@ def apply_keys(data: bytes, key: int, mode: str = "keybtn2",
     preset_regions: list = []
     if use_preset:
         pr_pg_id = x3_family.LED_PAGE_ID + int(led_mgr) + int(touch_ui)
-        _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id)
+        _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id, led_mgr=led_mgr)
         preset_page_addr = pr_lo["build_preset_page"]
         preset_font_addr = pr_lo["font_preset_cn"]
-        preset_regions = x3_preset.preset_patched_regions(UI_SPEC, preset_page_id=pr_pg_id)
+        preset_regions = x3_preset.preset_patched_regions(UI_SPEC, preset_page_id=pr_pg_id, led_mgr=led_mgr)
     cttl_page_addr = 0
     cttl_font_addr = 0
     cttl_regions: list = []
@@ -2180,8 +2257,13 @@ def apply_keys(data: bytes, key: int, mode: str = "keybtn2",
     )
     ver_regions = x3_family._version_patched_regions(UI_SPEC)
     usb_regions = x3_family._usb_trigger_patched_regions(UI_SPEC) if usb_trigger else []
+    # 设备信息页电量行（Battery: NN%）：受 devinfo_batt 开关控制；关闭时不写任何补丁点。
+    devinfo_batt = bool(norm.get("devinfo_batt", True)) and UI_SPEC.has_devinfo_batt
+    devinfo_regions = (x3_family._devinfo_batt_patched_regions(UI_SPEC)
+                       if devinfo_batt else [])
     extra_regions = (btn_regions + ar_regions + ui_regions + preset_regions
-                     + cttl_regions + led_regions + ext_regions + ver_regions + usb_regions)
+                     + cttl_regions + led_regions + ext_regions + ver_regions + usb_regions
+                     + devinfo_regions)
     for addr, before, after, desc in extra_regions:
         o = _off(addr)
         got = bytes(buf[o:o + len(before)])
@@ -2278,10 +2360,10 @@ def _unpatch_keys(patched: bytes, key: int, mode: str = "keybtn2",
     if preset:
         x3_preset = x3_family._load_x3_preset()
         pr_pg_id = x3_family.LED_PAGE_ID + int(led_mgr) + int(touch_ui)
-        _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id)
+        _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id, led_mgr=led_mgr)
         preset_page_addr = pr_lo["build_preset_page"]
         preset_font_addr = pr_lo["font_preset_cn"]
-        for addr, before, _after, _desc in x3_preset.preset_patched_regions(UI_SPEC, preset_page_id=pr_pg_id):
+        for addr, before, _after, _desc in x3_preset.preset_patched_regions(UI_SPEC, preset_page_id=pr_pg_id, led_mgr=led_mgr):
             o = _off(addr)
             buf[o:o + len(before)] = before
     cttl_page_addr = 0
@@ -2311,6 +2393,11 @@ def _unpatch_keys(patched: bytes, key: int, mode: str = "keybtn2",
         for addr, before, _after, _desc in x3_family._usb_trigger_patched_regions(UI_SPEC):
             o = _off(addr)
             buf[o:o + len(before)] = before
+    # 设备信息页电量行：关闭态注入区本来就是 0xFF，无条件还原同样安全（before=原版字节）。
+    if UI_SPEC.has_devinfo_batt:
+        for addr, before, _after, _desc in x3_family._devinfo_batt_patched_regions(UI_SPEC):
+            o = _off(addr)
+            buf[o:o + len(before)] = before
     x3_family._restore_boot_clamp_minpwr(buf, UI_SPEC)
     return bytes(buf)
 
@@ -2325,7 +2412,8 @@ def _key_expected_diff_offsets(key: int, mode: str = "keybtn2",
                                overdrive_en: bool = True,
                                min_stops: int = 4,
                                preset: bool = False,
-                               canon_ttl: bool = False) -> set:
+                               canon_ttl: bool = False,
+                               devinfo_batt: bool = True) -> set:
     offs: set = set()
     regions = _btn_patched_regions(key, mode, flag_ram=flag_ram, sync_save=touch_ui)
     if usb_trigger:
@@ -2351,10 +2439,10 @@ def _key_expected_diff_offsets(key: int, mode: str = "keybtn2",
     if preset:
         x3_preset = x3_family._load_x3_preset()
         pr_pg_id = x3_family.LED_PAGE_ID + int(led_mgr) + int(touch_ui)
-        _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id)
+        _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id, led_mgr=led_mgr)
         preset_page_addr = pr_lo["build_preset_page"]
         preset_font_addr = pr_lo["font_preset_cn"]
-        regions = regions + x3_preset.preset_patched_regions(UI_SPEC, preset_page_id=pr_pg_id)
+        regions = regions + x3_preset.preset_patched_regions(UI_SPEC, preset_page_id=pr_pg_id, led_mgr=led_mgr)
     cttl_page_addr = 0
     cttl_font_addr = 0
     if canon_ttl:
@@ -2371,6 +2459,10 @@ def _key_expected_diff_offsets(key: int, mode: str = "keybtn2",
         UI_SPEC, flag_ram=flag_ram, overdrive_en=overdrive_en, min_stops=min_stops,
     )
     regions = regions + x3_family._version_patched_regions(UI_SPEC)
+    # ★ 只在启用态计入：关闭时注入区保持 0xFF、三个挂载点保持原版字节，
+    #   **不产生任何差异**；若仍计入 expected，会多出 313 个不存在的偏移 → 假 FAIL。
+    if UI_SPEC.has_devinfo_batt and devinfo_batt:
+        regions = regions + x3_family._devinfo_batt_patched_regions(UI_SPEC)
     for addr, before, after, _desc in regions:
         base_off = _off(addr)
         for i, (b, a) in enumerate(zip(before, after)):
@@ -3128,7 +3220,7 @@ def _check_short_original(patched: bytes, key: int, mode: str,
 
 def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
                 options: dict | None = None) -> list:
-    """验证 "core(KEY^eff_id) + 抗重放 12B + 按键注入 + 独立 KEY 设置格 + 常亮灯全16组 + v9.1.2" 补丁。"""
+    """验证 "core(KEY^eff_id) + 抗重放 12B + 按键注入 + 独立 KEY 设置格 + 常亮灯九组 + v9.1.2" 补丁。"""
     key = common.validate_key(key)
     x3_preset = x3_family._load_x3_preset()
     has_pr = x3_preset.detect_preset_from_image(UI_SPEC, patched)
@@ -3146,10 +3238,11 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
         min_power, overdrive_lv = x3_family.detect_power_range_from_image(UI_SPEC, patched)
         # 无 options 时按镜像反解结果自我一致（预设状态即 has_pr 本身）
         opt_preset = has_pr
+        devinfo_batt_opt = x3_family.detect_devinfo_batt_from_image(UI_SPEC, patched)
     else:
         norm = x3_family.normalize_x3_options(DEVICE, options)
         touch_ui = bool(norm.get("touch_ui", True))
-        led_mgr = bool(norm.get("led_mgr", True))
+        led_mgr = bool(norm.get("led_mgr", False))
         anti_replay = bool(norm.get("anti_replay", True) and UI_SPEC.has_anti_replay)
         tx_id = int(norm.get("tx_id", 0)) & 0x03
         usb_trigger = bool(norm.get("usb_trigger", True))
@@ -3159,6 +3252,7 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
         if min_power not in ext_8192.X3_MIN_POWER_STOPS:
             min_power = "1024"
         overdrive_lv = str(norm.get("overdrive_level", "1.1"))
+        devinfo_batt_opt = bool(norm.get("devinfo_batt", True))
     n_stops, _max_code, bc_imm = ext_8192.X3_MIN_POWER_STOPS[min_power]
     overdrive_en = (overdrive_lv != "off")
     use_ext8192 = (n_stops >= 5)
@@ -3202,7 +3296,7 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
         pr_pg_a, pr_fnt_a = 0, 0
         if has_pr:
             pr_pg_id = x3_family.LED_PAGE_ID + int(led_mgr) + int(touch_ui)
-            _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id)
+            _, pr_lo = x3_preset.build_preset_injection(UI_SPEC, preset_page_id=pr_pg_id, led_mgr=led_mgr)
             pr_pg_a, pr_fnt_a = pr_lo["build_preset_page"], pr_lo["font_preset_cn"]
         cttl_pg_a, cttl_fnt_a = 0, 0
         if canon_ttl:
@@ -3256,7 +3350,8 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
                                                  anti_replay=anti_replay, tx_id=tx_id,
                                                  usb_trigger=usb_trigger,
                                                  overdrive_en=overdrive_en, min_stops=min(4, n_stops),
-                                                 preset=has_pr, canon_ttl=canon_ttl))
+                                                 preset=has_pr, canon_ttl=canon_ttl,
+                                                 devinfo_batt=devinfo_batt_opt))
         results.append((set(diffs) == expected,
                         "与原版差异 %d 字节，全部落在补丁区（越界 %d，touch_ui=%s, led_mgr=%s, anti_replay=%s, tx_id=%d, usb_trigger=%s, canon_ttl=%s, min=1/%s, max=%s）"
                         % (len(diffs), len([d for d in diffs if d not in expected]),
@@ -3347,11 +3442,20 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
             anti_replay=anti_replay, tx_id=tx_id))
     if has_pr:
         pr_pg_id = x3_family.LED_PAGE_ID + int(led_mgr) + int(touch_ui)
-        results.extend(x3_preset.verify_preset_suite(UI_SPEC, patched, preset_page_id=pr_pg_id))
+        results.extend(x3_preset.verify_preset_suite(UI_SPEC, patched, preset_page_id=pr_pg_id, led_mgr=led_mgr))
     if canon_ttl:
         cttl_pg_id = x3_family.LED_PAGE_ID + int(led_mgr) + int(touch_ui) + int(has_pr)
         results.extend(x3c_canon_ttl.verify_canon_ttl_suite(
             UI_SPEC, orig, patched, key, canon_ttl_page_id=cttl_pg_id))
     results.append(x3_family.verify_language_settings(UI_SPEC, patched))
+    # 5n-5) 设备信息页电池电量行：与 x3s 同一套断言（19 条 / 关闭态 4 条）
+    #   端到端断言需要**真原版镜像**（完整跑原版页面构建函数），不能用 _unpatch_keys
+    #   反推的近似镜像 —— 后者若漏还原某个补丁点，端到端对比会失真。
+    if UI_SPEC.has_devinfo_batt:
+        _orig_full = _original_image()
+        if devinfo_batt_opt:
+            results.extend(x3_family.verify_devinfo_batt_suite(UI_SPEC, _orig_full, patched))
+        else:
+            results.extend(x3_family.verify_devinfo_batt_disabled(UI_SPEC, _orig_full, patched))
     results.extend(x3_family.verify_version_brand(UI_SPEC, patched))
     return results

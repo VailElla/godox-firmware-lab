@@ -23,6 +23,7 @@ _KEYPATCH_DIR = os.path.dirname(_HERE)
 if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
+from families import it32_panel  # noqa: E402
 from families.cm4_proii import (  # noqa: E402
     BASE,
     ORIG_S1_10,
@@ -128,9 +129,14 @@ SPEC = IT30ProSpec(
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     """在 T.hiery 开发的 iT32R V1.02 Test5 基线上叠加私有密钥与 7 份 X5 子固件同步字。"""
-    return apply_spec(SPEC, DEVICE, data, key, options=options)
+    patched, log = apply_spec(SPEC, DEVICE, data, key, options=options)
+    patched, controls = it32_panel.transform(SPEC, patched)
+    return patched, log + controls
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     """静态校验 + Unicorn Cortex-M4/M0 全路径验证（含 7 份 X5 子固件）。"""
-    return verify_spec(SPEC, DEVICE, patched, key, options=options)
+    image, checks = it32_panel.restore(SPEC, patched)
+    if not all(ok for ok, _ in checks):
+        return checks
+    return checks + verify_spec(SPEC, DEVICE, image, key, options=options)

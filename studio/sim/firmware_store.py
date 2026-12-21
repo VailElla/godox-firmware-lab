@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""原厂固件读取、多格式容器自动剥离与内存补丁镜像 LRU 缓存。
+"""原版固件读取、多格式容器自动剥离与内存补丁镜像 LRU 缓存。
 
 彻底消除固定设备白名单：动态遍历 `keypatch.devices.list_devices()` 全部已注册设备
 （支持 14 台既有设备及后续 100+ 台官网新增 ARM/DfuSe/G3/FRI 设备零配置接入）。
@@ -23,6 +23,7 @@ KEYPATCH_DIR = os.path.join(REPO_ROOT, "keypatch")
 if KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, KEYPATCH_DIR)
 
+import feature_catalog as catalog
 import common as kp_common  # noqa: E402
 import devices as kp_devices  # noqa: E402
 from . import family_bridge  # noqa: E402
@@ -222,40 +223,13 @@ KNOWN_PROFILES: dict[str, dict[str, Any]] = {
 # 向后兼容别名
 DEVICE_PROFILES = KNOWN_PROFILES
 
-# 硬件能力标签前缀表（用于自动推导 has_bluetooth / is_touch / supports_1024 / supports_led_ctrl）
-_BT_FLASH_PREFIXES: tuple[str, ...] = (
-    "v100",
-    "v480",
-    "ad300proii",
-    "ad400proii",
-    "ad600proii",
-    "ad600bmii",
-    "ad200proii",
-    "it30pro",
-    "it32",
-    "luxmaster",
-    "v1midn",
-    "v1pro",
-)
-_BT_TRIGGER_PREFIXES: tuple[str, ...] = ("x3", "xpro2", "x2t")
-_TOUCH_PREFIXES: tuple[str, ...] = ("x3", "v100", "v480", "it30pro", "it32")
-
-
 def infer_capabilities(device_id: str, kind: str = "flash") -> dict[str, bool]:
-    """根据设备 ID 与类型推导硬件能力标签。"""
-    did = str(device_id or "").strip().lower()
-    k = str(kind or "flash").strip().lower()
-    bt_flash = did.startswith(_BT_FLASH_PREFIXES)
-    has_bluetooth = bt_flash or did.startswith(_BT_TRIGGER_PREFIXES)
-    is_touch = did.startswith(_TOUCH_PREFIXES)
-    supports_1024 = (k == "flash")
-    supports_led_ctrl = bt_flash or did.startswith("x3")
-    return {
-        "has_bluetooth": has_bluetooth,
-        "is_touch": is_touch,
-        "supports_1024": supports_1024,
-        "supports_led_ctrl": supports_led_ctrl,
-    }
+    """Supported simulator operations. Unknown models expose no inferred controls."""
+    did = str(device_id).strip().lower()
+    caps = catalog.capabilities(did, {"tx_gr_scroll": True})
+    return {"has_bluetooth": caps["bluetooth_control"], "is_touch": caps["touch"],
+            "supports_1024": caps["manual_1024"],
+            "supports_led_ctrl": caps["modeling_control"] or did in catalog.PRO_II | catalog.V480}
 
 
 def unicorn_available() -> bool:
@@ -287,48 +261,7 @@ def infer_panel_style(device_id: str, info: dict[str, Any] | None = None) -> str
     if did in KNOWN_PROFILES and "panel_style" in KNOWN_PROFILES[did]:
         return KNOWN_PROFILES[did]["panel_style"]
 
-    model = str(meta.get("model") or meta.get("name") or did).lower()
-    kind = str(meta.get("kind") or "flash").lower()
-
-    if did == "ad100" or "ad100" in did:
-        return "oled_128x64"
-    if did == "ad200":
-        return "seg_lcd_ad200"
-
-    # 微型接收器
-    if (
-        kind == "receiver"
-        or did.startswith(("x1r", "xtr", "xr", "xt16"))
-        or "receiver" in model
-        or "接收器" in model
-    ):
-        return "mini_receiver"
-
-    # 点阵引闪器家族（优先于 proii/pro2 判断，避免 XProII 被误判为彩屏灯）
-    if did.startswith(("xpro", "x2t", "x1t", "xt32", "xt16")) and not did.startswith("x3"):
-        return "dot_matrix_trigger"
-
-    # AMOLED 触屏家族：X3 全系 / X3 Pro 全系 / V100 / V480 / iT30 / iT32
-    if (
-        did.startswith(("x3", "v100", "v480", "it30", "it32"))
-        or "amoled" in model
-        or "touch" in model
-        or "触屏" in model
-    ):
-        return "amoled_touch"
-
-    # 彩色大屏家族：Pro II 闪光灯 / AD1200 / V1Pro / P2400
-    if (
-        (kind != "trigger" and ("proii" in did or "pro2" in did or "pro ii" in model or "pro_ii" in did))
-        or did.startswith(("ad1200", "ad600proii", "ad400proii", "ad200proii", "v1pro", "p2400"))
-        or "彩屏" in model
-        or "color" in model
-    ):
-        return "color_lcd"
-
-    if kind == "trigger":
-        return "dot_matrix_trigger"
-    return "dot_matrix_flash"
+    return catalog.PANEL.get(did, "dot_matrix_trigger" if meta.get("kind") == "trigger" else "dot_matrix_flash")
 
 
 def detect_uc_capability(mod) -> str | None:
@@ -518,16 +451,12 @@ class FirmwareStore:
         usage_toggle = usage.get("toggle") if isinstance(usage, dict) else None
         switch_label = base_prof.get("switch_label") or usage_toggle or "密钥开关"
 
-        # dual_send：自动结合模块常量、家族元数据、notes、usage 判断
-        notes_text = str(info.get("notes") or "")
-        usage_text = str(usage or "")
+        # Dual-send requires an explicit module or family declaration.
         if "dual_send" in base_prof:
             dual_send = bool(base_prof["dual_send"])
         elif "dual_send" in fmeta:
             dual_send = bool(fmeta["dual_send"])
         elif mod is not None and bool(getattr(mod, "DUAL_SEND", False)):
-            dual_send = True
-        elif kind == "trigger" and ("双发" in notes_text or "双发" in usage_text):
             dual_send = True
         else:
             dual_send = False
@@ -632,7 +561,7 @@ class FirmwareStore:
             return None, {
                 "available": False,
                 "firmware_mode": mode,
-                "reason": "原厂固件未就位",
+                "reason": "原版固件未就位",
             }
         if mode == "original":
             return orig, {

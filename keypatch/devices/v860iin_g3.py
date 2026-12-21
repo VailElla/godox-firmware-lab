@@ -5,7 +5,7 @@
 --------------
 * 原版文件：``devices/v860iin_g3/firmware/V860N2_V2.0.bin``（80,736 B，STM32F0 Cortex-M0，
   基址 ``0x08003000``，sha256 ``a77016486670a3c4...``）。
-* 输出保持原位同长度（80,736 B），可直接通过 Godox G3（或 OpenFlash Studio 内置 G3 刷机台）刷入。
+* 输出在原应用末尾追加独立菜单和收发控制，未进入参数页。适用于 G3 V2.0。
 
 核心功能（零占用原版 C.Fn 项）
 ------------------------------
@@ -38,7 +38,7 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 import antireplay  # noqa: E402
-from families import cm0_flash, hss_g3, legacy_direct, shoot_g3  # noqa: E402
+from families import cm0_flash, g3_panel, hss_g3, legacy_direct, shoot_g3  # noqa: E402
 
 DEVICE = {
     "id": "v860iin_g3",
@@ -48,12 +48,13 @@ DEVICE = {
     "firmware_version": "V9.1.2",
     "image": "devices/v860iin_g3/firmware/V860N2_V2.0.bin",
     "base": 0x08003000,
+    "out_size": 80736 + g3_panel.SIZE,
     "sha256": "a77016486670a3c49361c131dae2826c17406404445de2f3e0d009da9ea6ede7",
     "out_name": "V860N2_V2.0_key{key:04X}.bin",
     "container_name": "V860N2_V2.0_key{key:04X}_container.bin",
     "notes": (
         "V860II-N G3 主板（STM32F0 Cortex-M0，V2.0 -> V9.1.2）："
-        "C.Fn 菜单扩容 9->11 项，第 3 页第 3 行 SHT 选择 ONE 单拍或 ALL 群拍，第 2 行新增独立 KEY 三态开关（RAM 0x20001039，原生 Flash 持久化："
+        "C.Fn 提供 TX（默认 STD）、RX（默认 AUT）与可选 LOW（默认 OFF）。第 3 页第 3 行 SHT 选择 ONE 单拍或 ALL 群拍，第 2 行新增独立 KEY 三态开关（RAM 0x20001039，原生 Flash 持久化："
         "OFF=原版 50024/(ID+1) / ON=私有 KEY^(ID&0x7F) / AR=12B SPECK-64/128 双端抗重放），"
         "100% 保留原版 LIGHT 背光、无线 ID (01..99) 及全部 9 项原版 C.Fn；"
         "默认开启 Master TX + Slave RX 双端三层抗重放（滚动码 + 32-bit MAC + 硬件白化 + 8B 前导 + 密钥频偏 + 封堵 0x1A/PKTLEN=1 盲闪）；"
@@ -62,7 +63,7 @@ DEVICE = {
     "usage": {
         "on": "进入 C.Fn 菜单翻至第 3 页第 2 行独立 KEY 项：设为 ON（私有密钥）或 AR（双端三层抗重放）",
         "tip": "设为 OFF 即无缝切回原版 50024/(ID+1) 通信；Master TX 与 Slave RX 均支持 AR 抗重放（支持 TX_ID 0..3 多机位）；原版 LIGHT 背光与全部 9 项 C.Fn 100% 完好",
-        "toggle": "按 C.Fn 进入第 3 页，SHT 选 ONE 单拍或 ALL 群拍。KEY，旋钮切换 OFF / ON / AR（即时刷新同步字与抗重放物理层）",
+        "toggle": "C.Fn 第 3 页 TX 切换 STD / LIN，第 4 页 RX 切换 AUT / STD。已编入低功率时，LOW 单独控制外灯组。SHT 选 ONE 单拍或 ALL 群拍。KEY，旋钮切换 OFF / ON / AR（即时刷新同步字与抗重放物理层）",
         "on_state": "ON：CC2500 同步字切换为 KEY ^ (ID & 0x7F)；AR：主控发射与从机接收同步启用 12B SPECK-64/128 滚动码 + 32-bit MAC + 白化 + 8B 前导 + 密钥频偏并封堵盲闪",
         "off_state": "恢复原版公式 50024/(ID+1) 及 4B 原版空口帧，完全兼容原版引闪器与闪光灯",
         "indicator": "C.Fn 第 3 页独立 KEY 项显示 OFF / ON / AR，顶栏版本显示 V9.1.2",
@@ -76,7 +77,7 @@ DEVICE = {
             "type": "bool",
             "default": True,
             "label": "扩展 M 至 1/1024（含高速同步）",
-            "description": "机顶、无线主控和接收均按 1/3 EV 调节。低于 1/128 显示为负补偿，实际光量需测光验证。保留原有热保护。",
+            "description": "机顶、无线主控和接收均按 1/3 EV 调节。外灯组在 C.Fn 的 LOW 另行开启，关闭时超出范围的组暂停，显示 HLD。低于 1/128 显示为负补偿，实际光量需测光验证。保留原有热保护。",
         },
         {
             "id": "tx_id",
@@ -608,8 +609,8 @@ SPEC = cm0_flash.Cm0FlashSpec(
 
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    return cm0_flash.apply(SPEC, data, key, options=options)
+    return g3_panel.apply(SPEC, data, key, options)
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
-    return cm0_flash.verify(SPEC, patched, key, options=options)
+    return g3_panel.verify(SPEC, patched, key, options)
