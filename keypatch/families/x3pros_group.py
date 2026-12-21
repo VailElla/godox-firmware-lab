@@ -6,7 +6,7 @@ import hashlib
 import struct
 
 import common
-from . import x3pro_family, x3pro_panel, x3pro_scene
+from . import x3pro_battery, x3pro_family, x3pro_panel, x3pro_scene
 from .control_code import expand
 from .x3pro_layout import LAYOUTS
 
@@ -102,13 +102,16 @@ def device_dict(spec):
     device = x3pro_family.make_device_dict(spec)
     if LAYOUTS[spec.device_id].size != spec.image_size:
         raise ValueError("X3 Pro 单组调节版本不匹配")
-    return {**device, "options": [*device["options"], OPTION]}
+    return {**device, "options": [*device["options"], OPTION, x3pro_battery.OPTION]}
 
 
 def apply_device(spec, device, data, key, options):
     opts = common.normalize_options(device, options)
     enabled = opts.pop("group_controls")
+    battery = opts.pop("devinfo_batt")
     patched, log = x3pro_family.apply(spec, data, key, options=opts)
+    if battery:
+        patched = x3pro_battery.install(spec, patched, log)
     patched = x3pro_panel.install(spec, patched, log)
     patched = x3pro_scene.install(spec, patched, log, x3pro_panel.ENTRIES["panel_main_screen"])
     if enabled:
@@ -130,4 +133,8 @@ def verify_device(spec, device, patched, key, options):
     checks.extend(panel_checks)
     if not all(ok for ok, _ in panel_checks):
         return checks
-    return checks + x3pro_family.verify(spec, base, key, options=opts)
+    battery = opts.pop("devinfo_batt") if opts is not None else None
+    base, level = x3pro_battery.restore(spec, base, battery)
+    if not all(ok for ok, _ in level):
+        return checks + level
+    return checks + level + x3pro_family.verify(spec, base, key, options=opts)
