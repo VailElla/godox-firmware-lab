@@ -143,7 +143,7 @@ static volatile u8 *compensation(unsigned i) {
 static unsigned flash_mode(unsigned i) {
     unsigned m = *mode(i);
     /* Uninitialized legacy E bytes must never become TTL. */
-    return m > OFF || (m == TTL && i >= NATIVE_COUNT) ? OFF : m;
+    return m > OFF || (m == TTL && (i >= 5 || (FIRST_ROW && i == 4 && !S->e_ttl))) ? OFF : m;
 }
 #if MOUNT_C
 /* C can fire its own head from A. A manual radio code below 1/1024
@@ -198,7 +198,7 @@ static void forget_meter(void);
 static void clear_remote(unsigned i) {
     S->paused &= ~BIT(i);
     S->flash_k[i] = 0;
-    if (i < NATIVE_COUNT)
+    if (i < 5)
         S->sample[i] = S->stage[i] = 0;
     volatile struct Remote *d = &S->group[i];
     d->lamp = d->level = d->kelvin = d->power = d->jobs = d->anchor = 0;
@@ -239,6 +239,11 @@ __attribute__((used, noinline)) static void store_selection(u8 *p) {
      * on four-row mounts. Keep all five native enable bits where they are. */
     unsigned m = FIRST_ROW && *mode(4) == MANUAL && !S->group[4].power && *power(4) <= 100
                      ? *power(4) : 127;
+    /* Preserve an explicit E assignment in the spare codes 101..119.
+     * A zero-filled legacy row has no authority to enable E. */
+    int ef = (int8_t)S->e_fec;
+    if (FIRST_ROW && flash_mode(4) == TTL && ef >= -18 && ef <= 18 && !(ef & 1))
+        m = 101 + (ef + 18) / 2;
     v |= (S->policy & 7) << 11 | ((m & 1) << 6) | ((m >> 1) << 14);
     unsigned bits = v | (checksum(v, 20) << 20);
     for (unsigned i = 0; i < 4; i++) {
@@ -274,7 +279,8 @@ void gr_load(void) {
         (old ? !(v & ~(SUPPORTED | 0x400)) : marker == 0xb2);
     S->policy = ok && !old ? (v >> 11) & 7 : 0;
     unsigned m = (v >> 14) * 2 + ((v >> 6) & 1);
-    S->memo_e = ok && !old && FIRST_ROW && m <= 100 && (v & BIT(4)) ? m + 1 : 0;
+    S->e_ttl = 0;
+    S->memo_e = ok && !old && FIRST_ROW && m <= 119 && (v & BIT(4)) ? m + 1 : 0;
     forget_meter();
     S->mask = ok ? v & SUPPORTED : ALPHABET;
     S->mono = ok ? (v >> 10) & 1 : 0;
@@ -692,19 +698,37 @@ static void emit(unsigned i, unsigned cmd, unsigned val) {
     FN(K_SEND, void, int, unsigned, unsigned)(address, cmd, val);
     FN(K_DELAY, void, unsigned)(500);
 }
-static int metered(unsigned i) {
-    return i < NATIVE_COUNT && (S->mask & BIT(i)) && flash_mode(i) == TTL;
-}
-#include "metering.h"
-#if MOUNT_S
+#if !MOUNT_C
 static int sender(void) {
     return TX && !MULTI && S->ready && S->identity == identity();
 }
+#endif
+static int metered(unsigned i) {
+    return i < 5 && (S->mask & BIT(i)) && flash_mode(i) == TTL;
+}
+#if !MOUNT_C
+/* RC9 maps all non-manual E values to BC FF. Give TTL its own entry in
+ * its existing cache. FF is OFF and FE means invalid. Leave F..9 alone. */
+__attribute__((used, noinline)) static int sync_e(unsigned full, volatile u8 *cache) {
+    if (!sender() || !metered(4))
+        return 0;
+    if (full || *cache != 0xfd) {
+        emit(4, 0xb1, 0);
+        *cache = 0xfd;
+    }
+    return 1;
+}
+__attribute__((naked)) void gr_sync_e(void) {
+    __asm__ volatile("cmp r1,#0\n bne 1f\n push {r0-r3,r12,lr}\n mov r0,r4\n mov r1,r5\n"
+                     "bl sync_e\n cmp r0,#0\n pop {r0-r3,r12,lr}\n bne 2f\n"
+                     "1: ldr pc,=" STR(K_SYNC_E) "\n 2: bx lr\n .ltorg");
+}
+#if MOUNT_S
 /* The Sony preflash loop has three external metering slots. Keep A-C's
- * native TTL assignments, prefer idle slots for D, then borrow a manual
+ * native TTL assignments, prefer idle slots for D/E, then borrow a manual
  * slot in the outgoing camera packet ONLY. More than three TTL groups
  * share camera readings, with separate RF addresses and FEC per light.
- * Two bits for D: zero = absent, 1..3 = A..C reading. */
+ * One pair of bits per added group: zero = absent, 1..3 = A..C reading. */
 static unsigned assign_slot(unsigned used, unsigned group) {
     for (unsigned pass = 0; pass < 2; pass++)
         for (unsigned j = 0; j < 3; j++)
@@ -719,7 +743,7 @@ __attribute__((used, noinline)) static void request_metering(u8 *packet) {
         for (unsigned j = 0; j < 3; j++)
             if (metered(j))
                 used |= BIT(j);
-        for (unsigned i = 3; i < NATIVE_COUNT; i++) {
+        for (unsigned i = 3; i <= 4; i++) {
             if (!metered(i))
                 continue;
             unsigned j = assign_slot(used, i);
@@ -749,7 +773,7 @@ __attribute__((naked)) void gr_shoe(void) {
 }
 __attribute__((used, noinline)) static int extra_preflash(void) {
     unsigned routes = sender() && B((K_SHOE + 10)) == 3 ? S->routes : 0;
-    for (unsigned i = 3; i < NATIVE_COUNT; i++) {
+    for (unsigned i = 3; i <= 4; i++) {
         unsigned mask = 3u << ((i - 3) * 2);
         if (!(routes & mask))
             continue;
@@ -773,7 +797,7 @@ __attribute__((used, noinline)) static int extra_exposure(void) {
     S->shot_routes = 0;
     if (!routes || !sender() || B((K_SHOE + 10)) != 3)
         return 0;
-    for (unsigned i = 3; i < NATIVE_COUNT; i++) {
+    for (unsigned i = 3; i <= 4; i++) {
         unsigned slot = (routes >> ((i - 3) * 2)) & 3;
         if (!slot || !metered(i))
             continue;
@@ -793,7 +817,11 @@ __attribute__((naked)) void gr_exposure(void) {
                      "pop {r0-r3,r12,lr}\n it ne\n movne r5,#4\n"
                      "1: ldr pc,=" STR(K_EXPOSURE_RESUME) "\n .ltorg");
 }
+#else
+#include "extra_meter.h"
 #endif
+#endif
+#include "metering.h"
 __attribute__((used, noinline)) static void format_frame(unsigned wire, unsigned cmd, unsigned val,
                                                          volatile u8 *frame) {
     if (!TX || MULTI)
@@ -886,9 +914,10 @@ __attribute__((naked)) void gr_deferred(void) {
                      "ldr r12,=" STR(K_TX_TAIL) "\n bx r12\n .ltorg");
 }
 static void set_mode(unsigned i, unsigned m) {
-    if (i >= NATIVE_COUNT && m == TTL)
+    if (i >= 5 && m == TTL)
         m = MANUAL;
-    if (i < NATIVE_COUNT)
+    if (i == 4) S->e_ttl = m == TTL;
+    if (i < 5)
         S->sample[i] = S->stage[i] = 0;
     S->paused &= ~BIT(i);
     if (i <= 4)
@@ -936,7 +965,7 @@ static void enforce_limits(void) {
 }
 static void cycle_mode(unsigned i) {
     unsigned m = flash_mode(i);
-    unsigned next = m == OFF ? (i < NATIVE_COUNT ? TTL : MANUAL) : m == TTL ? MANUAL : OFF;
+    unsigned next = m == OFF ? (i < 5 ? TTL : MANUAL) : m == TTL ? MANUAL : OFF;
     unsigned sample = m == TTL ? consume(i) : 0;
     if (m == TTL && !sample && (S->policy & TCM)) {
         if (S->warning != i + 1) {
@@ -1452,6 +1481,21 @@ static void list_event(Event *e) {
         int y = (i16)H((u32)row + 22);
         if (y >= 296 || y + 82 <= 42)
             continue;
+        if (FIRST_ROW && i == 4 && metered(i)) {
+            /* RC9 compact rows only know M and OFF. Draw E's exposure
+             * compensation over its OFF placeholder, inside the focus ring. */
+            box(e->param, 2, y + 2, 44, 78, RGB(0x505051), 0);
+            write_at(e->param, 14, y + 23, K_GROUP_E, RGB(0xcbcbcb), "E");
+            box(e->param, 18, y + 62, 14, 4, hue(i, S->mono), 0);
+            box(e->param, 46, y + 2, 432, 78, RGB(0x282829), 0);
+            sign(e->param, 92, y + 41, 0, WHITE);
+            sign(e->param, 432, y + 41, 1, WHITE);
+            paint_power(e->param, 251, y + 40, i, 0);
+            int on = (H((u32)row + 32) & 2) != 0;
+            int span = (18 - (int8_t)S->e_fec) * 432 / 36;
+            box(e->param, 46, y + 72, span, 8, on ? RGB(0xffa500) : RGB(0x393939), 0);
+            continue;
+        }
         /* The native bar bottoms out at 100. Match the single-group scale
          * over the entire range, including both sides of the boundary. */
         if (*mode(i) == MANUAL) {
@@ -1482,11 +1526,17 @@ __attribute__((used, noinline)) static void mount(void) {
     S->opening = 0;
     S->slider = 0;
     if (FIRST_ROW && S->memo_e) {
-        *mode(4) = MANUAL;
-        *power(4) = S->memo_e - 1;
+        if (S->memo_e <= 101) {
+            *mode(4) = MANUAL;
+            *power(4) = S->memo_e - 1;
+        } else {
+            *mode(4) = TTL;
+            S->e_ttl = 1;
+            S->e_fec = (S->memo_e - 102) * 2 - 18;
+        }
         S->memo_e = 0;
     }
-    if (FIRST_ROW && *mode(4) == TTL)
+    if (FIRST_ROW && *mode(4) == TTL && !S->e_ttl)
         *mode(4) = OFF;
     enforce_limits();
     /* Scrolling or confirming an unrelated group must not retire a legacy row. */
@@ -1541,7 +1591,7 @@ static unsigned row_of(Obj obj) {
     return NONE;
 }
 static int extended_step(unsigned i, int dim) {
-    if (i >= 16 || *mode(i) != MANUAL)
+    if (!(FIRST_ROW && i == 4 && metered(i)) && (i >= 16 || *mode(i) != MANUAL))
         return 0;
     unsigned irq = lock();
     flash_step(i, dim ? -1 : 1, -1, 0);
@@ -1558,6 +1608,17 @@ static void extended_drag(Obj obj, const Pointer *p) {
         (distance(dx) < POWER_SLOP || distance(p->y - S->y) > distance(dx)))
         return;
     S->opening = SWIPING;
+    if (FIRST_ROW && i == 4 && metered(i)) {
+        int delta = (distance(dx) * 18 + 215) / 430;
+        int value = limit((int8_t)S->start + (dx < 0 ? delta : -delta) * 2, -18, 18);
+        if (value != (int8_t)S->e_fec) {
+            S->e_fec = value;
+            Obj row = PTR((u32)obj + 4);
+            focus(row);
+            invalidate(row);
+        }
+        return;
+    }
     int ticks = remote_max();
     if (S->step) ticks = ticks * 3 / 10;
     int inc = (distance(dx) * ticks + 215) / 430;
@@ -1602,9 +1663,10 @@ int gr_event(Obj obj, unsigned event, void *param) {
                         S->y = p->y;
                         S->selected = i;
                         S->opening = OPEN_PENDING;
-                        if (slider && i < 16 && *mode(i) == MANUAL) {
+                        int e_ttl = FIRST_ROW && i == 4 && metered(i);
+                        if (slider && i < 16 && (e_ttl || *mode(i) == MANUAL)) {
                             S->slider = obj;
-                            S->start = output(i) == BOOST ? 0 : output(i);
+                            S->start = e_ttl ? S->e_fec : output(i) == BOOST ? 0 : output(i);
                             S->step = B(0x2000005a);
                         }
                     }
@@ -1736,7 +1798,7 @@ __attribute__((used, noinline)) static void foreground(void) {
         mount();
     if (!TX || MULTI) forget_meter();
     else if (S->policy & TCM) {
-        for (unsigned i = 0; i < NATIVE_COUNT; i++)
+        for (unsigned i = 0; i < 5; i++)
             if (S->sample[i] && (!metered(i) || S->sample_fec[i] != *compensation(i) ||
                 (S->source[i] & 2) != TX_LINEAR ||
                 ((SHOT == 10 || SHOT == 26) && S->source[i] != context())))
@@ -1746,8 +1808,8 @@ __attribute__((used, noinline)) static void foreground(void) {
         return;
     if (S->identity != identity())
         init();
-    if (FIRST_ROW && *mode(4) == TTL)
-        *mode(4) = OFF;
+    if (*mode(4) != TTL)
+        S->e_ttl = 0;
     enforce_limits();
     if (S->view && B(0x1000fe82) == 1) {
         B(0x1000fe82) = 0;

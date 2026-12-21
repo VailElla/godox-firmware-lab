@@ -3,7 +3,6 @@
 import hashlib
 import struct
 
-from targets import hw
 from lvgl import Board
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import (
@@ -128,7 +127,7 @@ def compare(x3_image, image, tiles):
     for i in tiles:
         q.open(i)
         q.tap(72, 142)  # OFF to TTL or M
-        if i < hw.native_count:
+        if i < 5:
             q.tap(72, 142)  # TTL to M
         q.drag(265, 45, 158, 45)
         q.drag(340, 220, 179, 220)
