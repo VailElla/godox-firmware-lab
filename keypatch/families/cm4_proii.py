@@ -7334,7 +7334,10 @@ def _plan_it(
 
     if (opts or {}).get("tx_gr_scroll"):
         from . import it30pros_gr
-        patches = it30pros_gr.integrate(spec, patches, addrs)
+        patches = it30pros_gr.integrate(spec, patches, addrs, opts.get("led_mgr", False))
+    elif spec.device_id.startswith("it30pro") and (opts or {}).get("led_mgr"):
+        from . import it30pros_gr
+        patches = it30pros_gr.standalone_header(spec, patches, addrs)
 
     from . import speedlite_direct
     for addr, old, new, text in speedlite_direct.patches(spec.device_id, IT_TTL_CACHE):

@@ -83,10 +83,10 @@ class Menu(Controller):
         x, y, end, bottom = self.rect(self.rd(CAPTION))
         check(0 <= x < end < 320 and 103 < y < bottom < 172, "Title clipped: " + self.caption())
 
-    def check_order(self, show_optical, direct=True, low=True, overdrive=True):
+    def check_order(self, show_optical, direct=True, low=True, overdrive=True, standalone=True):
         check(self.call(hw.count, self.rd(CONTAINER)) == len(IDS) + 1, "Wrong carousel length")
         order = [i for i in IDS if (i != hw.optical_id or show_optical) and (i != TX or direct)
-                 and (i != LOW or low) and (i != OD or overdrive)]
+                 and (i != LOW or low) and (i != OD or overdrive) and (i != LAMP or standalone)]
         for i in IDS:
             o = self.tile(i)
             check(bool(self.byte(o + 0x1C) & 1) == (i not in order), f"Hidden tile {i}")
@@ -269,6 +269,81 @@ def verify_limits(image):
     d.drain()
     sent(129)
     return {"normal": 0, "boost": 254, "floor": 130, "held": 255, "neighbour": 0}
+
+
+def verify_header(image):
+    """Use the native touch driver and TX poller with the original Gr layout."""
+    d = Menu(image)
+    d.drain()
+    d.switch(3)
+    d.drain()
+    state = 0x2001FD40
+    keys = [d.rd(state + n) for n in range(4, 24, 4)]
+    group, target, less, value, more = keys
+    check(d.rect(d.tile(0)) == (128, 60, 191, 123), "Lamp strip obscures carousel")
+    for obj in keys:
+        _, top, _, bottom = d.rect(obj)
+        check(24 <= top < bottom < 60, "Lamp target obscured by drawer or carousel")
+        d.center(obj)
+    check(not d.drain(), "Opening Settings transmitted")
+    commands = ((0xD3, 1), (0xD1, 51), (0xD8, 43), (0xC3, 57))
+    for label, address in zip("ABCDEF123", (10, 11, 12, 13, 14, 15, 1, 2, 3)):
+        check(d.text(group) == label, "Wrong group order")
+        for prop, n in commands:
+            d.tap(more)
+            check(not d.drain(), "Preview sent a packet")
+            d.tap(value)
+            frames = d.drain()
+            check(frames == [bytes((0xA9, address, prop, n))], f"{label} {prop}: {frames}")
+            d.tap(target)
+        d.tap(group)
+    check(d.text(group) == "A" and d.text(value) == "ON", "Lost group level")
+    d.tap(less)
+    d.tap(value)
+    d.tap(group)
+    check(not d.drain(), "A selection change retransmitted an old command")
+    d.byte(hw.shot, 1)
+    d.tap(value)
+    d.byte(hw.shot, 0)
+    check(not d.drain(), "Queued during a shot")
+    d.tap(value)
+    d.byte(hw.id, 32)
+    check(not any(f[2] in (0xD3, 0xD1, 0xD8, 0xC3) for f in d.drain() if len(f) == 4),
+          "RF id changed before delivery")
+    d.tap(value)
+    d.switch(1)
+    check(not any(f[2] == 0xD3 for f in d.drain() if len(f) == 4), "Late lamp packet")
+    return {"addresses": 9, "properties": 4}
+
+
+def verify_modelling(image, plain):
+    # A real persisted LED flash preference must not redirect modelling
+    # controls or remove the user's TTL/shot preferences after a rebuild.
+    saved = Menu(image)
+    saved.byte(FLAGS, 4 | 8 | 16 | 32)
+    record = settings._pack(saved.u)
+    for lang in (0, 1):
+        d = Menu(plain, record)
+        check(d.byte(FLAGS) == 8 | 16 | 32, "Unrelated flags changed")
+        d.byte(LANG, lang)
+        d.byte(HIDDEN, 1)
+        d.switch(3)
+        order = d.check_order(False, standalone=False)
+        d.centered(0)
+        for direction, sequence in ((1, order[1:]), (-1, order[-2::-1])):
+            for idx in sequence:
+                d.turn(direction)
+                d.centered(idx)
+                check(idx != LAMP, "Hidden control received focus")
+        d.switch(1)
+        d.drain()
+        d.detail("A")
+        d.byte(FLAGS, 4)  # even a stale in-memory bit must not select the other field
+        d.key(CCT)
+        d.key(PLUS)
+        check(d.label(VALUE) == "4200 K", "Wrong default modelling CCT")
+        check(d.drain() == [command("A", 0xD8, 42)] * 2, "Expected only modelling colour")
+    return {"languages": 2, "standalone": False, "property": "D8"}
 
 
 def verify_menu(image, screens: Path | None = None, direct=True):

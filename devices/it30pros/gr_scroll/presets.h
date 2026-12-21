@@ -188,7 +188,7 @@ static void capture_scene(Scene *r, unsigned slot, int remove) {
             v->fec = S->fec[i];
             v->pct = l->pct;
             v->cct = l->cct;
-            unsigned flash = FLASH_K(i);
+            unsigned flash = STANDALONE ? FLASH_K(i) : 0;
             if (flash) {
                 r->reserved[0] = 0xc3;
                 v->flags |= (flash >> 3) << 4;
@@ -257,7 +257,7 @@ static int recall_scene(unsigned s) {
         l->mode = (v->flags >> 2) & 3;
         if (l->mode == UNKNOWN && lit) l->mode = DARK;
         l->pct = saved_pct(v);
-        FLASH_K(i) = flash_code(v);
+        FLASH_K(i) = STANDALONE ? flash_code(v) : 0;
         l->cct = v->cct;
         l->zoom = v->mm;
         if (l->zoom) D->manual |= BIT(i);
