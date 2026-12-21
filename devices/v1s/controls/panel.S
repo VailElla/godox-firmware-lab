@@ -387,11 +387,17 @@ entry receive
     bne forward
     cmp r2,#100
     bls forward
-    cmp r2,#254
+    cmp r2,#130
+    bhi 5f
+    movs r2,#100
+    b forward
+5:  cmp r2,#254
     bne invalid
     ldr r3,cfg_features
     lsls r3,#28
     bmi forward
+    movs r2,#0
+    b forward
 invalid:
     movs r2,#255
 forward:

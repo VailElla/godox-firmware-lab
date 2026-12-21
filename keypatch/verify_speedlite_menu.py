@@ -240,6 +240,23 @@ class SpeedlightMenu(unittest.TestCase):
                                 value = 255
                         self.assertEqual(frames, [(169, 10, cmd, value)])
 
+    def test_all_valid_remote_levels(self):
+        for did, low, od in product(MODELS, (False, True), (False, True)):
+            with self.subTest(device=did, low=low, od=od):
+                raw, _, _, _, ext, _ = board(did)
+                image = load(did).apply(
+                    raw, 0x3112, options={"unlock_1024": low, "overdrive_11": od}
+                )[0]
+                u = cpu(image)
+                for val in range(256):
+                    call(u, ext["rx_a9"], 10, 188, val)
+                    want = (
+                        min(val, 100 if low else 80)
+                        if val <= 130
+                        else (0 if val == 254 else 255)
+                    )
+                    self.assertEqual(u.mem_read(ext["sa_gpwr"], 1)[0], want, val)
+
     def test_rx_preference_and_group_filter(self):
         for did in MODELS:
             with self.subTest(device=did):
@@ -265,13 +282,28 @@ class SpeedlightMenu(unittest.TestCase):
                     )
                     call(u, rx, 10, 0xB9, 22)
                     self.assertEqual(u.mem_read(ext["nttl_ttl_ram"], 1)[0], 22)
-                    for value in (0, 80, 100, 101, 178, 253, 254, 255):
+                    for value in (
+                        0,
+                        80,
+                        100,
+                        101,
+                        120,
+                        129,
+                        130,
+                        131,
+                        178,
+                        253,
+                        254,
+                        255,
+                    ):
                         u.mem_write(ext["sa_gpwr"], b"\x11" * 5)
                         call(u, rx, 11, 0xBC, value)
                         self.assertEqual(u.mem_read(ext["sa_gpwr"], 5), b"\x11" * 5)
                         call(u, rx, 10, 0xBC, value)
                         expected = (
-                            value if value <= 100 else (0 if value == 254 else 255)
+                            min(value, 100)
+                            if value <= 130
+                            else (0 if value == 254 else 255)
                         )
                         self.assertEqual(u.mem_read(ext["sa_gpwr"], 1)[0], expected)
 
