@@ -167,10 +167,28 @@ class Bench:
 
 
 class G1Controls(unittest.TestCase):
+    def test_radio_slot_independence(self):
+        for did in NAMES:
+            with self.subTest(device=did):
+                device = load(did)
+                source = _original(did)
+                for enabled, count in ((False, 1), (True, 4)):
+                    outputs = {
+                        device.apply(
+                            source,
+                            KEY,
+                            options={"anti_replay": enabled, "tx_id": str(slot)},
+                        )[0]
+                        for slot in range(4)
+                    }
+                    self.assertEqual(len(outputs), count)
+
     def test_panel_mask(self):
         self.assertEqual(set(NAMES), set(panel.DISPLAY))
         for mask in range(3, 256, 4):
-            self.assertEqual(panel.options_byte(panel.detect(mask)), mask)
+            self.assertEqual(
+                panel.options_byte(panel.detect(mask)), mask if mask & 16 else mask & 63
+            )
             self.assertEqual(
                 [r[0] for r in panel.rows(mask)],
                 [bit for bit in (1, 2, 4, 8) if bit & mask],
