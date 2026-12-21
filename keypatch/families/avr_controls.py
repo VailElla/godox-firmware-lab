@@ -32,7 +32,7 @@ def options_byte(opts):
         | (OD if opts["overdrive_11"] else 0)
         | (16 if opts["anti_replay"] else 0)
         | (32 if opts["ui_redesign"] else 0)
-        | (int(opts["tx_id"]) << 6)
+        | ((int(opts["tx_id"]) if opts["anti_replay"] else 0) << 6)
     )
 
 
