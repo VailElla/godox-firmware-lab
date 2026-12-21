@@ -2182,7 +2182,7 @@ def apply_keys(data: bytes, key: int, mode: str = "keybtn2",
     key = common.validate_key(key)
     norm = x3_family.normalize_x3_options(DEVICE, options)
     touch_ui = bool(norm.get("touch_ui", True))
-    led_mgr = bool(norm.get("led_mgr", True))
+    led_mgr = bool(norm.get("led_mgr", False))
     anti_replay = bool(norm.get("anti_replay", True) and UI_SPEC.has_anti_replay)
     tx_id = int(norm.get("tx_id", 0)) & 0x03
     usb_trigger = bool(norm.get("usb_trigger", True))
@@ -3234,7 +3234,7 @@ def verify_keys(patched: bytes, key: int, mode: str = "keybtn2",
     else:
         norm = x3_family.normalize_x3_options(DEVICE, options)
         touch_ui = bool(norm.get("touch_ui", True))
-        led_mgr = bool(norm.get("led_mgr", True))
+        led_mgr = bool(norm.get("led_mgr", False))
         anti_replay = bool(norm.get("anti_replay", True) and UI_SPEC.has_anti_replay)
         tx_id = int(norm.get("tx_id", 0)) & 0x03
         usb_trigger = bool(norm.get("usb_trigger", True))
