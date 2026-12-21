@@ -7,8 +7,7 @@ import struct
 
 import ext_8192
 from families import x3_family as x3
-from families import x3_detail_code as detail_light
-from families import x3_zoom_code as zoom
+from families import x3_detail_code as detail
 from families import x3_group_code as grid
 from families import x3_meter_code as meter
 from families import x3_power_code as power
@@ -51,7 +50,6 @@ def _board(spec, limit, od, sender, restricted, extended):
 
 
 def _glue(spec, limit, od, sender):
-    detail = detail_light if sender in (0x080EE0B6, 0x080EE0D4) else zoom
     for code in (grid, power, meter, detail):
         if hashlib.sha256(code.CODE).hexdigest() != code.SHA256:
             raise ValueError("X3 controls data changed")
@@ -339,12 +337,11 @@ def _regions(spec, image, installed):
     extra = focus - 0x58
     prev = b"\x38\x46" + _branch(extra + 2, spec.lv_label_set_text + 0x1A3E, True)
     yield extra, prev, _branch(extra, hook["detail_focus"], True) + b"\x00\xbf", "X3 detail focus"
-    led = sender in (0x080EE0B6, 0x080EE0D4)
-    detail = detail_light if led else zoom
+    # Gr targets the flash modelling lamp even when there is no standalone LED page.
     params = struct.pack(
         "<8I", (spec.lv_label_set_text - 0xD40) | 1, (spec.lv_label_set_text - 0xD08) | 1,
         spec.send_prop | 1, 0x2000030C if short else 0x20000310, spec.prearm_flag_ram,
-        0x200003E0 if short else 0x200003E4, int(led), 0,
+        0x200003E0 if short else 0x200003E4, 1, 0,
     )
     blob = params + detail.CODE
     if spec.has_batt_num or detail.START != 0x080F5120 or len(blob) > 0x900:

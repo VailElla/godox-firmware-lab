@@ -14,7 +14,6 @@ typedef struct {
 
 #define HW ((const Hooks *)0x080f5100u)
 #define D DETAIL
-#define CCT (LIGHTING && HW->cct)
 static const u8 mm[] = {0, 24, 28, 35, 50, 70, 80, 105, 135, 200};
 
 static unsigned lens_index(unsigned value) {
@@ -24,31 +23,31 @@ static unsigned lens_index(unsigned value) {
 }
 
 static unsigned value(unsigned kind) {
-    return LIGHTING && kind ? D->cct[D->group] : D->zoom[D->group];
+    return kind ? D->cct[D->group] : D->zoom[D->group];
 }
 
 static void paint(unsigned kind, unsigned n) {
     char buf[12];
     char *p = buf;
-    if (LIGHTING && kind) *p++ = 'K';
+    if (kind) *p++ = 'K';
     else *p++ = 'Z';
     *p++ = ' ';
     if (n) {
         if (n >= 100) *p++ = '0' + n / 100;
         *p++ = '0' + n / 10 % 10;
         *p++ = '0' + n % 10;
-        if (LIGHTING && kind) *p++ = '0', *p++ = '0';
+        if (kind) *p++ = '0', *p++ = '0';
         else *p++ = ' ', *p++ = 'm', *p++ = 'm';
         *p = 0;
     }
     Obj tile = D->cards[kind];
     BOARD->fill(tile, D->pressed == kind + 1 ? 0x49c9 : 0x2124, 0);
-    BOARD->text(BOARD->child(tile, 0), n ? buf : LIGHTING && kind ? "K  --" : "Z  AUTO");
+    BOARD->text(BOARD->child(tile, 0), n ? buf : kind ? "K  --" : "Z  AUTO");
 }
 
 static void store(unsigned kind, unsigned n) {
     unsigned i = D->group;
-    if (LIGHTING && kind) {
+    if (kind) {
         D->cct[i] = n;
         D->cct_jobs |= 1u << i;
     } else {
@@ -61,7 +60,7 @@ static void store(unsigned kind, unsigned n) {
 
 static unsigned next(unsigned kind, int delta) {
     int n = value(kind);
-    if (!LIGHTING || !kind) return mm[(lens_index(n) + delta + 10) % 10];
+    if (!kind) return mm[(lens_index(n) + delta + 10) % 10];
     if (!n) return 56;
     return n + delta < 28 ? 28 : n + delta > 60 ? 60 : n + delta;
 }
@@ -69,7 +68,7 @@ static unsigned next(unsigned kind, int delta) {
 static void detail_event(void *event) {
     unsigned id = ((u32 *)event)[3];
     unsigned code = ((u8 *)event)[8] & 127;
-    if (id > (unsigned)CCT || D->cards[id] != ((Obj *)event)[1] || !supported(D->group)) return;
+    if (id > 1 || D->cards[id] != ((Obj *)event)[1] || !supported(D->group)) return;
     if (*HW->screen != D->group + 1 || HW->screen[6] ||
         !(BOARD->group[D->group].flags & VISIBLE)) {
         D->pressed = 0;
@@ -101,7 +100,7 @@ static void detail_event(void *event) {
         }
         if (dx > -5 && dx < 5 && !D->dragged) return;
         int n = value(id);
-        if (LIGHTING && id) {
+        if (id) {
             n = (n ? n : 56) + dx / 5;
             n = n < 28 ? 28 : n > 60 ? 60 : n;
         } else {
@@ -126,8 +125,8 @@ void x3d_cards(Obj parent, unsigned i) {
     D->group = i;
     D->cards[0] = D->cards[1] = 0;
     if (!supported(i)) return;
-    for (unsigned k = 0; k <= CCT; ++k) {
-        Obj card = BOARD->card(parent, 1, 14 + k * 174, 352, CCT ? 166 : 340, 50);
+    for (unsigned k = 0; k <= HW->cct; ++k) {
+        Obj card = BOARD->card(parent, 1, 14 + k * 174, 352, 166, 50);
         if (!card) break;
         BOARD->opacity(card, 255, 0);
         BOARD->radius(card, 12, 0);
@@ -142,7 +141,7 @@ void x3d_cards(Obj parent, unsigned i) {
 
 void x3d_focus(unsigned index) {
     if (index != D->group + 1u) return;
-    for (unsigned i = 0; i <= CCT; ++i)
+    for (unsigned i = 0; i <= HW->cct; ++i)
         if (D->cards[i]) BOARD->focus_add(*BOARD->focus_group, D->cards[i]);
 }
 
@@ -156,7 +155,7 @@ void x3d_tick(void) {
         for (unsigned i = 0; i < 10; ++i)
             if (D->zoom[i]) D->lens_jobs |= 1u << i;
     }
-    for (unsigned k = 0; k <= CCT; ++k) {
+    for (unsigned k = 0; k <= HW->cct; ++k) {
         volatile u16 *queue = k ? &D->cct_jobs : &D->lens_jobs;
         if (!*queue) continue;
         unsigned i = __builtin_ctz(*queue);

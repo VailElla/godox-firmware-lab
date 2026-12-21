@@ -16,7 +16,7 @@ FLAGS = [
 ]
 
 
-def compile_module(directory, source, base, prefix, entry, lighting=1):
+def compile_module(directory, source, base, prefix, entry):
     elf = directory / "controls.elf"
     binary = directory / "controls.bin"
     script = directory / "controls.ld"
@@ -29,7 +29,7 @@ def compile_module(directory, source, base, prefix, entry, lighting=1):
         "}\n"
     )
     subprocess.run(
-        ["arm-none-eabi-gcc", *FLAGS, f"-DLIGHTING={lighting}", "-T", script, HERE / source, "-o", elf], check=True
+        ["arm-none-eabi-gcc", *FLAGS, "-T", script, HERE / source, "-o", elf], check=True
     )
     subprocess.run(
         ["arm-none-eabi-objcopy", "-O", "binary", "-j", ".text", elf, binary], check=True
@@ -62,12 +62,10 @@ def main():
     args = parser.parse_args()
     modules = (
         ("x3_detail_code.py", "detail.c", 0x080F5120, "x3d_", "x3d_cards"),
-        ("x3_zoom_code.py", "detail.c", 0x080F5120, "x3d_", "x3d_cards", 0),
         ("x3_meter_code.py", "meter.c", 0x080F3A20, "x3m_", "x3m_done"),
         ("x3_power_code.py", "power.c", 0x080EE600, "x3p_", "x3p_enforce"),
         ("x3_group_code.py", "groups.c", 0x080F2880, "x3g_", "x3g_place"),
         ("x3_scene_code.py", "scenes.c", 0x080F4040, "preset_", "preset_active"),
-        ("x3_plain_scene_code.py", "scenes.c", 0x080F4040, "preset_", "preset_active", 0),
     )
     with tempfile.TemporaryDirectory() as directory:
         for name, *params in modules:

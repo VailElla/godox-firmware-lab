@@ -165,11 +165,8 @@ def crc16_ccitt(data: bytes) -> int:
     return crc
 
 
-def _emit_journal(a, spec, cfg, led_mgr):
-    if led_mgr:
-        from families import x3_scene_code as journal
-    else:
-        from families import x3_plain_scene_code as journal
+def _emit_journal(a, spec, cfg):
+    from families import x3_scene_code as journal
 
     hooks = (
         cfg["flash_unlock"] | 1, cfg["flash_lock"] | 1, cfg["flash_sector_erase"] | 1,
@@ -219,7 +216,7 @@ def build_preset_injection(spec, preset_page_id: int = 15, *, led_mgr: bool = Fa
     a.emit(PRESET_HDR_MAGIC)
 
     # -------------------------------------------------------------------------
-    _emit_journal(a, spec, cfg, led_mgr)
+    _emit_journal(a, spec, cfg)
 
     # 6) hlp_exit_to_main()：与原版 set_exit_cb 完全一致，退出设置并重建主屏/频闪屏
     # -------------------------------------------------------------------------
@@ -1050,7 +1047,7 @@ def verify_preset_suite(spec, patched: bytes, preset_page_id: int = 15, *, led_m
     uc.mem_write(spec.id_ram, b"\x25")
     require(crc_ok and not any(active()), "initial CRC and empty journal")
     detail = 0x2005FDD0
-    has_detail = led_mgr and bytes(uc.mem_read(0x080F5118, 4)) == b"\x01\0\0\0"
+    has_detail = bytes(uc.mem_read(0x080F5118, 4)) == b"\x01\0\0\0"
     if has_detail:
         uc.mem_write(detail + 7, bytes([105]))
         uc.mem_write(detail + 17, bytes([43]))
