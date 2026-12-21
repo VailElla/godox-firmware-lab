@@ -67,7 +67,10 @@ def describe(did, step, body, opts):
     marker = (
         0x40 | int(bool(opts["unlock_1024"])) | int(bool(opts["overdrive_11"])) << 1
     )
-    marker |= int(bool(opts["anti_replay"])) << 2 | int(opts["tx_id"]) << 3
+    marker |= (
+        int(bool(opts["anti_replay"])) << 2
+        | (int(opts["tx_id"]) if opts["anti_replay"] else 0) << 3
+    )
     return body[:138] + bytes([marker, marker ^ 255]) + body[140:]
 
 
