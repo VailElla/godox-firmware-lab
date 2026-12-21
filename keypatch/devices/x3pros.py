@@ -24,7 +24,7 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 import common  # noqa: E402
-from families import x3pro_family, x3pros_group
+from families import x3pro_battery, x3pro_family, x3pros_group
 
 SPEC = x3pro_family.X3ProSpec(
     device_id="x3pros",
@@ -272,6 +272,7 @@ DEVICE["options"] = [
     },
     *_BASE_DEVICE["options"],
     x3pros_group.OPTION,
+    x3pro_battery.OPTION,
 ]
 
 # 兼容 verify_x3pro_led_prog.py 外部常量引用
@@ -547,7 +548,10 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
     key = common.validate_key(key)
     opts = common.normalize_options(DEVICE, options)
     controls = opts.pop("group_controls")
+    battery = opts.pop("devinfo_batt")
     patched, log = _apply_base(data, key, opts)
+    if battery:
+        patched = x3pro_battery.install(SPEC, patched, log)
     if controls:
         patched = x3pros_group.apply(patched, log)
     return patched, log
@@ -591,7 +595,11 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
     base, checks = x3pros_group.verify_and_restore(patched, controls)
     if not all(ok for ok, _ in checks):
         return checks
-    return checks + _verify_base(base, key, opts)
+    battery = opts.pop("devinfo_batt") if opts is not None else None
+    base, level = x3pro_battery.restore(SPEC, base, battery)
+    if not all(ok for ok, _ in level):
+        return checks + level
+    return checks + level + _verify_base(base, key, opts)
 
 
 def _verify_base(patched: bytes, key: int, opts: dict | None) -> list[tuple[bool, str]]:
