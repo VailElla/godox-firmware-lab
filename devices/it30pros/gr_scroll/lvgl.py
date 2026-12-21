@@ -479,7 +479,6 @@ def verify_dial(image):
         check(name() == c, f"Down skipped {c}, {forward=}")
         if c == GROUPS[hw.slots]:
             d.click(True)
-            d.click(True)
             check(d.rd(STATE + 0x10 + hw.slots, 1) == 1, "SET long-press did not enable new group in M")
             d.click()
             check(d.rd(DIAL, 1) == 17, "SET did not enable edit")

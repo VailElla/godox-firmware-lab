@@ -130,7 +130,7 @@ static void stage_tcm(unsigned i, unsigned key, int value) {
         level = ((192 - value) * 10 + 4) / 8;
 #elif MOUNT_N
         int delta = B(K_HSS) ? ((value + 128) & 255) - 0x4b : value - 0x3b;
-        level = 100 - (delta * 10 + (delta < 0 ? -6 : 6)) / 12;
+        level = (1200 - delta * 10 + 6) / 12;
 #else
         int base = MOUNT_S ? 17 : MOUNT_O ? (B(K_SHOT) == 26 ? 9 : 10) :
                    MOUNT_F ? (B(K_HSS) ? 2 : 11) : (B(K_HSS) ? 5 : 10);

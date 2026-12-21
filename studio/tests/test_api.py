@@ -774,13 +774,11 @@ class StudioApiTest(unittest.TestCase):
             end = start + len(data)
             self.assertEqual(base[start:end], b"\xff" * len(data))
             self.assertEqual(enabled[start:end], data)
-            # The default carousel owns SHT. Gr supplies its own selector,
-            # so the two setting blocks have different code and literals.
-            # Compare each whole block including padding. Keep the previous
-            # byte-for-byte check for the independent TTL code.
+            # Gr adds a runtime protocol selector to the transmitter.
+            # Check each complete reservation against its own plan. Keep
+            # every gap byte-identical to the input, including unused padding.
             limit = 688128 if model == "it30pros" else spec.ext.ext_cave_va - engine.BASE
             ttl = 0x080A8000 - engine.BASE
-            self.assertEqual(base[ttl:limit], enabled[ttl:limit])
             start = spec.ext.ext_cave_va - engine.BASE
             end = start + spec.ext.ext_cave_size
             if model == "it30pros":
@@ -790,7 +788,13 @@ class StudioApiTest(unittest.TestCase):
             original = (Path(REPO) / module.DEVICE["image"]).read_bytes()[:688128]
             for scroll, image in ((False, base), (True, enabled)):
                 opts = common.normalize_options(module.DEVICE, {"tx_gr_scroll": scroll})
-                patches, labels = engine._plan_it_ext(spec, 0xD798, original, opts)
+                patches, labels = engine._plan_it(spec, 0xD798, original, opts)
+                planned = bytearray(original[ttl:limit])
+                for address, _, patch_bytes, _ in patches:
+                    if ttl <= address < limit:
+                        self.assertLessEqual(address + len(patch_bytes), limit)
+                        planned[address - ttl:address - ttl + len(patch_bytes)] = patch_bytes
+                self.assertEqual(image[ttl:limit], planned)
                 (blob,) = [value for pos, _, value, _ in patches if pos == start]
                 self.assertLessEqual(start + len(blob), end)
                 self.assertEqual(image[start:end], blob + original[start + len(blob):end])

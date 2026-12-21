@@ -68,7 +68,7 @@ static unsigned grid_index(unsigned k) {
     return k < 6 ? k : k + 1;
 }
 #include "shoot.h"
-static int ttl_group(unsigned i) { return i < 5 && !LEGACY; }
+static int ttl_group(unsigned i) { return i < SLOTS && !LEGACY; }
 enum { UNKNOWN, DARK, FIXED, FOLLOW };
 enum { LAMP_JOB = 1, CCT_JOB = 2, ZOOM_JOB = 4, FLASH_JOB = 8 };
 struct lamp {
@@ -490,8 +490,8 @@ void gr_wire(unsigned slot, unsigned key, unsigned val, volatile u8 *buf) {
         if (i == EMPTY) return;
         wire = (i + 10) & 15;
     }
-    if (key == 0xb1 && val == TTL && (!FIRST || slot) && wire < 16 && S->init && TX && !IS_MULTI &&
-        !ttl_group((wire + 6) & 15)) return;
+    if ((key == 0xb9 || key == 0xe5 || (key == 0xb1 && val == TTL)) &&
+        (!FIRST || slot) && wire < 16 && TX && !IS_MULTI && !ttl_group((wire + 6) & 15)) return;
     if (key == 0xbc && (!FIRST || slot) && wire < 16 && val != 0xff && S->init && TX && !IS_MULTI) {
         unsigned i = (wire + 6) & 15;
         /* The local head may still be in overdrive from another role.
@@ -505,7 +505,7 @@ void gr_wire(unsigned slot, unsigned key, unsigned val, volatile u8 *buf) {
         }
         if (val != 0xff && !allowed(val)) val = 0xff;
     }
-    if ((key == 0xb9 || key == 0xe5) && wire >= 10 && wire <= 14 &&
+    if ((key == 0xb9 || key == 0xe5) && wire >= 10 && wire < 10 + SLOTS &&
         (!FIRST || slot) && slot <= 3 && TX && S->init && !IS_MULTI &&
         B(K_PACKET) == 0xb6 && MODE(slot) == TTL && B(K_TCM))
         stage_tcm(wire - 10, key, val);
