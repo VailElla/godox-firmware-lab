@@ -26,7 +26,7 @@ from unicorn.arm_const import (
 import dfuse
 import trigger_usb_hid as usb
 from devices import load
-from families import cm4_proii, cm4_v100, step_display, v100_menu
+from families import cm4_proii, cm4_v100, compact_preferences, step_display, v100_menu
 from verify_hss import _original
 
 F, R, END = 0x08000000, 0x20000000, 0x080FF000
@@ -176,6 +176,23 @@ class GeneratedMenus(unittest.TestCase):
                             self.assertLess(x + width, y + (following == 1))
                         suffix_x = (84 if xp else 95) if expected == dec else (100 if xp else 111)
                         self.assertLess(logs[-1][0] + 6, suffix_x)
+
+    def test_compact_preference_word(self):
+        for device in _COMPACT:
+            with self.subTest(device=device):
+                spec = load(device).SPEC
+                asm = cm4_v100.T2Asm(F + 0x8400)
+                compact_preferences.emit_storage(asm, spec)
+                image = bytearray(b"\xff" * spec.payload_size)
+                base = load(device).DEVICE["base"]
+                code = asm.finalize()
+                offset = F + 0x8400 - base
+                image[offset:offset + len(code)] = code
+                for addr, _, hook, _ in compact_preferences.patches(device, asm.labels, cm4_v100._t_bw):
+                    image[addr - base:addr - base + 4] = hook
+                boot = compact_preferences.LAYOUT[device][3] - base
+                image[boot:boot + 4] = bytes.fromhex("01f01f01")
+                compact_preferences.verify_storage(spec, bytes(image), self.assertTrue)
 
     def test_panel_cleanup(self):
         for device in _COMPACT:
@@ -386,6 +403,13 @@ class _Compact(_Panel):
         self.lv(0x3EEDC, scroll, self.rect(self.word(self.ram + 0x14))[1] - 4, 0)
         self.layout()
 
+    def reveal(self, offset):
+        scroll = self.word(self.ext.menu_ui_struct + self.ext.menu_cont_off)
+        self.lv(0x3EEDC, scroll, 0, 0)
+        self.layout()
+        self.lv(0x3EEDC, scroll, self.rect(self.word(self.ram + offset))[1] - 4, 0)
+        self.layout()
+
     def tap(self, offset):
         y = self.rect(self.word(self.ram + offset))[1] + 24
         for pressed in (0, 1, 1, 0):
@@ -404,6 +428,27 @@ _STUDIO = {
 
 
 class NativeDisplays(unittest.TestCase):
+    def test_compact_ttl_rows(self):
+        for device in _COMPACT:
+            with self.subTest(device=device):
+                b = _Compact(device, 3)
+                b.open_menu()
+                for slot, title, default, active, expected in (
+                    (0x130, "TTL 发射", "标准", "线性", bytes([1, 0])),
+                    (0x13C, "TTL 接收", "自动", "仅标准", bytes([1, 1])),
+                ):
+                    b.reveal(slot)
+                    title_obj, value = b.word(b.ram + slot + 4), b.word(b.ram + slot + 8)
+                    self.assertEqual((b.text(title_obj), b.text(value)), (title, default))
+                    self.assertLess(b.rect(title_obj)[2], b.rect(value)[0])
+                    self.assertTrue(0 <= b.rect(b.word(b.ram + slot))[1] + 24 < 320)
+                    b.tap(slot)
+                    self.assertEqual(b.text(value), active)
+                    self.assertLess(b.rect(title_obj)[2], b.rect(value)[0])
+                    self.assertEqual(b.uc.mem_read(b.ram + 0x118, 2), expected)
+                b.lv(0x3DA34, b.screen)
+                b.render()
+
     def test_return_to_master_and_receiver(self):
         for device in _COMPACT:
             for role, target in ((3, 1), (4, 2)):
@@ -424,7 +469,7 @@ class NativeDisplays(unittest.TestCase):
                         b.render()
                         b.call(b.select, target, 1)
                         b.advance()
-                        for slot in (0x14, 0x34, 0xC4, 0xC8):
+                        for slot in (0x14, 0x34, 0xC4, 0xC8, *compact_preferences.POINTERS):
                             self.assertEqual(b.word(b.ram + slot), 0)
                         b.lv(0x3DA34, b.screen)
                         b.render()

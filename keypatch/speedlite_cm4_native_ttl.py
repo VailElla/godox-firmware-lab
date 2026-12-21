@@ -40,6 +40,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import struct
 
+from families import compact_preferences as compact
+
 # ==============================================================================
 # 公共选项元数据（供 cm4_v100.py 与 cm4_proii.py 复用，无 Emoji）
 # ==============================================================================
@@ -53,7 +55,7 @@ OPT_NATIVE_TTL: dict = {
     "desc": (
         "修正机顶 TTL 测光，并支持主控发送精准线性协议。关闭后使用标准原版协议。"
         "iT30 Pro 同时开启本项和「主控 Gr 滑动选组」后，可在「TTL 发射」中切换协议。"
-        "V480 和 V1mid 在生成固件时选择。"
+        "V480 和 V1 mid N 在设置中分别选择 TTL 发射和接收。默认标准发射、自动接收。"
     ),
 }
 
@@ -939,6 +941,18 @@ def _emit_master_tx_b9_hook(a: _MiniAsm, spec: SpeedliteNativeTTLSpec) -> None:
     if spec.brand in _BRAND_10EV_OFFS:
         _decode_meter(a)
 
+    if spec.device_id in compact.LAYOUT:
+        # Keep the hot-shoe correction and low B9 byte in either mode.
+        # An uninitialised or invalid byte must never select the extension.
+        a.emit(t32_mov32(3, compact.LAYOUT[spec.device_id][0] + compact.TX))
+        a.emit(t16_ldrb(3, 3))
+        a.emit(t16_cmp_imm(3, 1))
+        a.bcond_lbl(COND_EQ, "mtx_linear")
+        a.emit(t16_mov_reg(2, 5))
+        a.bl_abs(spec.send_prop_va)
+        a.emit(t16_pop([4, 5, 6, 7], pc=True))
+        a.label("mtx_linear")
+
     # 读取 is_hss -> r6 (0 或 1)
     a.emit(t32_mov32(0, spec.hss_ram))
     a.emit(t16_ldrb(0, 0))
@@ -1470,6 +1484,7 @@ def _uc_run_master_tx_hook(
     key_b: int,
     val: int,
     hss_raw_val: int,
+    *, linear=1, rx=0,
 ) -> tuple[list[tuple[int, int, int]], list[int]]:
     """真机器码运行 `master_tx_b9` 钩子，拦截 `send_prop` 与 `delay_us` 并记录完整调用序列。"""
     from unicorn import UC_HOOK_CODE
@@ -1480,6 +1495,10 @@ def _uc_run_master_tx_hook(
     sentinel = 0x08FF0100
     uc = _uc_map_cm4(payload, base)
     uc.mem_write(spec.hss_ram, bytes([hss_raw_val & 0xFF]))
+    if spec.device_id in compact.LAYOUT:
+        address = compact.LAYOUT[spec.device_id][0] + compact.TX
+        uc.mem_map(address & ~4095, 4096)
+        uc.mem_write(address, bytes([linear, rx]))
 
     sent: list[tuple[int, int, int]] = []
     delays: list[int] = []
@@ -1929,6 +1948,15 @@ def verify_unicorn(
     # 选两组有代表性的 b9 值覆盖 Normal 与 HSS
     test_b9_norm = 0xA0 if spec.brand == "canon" else (0x83 if spec.brand == "nikon" else 0x45)
     test_b9_hss = 0x98 if spec.brand == "canon" else (0x13 if spec.brand == "nikon" else 0x3D)
+
+    if device_id in compact.LAYOUT:
+        for hs, b9 in ((hss_off_raw, test_b9_norm), (hss_on_raw, test_b9_hss)):
+            for rx in (0, 1):
+                for tx in (0, 0xFF):
+                    sent, delays = _uc_run_master_tx_hook(
+                        spec, payload, base, hook_va, 2, 0xB9, b9, hs, linear=tx, rx=rx)
+                    check(sent == [(2, 0xB9, b9)] and not delays,
+                          f"标准发射仅 B9，TX={tx} RX={rx} HSS={hs}")
 
     sent_n, dly_n = _uc_run_master_tx_hook(spec, payload, base, hook_va, grp=1, key_b=0xB9, val=test_b9_norm, hss_raw_val=hss_off_raw)
     want_eff_n = expected_eff_b0(spec.brand, test_b9_norm, is_hss=0)

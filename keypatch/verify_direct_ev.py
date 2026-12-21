@@ -721,6 +721,8 @@ class DirectEV(unittest.TestCase):
                         u.hook_add(UC_HOOK_CODE, send, begin=addr, end=addr)
                     tx = spec.b9_sites[1][0]
                     rc9 = name.startswith("v100")
+                    compact_tx = {"v480s": 0x2005D328, "v480f": 0x2005D2B0,
+                                  "v480o": 0x2005D2F8}.get(name)
                     modes = [(0, 0, 0), (1, 0, 0)]
                     if name in cameras:
                         modes.extend(((0, 2, 2), (1, 1, 0), (1, 2, 0)))
@@ -735,7 +737,9 @@ class DirectEV(unittest.TestCase):
                             verify_hss._put(u, spec.sony_post_mode_ram, third)
                             verify_hss._put(u, cameras[name], cam)
                         offset = {"s": (17, 17), "o": (10, 9), "f": (11, 2), "l": (10, 5)}[name[-1]][hs]
-                        for direct in ((True, False) if rc9 else (True,)):
+                        for direct in ((False, True) if rc9 or compact_tx else (True,)):
+                            if compact_tx:
+                                verify_hss._put(u, compact_tx, int(direct))
                             if rc9:
                                 verify_hss._put(u, 0x1000FE88, 2 * int(direct))
                             for gain in (*range(32), 42, 64, 80, 90, 120, 127, 215, 216, 225, 226, 240, 255):
