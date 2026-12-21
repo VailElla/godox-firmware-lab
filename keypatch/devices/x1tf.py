@@ -5,7 +5,7 @@
 --------
 * 原版文件：``devices/x1tf/firmware/X1T-F_V07.dfu``（42,437 B，ST DfuSe v1.1a 容器，
   裸 Cortex-M0 payload 42,128 B，加载基址 ``0x08003000``）。
-* 输出保持 ST DfuSe v1.1a 容器格式与总长度并重算 USB DFU CRC32，可直接用官方 Godox G2 刷入。
+* 保留 ST DfuSe v1.1a 格式，增长 848 字节并更新长度和 CRC。设备升级待实测。
 
 核心改造
 --------
@@ -27,6 +27,7 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 from families import cm0_dfuse as fam  # noqa: E402
+from families import x1t_panel  # noqa: E402
 
 DEVICE = {
     "id": "x1tf",
@@ -47,7 +48,7 @@ DEVICE = {
         "解锁 1/1024(0x64, 屏显 1/102) 与 1/512(0x5A, 屏显 1/51) 及 1.1/1(0xFE, 屏显 1.1 去 1/) 单组/ALL/Multi 全步进与 0xA9 发射；"
         "C.Fn-07 组银行扩展 03(A..C)/05(A..E)/bF(B..F, 无线 0x0B..0x0F)+ALL(0x50)"
         "（说明：X1T-F 实体定制星型段码玻璃的左右侧为整体不可拆电极，硬件物理无法绘制数字 2/4/5/6/7/9，仅原生支持 A..F 字母与 ALL 全组）；"
-        "完整保留原版 Wireless ID (00..99)。ST DfuSe .dfu 原位重封 + CRC32 重算。"
+        "完整保留原版 Wireless ID (00..99)。ST DfuSe .dfu 扩展重封 + CRC32 重算。"
     ),
     "usage": {
         "on": "进入 C.Fn 翻至末尾独立 C.Fn-13 项：-- (原版) / on (私有密钥) / Ar (SPECK-64/128 抗重放)",
@@ -236,9 +237,14 @@ SPEC = fam.ModelSpec(
 )
 
 
+_PANEL = x1t_panel.Panel(SPEC, X1T_SPEC)
+DEVICE["out_size"] = SPEC.dfu_size + x1t_panel.SIZE
+DEVICE["notes"] += " C.Fn tL 默认标准，Lo 和 od 默认关闭，保留 C.Fn-05。增加 848 字节，升级兼容性待实机确认。"
+
+
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    return fam.apply_model(SPEC, data, key, options=options)
+    return _PANEL.apply(data, key, options)
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
-    return fam.verify_model(SPEC, patched, key, options=options)
+    return _PANEL.verify(patched, key, options)
