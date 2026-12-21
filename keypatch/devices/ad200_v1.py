@@ -47,6 +47,8 @@ from families import studio_direct  # noqa: E402
 from families import hss_cm0
 from families import cm0_dfuse as fam  # noqa: E402
 
+from families import strobe_segment  # noqa: E402
+
 DEVICE = {
     "id": "ad200_v1",
     "name": "Godox AD200",
@@ -1748,7 +1750,7 @@ def _ensure_ar_spec() -> None:
         SPEC = replace(SPEC, ar_spec=AR_SPEC)
 
 
-def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+def _apply_base(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     _ad200_orig_bytes.load(data)
     _ensure_ar_spec()
     norm = common.normalize_options(DEVICE, options)
@@ -1772,7 +1774,7 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
     return patched, log
 
 
-def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+def _verify_base(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     _ensure_ar_spec()
     if options is not None:
         norm = common.normalize_options(DEVICE, options)
@@ -1797,3 +1799,17 @@ def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[
                      if options is not None else None)
         return fam.verify_model(SPEC, patched_chk, key, options=base_opts) + od13_res
     return fam.verify_model(SPEC, patched, key, options=eff_opts)
+
+
+_PANEL = strobe_segment.section(DEVICE["id"], 40921)
+DEVICE["out_size"] = _PANEL.source_size + _PANEL.size
+DEVICE["notes"] += " 末项 F9 单独控制 TTL 接收。AU 自动，St 仅标准。"
+DEVICE["usage"]["tip"] += " F9 选择 TTL 接收方式，首次和复位默认为 AU。"
+
+
+def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
+    return _PANEL.apply(DEVICE, _apply_base, data, key, options)
+
+
+def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
+    return _PANEL.verify(DEVICE, _verify_base, patched, key, options)
