@@ -149,6 +149,7 @@ class Program(unittest.TestCase):
                 self.assertEqual(
                     [(o["id"], o["default"]) for o in exposed], [("led_mgr", False)]
                 )
+                self.assertEqual(exposed[0]["label"], "独立常亮灯管理")
                 self.assertIn("program", exposed[0]["lighting_features"])
                 for a, _, code in seq.BLOCKS:
                     pos = a - load(d).DEVICE["base"]
@@ -166,6 +167,25 @@ class Program(unittest.TestCase):
                     broken[address - spec.base] ^= 2
                     with self.assertRaises(ValueError):
                         seq.transform(spec, bytes(broken))
+
+    def test_modelling_packets_in_both_builds(self):
+        for d in BRAND:
+            spec = load(d).UI_SPEC if d in ("x3s", "x3c") else load(d).SPEC
+            for led in (False, True):
+                with self.subTest(device=d, standalone=led):
+                    b = _Panel(d, image(d, led))
+                    b.set(spec.brand_mode_ram, BRAND[d])
+                    b.hook(spec.delay, b.skip)
+                    frames = []
+
+                    def radio(cpu, *_):
+                        frames.append(tuple(cpu.mem_read(spec.tx_buf_ram, 4)))
+                        b.skip(cpu)
+
+                    b.hook(spec.low_send_prop, radio)
+                    for command, n in ((0xD1, 43), (0xD8, 58)):
+                        b.call(spec.send_prop, 10, command, n)
+                    self.assertEqual(frames, [(0xA9, 10, 0xD1, 43), (0xA9, 10, 0xD8, 58)])
 
     def test_edit_and_rotary(self):
         for d in BRAND:
