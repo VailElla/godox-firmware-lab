@@ -140,7 +140,7 @@ v860iiif,V860 III F,V860IIIF_V1.1.bin,7f83b9dac413f8d16b4838aff079ffb10b5056718b
 v860iiio,V860 III O,V860IIIO_V1.1.bin,ee0fc201ef0b22a106ad6ecc86d36abc91743932beaa64a6fa672a9e45afafed,O,主机,—,A–C,A–C,3,共用 1 项,共用 1 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,DOT/RX,普通与高速发送 A–C。所测解析分支。
 v860iic,V860IIC,V860IIC_V1.8.fri,9fcf897f1ccf924438ad17d79d6f636bc07e05c1243e1c69d5c444c9d36c96df,C,主机,—,A–E,A–E,5,Gr 5 个功率字段,Gr 5 个功率字段,待实机,5,5,本机另计,A–F/0–9,A–F/0–9,G1/RX,Gr 使用 A–E。比例模式 A–C 单独处理，不从 Gr 推断测光路数。
 v860iin,V860IIN,V860IIN V1.9.fri,3e96019c8292ad4be09d8532572899f617dc2eed2625f742b34b6d9d4077f643,N,主机,—,A–C,A–C,3,复杂报文 3 项,复杂报文 3 项,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,G1/RX,A–C 三个外灯输入。机身 M 行另计。
-v860iin_g3,V860II-N (G3),V860N2_V2.0.bin,a77016486670a3c49361c131dae2826c17406404445de2f3e0d009da9ea6ede7,N,主机,—,A–C,A–C,3,复杂报文 3 项,复杂报文 3 项,待实机,3,3,M 另列,A–C,A–C,G3/RX,A–C 三个外灯输入。机身 M 行另计。G3 拨轮 C 后回绕。
+v860iin_g3,V860II-N (G3),V860N2_V2.0.bin,a77016486670a3c49361c131dae2826c17406404445de2f3e0d009da9ea6ede7,N,主机,—,A–C,A–C,3,复杂报文 3 项,复杂报文 3 项,待实机,3,3,M 另列,A–C,A–C,G3/RX,A–C 三个外灯输入。机身 M 行另计。G3 拨轮 C 后回绕。增加 TX 控制时另验普通和高速的 STD 与 LIN。
 v860iis,V860IIS,V860IIS_V1.7.fri,4d09e5ec63d3e9789b2bbb26ba250bafd4fffe9018d11dcfd92f4293d14c598c,S,主机,—,A–C,A–C,3,MI 共享参考，比例模式另核,MI 共享参考，比例模式另核,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,G1/RX,A–C 各自补偿。比例模式可覆盖部分字段。
 v860iif,V860IIF,V860IIF_V1.2.fri,7c3555a002d66e93f90d38a31f794dba2e41719ab5c9801aa1f2e95efe1d0ea4,F,主机,—,A–C,A–C,3,3 个输出位置，来源待核,3 个输出位置，来源待核,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,G1/RX,A–C 各自补偿。
 v860iio,V860IIO,V860IIO_V1.4.fri,bacbbb78674d3a697032bdca11fa5be3e0c68eaea0bfdedcd98772c86e91f385,O,主机,—,A–C,A–C,3,3 个输出位置，来源待核,3 个输出位置，来源待核,待实机,3,3,M 另列,A–F/0–9,A–F/0–9,G1/RX,A–C 各自补偿。

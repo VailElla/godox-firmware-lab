@@ -652,14 +652,22 @@ class LegacyGroups(unittest.TestCase):
     def test_v860iin_g3(self):
         name = "v860iin_g3"
         raw = _original(name)
-        for direct, image in enumerate((raw, load(name).apply(raw, 0x6210)[0])):
-            self.check_g3(image, direct)
+        m = load(name)
+        self.check_g3(raw, False)
+        image = m.apply(raw, 0x6210)[0]
+        if hasattr(m, "g3_panel"):
+            self.check_g3(image, False)
+            self.check_g3(image, True, m.g3_panel.RAM)
+        else:
+            self.check_g3(image, True)
 
-    def check_g3(self, image, direct):
+    def check_g3(self, image, direct, settings=None):
         u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         u.mem_map(F, 0x20000)
         u.mem_map(R, 0x10000)
         u.mem_write(F + 0x3000, image)
+        if settings is not None:
+            u.mem_write(settings, bytes([1]))
         frames = []
 
         def capture(cpu, pc, size, ctx):
