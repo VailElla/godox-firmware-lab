@@ -3,7 +3,7 @@
 Arm GNU 14.2.1 -Os. Contains the controls only, no device image or user data.
 """
 
-SOURCE_SHA256 = "0d8ecade0fafb1f574062de0972e3dd6922d21ea009de0e9dfeeb452c8bda219"
+SOURCE_SHA256 = "c18153125d15e1f777de6a6849773ca33f3fc3716555666afb39d2f6b5a79b11"
 CODE_SHA256 = "f18c74dd53f06e426d00d4bfe8f2ab0bffbc2f0030377a4d506c0c75e78f331e"
 START = 0x081e0000
 ENTRIES = {

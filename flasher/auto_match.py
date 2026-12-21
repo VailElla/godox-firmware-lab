@@ -155,7 +155,7 @@ def _inspect_catalog_fw_cached(row: dict[str, Any], repo_root: str = "") -> tupl
 
 
 def infer_catalog_g1_pid(row: dict[str, Any], repo_root: str = "") -> int | None:
-    """若该机型为 G1 且本地原厂 .fri 可读，解析其精确目标芯片 PID（0x2FEA 或 0x2FED）。"""
+    """若该机型为 G1 且本地原版 .fri 可读，解析其精确目标芯片 PID（0x2FEA 或 0x2FED）。"""
     if infer_catalog_protocol(row) != "G1":
         return None
     exp_pid, _v2, _g2 = _inspect_catalog_fw_cached(row, repo_root=repo_root)
@@ -176,14 +176,14 @@ def infer_catalog_g3_is_v2(row: dict[str, Any], repo_root: str = "") -> bool | N
 
 
 def infer_catalog_g2_ranges(row: dict[str, Any], repo_root: str = "") -> tuple[tuple[int, int], ...]:
-    """若该机型为 G2 且本地原厂 .dfu 可读，返回其各 Element 的 (address, size) 列表。"""
+    """若该机型为 G2 且本地原版 .dfu 可读，返回其各 Element 的 (address, size) 列表。"""
     if infer_catalog_protocol(row) != "G2":
         return ()
     _pid, _v2, g2_ranges = _inspect_catalog_fw_cached(row, repo_root=repo_root)
     return g2_ranges
 
 
-# 原厂已原生支持 1/512 的 Pro II / BM II 机型（选择统一 1/512 时无需强制启用 unlock_1024）
+# 原版已原生支持 1/512 的 Pro II / BM II 机型（选择统一 1/512 时无需强制启用 unlock_1024）
 _NATIVE_512_IDS = frozenset({
     "ad200proii_mask",
     "ad300proii",
@@ -204,7 +204,7 @@ def map_unified_options(
     - `max_power`   (str,  默认 "1.1")  -> "stock" | "1.1" | "1.3"
     - `anti_replay` (bool, 默认 True)   -> anti_replay
     - `touch_ui`    (bool, 默认 True)   -> touch_ui / ui_redesign
-    - `led_suite`   (bool, 默认 True)   -> led_mgr / led_prog / led_flash_mode
+    - `led_suite`   (bool, 默认 False)  -> led_mgr，仅独立常亮灯
     - `usb_trigger` (bool, 默认 True)   -> usb_trigger
     - `tx_id`       (str,  默认 "0")    -> tx_id
 
@@ -226,7 +226,7 @@ def map_unified_options(
     mapped: dict[str, Any] = {}
     ar_on = bool(unified_cfg.get("anti_replay", True))
     touch_on = bool(unified_cfg.get("touch_ui", True))
-    led_on = bool(unified_cfg.get("led_suite", True))
+    led_on = unified_cfg.get("led_suite") is True
     usb_trig_on = bool(unified_cfg.get("usb_trigger", True))
     tx_id = str(unified_cfg.get("tx_id", "0")).strip()
 
@@ -255,7 +255,7 @@ def map_unified_options(
             mapped[oid] = ar_on
         elif oid in ("touch_ui", "ui_redesign") and is_bool:
             mapped[oid] = touch_on
-        elif oid in ("led_mgr", "led_prog", "led_flash_mode") and is_bool:
+        elif oid == "led_mgr" and is_bool and "led_suite" in unified_cfg:
             mapped[oid] = led_on
         elif oid == "usb_trigger" and is_bool:
             mapped[oid] = usb_trig_on
@@ -282,7 +282,7 @@ def map_unified_options(
             if min_pwr in ("1024", "2048", "4096", "8192"):
                 mapped[oid] = True
             elif min_pwr == "512":
-                # 无独立 unlock_512 且非原生 1/512 机型：启用 unlock_1024（含 1/512），避免静默回退原厂 1/128 或 1/256
+                # 无独立 unlock_512 且非原生 1/512 机型：启用 unlock_1024（含 1/512），避免静默回退原版 1/128 或 1/256
                 mapped[oid] = (not has_unlock_512) and (dev_id not in _NATIVE_512_IDS)
             else:
                 mapped[oid] = False
@@ -555,7 +555,7 @@ def match_connected_device(
             "candidates": [str(r["id"]) for r in q_hits],
         }
 
-    # 3. 队列中无待刷匹配项：给出同协议/同芯片候选（若队列有原厂 G3 V2.0 但接的是 G3 Legacy，明确提示原因！）
+    # 3. 队列中无待刷匹配项：给出同协议/同芯片候选（若队列有原版 G3 V2.0 但接的是 G3 Legacy，明确提示原因！）
     all_proto = [r for r in catalog_rows if _matches_hw(r)]
     v2_only_in_queue = [
         r for r in pending_queue
