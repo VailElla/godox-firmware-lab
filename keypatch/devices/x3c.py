@@ -849,8 +849,9 @@ def _patched_regions(key: int, flag_ram: int | None = None,
 # ===========================================================================
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
     """默认入口：触屏 KEY Mode 菜单 + 长按 PA9 同步开关 + 掉电记忆 + PA 满功率 + 白名单双发。"""
-    from families import x3_controls
-    return x3_controls.apply(UI_SPEC, *apply_keys(data, key, mode=DEFAULT_MODE, options=options))
+    from families import x3_controls, x3_program
+    controls = x3_controls.apply(UI_SPEC, *apply_keys(data, key, mode=DEFAULT_MODE, options=options))
+    return x3_program.apply(UI_SPEC, *controls)
 
 
 def apply_legacy_ui(data: bytes, key: int) -> tuple[bytes, list[dict]]:
@@ -1111,9 +1112,9 @@ def _check_prop(patched: bytes, key: int, ident: int, id_off: int,
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     """默认离线验证：对应 apply()（触屏 KEY Mode 菜单 + 长按 PA9 同步 + PA 满功率 + 白名单双发）。"""
-    from families import x3_controls
+    from families import x3_controls, x3_program
     try:
-        prior = x3_controls.previous(UI_SPEC, patched)
+        prior = x3_controls.previous(UI_SPEC, x3_program.transform(UI_SPEC, patched))
     except ValueError as exc:
         return [(False, str(exc))]
     return verify_keys(prior, key, mode=DEFAULT_MODE, options=options)

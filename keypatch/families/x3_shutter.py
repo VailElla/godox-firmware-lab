@@ -12,7 +12,7 @@ import dataclasses
 
 import x3_brand_ttl as ttl
 
-from families import shoot_x3, x3_controls, x3_scan
+from families import shoot_x3, x3_controls, x3_program, x3_scan
 from families import x3_family as x3
 
 
@@ -139,12 +139,12 @@ def apply(spec, data, key, options):
         log.append(
             {"addr": va, "offset": off, "before": before.hex(), "after": after.hex(), "desc": desc}
         )
-    return x3_controls.apply(spec, bytes(out), log)
+    return x3_program.apply(spec, *x3_controls.apply(spec, bytes(out), log))
 
 
 def verify(spec, patched, key, options):
     try:
-        patched = x3_controls.previous(spec, patched)
+        patched = x3_controls.previous(spec, x3_program.transform(spec, patched))
     except ValueError as exc:
         return [(False, str(exc))]
     out = bytearray(patched)
