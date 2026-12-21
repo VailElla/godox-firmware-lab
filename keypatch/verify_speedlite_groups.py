@@ -517,7 +517,7 @@ class LegacyGroups(unittest.TestCase):
         def read(index=None):
             events = run(hss, index)
             groups = [g for a, g, k, v in events if a == 0xA9 and k == 0xB9]
-            self.assertEqual(groups, list(range(start, start + count)))
+            self.assertEqual(groups, [(start + i) & 15 for i in range(count)])
             linear = [g for a, g, k, v in events if a == 0xA9 and k == 0xE5]
             self.assertEqual(linear, groups if direct else [])
             return [
@@ -545,10 +545,18 @@ class LegacyGroups(unittest.TestCase):
         for name in X1:
             with self.subTest(device=name):
                 raw = _original(name)
-                for direct, image in enumerate((raw, load(name).apply(raw, 0x6210)[0])):
+                m = load(name)
+                for enhanced, image in enumerate((raw, m.apply(raw, 0x6210)[0])):
                     fixture = Legacy(name, image)
-                    for hss in range(2):
-                        self.check_fec(fixture.x1, 5, hss, direct)
+                    switch = enhanced and hasattr(m, "x1t_avr")
+                    for direct in (False, True) if switch else (bool(enhanced),):
+                        if switch:
+                            fixture.cpu.sram[m.x1t_avr.STATE[name]] = int(direct)
+                        for offset in range(16 if enhanced else 1):
+                            if enhanced:
+                                fixture.cpu.sram[m.SPEC["x1t_ext"]["gr_ram"]] = offset
+                            for hss in range(2):
+                                self.check_fec(fixture.x1, 5, hss, direct, 10 + offset)
 
     def test_x1_thumb(self):
         for name, (normal, high, width, fec, gain, sync) in {
