@@ -362,9 +362,9 @@ def main():
     )
     args = parser.parse_args()
     stock = (ROOT / device.DEVICE["image"]).read_bytes()
-    original = build_and_check(stock, {})
-    check(original == build_and_check(stock, {"tx_gr_scroll": False}), "The default changed")
+    original = build_and_check(stock, {"tx_gr_scroll": False})
     plain = build_and_check(stock, {"tx_gr_scroll": True})
+    check(plain == build_and_check(stock, {}), "Default lacks modelling controls")
     image = build_and_check(stock, {"tx_gr_scroll": True, "led_mgr": True})
     check(len(image) == len(stock) and image != original, "Selector missing")
     for wrong in (image, original, stock[:-1], bytes(len(stock))):

@@ -26,9 +26,9 @@ from .it30pros_gr_code import (
 
 OPTION = {
     "id": "tx_gr_scroll",
-    "label": "主控 Gr 滑动选组（实验）",
-    "default": False,
-    "filename_tag": {True: "grscroll"},
+    "label": "主控 Gr 滑动选组",
+    "default": True,
+    "filename_tag": {False: "nogrscroll"},
     "desc": "主控 Gr 列表底部可选 A–F、1–3，或调用 P1–P4 外灯预设。首次储存、覆盖和删除都需确认。"
     "单组页轻点上方功率、TTL 补偿或 OFF 切换模式，横滑调节。轻点 LED 开关，横滑调亮度。ZOOM 显示 AUTO，点按锁定当前焦距或恢复自动。"
     "只有 A–E 可用 TTL，同时最多 3 组。F 和 1–3 仅支持 OFF、M。"

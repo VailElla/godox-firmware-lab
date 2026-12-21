@@ -1,6 +1,6 @@
 # iT30Pro 主控 Gr 选组、单组遥控与四槽预设
 
-在 Studio 选择对应机型，开启 **主控 Gr 滑动选组（实验）**，或在命令行加入 `--opt tx_gr_scroll=true`。六个版本均默认关闭。下图以 S 版为例。
+在 Studio 选择对应机型，开启 **主控 Gr 滑动选组**，或在命令行加入 `--opt tx_gr_scroll=true`。六个版本均默认开启 Gr。下图以 S 版为例。
 
 | 卡口 | S | C | N | F | O | L |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -119,7 +119,7 @@ python keypatch/keypatch.py patch --device it30prol --key 0xD798 --opt tx_gr_scr
 python devices/it30pros/gr_scroll/verify.py --device it30prol --matrix --screens work/it30prol-gr
 ```
 
-文件名含 `_grscroll`，保留单层 G3 V2 容器。省略此选项或设为 `false` 即沿用默认构建。验证脚本只用模拟外设，省略 `--matrix` 可跳过增强选项与 TX ID 的组合检查，省略 `--screens` 则不写预览图。
+默认构建保留单层 G3 V2 容器。关闭 Gr 时文件名含 `_nogrscroll`。验证脚本只用模拟外设，省略 `--matrix` 可跳过增强选项与 TX ID 的组合检查，省略 `--screens` 则不写预览图。
 
 - [groups.c](groups.c) 复用各版本的外灯卡片（C 版四张，其他版本三张）。可见行和发射槽分开管理，滑动不会重新分配 TTL 组。调光动作由原发射循环合并发送。手动变焦期间，镜头焦距只更新自动组。
 - [菜单](menu.h)复用设备的轮播、触摸和拨轮控件。[拍摄与协议](shoot.h)使用已通过校验的相机准备包和现有触点中断。测试见 [菜单](menu.py)及[拍摄回放](shoot.py)。要与 V100 S 的 RC9 实现对照，为上面的验证命令加上 `--v100s devices/v100s/firmware/V100S_V1.06.bin`。它会在内存中应用 RC9 增量，比较双向帧及接收端回退。

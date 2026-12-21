@@ -372,6 +372,7 @@ class TouchPower(unittest.TestCase):
                 if d not in ("it32", "it32r"):
                     variants.append(({"unlock_1024": False}, 70))
                 if d.startswith("it30"):
+                    variants = [({**o, "tx_gr_scroll": False}, n) for o, n in variants]
                     variants.append(({"tx_gr_scroll": True}, 100))
                 for opts, limit in variants:
                     image = load(d).apply(orig, 0x5261, options=opts)[0]
