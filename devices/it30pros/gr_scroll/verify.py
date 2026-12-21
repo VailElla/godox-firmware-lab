@@ -299,11 +299,16 @@ def capture(im, output):
     d.turn(1)
     snapshot("tx-focus.png")
     a, b = frames["tx-select.png"], frames["tx-no-d.png"]
-    check(a.getpixel((8, 68)) == b.getpixel((8, 68)) == (32, 32, 32), "D background")
+    # D starts selected only on C. An explicit pending removal is
+    # highlighted, undoing a new addition simply returns to charcoal.
+    removing = bool(hw.initial & 8)
+    base = (139, 24, 24) if removing else (32, 32, 32)
+    ink = (255, 255, 255) if removing else (82, 80, 82)
+    check(a.getpixel((8, 68)) == (32, 32, 32) and b.getpixel((8, 68)) == base, "D background")
     check(
         a.crop((12, 61, 70, 100)).getextrema() == ((32, 255),) * 3
-        and b.crop((12, 61, 70, 100)).getextrema() == ((32, 82), (32, 80), (32, 82)),
-        "X3 Pro group glyphs",
+        and b.crop((12, 61, 70, 100)).getextrema() == tuple(zip(base, ink)),
+        "Group removal preview",
     )
     mono = frames["tx-mono.png"]
     check(

@@ -87,7 +87,7 @@ struct details {
 #define D ((volatile struct details *)0x2001fe00u)
 _Static_assert(sizeof(*D) <= 0xa0 && 0x2001fe00u + sizeof(*D) <= 0x2001fea0u,
                "Detail storage overlaps TX16");
-enum { BOOST = 0xfe, NATIVE_LIMIT = 80 };
+enum { BOOST = 0xfe, NATIVE_LIMIT = 70 };
 static int limit(void) {
     return LOW_AVAILABLE && (PREF->flags & LOW_POWER) ? 130 : NATIVE_LIMIT;
 }
@@ -1075,8 +1075,6 @@ static void power_text(unsigned i) {
     }
     text(child(OUTPUT), a);
 }
-/* The patched Gr slider range (max + 1) also tells us whether the
- * 1/1024 option is installed. Leave non-extended images at stock range. */
 /* AUTO follows the lens on the wire. Only a manual setting has a numeric readout. */
 static void zoom_text(unsigned id, unsigned mm) {
     if (mm)
