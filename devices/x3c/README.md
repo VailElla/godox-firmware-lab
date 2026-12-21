@@ -1,5 +1,7 @@
 # X3-C（Godox X3 C 引闪器）
 
+> 本版的「独立常亮灯管理」默认关闭。需要管理独立灯具时勾选该项或用 `--opt led_mgr=true`。闪光灯自带的造型灯增强默认开启。下文涉及旧版本的选项组合、文件名和字节统计仅供历史对照。
+
 Godox **X3-C** TTL 引闪器的固件逆向资料与 Unicorn 模拟机。
 本目录是整个多设备 monorepo 中 X3-C 这一台设备的研究工作区。
 
@@ -27,17 +29,17 @@ Godox **X3-C** TTL 引闪器的固件逆向资料与 Unicorn 模拟机。
 * **补丁模块**：[`keypatch/devices/x3c.py`](../../keypatch/devices/x3c.py)（`apply(..., options=...)` / `verify(..., options=...)`）
 * **CH + ID 双区分（`SYNC = KEY ^ eff_id`）**：
   * 取当前有效 ID：`eff_id = 0`（当 `ID_OFF_FLAG_RAM(0x20000143) != 0` 即 `ID=OFF` 时）否则 `RAM[0x20000055] & 0x7F`（0..99）；
-  * 开启后双发第 1 帧、`[D5 00]` 提示音以及常亮灯控制帧均使用 **`SYNC = KEY ^ eff_id`**（同密钥不同 ID 互不串闪/串响），第 2 帧写原厂 **`50024 // (eff_id + 1)`** 兼容普通灯；不占用官方 CH/ID，且改 ID 后自动按最新值计算；
+  * 开启后双发第 1 帧、`[D5 00]` 提示音以及常亮灯控制帧均使用 **`SYNC = KEY ^ eff_id`**（同密钥不同 ID 互不串闪/串响），第 2 帧写原版 **`50024 // (eff_id + 1)`** 兼容普通灯；不占用官方 CH/ID，且改 ID 后自动按最新值计算；
 * **操作方式与主屏徽章**：
   * **触摸屏 KEY 开关**：进入 **设置 → `KEY模式`（英文 `KEY Mode`，原「引闪距离 / Trigger Dist」）→ 点击 `KEY ON` / `KEY OFF`**，即可随时开启或关闭密钥模式并立即写入 Flash `0x080F7800` **掉电永久记忆**；
-  * **物理按键同步**：长按拨轮 / M / C（PA9）`≈1.5s` 联动翻转同一个持久化状态变量 `RAM_DIST (0x20000056)`（`1=KEY ON`，`0=KEY OFF` 默认普通模式），并置位主循环保存标志 `0x20000134`，`100ms` UI 定时器自动刷新屏幕勾选状态；按住 `≈20s` 保持原厂强制关机；
+  * **物理按键同步**：长按拨轮 / M / C（PA9）`≈1.5s` 联动翻转同一个持久化状态变量 `RAM_DIST (0x20000056)`（`1=KEY ON`，`0=KEY OFF` 默认普通模式），并置位主循环保存标志 `0x20000134`，`100ms` UI 定时器自动刷新屏幕勾选状态；按住 `≈20s` 保持原版强制关机；
   * **主屏顶部状态栏 `KEY` 金色徽章**：Hook `home_topbar_create` 尾部 `0x0800E2DA` 与 `topbar_update` 出口 `0x080385A8`，在顶部栏 `x=103, y=0` 空隙原生挂载 `36×22` `#FD9F0A` 圆角胶囊 + `font_16 (0x080489A0)` `"KEY"`（`KEY_BADGE_RAM=0x2000109C`），`KEY ON` 时实时点亮、`KEY OFF` 时自动隐藏（内置 `lv_obj_is_valid` 失效句柄防护）；
-  * **常亮灯灯具管理与 HYBRID 闪光模式（`led_mgr=True`，默认）**：在设置网格第 14 格（Slot 13，紧邻「设备信息 / Device Info」，原厂 13 项功能与闪光灯造型灯 100% 完好）挂载 **`LED灯 / LED Lamp`**（Page 14）：
+  * **常亮灯灯具管理与 HYBRID 闪光模式（`led_mgr=True`，可选）**：在设置网格第 14 格（Slot 13，紧邻「设备信息 / Device Info」，原版 13 项功能与闪光灯造型灯 100% 完好）挂载 **`LED灯 / LED Lamp`**（Page 14）：
     * 钩子：`page_switch(0x08006F0C) B.W -> 0x080EF000`、`set_menu_build(0x08014A98) BL -> hook_set_menu_tile`、`set_menu_cb(0x08015A8C) cmp r0,#14`，状态块 `LED_STATE_RAM=0x200010A0`；
-    * 支持触控切换组别（`ALL / A / B / C / D / E` → `0x50` / `10..14`）、开关（`[D5 89/88]` + `[A9 grp D3 0/1]` + `[A9 grp D6 0]`）、亮度 DIM（`0..100%` 步进 10%，发 `[A9 grp D1 level]`）与色温 CCT（`2800K..6500K`，发 `[A9 grp D8 cct_val]`）；KEY 开启时全部常亮灯短/属性帧自动双发（`KEY ^ eff_id` + 原厂同步字）；
+    * 支持触控切换组别（`ALL / A / B / C / D / E` → `0x50` / `10..14`）、开关（`[D5 89/88]` + `[A9 grp D3 0/1]` + `[A9 grp D6 0]`）、亮度 DIM（`0..100%` 步进 10%，发 `[A9 grp D1 level]`）与色温 CCT（`2800K..6500K`，发 `[A9 grp D8 cct_val]`）；KEY 开启时全部常亮灯短/属性帧自动双发（`KEY ^ eff_id` + 原版同步字）；
     * **HYBRID 闪光联动按钮（Row 5：`闪灯:开/关` / `Flash:ON/OFF`）**：开启后立即发 `[A9 grp D6 00]` + `[A9 grp D1 00]` 使常亮灯空闲 `0%` 并同步保存目标亮度 `saved_dim`（`+0x06`），调整 `DIM +/-` 仅更新示数与 `saved_dim`；当 `send_short` 捕获真实引闪命令（`0x09/0x19/0x1A/0x21`）时，在发完 2.4G 闪光帧后紧接着自动发 `[A9 grp D1 saved_dim]` 恢复常亮灯亮度（HYBRID 不阻断闪光灯！），关闭按钮则立即还原 `saved_dim`；
   * **完整 `1/1024 ~ 1/1 ~ 1.1/1`（`0.0 ~ 10.1`）功率扩展**：
-    * 注入 `0x080F1000`（1,361 B / 4 KiB），`0x64 = 1/1024 (0.0)`、`0x00 = 1/1 (10.0)`、**`0xFE = 1.1/1 (10.1)`**（遵循神牛 `0xBC` 协议编码，绝不与 `0xFF=OFF` 冲突）；
+    * 注入 `0x080F1000`（1,361 B / 4 KiB），`0x64 = 1/1024 (0.0)`、`0x00 = 1/1 (10.0)`、**`0xFE = 1.1/1 (10.1)`**（遵循Godox `0xBC` 协议编码，绝不与 `0xFF=OFF` 冲突）；
     * 完整覆盖 `power_step(0x0801A38C)`（`0.1 EV` 102 档 / `0.3 EV` 32 档双向严密保留 `1/1 (0x00)` 绝不跳档）、`bar_max(0x0800AE28)`/`bar_pos(0x0800AE50)`/`slider_val2pwr(0x0800AD00)`、`format_power(0x0800776C)`/`multi_fmt(0x0800FF7C)`、`Min.Power` 8 项滚轮（`0x08015D70`/`0x08015FBE`/`0x08016034`）、`step_cb(0x080160B8)`、`boot_clamp(0x08026430`/`0x0802653C)`（重启保留 `0xFE`）及 ALL 组上下限（`0x0801B6CE`/`0x0801B796`/`0x0800A4FE`/`0x0800A736`）；
   * **满功率锁定**：旁路 `0x08012904` CC2500 PA 降功率分支（`0x46 → 0xFF`），无论 `KEY ON` 还是 `KEY OFF` 均锁定 1-100m 满功率 `PATABLE[0x3E]=0xFF`；
   * **字库适配说明**：经 LVGL 字库 `0x08067C18`（CN 183 码点）/ `0x0804ED50`（EN 95）/ `0x0805C9F4`（Big45 95）/ `0x080489A0`（Font16 157）静态验证，全部新增与扩展文案（含 `KEY`、`闪灯:开/关`、`Flash:ON/OFF`、`1/1024`、`1.1/1`、`10.1`、`0.0`）100% 零缺字、零豆腐块；
@@ -45,9 +47,9 @@ Godox **X3-C** TTL 引闪器的固件逆向资料与 Unicorn 模拟机。
 
 ## 顶栏图标等 ink 间隙重排（`topbar_reflow`，默认启用）
 
-原厂顶栏 5 个图标坐标固定，与 KEY 徽章 ink 重叠 12 px；各图标 `box_w` / `ofs_x` 互不相同，
+原版顶栏 5 个图标坐标固定，与 KEY 徽章 ink 重叠 12 px；各图标 `box_w` / `ofs_x` 互不相同，
 按 x 坐标 pitch 收紧必然导致 ink 间隙发散。本功能在 `topbar_update` 出口按 **相邻可见图标 ink
-边缘等间隙 8 px** 运行时重排，**电池图标冻结在原厂 `x=299`**，KEY 徽章位置不变。
+边缘等间隙 8 px** 运行时重排，**电池图标冻结在原版 `x=299`**，KEY 徽章位置不变。
 运行期按对象 `flags` 读取真实可见性；隐藏的 `ic267 / ic239 / ic138` 不占位，其余图标继续从 `batt` 起按 8 px 补位。
 `topbar_reflow` 为机型 spec 级开关（默认开启），当前版本未暴露为 Studio/CLI 选项。
 
@@ -58,9 +60,9 @@ Godox **X3-C** TTL 引闪器的固件逆向资料与 Unicorn 模拟机。
 | 对齐函数 | `0x0802DB44`（`lv_obj_align`） |
 | 脏检测快照 | `0x20012B40`（1 B，创建期写 `0xFF` 哨兵；全镜像零字面量引用） |
 | 单档间隙 | `g = 8`（唯一档位） |
-| 回退条件 | 5 图标全显时回退原厂布局、不重排；X3-C 稳态最多 4 图标，5 图标态仅其它 X3 机型/瞬时状态可达 |
+| 回退条件 | 5 图标全显时回退原版布局、不重排；X3-C 稳态最多 4 图标，5 图标态仅其它 X3 机型/瞬时状态可达 |
 
-原厂顶栏创建函数的坐标立即数（43/78/204/172/138/239/267/299）与 X3-S **逐条一致**，
+原版顶栏创建函数的坐标立即数（43/78/204/172/138/239/267/299）与 X3-S **逐条一致**，
 仅整体偏移 `+0x60`，故几何常量可复用。
 
 ## 设备信息页电池电量行（`Battery: NN%`）
@@ -69,7 +71,7 @@ Godox **X3-C** TTL 引闪器的固件逆向资料与 Unicorn 模拟机。
 
 | 项 | 值 |
 |---|---|
-| 数据来源 | 原厂 permille 链 `0x08005E90`（`permille = ch0*1000/ch1`），**不新增采样** |
+| 数据来源 | 原版 permille 链 `0x08005E90`（`permille = ch0*1000/ch1`），**不新增采样** |
 | 换算 | `pct = clamp((permille - 630) * 100 / 190, 0, 100)` |
 | 刷新 | 每帧检查，**仅整数百分比变化**才 `lv_label_set_text`；`0xFF` 哨兵保证首帧必刷新 |
 | 位置 | `x=20, y=144`，`font_en`（`0x0804ED50`，29 px） |
@@ -78,7 +80,7 @@ Godox **X3-C** TTL 引闪器的固件逆向资料与 Unicorn 模拟机。
 
 **挂载点**
 
-| 用途 | 地址 | 被替换的原厂指令 |
+| 用途 | 地址 | 被替换的原版指令 |
 |---|---|---|
 | 建标收尾 | `0x0800731E` | `add sp,#0x10` + `mov r0,r4`，续跑 `0x08007322`（`pop.w {r4,r5,r6,r7,r8,lr}`） |
 | 每帧刷新 | `0x08015384` | `ldrb r0,[r6,#7]` + `cmp r0,#0`；非零续跑 `0x0801538C`，零走 `0x08014C22` |
@@ -107,7 +109,7 @@ tools\python\python.exe --version
 pip install -r requirements.txt
 ```
 
-### 2. 放入原厂固件
+### 2. 放入原版固件
 
 ```text
 devices/x3c/firmware/X3_C_v1.38_app.bin
@@ -162,7 +164,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File devices\x3c\emu\stop_x3_sim.
 
 | 目录 | 内容 |
 |---|---|
-| `firmware/` | 原厂固件（`*.bin` 被 gitignore，仅本地存在） |
+| `firmware/` | 原版固件（`*.bin` 被 gitignore，仅本地存在） |
 | `re/` | 逆向报告：`HARDWARE.md`（MCU/启动链/内存/中断/LCD/射频/USB 识别）、`PROTOCOL.md`（2.4 GHz 协议证据）、`GHIDRA_REPORT.md`、`UI_STRINGS.md`、`CONTEXT.md`；`ghidra_exports/` 是 Ghidra 全量导出（函数表、反编译 C、字符串、交叉引用、调用图、向量表校验），`hwscan_strings.tsv` 为原始字符串转储 |
 | `emu/` | Unicorn Cortex-M4 模拟机 + 命令行调试器 + 网页调试器（见 [`emu/README.md`](emu/README.md)） |
 | `analysis/` | 早期静态分析产物（`functions.json` / `disasm.txt` / `mmio.json` / `literals.json` / `summary.txt`） |
