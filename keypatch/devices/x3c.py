@@ -2177,8 +2177,9 @@ def _btn_patched_regions(key: int, mode: str = "keybtn2",
                         "bit2 原版长按阈值 cmp #0x1E -> #0xFF（禁原版长按，改由注入处理）"))
     regions.append((BTN_INJ_BASE, BTN_INJ_ORIG[:len(inj_code)], inj_code,
                     "按键手势注入（%s）：%s" % (mode, " / ".join(cfg["actions"]))))
-    from families import shoot_x3
+    from families import shoot_x3, x3_scan
     regions.extend(shoot_x3.regions(UI_SPEC))
+    regions.extend(x3_scan.regions(UI_SPEC))
     return regions
 
 
