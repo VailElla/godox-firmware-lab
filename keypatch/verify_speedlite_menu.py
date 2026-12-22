@@ -243,7 +243,7 @@ class SpeedlightMenu(unittest.TestCase):
     def test_all_valid_remote_levels(self):
         for did, low, od in product(MODELS, (False, True), (False, True)):
             with self.subTest(device=did, low=low, od=od):
-                raw, _, _, _, ext, _ = board(did)
+                raw, _, _, dm, ext, _ = board(did)
                 image = load(did).apply(
                     raw, 0x3112, options={"unlock_1024": low, "overdrive_11": od}
                 )[0]
@@ -256,6 +256,22 @@ class SpeedlightMenu(unittest.TestCase):
                         else (0 if val == 254 else 255)
                     )
                     self.assertEqual(u.mem_read(ext["sa_gpwr"], 1)[0], want, val)
+
+                # Follow an actual M row through FE, OFF and a normal update.
+                # A latched OD bit is not proof that the driver fired.
+                u.mem_write(ext["sa_gmode"], b"\x01" * 5)
+                for code, value, flag in ((0, 0, 0), (254, 0, od), (255, 255, od),
+                                          (17, 17, 0), (131, 255, 0)):
+                    call(u, ext["rx_a9"], 10, 188, code)
+                    self.assertEqual(u.mem_read(ext["sa_gpwr"], 1)[0], value)
+                    self.assertEqual(u.mem_read(family._OD11_FLAG_ADDR, 1)[0], flag)
+                    self.assertEqual(u.mem_read(ext["sa_gmode"], 1)[0], 1)
+                    if value == 0:
+                        # Exercise both local pulse lookups with the actual RX
+                        # flag still in RAM. OFF is not a valid lookup index.
+                        expected = dm["overdrive_us"] if flag else dm["oem_top"]
+                        for _, address, _ in dm["twin_hooks"]:
+                            self.assertEqual(call(u, address, 100 if low else 80, 0), expected)
 
     def test_rx_preference_and_group_filter(self):
         for did in MODELS:

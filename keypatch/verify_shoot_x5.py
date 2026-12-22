@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+from itertools import product
 import unittest
+
+import target_identity
 
 import verify_hss as h
 from families import it32_direct, shoot_x5
@@ -110,7 +114,48 @@ class _Shoe:
         return self.frames
 
 
+# Screen renderer entry and component selector, relative to the pinned main image.
+# Stop before drawing or performing I/O. The screen and selector read *different*
+# fields, so exercise mismatches too. A display string is not an image key.
+_HOST_PATHS = {
+    "it32": (0x8031A40, 0x803E714),
+    "it32r": (0x8031A00, 0x803E6D0),
+    "it32_wz": (0x8031C04, 0x803E8D8),
+}
+
+
 class Detach(unittest.TestCase):
+    def test_component_selection_and_display(self):
+        for did, (screen, select) in _HOST_PATHS.items():
+            m = load(did)
+            original = h._original(did)
+            base = m.DEVICE["base"]
+            identity = target_identity.identify(m.DEVICE)
+            for image in (original, m.apply(original, 0x5261)[0]):
+                u = _cpu(base, image)
+                h._put(u, R + 0xA53, 1)
+                for i, (mount, *_) in enumerate(it32_direct._SLOTS):
+                    sub = m.SPEC.x5_subs[i]
+                    digest = hashlib.sha256(original[sub.file_off:sub.file_off + sub.sub_len]).hexdigest()
+                    h._put(u, R + 0xBC, mount)
+                    h._put(u, R + 0xA2F, int(i == 6))
+                    for variant, generation in product((0, 1), repeat=2):
+                        with self.subTest(host=did, slot=i, variant=variant, generation=generation):
+                            h._put(u, R + 0x11E, generation)
+                            h._put(u, R + 0xA31, variant)
+                            _run(u, screen, screen + 0x7A)
+                            ptr = u.reg_read(UC_ARM_REG_R1)
+                            label = bytes(u.mem_read(ptr, 32)).split(b"\0")[0].decode()
+                            expected = "-CNSOF-L"[mount] + ("m" if variant and mount == 1 else "")
+                            self.assertTrue(label.endswith(("X5II " if generation else "X5 ") + expected))
+                            _run(u, select, select + 0x84)
+                            address = int.from_bytes(u.mem_read(R + 0xA58, 4), "little")
+                            self.assertEqual(address, base + sub.file_off)
+                            self.assertEqual(target_identity.resolve_component(identity, digest)["id"], f"X5-{i}")
+            self.assertIsNone(target_identity.resolve_component(identity, "C"))
+            self.assertIsNone(target_identity.resolve_component(identity, "X5 Cm"))
+            self.assertIsNone(target_identity.resolve_component(identity, "0" * 64))
+
     def test_dock(self):
         for d in _CHECKSUM:
             m = load(d)

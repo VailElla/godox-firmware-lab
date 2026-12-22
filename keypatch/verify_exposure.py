@@ -70,6 +70,21 @@ class Exposure(unittest.TestCase):
             with self.assertRaises(ValueError):
                 exp.receive_manual(invalid, floor=90, overdrive=True)
 
+    def test_explicit_receiver_and_address_limits(self):
+        for fallback in (0, exp.OFF):
+            for od in (True, False):
+                self.assertEqual(exp.receive_manual(exp.OVERDRIVE, floor=80, overdrive=od,
+                                                    unsupported_od=fallback),
+                                 exp.OVERDRIVE if od else fallback)
+        for address in (*range(10), 15, 80):
+            frames = [bytes([169, address, 229, 88])]
+            self.assertIsNone(exp.choose_measurement(frames, address=address, standard_only=False))
+            self.assertEqual(exp.choose_measurement(frames, address=address, standard_only=False,
+                                                    allowed=exp.GROUPS),
+                             None if address == 80 else (229, 88))
+        with self.assertRaises(ValueError):
+            exp.Meter().prepare({"F": exp.Target.linear(120)}, "FRONT", "linear")
+
     def test_mixed_packets(self):
         for frames in itertools.permutations(map(bytes.fromhex, ("a90ab921", "a90ae581", "a90be599", "a950e503"))):
             for pref in (False, True):

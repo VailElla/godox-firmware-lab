@@ -251,6 +251,36 @@ class SimApiFullTest(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(len(studio["nodes"]), 0)
 
+    def test_02_settings_rollback_and_shutter(self):
+        path = "/api/sim/nodes"
+        node = {"node_id": "shot-selection", "device_id": "it30pros", "wireless_mode": "TX",
+                "selected_groups": ["A", "0"], "ttl_protocol": "linear", "tx_id": 2,
+                "groups_state": {"A": {"mode": "TTL"}}}
+        st, _, _, _ = http_req(self.port, path, "POST", {**node, "single_contact": True})
+        self.assertEqual(st, 400)
+        st, data, _, _ = http_req(self.port, path, "POST", node)
+        self.assertEqual(st, 200, data)
+        item = path + "/" + node["node_id"]
+        self.addCleanup(http_req, self.port, item, "DELETE")
+        self.assertEqual(data["node"]["archived_groups"], ["0"])
+        st, _, _, _ = http_req(self.port, item + "/config", "POST", {"channel": 19, "tx_id": 9})
+        self.assertEqual(st, 400)
+        st, data, _, _ = http_req(self.port, item + "/action", "POST",
+                                  {"action": "prepare_exposure", "e5": {"A": 152}})
+        self.assertEqual(st, 200, data)
+        self.assertFalse(data["frames"])
+        self.assertEqual((data["node"]["channel"], data["node"]["tx_id"]), (1, 2))
+        sequence = data["action_result"]["sequence"]
+        st, data, _, _ = http_req(self.port, item + "/action", "POST",
+                                  {"action": "shutter_fire", "sequence": sequence})
+        self.assertEqual(st, 200, data)
+        self.assertEqual(data["action_result"]["metered"], ["A"])
+        self.assertTrue(data["frames"])
+        st, data, _, _ = http_req(self.port, item + "/action", "POST",
+                                  {"action": "shutter_fire", "sequence": sequence})
+        self.assertEqual(st, 200, data)
+        self.assertFalse(data["frames"])
+
     # ------------------------------------------------------------ 3. 密钥隔离与频道隔离
     def test_03_key_isolation_and_channel_blocking(self):
         st, preset, _, _ = http_req(

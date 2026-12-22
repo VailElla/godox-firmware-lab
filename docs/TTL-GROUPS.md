@@ -10,6 +10,17 @@
 - `local` 单列本机灯头。M 行是本机，M 模式是手动。`rx_addresses` 是接收地址范围，`rx_ttl` 是接收程序对定向 TTL 报文的处理范围。收到报文不等于有主控提供该地址的 TTL，也不保证光量。A–F 和 0–9 共 16 个无线地址，不含广播 0x50。
 - `4/3` 表示普通同步 4 组、高速同步 3 组。X3 N 的 `3/5` 特指标准与线性。带“待核”的额外位置不能作为有效组数承诺。所有结果只对所列输入和指定分支成立。手册与软件不一致时，两项证据分别保留。
 
+## 按固件选择回放条件
+
+`feature_config.project` 在匹配输入摘要后提供 `capabilities.ttl_profiles`。依次选择卡口、`standard` 或 `linear`、`FRONT` 或 `HSS`。这份表描述有对应支持时的分组边界，当前构建还要检查 `linear_tx`、`linear_rx` 和 `ttl_menu`。机位和本机灯头均不占用外灯组。
+
+- `selectable` 表示表内的候选组地址。`simultaneous`、`compensation_groups` 分别表示有效并发上限和逐组补偿位置数。只对 `effective` 中有本次有效读数的组生成目标。`pending` 标出仍缺输入证据的位置。
+- `input_route` 描述本次回放的来源。可以是 MI[9]、共用参考、A、逐位置、选组映射、空位复用或随报文类型变化的输入。`unverified` 只接受明确提供的按组读数。相机独立测光路数 `camera_channels` 保持为空。
+- X3 的三组限制位及 X1T 的三组视图通过 `three_group_limit` 回放。X1T F/O 的 `shifted_groups` 选择 B–F。旧记录遇到限制时保留已有选择，受限的 TTL 组不产生新的有效测光记录。
+- iT32、iT32R 和 WZ 使用 `mount` 选择合体卡口。分离使用时传入对应主机内的 `x5_sha256`。未选择时不猜卡口，摘要错误或与卡口冲突时整次编辑失败。每份 C 子镜像的普通同步与高速同步上限分别为 4、3，其余五份仅确认 A。
+
+[组件回放](../keypatch/verify_shoot_x5.py)分别在三个主机的输入和增强镜像上核对屏幕与选择器。C 卡口下，屏幕字段 `0x20000A31` 的 0、1 对应 C、Cm，`0x2000011E` 切换 X5 与 X5II。选择器读取的是 `0x20000A2F`，测试值 0、1 分别选择 X5-3 和 X5-6。两个字段可在回放中独立变化。实物合体、唤醒和升级时两者怎样联动仍待实测，显示名不能唯一确定子镜像。
+
 ## X3 Pro S v1.11
 
 [通用手册第 37 页](https://godox.com/Downloads/Godox_X3Pro.pdf#page=37)给出五个可选外灯组。[FA-WRC1M 的 GROUP 说明](https://helpguide.sony.net/ilc/1620/v1/en/contents/TP0001149834.html)限定该主控的 D/E 为手动。后者不能作为所有 S 卡口相机的上限。

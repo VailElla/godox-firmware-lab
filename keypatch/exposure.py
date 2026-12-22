@@ -32,8 +32,13 @@ def validate_manual(code: int) -> int:
 
 
 def receive_manual(code: int, *, floor: int, overdrive: bool, ready: bool = True,
-                   protected: bool = False, matched: bool = True) -> int | None:
-    """Resolve one receiver's local command. None means ignore, not minimum."""
+                   protected: bool = False, matched: bool = True,
+                   unsupported_od: int = 0) -> int | None:
+    """Resolve a local request, not a driver pulse. None means ignore.
+
+    A zero fallback is the legacy reference behavior. Adapters that store OFF
+    for an unsupported FE must opt into it. Never infer firing from this value.
+    """
     if not matched:
         return None
     validate_manual(code)
@@ -44,7 +49,9 @@ def receive_manual(code: int, *, floor: int, overdrive: bool, ready: bool = True
     if type(floor) is not int or not 0 <= floor <= 130:
         raise ValueError("Unknown receiver floor")
     if code == OVERDRIVE:
-        return OVERDRIVE if overdrive else 0
+        if type(unsupported_od) is not int or unsupported_od not in (0, OFF):
+            raise ValueError("Unsupported OD fallback")
+        return OVERDRIVE if overdrive else unsupported_od
     return min(code, floor)
 
 
@@ -108,49 +115,69 @@ class Meter:
 
     def __init__(self):
         self.sequence = 0
+        self.pending: int | None = None
+        self.pending_sync: str | None = None
         self.staged: dict[str, Shot] = {}
         self.last: dict[str, Shot] = {}
 
     def clear(self, group: str | None = None):
+        if group is None:
+            self.cancel()
         for table in (self.staged, self.last):
             if group is None:
                 table.clear()
             else:
                 table.pop(group, None)
 
-    def prepare(self, targets: dict[str, Target], sync: str, protocol: str) -> int:
-        self.staged.clear()
+    def prepare(self, targets: dict[str, Target], sync: str, protocol: str, *,
+                allowed: str = "ABCDE") -> int:
         if sync not in ("FRONT", "REAR", "HSS") or protocol not in ("standard", "linear"):
             raise ValueError("Unknown exposure mode")
-        if any(len(g) != 1 or g not in "ABCDE" or not isinstance(t, Target) for g, t in targets.items()):
+        if any(not isinstance(g, str) or len(g) != 1 or g not in "ABCDEF" or g not in allowed
+               or not isinstance(t, Target)
+               for g, t in targets.items()):
             raise ValueError("Expected a metered letter group")
         self.sequence += 1
+        self.pending = self.sequence
+        self.pending_sync = sync
         self.staged = {g: Shot(t, sync, protocol, self.sequence) for g, t in targets.items()}
         return self.sequence
 
-    def finish(self, sequence: int, *, main: bool, ready: bool, fired: set[str]):
-        if sequence != self.sequence:
-            return
+    def cancel(self, sequence: int | None = None) -> bool:
+        if self.pending is None:
+            return False
+        if sequence is not None and (type(sequence) is not int or sequence != self.pending):
+            return False
+        self.pending = None
+        self.pending_sync = None
+        self.staged.clear()
+        return True
+
+    def finish(self, sequence: int, *, main: bool, ready: bool, fired: set[str]) -> bool:
+        if type(sequence) is not int or sequence != self.pending:
+            return False
         if main and ready:
             self.last.update({g: v for g, v in self.staged.items() if g in fired})
-        self.staged.clear()
+        self.cancel(sequence)
+        return main and ready
 
     def lookup(self, group: str, sync: str, protocol: str) -> Shot | None:
         shot = self.last.get(group)
         return shot if shot and (shot.sync, shot.protocol) == (sync, protocol) else None
 
 
-def choose_measurement(frames, *, address: int, standard_only: bool):
+def choose_measurement(frames, *, address: int, standard_only: bool, allowed: str = "ABCDE"):
     """One preparation, already split from the preflash and other shots.
 
     E5 takes precedence in auto mode even if the B9 fallback arrived last.
     An E5 broadcast is a preflash mask, never a group energy.
     """
-    if type(address) is not int or not 10 <= address <= 14:
+    if type(address) is not int or not 0 <= address <= 15 or f"{address:X}" not in allowed:
         return None
     found = {}
     for frame in frames:
-        if len(frame) == 4 and frame[:2] == bytes((0xA9, address)) and frame[2] in (0xB9, 0xE5):
+        if (isinstance(frame, (bytes, bytearray)) and len(frame) == 4 and
+                frame[:2] == bytes((0xA9, address)) and frame[2] in (0xB9, 0xE5)):
             found[frame[2]] = frame[3]
     for key in ((0xB9,) if standard_only else (0xE5, 0xB9)):
         if key in found:

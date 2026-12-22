@@ -6,11 +6,12 @@ Power requests are axes, not a bundle of implicit defaults. Firmware spellings
 from __future__ import annotations
 
 if __package__:
-    from . import common, feature_catalog as catalog, target_identity
+    from . import common, feature_catalog as catalog, target_identity, ttl_groups
 else:
     import common
     import feature_catalog as catalog
     import target_identity
+    import ttl_groups
 
 
 MINIMUM = ("stock", "256", "512", "1024", "2048", "4096", "8192")
@@ -136,15 +137,40 @@ def map_unified_options(info: dict, request: dict | None) -> dict:
     return patch
 
 
-def preview(info: dict, current: dict, *, minimum=None, maximum=None) -> dict:
+def edit_options(info: dict, current: dict, edits: dict) -> dict:
+    """Validate a local edit without replacing the rest of an existing profile."""
+    if not isinstance(edits, dict):
+        raise common.PatchError("选项更新必须为对象")
     before = common.normalize_options(info, current)
-    result = power_change(info, minimum, maximum)
-    after = common.normalize_options(info, {**before, **result["patch"]})
+    # Old lighting records may still carry the retired program key. Resolve it
+    # before merging so an implicit default cannot shadow an explicit choice.
+    supplied = dict(edits)
+    if "led_prog" in supplied and any(
+        o["id"] == "led_mgr" and "program" in o.get("lighting_features", ())
+        for o in info.get("options", ())
+    ):
+        supplied.setdefault("led_mgr", supplied.pop("led_prog"))
+    after = common.normalize_options(info, {**before, **supplied})
     changed = {k: v for k, v in after.items() if before[k] != v}
+    dependencies = {k: v for k, v in changed.items() if k not in supplied}
+    keys = set(current) | supplied.keys() | dependencies.keys()
+    if "led_prog" in keys and "led_prog" not in after:
+        keys.discard("led_prog")
+        keys.add("led_mgr")
+    # Persist explicit choices and forced dependencies only. Other defaults
+    # should still come from the device when the next version is loaded.
+    saved = {k: v for k, v in after.items() if k in keys}
+    return {"before": before, "after": after, "changed": changed,
+            "dependencies": dependencies, "saved": saved}
+
+
+def preview(info: dict, current: dict, *, minimum=None, maximum=None) -> dict:
+    result = power_change(info, minimum, maximum)
+    previewed = edit_options(info, current, result["patch"])
     allowed = {DOMAIN[k] for k in result["patch"]}
-    if any(DOMAIN.get(k) not in allowed for k in changed):
+    if any(DOMAIN.get(k) not in allowed for k in previewed["changed"]):
         raise common.PatchError("此设置会影响另一项功能，请单独核对")
-    return {**result, "before": before, "after": after, "changed": changed}
+    return {**result, **previewed}
 
 
 def project(info: dict, current: dict | None = None) -> dict:
@@ -158,5 +184,14 @@ def project(info: dict, current: dict | None = None) -> dict:
     options = common.normalize_options(info, current)
     row["identity"] = identity
     row["capabilities"] = catalog.capabilities(did, options)
+    if did in catalog.TX and identity["matched"]:
+        row["capabilities"]["ttl_profiles"] = {
+            mount: {
+                protocol: {sync: ttl_groups.limits(identity, protocol, sync, mount=mount)
+                           for sync in ("FRONT", "HSS")}
+                for protocol in ("standard", "linear")
+            }
+            for mount in identity["mount"].split("/")
+        }
     row["power"] = power_table(info)
     return row
