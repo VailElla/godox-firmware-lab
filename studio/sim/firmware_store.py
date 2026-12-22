@@ -24,6 +24,7 @@ if KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, KEYPATCH_DIR)
 
 import feature_catalog as catalog
+import feature_config
 import common as kp_common  # noqa: E402
 import devices as kp_devices  # noqa: E402
 from . import family_bridge  # noqa: E402
@@ -224,12 +225,11 @@ KNOWN_PROFILES: dict[str, dict[str, Any]] = {
 DEVICE_PROFILES = KNOWN_PROFILES
 
 def infer_capabilities(device_id: str, kind: str = "flash") -> dict[str, bool]:
-    """Supported simulator operations. Unknown models expose no inferred controls."""
+    """Legacy entry point for simulator controls on the default build."""
     did = str(device_id).strip().lower()
-    caps = catalog.capabilities(did, {"tx_gr_scroll": True})
-    return {"has_bluetooth": caps["bluetooth_control"], "is_touch": caps["touch"],
-            "supports_1024": caps["manual_1024"],
-            "supports_led_ctrl": caps["modeling_control"] or did in catalog.PRO_II | catalog.V480}
+    info = kp_devices.load(did).DEVICE if did in kp_devices.DEVICE_IDS else None
+    caps = feature_config.project(info)["capabilities"] if info else catalog.capabilities("")
+    return catalog.simulator_controls(did, caps)
 
 
 def unicorn_available() -> bool:
@@ -249,8 +249,9 @@ def infer_panel_style(device_id: str, info: dict[str, Any] | None = None) -> str
     - amoled_touch       : X3 / X3 Pro / V100 / V480 / iT30 / iT32 等触屏 AMOLED
     - color_lcd          : AD200ProII / AD400ProII / AD600ProII / AD1200Pro / V1Pro / QTII 等彩屏
     - mini_receiver      : X1R / XTR16 / XT16 / XR 等微型接收器
-    - dot_matrix_trigger : X2T / XPro / XProII / X1T / XT32 等点阵引闪器
-    - dot_matrix_flash   : AD300 / V1 / V860 / TT685 / TT350 / V350 / SK / MS 等点阵闪光灯
+    - segment_trigger / segment_flash : X1T / TT350 / V350
+    - dot_matrix_trigger : X2T / XPro / XProII / XT32 等点阵引闪器
+    - dot_matrix_flash   : AD300 / V1 / V860 / TT685 / SK / MS 等点阵闪光灯
     """
     meta = info or {}
     explicit = meta.get("panel_style")
@@ -508,9 +509,17 @@ class FirmwareStore:
         else:
             nom_tier = 3
 
-        caps = infer_capabilities(device_id, kind)
+        # list_devices already projected this version. Direct simulator loads
+        # start from the device module and need the same default resolution.
+        projected = info if "identity" in info and "capabilities" in info else (
+            feature_config.project(dict(info, id=device_id)))
+        device_caps = projected["capabilities"]
+        caps = catalog.simulator_controls(device_id, device_caps)
 
         return {
+            "identity": projected["identity"],
+            "capabilities": device_caps,
+            "simulator_controls": caps,
             "tier": nom_tier,
             "nominal_tier": nom_tier,
             "arch": arch,
@@ -664,6 +673,9 @@ class FirmwareStore:
                 "kind": row.get("kind") or prof.get("default_kind", "flash"),
                 "firmware_version": row.get("firmware_version") or "",
                 "notes": row.get("notes") or "",
+                "identity": prof["identity"],
+                "capabilities": prof["capabilities"],
+                "simulator_controls": prof["simulator_controls"],
                 "tier": eff_tier,
                 "nominal_tier": prof["nominal_tier"],
                 "exec_mode": exec_mode,

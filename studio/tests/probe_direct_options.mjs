@@ -37,7 +37,7 @@ function extractFn(name) {
   throw new Error('函数 ' + name + ' 大括号不平衡');
 }
 
-const fnSrc = extractFn('flasherRunDirect');
+const fnSrc = extractFn('inputLabel') + '\n' + extractFn('flasherRunDirect');
 // 真实依赖：下发前的机型 choices 交叉校验（三层防御的第三层），直接抽源码而非打桩，
 // 这样探针能同时验证「接线」与「非法值收敛」两件事。
 const sanitizeSrc = extractFn('sanitizeDevOptionsForDevice');
@@ -238,7 +238,7 @@ console.log('[4] 面板对象不得被引用污染');
     JSON.stringify(panel));
 }
 
-console.log('[5] 原厂恢复模式不带 options');
+console.log('[5] 恢复原版时不带 options');
 {
   const { fnReal, sent } = makeHarness({
     deviceOptions: { x3s: { min_power: 'stock' } },

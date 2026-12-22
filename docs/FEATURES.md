@@ -2,6 +2,39 @@
 
 每个固件版本使用登记 ID 和输入文件 SHA-256。外观名称用于检索，同款不同板型各自生成。Studio、Android 和命令行读取相同的类别、选项说明、功率映射和菜单条件。机内能力与构建开关分别登记。
 
+## 输入身份和菜单
+
+在 Studio 设备详情中分别查看底包和增强版，例如 X3 Pro S 的 V1.11 与 V9.1.2。X2T-C 的早期无标版与 Z01 均有 V1.4，同名文件不能互用。匹配以登记 ID 和完整输入摘要为准。版本、板型、卡口、容器代际及分体组件摘要随 `identity` 输出。底包未匹配时不套用该版的入口或容量。
+
+默认构建中，98 个主控有发射选择，75 个 TTL 接收灯有接收选择。双向灯分别保存两种偏好。8 个外接接收器的协议路径另列，不能由此推断偏好菜单或末端灯响应。
+
+| 设备 | 发射选择 | 接收选择 |
+| --- | --- | --- |
+| iT32、iT32R | 内置双列 | 内置双列 |
+| iT32 WZ | “TTL 收发”开启后进入 TTL / POWER | 与发射共用构建项，偏好独立，关闭构建项时两项置灰 |
+| V100 | 内置，不依赖 Gr | 内置，不依赖 Gr |
+| V480、V1 mid N、V1、V1 Pro、V860 III | 需开启“TTL 发射” | 内置 |
+| TT350、V350 | “TTL 收发”开启后用 tL | 同一构建项下用 rL |
+| iT30 Pro | 需 Gr 与“TTL 发射” | 需 Gr |
+| X3、XPro、XPro II、X2T | 需开启“TTL 发射”，X3 C 对应 `canon_ttl` | 不提供 |
+| X3 Pro | 需“TTL 发射”和触摸屏入口。单独编入协议不保证有菜单。S 版 ID=99 兼容模式不编入线性发射 | 不提供 |
+| X1T | 内置 | 不提供 |
+| Lux Master | 不提供 | 第 3 页 AUT / STD |
+
+普通无线模式、机位和 TTL 选择分开处理。主控选线性时部分版本只发线性值。与未修改的灯混用，主控选标准，自动接收的灯无需切换。核对频道、无线 ID、组别、KEY OFF 与抗重放关闭。选择入口和相机独立测光能力分别记录，见 [TTL 分组](TTL-GROUPS.md)。
+
+## 机内预设
+
+| 容量 | 适用版本 | 生效条件 |
+| --- | --- | --- |
+| P1–P3 | X2T | 内置 |
+| P1–P4 | 普通 X3 | 开启布光预设 |
+| P1–P4 | V100、iT30 Pro | 开启 Gr 选组 |
+| P1–P5 | XPro II | 内置 |
+| P1–P8 | X3 Pro、iT32、iT32R | 内置，不含 WZ |
+
+`capabilities.preset_capacity` 是已核实的容量。`presets` 和 `preset_slots` 描述当前构建可用的数量和编号。关闭依赖时数量为空，编号列表为空。容量未知的主控在 `unverified` 单列，不能据此写入任何槽位。预设编号与可选组数独立。
+
 ## 灯具控制
 
 闪光灯自带的造型灯增强默认开启。遥控亮度、造型灯色温和闪光联动按机型支持的范围执行。批量设置不改写造型灯选项。
@@ -34,4 +67,4 @@ python keypatch/keypatch.py preview --device x3pros --maximum stock
 
 手机端先运行 `python scripts/sync_android_python.py`。在 `android_trigger/` 下运行 `gradle testDebugUnitTest assembleDebug`，可用 `-PbuildPython=/path/to/python3.12` 指定解释器。界面改动随应用交付，仅更新机型内容包无法替换现有客户端的操作逻辑。回退时使用匹配版本的应用和内容包。
 
-机内入口按目标和已启用的依赖判断。iT32、iT32R 的双列菜单独立设置发射和接收，WZ 单列。混用未修改的灯时核对频道、无线 ID、组别、KEY OFF 及抗重放关闭，并选用标准原版协议。
+`capabilities.controls` 按功能码列出本版入口的 `requires`、`missing` 和构建状态。内置为 `built_in`，选配已编入为 `enabled`，未满足依赖为 `disabled`，模式互斥为 `unavailable`。这些字段不读取或改写设备上次保存的选择。未核实的转接偏好和容量单列，机内实测结果另记。模拟器的 `simulator_controls` 只表示演示能力。

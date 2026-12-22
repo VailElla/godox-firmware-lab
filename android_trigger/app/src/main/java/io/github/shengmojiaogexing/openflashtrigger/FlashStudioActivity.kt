@@ -990,7 +990,7 @@ class FlashStudioActivity : AppCompatActivity() {
                 setPadding(0, CyberUi.dp(5), 0, 0)
             }
             sub.addView(TextView(this).apply {
-                text = "${meta.protocol} · ${meta.version.ifEmpty { meta.id }}"
+                text = "${meta.protocol} · ${meta.inputVersion.ifEmpty { meta.id }}"
                 textSize = 10.5f; typeface = Typeface.MONOSPACE; setTextColor(Color.parseColor(CyberUi.SUBTEXT))
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (cached) {
@@ -1174,10 +1174,17 @@ class FlashStudioActivity : AppCompatActivity() {
                 text = meta.model; textSize = 13.5f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.parseColor(CyberUi.CYAN))
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             devHdr.addView(TextView(this).apply {
-                text = "${meta.protocol} · ${meta.version.ifEmpty { meta.id }}"; textSize = 11f; typeface = Typeface.MONOSPACE
+                text = "${meta.protocol} · ${meta.inputVersion.ifEmpty { meta.id }}"; textSize = 11f; typeface = Typeface.MONOSPACE
                 setTextColor(Color.parseColor(CyberUi.MUTED))
             })
             optionsContainer.addView(devHdr)
+            val panel = TextView(this).apply {
+                text = meta.panelSummary(curOpts)
+                textSize = 11.5f
+                setTextColor(Color.parseColor(CyberUi.MUTED))
+                setPadding(CyberUi.dp(4), 0, 0, CyberUi.dp(8))
+            }
+            optionsContainer.addView(panel)
 
             if (meta.options.isEmpty()) {
                 optionsContainer.addView(TextView(this).apply {
@@ -1221,7 +1228,10 @@ class FlashStudioActivity : AppCompatActivity() {
                         val cur = (curOpts[opt.id] as? Boolean) ?: (opt.defaultVal as? Boolean) ?: false
                         row.addView(Switch(this).apply {
                             isChecked = cur
-                            setOnCheckedChangeListener { _, checked -> curOpts[opt.id] = checked }
+                            setOnCheckedChangeListener { _, checked ->
+                                curOpts[opt.id] = checked
+                                panel.text = meta.panelSummary(curOpts)
+                            }
                         })
                     }
                     "enum", "select" -> {

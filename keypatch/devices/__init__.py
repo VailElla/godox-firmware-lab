@@ -237,6 +237,7 @@ def list_devices() -> list[dict]:
                 "notes": info.get("notes") or "",
                 "usage": usage_info,
                 "options": options_list,
+                "identity": info["identity"],
                 "capabilities": info["capabilities"],
                 "power": info["power"],
                 # 现在就能生成补丁：模块在 + 固件在 + sha256 对得上（未声明 sha256 时只要求存在）

@@ -42,7 +42,7 @@ function extractFn(name) {
 }
 
 const HELPERS = [
-  'esc', 'riskBadgeHtml', 'formatOptDefault', 'optionIdOf', 'optionDefaultOf',
+  'inputLabel', 'panelSummary', 'esc', 'riskBadgeHtml', 'formatOptDefault', 'optionIdOf', 'optionDefaultOf',
   'normalizeDeviceOptions', 'getDeviceOptionValue', 'hasStandaloneLights', 'collectNonDefaultOptions',
   'loadFlasherPrefs', 'saveFlasherPrefs', 'syncStandaloneLights',
 ];
@@ -79,12 +79,15 @@ const PY = process.env.PYTHON || path.join(REPO, '.venv', 'bin', 'python');
 const DUMP_PY = `
 import json, sys
 sys.path.insert(0, ${JSON.stringify(KEYPATCH)})
-import devices, x3_preset
+import devices, x3_preset, feature_config
 out = {}
-for did in ("ad200proii_mask", "x3s", "x3c", "x3pros", "x3n", "x3f", "x3o", "x3l"):
+for did in ("x2tc_v1", "x2tc_z01", "v100s", "it32_wz", "v480s", "ad200proii_mask", "x3s", "x3c", "x3pros", "x3n", "x3f", "x3o", "x3l"):
     m = devices.load(did)
     spec = getattr(m, "UI_SPEC", None) or getattr(m, "SPEC", None)
+    projected = feature_config.project(m.DEVICE)
     out[did] = {
+        "identity": projected["identity"],
+        "capabilities": projected["capabilities"],
         "id": did,
         "model": m.DEVICE.get("model") or did,
         "firmware_version": m.DEVICE.get("firmware_version") or "",
@@ -152,6 +155,16 @@ function run(devId, devOptionsMap) {
 /* ------------------------------------------------------------- 用例 */
 console.log('[1] X3-S（支持预设）必须渲染出 preset 开关，默认勾选');
 const htmlX3s = run('x3s');
+check('X3-S 有四槽', htmlX3s.includes('布光预设 P1–P4'));
+const v100Panel = run('v100s', {v100s: {tx_gr_scroll: false}}).match(/data-panel-summary>([^<]*)/)[1];
+check('V100 关闭 Gr 后无可写槽，保留收发选择', v100Panel.includes('布光预设需开启')
+    && !v100Panel.includes('P1–P4') && v100Panel.includes('TTL 发射内置') && v100Panel.includes('TTL 接收内置'));
+check('X2T-C 同版异板在选项页可区分', run('x2tc_v1').includes('V1.4 · 早期无标')
+    && run('x2tc_z01').includes('V1.4 · Z01') && run('x2tc_z01').includes('P1–P3'));
+const wzOff = run('it32_wz', {it32_wz: {native_ttl: false}});
+check('WZ 关闭共用依赖后两项都不可用', wzOff.includes('TTL 发射需开启') && wzOff.includes('TTL 接收需开启'));
+check('V480 接收和造型灯独立于发射', run('v480s', {v480s: {native_ttl: false}}).includes('TTL 接收内置')
+    && run('v480s').includes('造型灯色温遥控内置'));
 check('渲染出了 preset 控件', htmlX3s.indexOf('data-opt-id="preset"') !== -1);
 check('preset 是 checkbox（开关），不是文本/下拉',
   /<input[^>]*type="checkbox"[^>]*data-opt-id="preset"/.test(htmlX3s) ||
@@ -164,12 +177,15 @@ check('说明文案带掉电原子保护字样', htmlX3s.indexOf('掉电原子')
 
 console.log('\n[2] 面板把 preset 关掉 → 控件必须变为未勾选');
 const htmlOff = run('x3s', { x3s: { preset: false } });
+check('关闭预设后不再显示可写槽', !htmlOff.includes('布光预设 P1–P4'));
 check('preset 控件不再 checked',
   !/data-opt-id="preset"[^>]*checked/.test(htmlOff) && !/checked[^>]*data-opt-id="preset"/.test(htmlOff));
 check('其它选项仍正常渲染（min_power 下拉在）', htmlOff.indexOf('data-opt-id="min_power"') !== -1);
 
-console.log('\n[3] X3 Pro（不支持预设）不得凭空出现 preset 控件');
+console.log('\n[3] X3 Pro（预设内置）不得凭空出现 preset 控件');
 const htmlPro = run('x3pros');
+check('兼容模式不承诺线性发射', run('x3pros', {x3pros: {mode: 'id99'}}).includes('TTL 发射需选择独立 KEY 模式'));
+check('X3 Pro 内置八槽且标明底包版本', htmlPro.includes('布光预设 P1–P8') && htmlPro.includes('V1.11'));
 check('无 preset 控件', htmlPro.indexOf('data-opt-id="preset"') === -1);
 check('编程随独立灯具总开关启用', !htmlPro.includes('data-opt-id="led_prog"'));
 const mixed = makeApi(['x3s', 'x3pros', 'ad200proii_mask']);
@@ -202,13 +218,13 @@ check('面板为空 → 取默认值 true', apiDefault.getDeviceOptionValue('x3s
 const apiOff = makeApi('x3s', { x3s: { preset: false } });
 check('面板设 false → 取 false', apiOff.getDeviceOptionValue('x3s', PRESET_SPEC) === false);
 
-console.log('\n[5] 全机型矩阵：有预设引擎 ⇔ 面板必须有开关（否则用户永远关不掉）');
+console.log('\n[5] 仅可选的 X3 预设引擎显示构建开关');
 const allIds = Object.keys(DEVICES);
 for (const did of allIds) {
   const row = DEVICES[did];
   const hasOpt = (row.options || []).some((o) => o && o.id === 'preset');
   const rendered = run(did).indexOf('data-opt-id="preset"') !== -1;
-  const label = did + (row.has_preset_engine ? '（有预设引擎）' : '（无预设引擎）');
+  const label = did + (row.has_preset_engine ? '（可选预设）' : '（无独立预设开关）');
   check(label + ' → 选项声明=' + hasOpt + ' 渲染=' + rendered,
     hasOpt === row.has_preset_engine && rendered === hasOpt,
     '引擎=' + row.has_preset_engine + ' 声明=' + hasOpt + ' 渲染=' + rendered);

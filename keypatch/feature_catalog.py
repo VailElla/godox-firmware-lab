@@ -59,11 +59,15 @@ SHOOT = {
 }
 
 # Current scene storage. A slot count never implies a TTL group count.
-SLOTS = {**dict.fromkeys(X3_PRO | X3 | V100 | IT32, 8),
-         **dict.fromkeys(XPRO_II | X2T, 5), **dict.fromkeys(IT30, 4)}
+SLOTS = {**dict.fromkeys(X3_PRO | IT32, 8), **dict.fromkeys(XPRO_II, 5),
+         **dict.fromkeys(X3 | IT30 | V100, 4), **dict.fromkeys(X2T, 3)}
+SLOT_DEPS = {**dict.fromkeys(X3, ("preset",)),
+             **dict.fromkeys(IT30 | V100, ("tx_gr_scroll",))}
 PANEL = {**dict.fromkeys(TOUCH, "amoled_touch"),
          **dict.fromkeys(RELAY, "mini_receiver"),
-         **dict.fromkeys(TRIGGERS - TOUCH, "dot_matrix_trigger"),
+         **dict.fromkeys(TRIGGERS - TOUCH - X1T, "dot_matrix_trigger"),
+         **dict.fromkeys(X1T, "segment_trigger"),
+         **dict.fromkeys(COMPACT, "segment_flash"),
          **dict.fromkeys(PRO_II | V1_PRO | _ids("ad1200 ad600bmii p2400"), "color_lcd"),
          "ad100": "oled_128x64", "ad200": "seg_lcd_ad200", "luxmaster": "round_touch"}
 
@@ -103,19 +107,30 @@ BUILD_LABEL = "精准线性协议与测光修正"
 BUILD_HELP = "生成固件时选择是否启用精准线性协议。关闭后使用标准原版协议。"
 
 
+# Radio roles come from the registered image families. Runtime selectors are
+# narrower: a bridge may forward TTL without exposing a lamp preference.
+_TX_SWITCH = X3 | X3_PRO | XPRO | XPRO_II | X2T | DOT | V480 | COMPACT | IT30 | {"it32_wz"}
+_RX_SWITCH = COMPACT | {"it32_wz"}
+MODELING_REMOTE = X3 | X3_PRO | V480 | IT30 | V100
+SHARED_TTL_LABEL = "TTL 收发"
+
+
+def _codec_dependencies(did: str, role: str) -> tuple[str, ...]:
+    if did in (_TX_SWITCH if role == "tx" else _RX_SWITCH):
+        return ("canon_ttl" if did == "x3c" else "native_ttl",)
+    return ()
+
+
 def ttl_controls(did: str) -> dict[str, tuple[str, ...]]:
-    """Return panel entries and build dependencies, independent of selection."""
-    if did == "luxmaster":
-        return {"rx": ()}
-    if did in V100 | IT32:
-        return {"tx": (), "rx": ()}
-    if did in IT30:
-        return {"tx": ("tx_gr_scroll", "native_ttl"), "rx": ("tx_gr_scroll",)}
-    if did in X3_PRO:
-        return {"tx": ("touch_ui", "native_ttl")}
-    if did in X3:
-        return {"tx": ("canon_ttl" if did == "x3c" else "native_ttl",)}
-    return {}
+    """Panel dependencies differ from codec dependencies on touch models."""
+    controls = {}
+    if did in TX:
+        page = ("touch_ui",) if did in X3_PRO else ("tx_gr_scroll",) if did in IT30 else ()
+        controls["tx"] = page + _codec_dependencies(did, "tx")
+    if did in RX - RELAY:
+        page = ("tx_gr_scroll",) if did in IT30 else ()
+        controls["rx"] = page + _codec_dependencies(did, "rx")
+    return controls
 
 
 def ttl_help(did: str, declared: set[str]) -> tuple[str, str]:
@@ -124,25 +139,43 @@ def ttl_help(did: str, declared: set[str]) -> tuple[str, str]:
     if "tx" in controls:
         if did in V100:
             tx = "在设置中选择，无需开启 Gr 选组。"
+        elif did == "it32_wz":
+            tx = "生成时开启「TTL 收发」，在 TTL / POWER 页分别设置发射和接收。未编入时两项置灰。"
         elif did in IT32:
             tx = "在内置双列协议页分别设置收发偏好。"
         elif did in IT30:
             tx = "生成时同时开启「TTL 发射」和「主控 Gr 滑动选组」后，可在设置中切换。"
+        elif did in COMPACT:
+            tx = "生成时开启「TTL 收发」后，tL 和 rL 分别设置发射和接收。"
+        elif did in X1T | AVR | {"v860iin_g3"}:
+            tx = "机内可直接选择发射协议。"
         else:
             touch = "和触摸屏入口" if did in X3_PRO else ""
             tx = f"生成时开启「TTL 发射」{touch}后，可在设置中切换发射协议。"
+            if did == "x3pros":
+                tx += "ID=99 兼容模式不编入线性发射。"
         tx += MIXED
     if "rx" in controls:
-        rx = ("开启「主控 Gr 滑动选组」后可设置。" if did in IT30 else "") + RECEIVE
+        if did in IT30:
+            rx = "开启「主控 Gr 滑动选组」后可设置。"
+        elif did == "it32_wz":
+            rx = "开启「TTL 收发」后可在 TTL / POWER 页独立设置接收。"
+        elif did in COMPACT:
+            rx = "开启「TTL 收发」后用 rL 独立设置接收。"
+        elif did == "luxmaster":
+            rx = "在第 3 页选择 AUT 或 STD。"
+        else:
+            rx = "机内可独立设置接收。"
+        rx += RECEIVE
     return tx, rx
 
 
-def describe(info: dict) -> dict:
+def describe(info: dict, *, reviewed: bool = True) -> dict:
     """Normalize old content spellings without changing DEVICE or its choices."""
     did = info["id"]
     kind = info.get("kind") or info.get("role") or "unknown"
     opts = [dict(o) for o in info.get("options", ()) if isinstance(o, dict) and o.get("id")]
-    tx, rx = ttl_help(did, {o["id"] for o in opts})
+    tx, rx = ttl_help(did if reviewed else "", {o["id"] for o in opts})
 
     def display(value):
         if not isinstance(value, str):
@@ -155,7 +188,10 @@ def describe(info: dict) -> dict:
         key = opt["id"]
         description = display(opt.get("description") or opt.get("desc") or opt.get("help") or "")
         if key in ("native_ttl", "canon_ttl"):
-            opt["label"] = TX_LABEL if tx else BUILD_LABEL
+            if tx and did in _RX_SWITCH:
+                opt["label"] = SHARED_TTL_LABEL
+            else:
+                opt["label"] = TX_LABEL if tx else BUILD_LABEL
             description = tx or BUILD_HELP
         opt["description"] = description
         if "desc" in opt:
@@ -168,22 +204,83 @@ def describe(info: dict) -> dict:
     return row
 
 
+def simulator_controls(did: str, caps: dict) -> dict[str, bool]:
+    """Simulator UI coverage only. Pro II has a local modeling-light demo."""
+    return {"has_bluetooth": caps["bluetooth_control"], "is_touch": caps["touch"],
+            "supports_1024": caps["manual_1024"],
+            "supports_led_ctrl": caps["modeling_control"] or did in PRO_II}
+
+
 def capabilities(did: str, options: dict | None = None) -> dict:
-    """Report the on-device menu separately from each radio direction."""
+    """Resolve menu availability from the selected build, separate from radio roles."""
     opt = options or {}
-    controls = ttl_controls(did)
-    entries = {role: {"requires": list(deps), "enabled": all(opt.get(k) is True for k in deps)}
-               for role, deps in controls.items()}
+    features = {}
+    menus = {}
+
+    def add(code, label, deps=()):
+        missing = [key for key in deps if opt.get(key) is not True]
+        entry = {"label": label, "requires": list(deps), "missing": missing}
+        features[code] = entry
+        # x3pros._apply_base selects a different builder for the legacy ID mode.
+        # Retain the requested checkboxes so switching back restores the profile.
+        if did == "x3pros" and code in ("A01", "A03", "A13", "C13"):
+            entry["condition"] = {"key": "mode", "value": "keybtn", "hint": "需选择独立 KEY 模式"}
+            if opt.get("mode", "keybtn") != "keybtn":
+                entry["state"] = "unavailable"
+                return False
+        entry["state"] = "disabled" if missing else "enabled" if deps else "built_in"
+        return not missing
+
+    tx = did in TX and add("A01", "线性发射", _codec_dependencies(did, "tx"))
+    rx = did in RX and add("A02", "线性接收", _codec_dependencies(did, "rx"))
+    for role, deps in ttl_controls(did).items():
+        code, label = ("A03", TX_LABEL) if role == "tx" else ("A04", RX_LABEL)
+        menus[role] = {"requires": list(deps), "enabled": add(code, label, deps)}
+    if did in ALL:
+        add("A12", "KEY ON/OFF", ("key_menu14",) if did == "ad100proii" else ())
+        if "anti_replay" in opt:
+            add("A13", "抗重放", ("anti_replay",))
+
+    capacity = SLOTS.get(did)
+    presets = None
+    if capacity and add("B06", "布光预设", SLOT_DEPS.get(did, ())):
+        presets = capacity
+
+    # These controls address the flash head. They never require led_mgr.
+    modeling = False
+    if did in MODELING_REMOTE:
+        deps = ("tx_gr_scroll",) if did in IT30 | V100 else ()
+        modeling = add("C02", "造型灯亮度遥控", deps)
+        add("C03", "造型灯色温遥控", deps)
+    if "led_flash_mode" in opt and did in LAMPS:
+        add("C01", OPTIONS["led_flash_mode"][1], ("led_flash_mode",))
+    if "led_mgr" in opt and did in MODELING_REMOTE:
+        add("C06", OPTIONS["led_mgr"][1], ("led_mgr",))
+    if "touch_ui" in opt and did in TOUCH:
+        add("C13", OPTIONS["touch_ui"][1], ("touch_ui",))
+
+    # An absent evidence record does not imply a measured zero capacity.
+    unverified = {}
+    if did in TX and capacity is None:
+        unverified["B06"] = "本版预设容量待核实"
+    if did in RELAY:
+        unverified["A04"] = "转发能力与接收偏好入口分别核对"
+    if did in TX and did not in MODELING_REMOTE:
+        unverified["C02"] = "未确认亮度遥控入口"
+        unverified["C03"] = "未确认色温遥控入口"
+
     return {
         "registered": did in ALL,
         "transmitter": did in TX, "receiver": did in RX | MANUAL, "relay": did in RELAY,
-        "ttl_tx": did in TX, "ttl_rx": did in RX, "ttl_menu": entries,
+        "ttl_tx": did in TX, "ttl_rx": did in RX, "ttl_menu": menus,
+        "linear_tx": tx, "linear_rx": rx, "controls": features, "unverified": unverified,
         "shoot": SHOOT.get(did), "panel": PANEL.get(did, "dot_matrix_flash"),
         "touch": did in TOUCH, "usb_trigger": did in USB_TRIGGER and opt.get("usb_trigger") is True,
         "bluetooth_control": did in X3_PRO,
-        "modeling_control": did in X3 | X3_PRO or (did in IT30 | V100 and opt.get("tx_gr_scroll") is True),
+        "modeling_control": modeling, "modeling_brightness": modeling, "modeling_cct": modeling,
+        "standalone_lights": "C06" in features and opt["led_mgr"] is True,
         "manual_1024": did in LOW_M, "manual_hss_driver": did in HSS_M,
-        "presets": SLOTS.get(did) if (did not in IT30 or opt.get("tx_gr_scroll") is True)
-        and (did not in X3 or opt.get("preset") is True) else None,
+        "preset_capacity": capacity, "presets": presets,
+        "preset_slots": list(range(1, (presets or 0) + 1)),
         "optical_skip": did in OPTICAL_SKIP,
     }

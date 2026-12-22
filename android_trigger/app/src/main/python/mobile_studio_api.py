@@ -102,6 +102,7 @@ def list_devices_json() -> str:
             "model": str(info.get("model", info.get("name", did))),
             "role": info["kind"],
             "kind": info["kind"],
+            "identity": info["identity"],
             "capabilities": info["capabilities"],
             "power": info["power"],
             "protocol": _infer_protocol(info, ext),

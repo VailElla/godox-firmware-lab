@@ -6,10 +6,11 @@ Power requests are axes, not a bundle of implicit defaults. Firmware spellings
 from __future__ import annotations
 
 if __package__:
-    from . import common, feature_catalog as catalog
+    from . import common, feature_catalog as catalog, target_identity
 else:
     import common
     import feature_catalog as catalog
+    import target_identity
 
 
 MINIMUM = ("stock", "256", "512", "1024", "2048", "4096", "8192")
@@ -146,10 +147,16 @@ def preview(info: dict, current: dict, *, minimum=None, maximum=None) -> dict:
     return {**result, "before": before, "after": after, "changed": changed}
 
 
-def project(info: dict) -> dict:
-    """Single JSON-safe catalog projection, including older signed packs."""
-    row = catalog.describe(info)
-    options = common.normalize_options(info)
-    row["capabilities"] = catalog.capabilities(row["id"], options)
+def project(info: dict, current: dict | None = None) -> dict:
+    """One projection for a default or edited build. Leave the device record intact."""
+    identity = target_identity.identify(info)
+    # New content with a reused ID may have different menu or storage layouts.
+    # Keep its build schema; withhold our image-specific claims until reviewed.
+    reviewed = info["id"] not in target_identity.TARGETS or identity["matched"]
+    did = info["id"] if reviewed else ""
+    row = catalog.describe(info, reviewed=reviewed)
+    options = common.normalize_options(info, current)
+    row["identity"] = identity
+    row["capabilities"] = catalog.capabilities(did, options)
     row["power"] = power_table(info)
     return row
