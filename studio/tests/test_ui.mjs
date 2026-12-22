@@ -275,6 +275,27 @@ async function main() {
   })()`);
   check('一次只显示当前步骤', step2Shown);
 
+  if (opts.all) {
+    const catalog = await evalJs(`(() => {
+      function checkToggle(id, key, before, after) {
+        const box = document.querySelector('[data-opt-dev="' + id + '"][data-opt-id="' + key + '"]');
+        if (!box || !box.checked) return false;
+        const info = box.closest('.dev-options-card').querySelector('[data-panel-summary]');
+        const initial = info.textContent;
+        box.click();
+        const disabled = info.textContent;
+        box.click();
+        return before.every(item => initial.includes(item)) && after.every(item => disabled.includes(item))
+          && info.textContent === initial;
+      }
+      return checkToggle('it32_wz', 'native_ttl', ['TTL 发射已编入', 'TTL 接收已编入'],
+                         ['TTL 发射需开启', 'TTL 接收需开启'])
+        && checkToggle('v100s', 'tx_gr_scroll', ['P1–P4'], ['布光预设需开启', 'TTL 发射内置', 'TTL 接收内置'])
+        && checkToggle('x3s', 'preset', ['P1–P4'], ['布光预设需开启']);
+    })()`);
+    check('收发与预设入口随构建选项更新，恢复开关时恢复说明', catalog);
+  }
+
   const ttlHelp = await evalJs(`(() => {
     const hint = document.getElementById('ttl-switch-hint');
     const toggle = hint?.querySelector('summary');

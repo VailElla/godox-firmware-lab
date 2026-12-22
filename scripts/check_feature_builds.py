@@ -59,6 +59,13 @@ def run(inputs, scratch, phone=None):
         if any(s["id"] == "min_power" and "256" in common._enum_choices(s)
                for s in rows[did].get("options", [])):
             cases["explicit_256"] = (defaults, "256")
+        # Check the non-default firmware paths too. Select axes from the
+        # original device schema, independently of the catalog under test.
+        for key in ("native_ttl", "canon_ttl", "tx_gr_scroll", "preset", "touch_ui", "key_menu14"):
+            if key in defaults:
+                cases["without_" + key] = ({**defaults, key: False}, None)
+        if did == "x3pros":
+            cases["legacy_id"] = ({**defaults, "mode": "id99"}, None)
         for case, (current, minimum) in cases.items():
             if phone:
                 change = json.loads(mobile.map_unified_power_json(did, minimum))
@@ -86,6 +93,10 @@ def run(inputs, scratch, phone=None):
                     ok, dst = cli._patch_one(did, f"{KEY:04X}", str(scratch), False, quiet=True, options=options)
                 assert ok and Path(dst).name == name and Path(dst).read_bytes() == data, (did, case)
                 Path(dst).unlink()
+            if did == "x3pros":
+                import x3pro_native_ttl
+                actual = x3pro_native_ttl.detect_native_ttl(data, base=info["base"])
+                assert actual == (case not in ("legacy_id", "without_native_ttl")), case
             output[did + "/" + case] = [sha(data), len(data), name, options]
     return output
 

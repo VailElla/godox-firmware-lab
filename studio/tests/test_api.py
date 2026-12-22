@@ -496,8 +496,14 @@ class StudioApiTest(unittest.TestCase):
             return [{k: v for k, v in o.items() if k not in ("label", "description", "desc")}
                     for o in options]
 
-        tx = {"it32", "it32r", "x3c", "x3s", "x3n", "x3f", "x3o", "x3l", *self.X3_PRO, *self.IT_GR, *self.V100_GR}
-        rx = {"it32", "it32r", "luxmaster", *self.IT_GR, *self.V100_GR}
+        # Independent matrix from hardware/firmware replays. Relay addressing
+        # alone does not document a preference page on the bridge.
+        import csv
+        with Path(REPO, "docs", "ttl-groups.csv").open(encoding="utf-8", newline="") as source:
+            stock = [r for r in csv.DictReader(source) if r["component"] == "主机"]
+        tx = {r["device"] for r in stock if r["tx_std"] != "—"}
+        rx = {r["device"] for r in stock if r["rx_ttl"] != "—"
+              and self.devices[r["device"]]["kind"] == "flash"}
         self.assertTrue(tx.issubset(self.devices))
         for model, row in self.devices.items():
             with self.subTest(model=model):
@@ -524,7 +530,8 @@ class StudioApiTest(unittest.TestCase):
                     if opt["id"] in ("canon_ttl", "native_ttl"):
                         desc = opt.get("description") or opt["desc"]
                         if model in tx:
-                            self.assertEqual(opt["label"], "TTL 发射")
+                            shared = model == "it32_wz" or model.startswith(("tt350", "v350"))
+                            self.assertEqual(opt["label"], "TTL 收发" if shared else "TTL 发射")
                             self.assertEqual(desc, features["TTL 发射"])
                         else:
                             self.assertIn("生成固件时", desc)
@@ -564,6 +571,8 @@ class StudioApiTest(unittest.TestCase):
                       "KEY OFF", "关闭抗重放", "X3 Pro", "iT30 Pro", "V100", "V480"):
             self.assertIn(label, text)
         self.assertNotIn("仅 X3", text)
+        self.assertIn("TTL / POWER", text)
+        self.assertNotIn("机内没有切换入口", text)
 
     def _assert_control_option(self, option, models, suffix):
         import common

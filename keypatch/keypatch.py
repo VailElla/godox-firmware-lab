@@ -302,6 +302,20 @@ def cmd_info(args) -> int:
     print("原版固件 : %s" % info.get("image"))
     print("基址     : 0x%08X" % info.get("base", 0))
     print("sha256   : %s" % info.get("sha256"))
+    ident = info["identity"]
+    if ident["matched"]:
+        print("底包版本 : %s" % " · ".join(filter(None, (ident["input_version"], ident["generation"],
+                                                        ident["mount"], ident["board"]))))
+        print("增强版本 : %s" % ident["firmware_version"])
+    caps = info["capabilities"]
+    for control in caps["controls"].values():
+        reason = "需开启 " + ", ".join(control["missing"]) if control["missing"] else (
+            "已编入" if control["requires"] else "内置")
+        if control["state"] == "unavailable":
+            reason = control["condition"]["hint"]
+        print("  %s  %s" % (control["label"], reason))
+    if caps["presets"]:
+        print("预设槽位 : P1–P%d" % caps["presets"])
     if info.get("notes"):
         print("说明     : %s" % info["notes"])
     usage = info.get("usage")
@@ -339,8 +353,9 @@ def cmd_preview(args) -> int:
     info = _load(args.device).DEVICE
     current, _ = common.parse_opt_specs(args.opt, allow_device_prefix=False)
     record = feature_config.preview(info, current, minimum=args.minimum, maximum=args.maximum)
-    caps = feature_config.catalog.capabilities(args.device, record["after"])
-    print(json.dumps(dict(record, device=args.device, capabilities=caps), ensure_ascii=False))
+    selected = feature_config.project(info, record["after"])
+    print(json.dumps(dict(record, device=args.device, identity=selected["identity"],
+                          capabilities=selected["capabilities"]), ensure_ascii=False))
     return 0
 
 

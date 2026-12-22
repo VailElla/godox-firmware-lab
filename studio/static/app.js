@@ -326,7 +326,15 @@
 
   /* 补丁固件版本号：全系 122 款统一为 V9.1.2（2 位段码屏机内受玻璃位宽所限显示 U-9.1 / U 91） */
   var SPEEDLITE_ID_RE = /^(v1|v480|v860|v350|tt685|tt350|it30|it32|luxmaster)/;
+  function inputLabel(dev) {
+    var id = dev.identity;
+    if (!id) return dev.firmware_version || '';
+    if (!id.matched) return '版本待核';
+    return [id.input_version, id.board].filter(Boolean).join(' · ');
+  }
+
   function patchedFwVersion(dev) {
+    if (dev && dev.identity && dev.identity.firmware_version) return dev.identity.firmware_version;
     if (dev && dev.patched_fw_version) return String(dev.patched_fw_version);
     return 'V9.1.2';
   }
@@ -337,13 +345,13 @@
 
   /* 刷入后「密钥开关」对照：来自 keypatch/devices/*.py 的补丁语义 */
   var USAGE_SWITCH = {
-    x3c: { on: '快捷面板 KEY 磁贴或长按拨轮 / M / C ≈1.5 秒 → 密钥模式（打开时密钥灯嘀响一声）', tip: '补丁版 V9.1.2 · 支持 5 槽位预设保存/读取、16 分组 A-F/0-9、无线 ID 00–99 (KEY^ID) 与 1/512..1/8192 & 1/1..1.3/1；双发兼容普通灯' },
-    x3s: { on: '快捷面板 KEY 磁贴或长按拨轮 / M / C ≈1.5 秒 → 密钥模式', tip: '补丁版 V9.1.2 · 支持 5 槽位预设保存/读取、16 分组 A-F/0-9、无线 ID 00–99 (KEY^ID) 与 1/512..1/8192 & 1/1..1.3/1' },
+    x3c: { on: '快捷面板 KEY 磁贴或长按拨轮 / M / C ≈1.5 秒 → 密钥模式（打开时密钥灯嘀响一声）', tip: '补丁版 V9.1.2 · 无线 ID 00–99 (KEY^ID) 与 1/512..1/8192 & 1/1..1.3/1；双发兼容普通灯' },
+    x3s: { on: '快捷面板 KEY 磁贴或长按拨轮 / M / C ≈1.5 秒 → 密钥模式', tip: '补丁版 V9.1.2 · 无线 ID 00–99 (KEY^ID) 与 1/512..1/8192 & 1/1..1.3/1' },
     x3pro: { on: '菜单新增独立 KEY 项或长按拨轮 ≈1.5 秒 → 密钥模式', tip: '补丁版 V9.1.2 · 全 16 分组 A-F/0-9 · 无线 ID 00–99 · 1/512..1/8192 & 1/1..1.3/1 · 原生预设与造型灯闪光' },
     x3pros: { on: '菜单新增独立 KEY 项 → ON（原版无线 ID 00–99 独立可用）', tip: '补丁版 V9.1.2 · 双发兼容普通灯 · 16 分组 A-F/0-9 · 1/512..1/8192 & 1/1..1.3/1' },
-    x2ts: { on: 'X2T-S (Z01 / CM4)：MENU → C.Fn 新增独立 KEY 项 → ON（原版 BEEP 完整保留）', tip: '补丁版 V9.1.2 · 5 槽位预设保存/读取 · 掉电保存 · 16 分组 A-F/0-9 · ID 00–99 · 1/256..1/8192 & 1/1..1.3/1' },
-    x2ts_v1: { on: 'X2T-S (标准版 / 非 Z01 · CM0)：MENU → C.Fn 新增独立 KEY 项 → ON', tip: '补丁版 V9.1.2 · 5 槽位预设保存/读取 · 掉电保存 · 16 分组 A-F/0-9 · ID 00–99 · 1/256..1/8192 & 1/1..1.3/1' },
-    x2tc: { on: 'X2T-C (Z02)：MENU → C.Fn 新增独立 KEY 项 → ON（原版 LIGHT 背光完整保留）', tip: '补丁版 V9.1.2 · 5 槽位预设保存/读取 · 掉电保存 · 16 分组 A-F/0-9 · ID 00–99 · 1/256..1/8192 & 1/1..1.3/1' },
+    x2ts: { on: 'X2T-S (Z01 / CM4)：MENU → C.Fn 新增独立 KEY 项 → ON（原版 BEEP 完整保留）', tip: '补丁版 V9.1.2 · 掉电保存 · 16 分组 A-F/0-9 · ID 00–99 · 1/256..1/8192 & 1/1..1.3/1' },
+    x2ts_v1: { on: 'X2T-S (标准版 / 非 Z01 · CM0)：MENU → C.Fn 新增独立 KEY 项 → ON', tip: '补丁版 V9.1.2 · 掉电保存 · 16 分组 A-F/0-9 · ID 00–99 · 1/256..1/8192 & 1/1..1.3/1' },
+    x2tc: { on: 'X2T-C (Z02)：MENU → C.Fn 新增独立 KEY 项 → ON（原版 LIGHT 背光完整保留）', tip: '补丁版 V9.1.2 · 掉电保存 · 16 分组 A-F/0-9 · ID 00–99 · 1/256..1/8192 & 1/1..1.3/1' },
     ad100: { on: 'C.Fn 新增独立 KEY 项 → ON', tip: '补丁版 V9.1.2 · 改值即时生效，掉电保存 · 16 分组 A-F/0-9 · ID 00–99 · 1/1024..1.1/1' },
     ad200: { on: 'C.Fn 新增独立 KEY 项 → ON（原版功能 100% 保留）', tip: '补丁版 V9.1.2（2 位段码屏显示 U-9.1）· 改值即时生效 · 16 分组 A-F/0-9 · ID 00–99 · 1/1024..1.1/1' },
     ad200proii_mask: { on: '菜单新增独立 KEY 项 → ON（原版蒙版 MASK 完整保留）', tip: '补丁版 V9.1.2 · 16 分组 A-F/0-9 · ID 00–99 · 默认 1/1024..1.1/1 · 普通 M 可选 1/8192（实验，未测光）' },
@@ -410,7 +418,7 @@
     if (!deviceSeriesMatch(dev, state.deviceFilter)) return false;
     var q = String(state.deviceQuery || '').trim().toLowerCase();
     if (!q) return true;
-    var hay = [dev.id, dev.model, dev.name, dev.firmware_version, dev.contributor, dev.notes, dev.kind === 'trigger' ? '引闪器 trigger' : '闪光灯 flash']
+    var hay = [dev.id, dev.model, dev.name, dev.firmware_version, inputLabel(dev), dev.contributor, dev.notes, dev.kind === 'trigger' ? '引闪器 trigger' : '闪光灯 flash']
       .join(' ').toLowerCase();
     return q.split(/\s+/).every(function (tok) { return hay.indexOf(tok) >= 0; });
   }
@@ -454,7 +462,7 @@
             '<h3 class="device-model">' + esc(dev.model || dev.name) + '</h3>' +
             '<div class="device-sub">' +
               '<span class="kind-tag ' + kindClass + '">' + deviceKindLabel(dev.kind) + '</span>' +
-              (dev.firmware_version ? '<span class="device-ver mono">' + esc(dev.firmware_version) + '</span>' : '') +
+              (dev.firmware_version ? '<span class="device-ver mono">' + esc(inputLabel(dev)) + '</span>' : '') +
               '<span class="device-ver-patched mono" title="刷入补丁后的机内显示版本号">→ ' + esc(pVer) + '</span>' +
               contribBadgeHtml(dev, false) +
               (devOpts.length ? '<span class="device-opt-tag" title="该设备支持 ' + devOpts.length + ' 项可选固件增强">+' + devOpts.length + ' 增强</span>' : '') +
@@ -936,6 +944,34 @@
     box.checked = available && state.flasher.unified.led_suite === true;
   }
 
+  function panelSummary(dev) {
+    var caps = dev.capabilities || {};
+    var controls = caps.controls || {};
+    var opts = {};
+    normalizeDeviceOptions(dev).forEach(function (o) { opts[optionIdOf(o)] = o; });
+    return ['A03', 'A04', 'B06', 'C02', 'C03'].filter(function (k) {
+      return !!controls[k];
+    }).map(function (k) {
+      var control = controls[k];
+      var condition = control.condition;
+      if (condition && (!opts[condition.key] ||
+          getDeviceOptionValue(dev.id, opts[condition.key]) !== condition.value)) {
+        return control.label + condition.hint;
+      }
+      var missing = control.requires.filter(function (name) {
+        return !opts[name] || getDeviceOptionValue(dev.id, opts[name]) !== true;
+      });
+      var label = control.label;
+      if (missing.length) {
+        return label + '需开启' + missing.map(function (name) {
+          return '「' + (opts[name] && opts[name].label || name) + '」';
+        }).join('和');
+      }
+      if (k === 'B06') return label + ' P1–P' + caps.preset_capacity;
+      return label + (control.requires.length ? '已编入' : '内置');
+    }).join(' · ');
+  }
+
   function renderDeviceOptions() {
     var root = els.deviceOptionsRoot;
     if (!root) return;
@@ -1032,8 +1068,9 @@
           '<div class="dev-options-card">' +
             '<div class="dev-options-card-head">' +
               '<strong>' + esc(g.dev.model || g.dev.name) + '</strong>' +
-              '<span class="mono">' + esc(g.dev.firmware_version || g.dev.id) + '</span>' +
+              '<span class="mono">' + esc(inputLabel(g.dev) || g.dev.id) + '</span>' +
             '</div>' +
+            '<div class="cat-meta-line" data-panel-summary>' + esc(panelSummary(g.dev)) + '</div>' +
             '<div class="switch-list">' + rows + '</div>' +
             od13Warn +
             p8192Warn +
@@ -1064,6 +1101,9 @@
         var val = inp.type === 'checkbox' ? !!inp.checked : inp.value;
         setDeviceOptionValue(did, oid, val);
         var dev = deviceById(did);
+        var card = inp.closest('.dev-options-card');
+        var summary = card && card.querySelector('[data-panel-summary]');
+        if (summary) summary.textContent = panelSummary(dev);
         var opts = normalizeDeviceOptions(dev);
         var hasMap = {};
         opts.forEach(function (o) { hasMap[optionIdOf(o)] = o; });
@@ -2812,7 +2852,7 @@
       if (f === 'caveat' && fs.zero_impact) return false;
       if (!q) return true;
       var hay = [
-        d.id, d.name, d.model, d.firmware_version, d.contributor, d.notes,
+        d.id, d.name, d.model, d.firmware_version, inputLabel(d), d.contributor, d.notes,
         fs.original_impact, fs.toggle,
         fs.added_features.map(function (x) { return x.name + ' ' + x.effect; }).join(' ')
       ].join(' ').toLowerCase();
@@ -2841,7 +2881,7 @@
               '<h3>' + esc(d.name || d.id) + '</h3>' +
               '<span class="pill mono">' + esc(d.id) + '</span>' +
               '<span class="pill">' + esc(kindLabel) + '</span>' +
-              (d.firmware_version ? '<span class="pill mono">' + esc(d.firmware_version) + ' -> V9.1.2</span>' : '') +
+              (d.firmware_version ? '<span class="pill mono">' + esc(d.identity && d.identity.matched ? '底包 ' + inputLabel(d) + ' → 增强版 ' + patchedFwVersion(d) : inputLabel(d)) + '</span>' : '') +
               contribBadgeHtml(d, false) +
               impactBadge +
             '</div>' +
@@ -2956,7 +2996,7 @@
   var MOCK_MODELS = [
     {
       id: 'x3c', name: 'Godox X3-C', kind: 'trigger', model: 'X3-C', firmware_version: 'V9.1.2', patched_fw_version: 'V9.1.2',
-      base: '0x08004800', notes: 'V9.1.2 · 快捷面板独立 KEY 磁贴 + 5 槽位预设 + 双发兼容 · 16 分组 A-F/0-9 · ID锁 00–99 (KEY^ID) · 1/512..1/8192 & 1/1..1.3/1',
+      base: '0x08004800', notes: 'V9.1.2 · 快捷面板独立 KEY 磁贴 + 双发兼容 · 16 分组 A-F/0-9 · ID锁 00–99 (KEY^ID) · 1/512..1/8192 & 1/1..1.3/1',
       out_name: 'X3_C_v1.38_app_key{key:04X}.bin',
       original_sha256: '45fdd9522c432f4be60a470741d3e5c12a7ee629eb2b277aed5187639f85ef62',
       firmware: { present: true, size: 1021468, matches: true, path: 'devices/x3c/firmware/X3_C_v1.38_app.bin' }
@@ -2970,28 +3010,28 @@
     },
     {
       id: 'x3s', name: 'Godox X3-S', kind: 'trigger', model: 'X3-S', firmware_version: 'V9.1.2', patched_fw_version: 'V9.1.2',
-      base: '0x08004800', notes: 'V9.1.2 · 独立 KEY 磁贴 / 长按拨轮 + 5 槽位预设 + 双发兼容 · 16 分组 A-F/0-9 · ID锁 00–99 · 1/512..1/8192 & 1/1..1.3/1',
+      base: '0x08004800', notes: 'V9.1.2 · 独立 KEY 磁贴 / 长按拨轮 + 双发兼容 · 16 分组 A-F/0-9 · ID锁 00–99 · 1/512..1/8192 & 1/1..1.3/1',
       out_name: 'X3_S_v1.25_app_key{key:04X}.bin',
       original_sha256: '3cd40ef3f91369d3147c538cf6745f9308d82e14ad94c9bad9c8f129e0753e4d',
       firmware: { present: true, size: 1012268, matches: true, path: 'devices/x3s/firmware/X3_S_v1.25_app.bin' }
     },
     {
       id: 'x2ts', name: 'Godox X2T-S (Z01 / CM4)', kind: 'trigger', model: 'X2T-S Z01', firmware_version: 'V9.1.2', patched_fw_version: 'V9.1.2',
-      base: '0x08003000', notes: 'V9.1.2 · X2T-S Z01 (CM4) · C.Fn 新增独立 KEY 项 + 5 槽位预设（原版 BEEP 100% 保留）· 16 分组 A-F/0-9 · ID锁 00–99 · 1/256..1/8192 & 1/1..1.3/1',
+      base: '0x08003000', notes: 'V9.1.2 · X2T-S Z01 (CM4) · C.Fn 新增独立 KEY 项（原版 BEEP 100% 保留）· 16 分组 A-F/0-9 · ID锁 00–99 · 1/256..1/8192 & 1/1..1.3/1',
       out_name: 'X2T-S_V1.4_key{key:04X}.bin',
       original_sha256: '478476447ff8d55496180facf578662dcbf9a1af0cf21f79df048b7df0a76efc',
       firmware: { present: true, size: 58628, matches: true, path: 'devices/x2ts/firmware/X2T-S_V1.4.bin' }
     },
     {
       id: 'x2ts_v1', name: 'Godox X2T-S (标准版 / 非 Z01 · CM0)', kind: 'trigger', model: 'X2T-S', firmware_version: 'V9.1.2', patched_fw_version: 'V9.1.2',
-      base: '0x08003000', notes: 'V9.1.2 · X2T-S 标准版 (非 Z01 · CM0) · C.Fn 独立 KEY 项 + 5 槽位预设 · 16 分组 A-F/0-9 · ID锁 00–99 · 1/256..1/8192 & 1/1..1.3/1',
+      base: '0x08003000', notes: 'V9.1.2 · X2T-S 标准版 (非 Z01 · CM0) · C.Fn 独立 KEY 项 · 16 分组 A-F/0-9 · ID锁 00–99 · 1/256..1/8192 & 1/1..1.3/1',
       out_name: 'X2T-S_V1.4_noZ01_key{key:04X}.bin',
       original_sha256: '5ef99293fb2182bd2b686e49b767b96384935efbd7a5a0323eae293d85f35c98',
       firmware: { present: true, size: 62576, matches: true, path: 'devices/x2ts_v1/firmware/X2T-S_V1.4.bin' }
     },
     {
       id: 'x2tc', name: 'Godox X2T-C (Z02)', kind: 'trigger', model: 'X2T-C Z02', firmware_version: 'V9.1.2', patched_fw_version: 'V9.1.2',
-      base: '0x08005000', notes: 'V9.1.2 · X2T-C Z02 · C.Fn 新增独立 KEY 项 + 5 槽位预设（原版 LIGHT 背光 100% 保留）· 16 分组 A-F/0-9 · ID锁 00–99 · 1/256..1/8192 & 1/1..1.3/1',
+      base: '0x08005000', notes: 'V9.1.2 · X2T-C Z02 · C.Fn 新增独立 KEY 项（原版 LIGHT 背光 100% 保留）· 16 分组 A-F/0-9 · ID锁 00–99 · 1/256..1/8192 & 1/1..1.3/1',
       out_name: 'X2TC_Z02_V1.01_key{key:04X}.bin',
       original_sha256: 'd185e4101ad61422f2ac2bc9ee7ade1e6c245c6002361dfd50ed5f9e7b90210b',
       firmware: { present: true, size: 79748, matches: true, path: 'devices/x2tc/firmware/X2TC_Z02_V1.01.bin' }
@@ -4337,7 +4377,7 @@
           '<span class="fl-proto-tag ' + protoCls + '">' + esc(proto) + '</span>' +
           '<span class="fl-pick-body">' +
             '<span class="fl-pick-name-row"><span class="fl-pick-name">' + esc(d.model || d.name || d.id) + '</span>' + contribBadgeHtml(d, true) + '</span>' +
-            '<span class="fl-pick-sub">' + esc((d.firmware_version || '') + (d.firmware && d.firmware.matches ? ' · 就绪' : ' · 自动拉取')) + '</span>' +
+            '<span class="fl-pick-sub">' + esc(inputLabel(d) + (d.firmware && d.firmware.matches ? ' · 就绪' : ' · 自动拉取')) + '</span>' +
           '</span>' +
           '<span class="fl-pick-mark">' + ico(inQ ? 'check' : 'plus', 12) + '</span>' +
         '</button>';
@@ -4384,7 +4424,7 @@
       var isDone = !!doneSet[id];
       var matchUsb = matchedSet[id] || null;
       var ready = dev.firmware && dev.firmware.matches;
-      var verTxt = (dev.firmware_version || '') + (ready ? '' : ' · 自动拉取');
+      var verTxt = inputLabel(dev) + (ready ? '' : ' · 自动拉取');
       var caps = flasherEffectiveCapsForDevice(dev);
       var capsHtml = caps.length
         ? ('<div class="fl-q-caps">' + caps.map(function (c) {
@@ -5463,7 +5503,7 @@
           protocol: catDev ? deviceExpectedProtocol(catDev) : '',
           targetTitle: (catDev && (catDev.model || catDev.name)) || devId,
           targetMetaLines: [
-            '设备 ID：' + devId + (catDev && catDev.firmware_version ? (' · ' + catDev.firmware_version) : ''),
+            '设备 ID：' + devId + (catDev && catDev.firmware_version ? (' · ' + inputLabel(catDev)) : ''),
             '刷写模式：' + modeTxt,
             '目标协议：' + (catDev ? deviceExpectedProtocol(catDev) : '—')
           ]

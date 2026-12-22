@@ -199,26 +199,37 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
         features.append({"name": name, "effect": effect})
 
     if caps["registered"]:
-        add("KEY ON/OFF", "配对、频道、无线 ID 与机位编号分别设置。")
+        if caps["controls"]["A12"]["requires"]:
+            add("KEY ON/OFF", "启用第 14 项菜单时可切换。此项独立于 TTL 接收偏好。")
+        else:
+            add("KEY ON/OFF", "配对、频道、无线 ID 与机位编号分别设置。")
     if "anti_replay" in opts:
         add("抗重放", "两端选择相同的无线模式。普通模式混用时关闭抗重放。")
     if set(opts) & feature_config.POWER_FIELDS:
         add("手动功率范围", "原生下限随机型不同。主控显示分组请求值，各灯按自身范围和保护条件执行。")
-    if caps["presets"]:
-        add("布光预设", f'本机提供 {caps["presets"]} 个预设槽。槽号与组地址相互独立。')
+    if caps["preset_capacity"]:
+        slots = caps["preset_capacity"]
+        required = caps["controls"]["B06"]["requires"]
+        condition = "开启" + "、".join(catalog.OPTIONS[k][1] for k in required) + "后" if required else ""
+        add("布光预设", f"{condition}可用 P1–P{slots}。槽号与组地址相互独立。")
+    if "C02" in caps["controls"]:
+        via = "开启主控 Gr 选组后，" if caps["controls"]["C02"]["requires"] else ""
+        add("造型灯亮度与色温", via + "可调节兼容闪光灯的内置造型灯，无需开启独立常亮灯管理。")
     if caps["shoot"]:
         add("单拍与群拍", caps["shoot"])
     if caps["optical_skip"]:
         add("光控屏蔽", "可跳过光控模式，保留无线收发设置。")
-    tx, rx = catalog.ttl_help(device_id, set(opts))
+    tx, rx = catalog.ttl_help(device_id if caps["registered"] else "", set(opts))
     if tx:
         add(catalog.TX_LABEL, tx)
     elif "native_ttl" in opts:
         add(catalog.BUILD_LABEL, catalog.BUILD_HELP)
     if rx:
         add(catalog.RX_LABEL, rx)
+    elif caps["relay"]:
+        add("TTL 转接", "转发能力与末端闪光灯分开核对，接收偏好入口待验证。")
     elif caps["ttl_rx"]:
-        add("TTL 指令兼容", "支持标准和线性接收路径。接收行为取决于当前构建。")
+        add("TTL 指令兼容", "接收路径取决于当前构建，未确认可独立切换。")
     for key in ("tx_id", "tx_gr_scroll", "group_controls", "led_mgr",
                 "led_flash_mode", "usb_trigger", "devinfo_batt", "touch_ui", "ui_redesign"):
         if key in opts:
@@ -283,6 +294,7 @@ def _device_rows() -> list[dict]:
                 "container": (g3_container is not None) and (not container_builtin),
             },
             "power": info["power"],
+            "identity": info["identity"],
             "capabilities": info["capabilities"],
             "feature_summary": _build_feature_summary(device_id, kind, info),
         }
