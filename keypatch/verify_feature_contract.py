@@ -76,6 +76,21 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(row["kind"], "trigger")
             self.assertEqual(row["options"][0]["description"], "说明")
 
+    def test_shoot_menu_is_independent_of_the_numbered_slot(self):
+        slots = set()
+        for did in catalog.TX:
+            info = self.targets[did]
+            available = {o["id"] for o in info["options"]}
+            controls = config.project(info)["capabilities"]["controls"]
+            self.assertIn("B01", controls)
+            self.assertEqual("B02" in controls, "tx_id" in available)
+            if "B02" in controls:
+                slots.add(did)
+                off = config.project(info, {"anti_replay": False})["capabilities"]["controls"]
+                self.assertEqual(off["B02"]["state"], "disabled")
+                self.assertEqual(off["B01"], controls["B01"])
+        self.assertEqual(catalog.TX - slots, {"it32r"})
+
     def test_panel_paths(self):
         from families import compact_preferences, segment_panel
         for on in (False, True):

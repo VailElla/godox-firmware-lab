@@ -342,6 +342,42 @@ def load_record(q, record):
     return bytes(q.u.mem_read(hw.flag_first, 5))
 
 
+def verify_old_groups(image):
+    """A live old row survives scroll and edit. Retire only explicitly chosen rows."""
+    for mask in (0x40, 0xFC00, 0xFC5F, 0):
+        q = Board(image)
+        q.sync(4)
+        for i in range(16):
+            addr = hw.mode + i if i < 5 else 0x1000FF88 + i - 5
+            q.wr(addr, 1 if mask & (1 << i) else 2)
+            q.wr(addr + (12 if i < 5 else 16), 35 + i)
+        q.wr(S, mask, 2)
+        q.poll()
+        for confirm in (False, True):
+            q.pick()  # Scroll to the bottom and open the regular picker.
+            q.tap(60, 295)  # Add group 1.
+            q.tap(420, 295 if confirm else 60)
+            assert q.rd(S, 2) == (mask | 128 if confirm else mask)
+        hidden = mask & ~ALL
+        if not hidden:
+            continue
+        first = hidden & -hidden
+        for confirm in (False, True):
+            q.options()
+            q.tap(80, 260)  # OLD
+            q.tap(60, 60)
+            q.tap(420, 295)
+            assert q.rd(S, 2) == mask | 128
+            q.tap(420, 295 if confirm else 60)
+            kept = (mask | 128) & ~(first if confirm else 0)
+            assert q.rd(S, 2) == kept
+            for i in range(16):
+                if hidden & (1 << i):
+                    assert mode(q, i) == (1 if kept & (1 << i) else 2)
+                    assert power(q, i) == 35 + i
+    print("Legacy-only, mixed and empty lists, scroll, cancel and single removal passed")
+
+
 def verify_settings(image, baseline, stock):
     """Use the real record encoders and the three different boot readers."""
     writer, current, previous, original = [
@@ -501,6 +537,7 @@ def main():
     verify_steps(image)
     verify_sender_flash(image)
     verify_settings(image, baseline, stock)
+    verify_old_groups(image)
     verify_policy(image, args.screens)
     verify_preferences(image)
     verify_protocol_boot(image)

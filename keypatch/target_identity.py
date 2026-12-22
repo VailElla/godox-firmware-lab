@@ -186,3 +186,21 @@ def identify(info: dict) -> dict:
             for name, mount, sha in _COMPONENTS.get(did, ()) if matched
         ],
     }
+
+
+def resolve_component(identity: dict, digest: str) -> dict | None:
+    """Resolve a detached X5 only inside its verified host by full digest.
+
+    The C and Cm labels depend on a different byte than the selected image.
+    Never use the displayed name or a previous attachment as a fallback.
+    """
+    if not identity.get("matched") or not isinstance(digest, str) or len(digest) != 64:
+        return None
+    did = identity["target_id"]
+    if did not in _COMPONENTS or identity["input_sha256"] != TARGETS[did].sha256:
+        return None
+    matches = [(slot, mount) for slot, mount, sha in _COMPONENTS[did] if sha == digest]
+    if len(matches) != 1:
+        return None
+    slot, mount = matches[0]
+    return {"id": slot, "mount": mount, "sha256": digest}

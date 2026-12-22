@@ -157,6 +157,31 @@ def exercise(image):
     )
 
 
+def archived_groups(image):
+    """Cancel and save through the actual nine-tile picker and cold boot reader."""
+    import settings as ts
+
+    u = ts._cpu(image)
+    for mask in (0x40, 0xFC00, 0xFCDF, 0):
+        ts._seed(u, mask, 0)
+        d = Display(image, ts._pack(u))
+        active = mask & ts.AVAILABLE
+        check(d.rd(MASK, 2) == active, "An archived row became active on boot")
+        before = d.live()
+        buttons = d.open()
+        d.tap(buttons[0])
+        d.close(buttons, save=False)
+        check(d.rd(MASK, 2) == active and d.live() == before, "Cancel changed the list")
+        d.select("ABF3")
+        d.scroll_bottom()
+        record = ts._pack(d.u)
+        encoded = sum(((record[0x29 + i] >> 1) & 15) << (4 * i) for i in range(4))
+        check(encoded == (mask & ~ts.AVAILABLE) | 0x223, "Lost archived addresses")
+        ts._boot(u, record)
+        check(ts._mask(u) == 0x223, "Archived row restored as a shooting group")
+    return 4
+
+
 def cross_boot(image):
     import settings as ts
 
@@ -395,6 +420,7 @@ def main():
     report["radio"] = verify_radio(image, test_button=True)
     report["settings"] = verify_settings(stock, image)
     report["cross_boot"] = cross_boot(image)
+    report["archived_groups"] = archived_groups(image)
     report["ui"] = verify_ui(image)
     report["all_groups"] = exercise_all(image)
     report["single_group"] = verify_controls(image, args.screens)

@@ -89,14 +89,24 @@ def handle_sim_request(
             preset_id = data.get("preset") or data.get("id") or ""
             return 200, manager.load_preset(preset_id, key=data.get("key")), "application/json"
         if rel == "nodes":
-            res = manager.add_node(data)
+            try:
+                res = manager.add_node(data)
+            except ValueError as exc:
+                raise SimError(str(exc), status=400) from exc
             ext_patch = {
                 k: data[k]
-                for k in ("anti_replay", "tx_id", "wireless_mode", "radio_mode", "hide_optical")
+                for k in ("anti_replay", "tx_id", "wireless_mode", "radio_mode", "hide_optical",
+                          "mount", "x5_sha256", "ttl_protocol", "ttl_receive", "shoot_mode",
+                          "single_contact", "sync_mode", "selected_groups", "groups_state",
+                          "three_group_limit", "shifted_groups")
                 if k in data and data[k] is not None
             }
             if ext_patch and isinstance(res, dict) and isinstance(res.get("node"), dict):
-                res = manager.update_node_config(res["node"]["node_id"], ext_patch)
+                try:
+                    res = manager.update_node_config(res["node"]["node_id"], ext_patch)
+                except ValueError as exc:
+                    manager.remove_node(res["node"]["node_id"])
+                    raise SimError(str(exc), status=400) from exc
             return 200, res, "application/json"
         if rel == "rf/clear":
             return 200, manager.rf_clear(), "application/json"
@@ -126,7 +136,10 @@ def handle_sim_request(
             if sub == "delete":
                 return 200, manager.remove_node(node_id), "application/json"
             if sub == "config":
-                return 200, manager.update_node_config(node_id, data), "application/json"
+                try:
+                    return 200, manager.update_node_config(node_id, data), "application/json"
+                except ValueError as exc:
+                    raise SimError(str(exc), status=400) from exc
             if sub == "action":
                 action = data.get("action") or data.get("cmd") or ""
                 params = data.get("params") if isinstance(data.get("params"), dict) else data

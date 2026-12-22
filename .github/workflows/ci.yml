@@ -34,6 +34,7 @@ jobs:
           python keypatch/keypatch.py list
           python keypatch/verify_feature_contract.py -v
           python keypatch/verify_exposure.py -v
+          python keypatch/verify_settings.py -v
           python keypatch/verify_lighting_options.py -v
           (cd keypatch && python -m unittest -v verify_ttl_matrix.Inventory)
 

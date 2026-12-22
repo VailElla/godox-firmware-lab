@@ -223,7 +223,7 @@ def capabilities(did: str, options: dict | None = None) -> dict:
         features[code] = entry
         # x3pros._apply_base selects a different builder for the legacy ID mode.
         # Retain the requested checkboxes so switching back restores the profile.
-        if did == "x3pros" and code in ("A01", "A03", "A13", "C13"):
+        if did == "x3pros" and code in ("A01", "A03", "A13", "B02", "C13"):
             entry["condition"] = {"key": "mode", "value": "keybtn", "hint": "需选择独立 KEY 模式"}
             if opt.get("mode", "keybtn") != "keybtn":
                 entry["state"] = "unavailable"
@@ -240,6 +240,15 @@ def capabilities(did: str, options: dict | None = None) -> dict:
         add("A12", "KEY ON/OFF", ("key_menu14",) if did == "ad100proii" else ())
         if "anti_replay" in opt:
             add("A13", "抗重放", ("anti_replay",))
+
+    if did in SHOOT:
+        add("B01", "单拍和群拍")
+    if did in TX and "tx_id" in opt:
+        add("B02", "机位编号", ("anti_replay",))
+    if did in IT30:
+        add("B07", "Gr 单触点", ("tx_gr_scroll",))
+    if did in X5:
+        add("B12", "X5 联动")
 
     capacity = SLOTS.get(did)
     presets = None

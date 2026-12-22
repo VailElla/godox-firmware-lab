@@ -11,7 +11,11 @@ import csv
 import hashlib
 import sys
 import unittest
+from itertools import product
 from pathlib import Path
+
+import target_identity
+import ttl_groups
 
 from families import it32_direct
 
@@ -71,6 +75,56 @@ class Inventory(unittest.TestCase):
                         self.assertEqual(
                             hashlib.sha256(data).hexdigest(), row["component_sha256"]
                         )
+
+    def test_settings_for_both_protocols_and_sync_modes(self):
+        for row in rows():
+            did = row["device"]
+            if did == "p2400":
+                continue
+            identity = target_identity.identify(load(did).DEVICE)
+            self.assertTrue(identity["matched"], did)
+            if row["component"] == "主机":
+                expected = {"A–C": "ABC", "A–E": "ABCDE", "A–F/0–9": "ABCDEF0123456789", "—": ""}
+                self.assertEqual(ttl_groups.receive_groups(did), expected[row["rx_ttl"].split()[0]])
+            for linear, high in product((False, True), repeat=2):
+                with self.subTest(device=did, part=row["component"], mount=row["mount"], linear=linear, high=high):
+                    c = row["component_sha256"]
+                    rule = ttl_groups.limits(identity, "linear" if linear else "standard",
+                                             "HSS" if high else "FRONT", mount=row["mount"],
+                                             component_sha256=c if c != "—" else None)
+                    suffix = "linear" if linear else "std"
+                    selectable = row["tx_" + suffix]
+                    if selectable == "—":
+                        self.assertIsNone(rule)
+                        continue
+                    self.assertIsNone(rule["camera_channels"])
+                    self.assertEqual(row["camera_independent"], "待实机")
+                    simultaneous = row["simultaneous"]
+                    if simultaneous == "3/5":
+                        simultaneous = "5" if linear else "3"
+                    if simultaneous == "4/3":
+                        simultaneous = "3" if high else "4"
+                        if high:
+                            selectable = "A–C"
+                    if simultaneous == "3+2待核":
+                        self.assertEqual(rule["pending"], "DE")
+                        self.assertEqual(rule["effective"], "ABC")
+                        simultaneous = "3"
+                    self.assertEqual(rule["simultaneous"], int(simultaneous))
+                    fec = row["fec_" + suffix].split("/")
+                    self.assertEqual(rule["compensation_groups"], int(fec[-1 if high else 0]))
+                    meter = row["meter_" + suffix]
+                    route = rule["input_route"]
+                    if "MI[9]" in meter:
+                        self.assertEqual(route, "MI[9]")
+                    elif meter in ("共用 1 项", "公共输入", "MI 共用 1 项", "MI 共享参考，比例模式另核"):
+                        self.assertEqual(route, "shared")
+                    elif "发送位置" in meter or "来源待核" in meter:
+                        self.assertEqual(route, "unverified")
+                    elif high and "高速共用 A" in meter:
+                        self.assertEqual(route, "A")
+                    groups = rule["selectable"]
+                    self.assertIn(groups[0] + "–" + groups[-1] if len(groups) > 1 else groups, selectable)
 
     def test_independent_axes(self):
         from verify_direct_ev import _MANUAL, _RECEIVERS, _SENDERS

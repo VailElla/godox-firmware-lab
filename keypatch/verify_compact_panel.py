@@ -9,7 +9,9 @@ import unittest
 from pathlib import Path
 
 import common
+import feature_catalog
 from families import (
+    cm4_v100,
     compact_lamps_code,
     compact_panel,
     compact_panel_code,
@@ -278,6 +280,35 @@ class CompactControls(unittest.TestCase):
                     p.set(p.spec.rf_cfg_base + 1, 11)
                     self.assertFalse([f for f in p.idle(5) if f[2] in (209, 211, 214)])
                     self.assertEqual(p.byte(p.power), 50)
+
+    def test_manual_receive_state(self):
+        from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R2
+
+        for did in sorted(feature_catalog.V480 | feature_catalog.V100):
+            spec = load(did).SPEC
+            ext = spec.ext_sl
+            for od in ((False,) if did in feature_catalog.V100 else (False, True)):
+                with self.subTest(device=did, od=od):
+                    opts = {} if did in feature_catalog.V100 else {"overdrive_11": od}
+                    u = cm4_v100._uc_create(spec, _image(did, **opts)[:spec.payload_size])
+                    u.mem_write(ext.ext_sram, bytes([0, 0, 0, cm4_v100.EXT_INIT_MAGIC]))
+                    u.mem_write(ext.cur_grp_ram, b"\x01")
+                    u.mem_write(ext.m_arr_ram, b"\x20" * 6)
+                    u.mem_write(ext.mode_byte_ram + 1, b"\x01")
+                    for code, value, flag in ((0, 0, 0), (254, 0 if od else 255, od),
+                                              (255, 255, 0), (254, 0 if od else 255, od),
+                                              (17, 17, 0), (130, 255, 0), (131, 255, 0)):
+                        u.reg_write(UC_ARM_REG_R2, code)
+                        u.emu_start(ext.rf_rx_m_va | 1, ext.rf_rx_m_done_va, count=2000)
+                        self.assertEqual(u.reg_read(UC_ARM_REG_PC), ext.rf_rx_m_done_va)
+                        self.assertEqual(u.mem_read(ext.m_arr_ram + 1, 1)[0], value)
+                        self.assertEqual(u.mem_read(ext.ext_sram, 1)[0], flag)
+                        self.assertEqual(u.mem_read(ext.mode_byte_ram + 1, 1)[0], 1)
+                        if od and value == 0:
+                            u.reg_write(UC_ARM_REG_LR, cm4_v100.UC_SENTINEL | 1)
+                            u.emu_start(ext.m_lookup_va | 1, cm4_v100.UC_SENTINEL, count=3000)
+                            self.assertEqual(u.reg_read(UC_ARM_REG_PC), cm4_v100.UC_SENTINEL)
+                            self.assertEqual(u.reg_read(UC_ARM_REG_R0), cm4_v100.OD11_PULSE_SL if flag else 4500)
 
     def test_output_policy(self):
         for did in POLL:
