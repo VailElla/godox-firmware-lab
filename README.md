@@ -1,3 +1,7 @@
+> **👉 最新版本、完整固件下载与持续更新请移步 [LumaFlash](https://github.com/VailElla/LumaFlash)**。
+>
+> 原作者已将 OpenFlash 上游仓库转为私有并停止公开维护。本仓库仅作历史存档。LumaFlash 由我独立维护，持续重构和更新。
+
 <div class="md" lang="zh-CN">
 
 # 用 OpenFlash Studio 查型号和更新设备
